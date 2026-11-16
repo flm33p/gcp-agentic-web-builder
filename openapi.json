@@ -1101,6 +1101,11 @@
             "title": "Rag Context",
             "type": "array"
           },
+          "reasoning_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort",
+            "default": "low",
+            "description": "Reasoning effort tier when model_name is not explicitly set."
+          },
           "response_locale": {
             "$ref": "#/components/schemas/LocaleCode",
             "default": "es"
@@ -1377,6 +1382,11 @@
           "rate_limit": {
             "$ref": "#/components/schemas/RateLimitPolicy"
           },
+          "reasoning_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort",
+            "default": "low",
+            "description": "Effort selector: low (hydrogen default), mid (argon), high (carbon)."
+          },
           "system_instructions": {
             "anyOf": [
               {
@@ -1636,6 +1646,24 @@
             "title": "Goal Prompt",
             "type": "string"
           },
+          "planner_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort",
+            "default": "low",
+            "description": "Effort tier for /plan agent: low (hydrogen default), mid (argon), high (carbon)."
+          },
+          "planner_model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit model override from Admin panel (e.g. Ollama or BYOK model).",
+            "title": "Planner Model"
+          },
           "planner_provider": {
             "anyOf": [
               {
@@ -1830,7 +1858,7 @@
             "type": "string"
           },
           "embedding_model": {
-            "default": "text-embedding-004",
+            "default": "gemini-embedding-001",
             "maxLength": 128,
             "title": "Embedding Model",
             "type": "string"
@@ -1891,6 +1919,16 @@
         },
         "title": "RateLimitPolicy",
         "type": "object"
+      },
+      "ReasoningEffort": {
+        "description": "Reasoning effort selector exposed in Flutter Admin (low=hydrogen, mid=argon, high=carbon).",
+        "enum": [
+          "low",
+          "mid",
+          "high"
+        ],
+        "title": "ReasoningEffort",
+        "type": "string"
       },
       "SandboxIframeConfig": {
         "additionalProperties": false,

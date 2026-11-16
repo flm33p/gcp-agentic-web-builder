@@ -222,6 +222,7 @@ class DualInferenceGateway:
                 "plane": request.plane.value,
                 "provider": primary.value,
                 "model": request.model_name or "",
+                "effort": request.reasoning_effort.value,
                 "system": request.system_instruction or "",
                 "prompt": request.prompt,
                 "rag_context": request.rag_context,
@@ -258,7 +259,9 @@ class DualInferenceGateway:
             model_name = (
                 request.model_name
                 if (idx == 0 and request.model_name)
-                else self.generative_gateway.default_model_for(provider, request.plane)
+                else self.generative_gateway.default_model_for(
+                    provider, request.plane, request.reasoning_effort
+                )
             )
             try:
                 text, in_tokens, out_tokens = await self.generative_gateway.synthesize(

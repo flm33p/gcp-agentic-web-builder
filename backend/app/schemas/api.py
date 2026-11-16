@@ -12,6 +12,7 @@ from app.schemas.common import (
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
+    ReasoningEffort,
     SiteStatus,
     StrictBaseModel,
     StyleTheme,
@@ -97,6 +98,15 @@ class PlanSiteRequest(StrictBaseModel):
     )
     sources: list[ContextSource] = Field(default_factory=list)
     planner_provider: GenerativeProvider | None = Field(default=None)
+    planner_effort: ReasoningEffort = Field(
+        default=ReasoningEffort.LOW,
+        description="Effort tier for /plan agent: low (hydrogen default), mid (argon), high (carbon).",
+    )
+    planner_model: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional explicit model override from Admin panel (e.g. Ollama or BYOK model).",
+    )
     preferred_decision_provider: DecisionProvider = Field(
         default=DecisionProvider.GEMINI_DECISIONS
     )

@@ -23,45 +23,6 @@ from app.schemas.inference import (
     DecisionQuestionSpec,
 )
 
-_POSITIVE_HINTS = {
-    "rtx",
-    "oled",
-    "nvme",
-    "ssd",
-    "32gb",
-    "64gb",
-    "m3",
-    "m4",
-    "ryzen 9",
-    "core i9",
-    "ultra 9",
-    "strong",
-    "fuerte",
-    "excelente",
-    "alto",
-    "alta",
-    "pro",
-    "fast",
-    "dedicated",
-    "dedicada",
-}
-_NEGATIVE_HINTS = {
-    "4gb",
-    "8gb",
-    "hdd",
-    "celeron",
-    "pentium",
-    "integrated",
-    "integrada",
-    "weak",
-    "flojo",
-    "bajo",
-    "baja",
-    "slow",
-    "lento",
-    "tn panel",
-}
-
 
 def score_to_semaphore(normalized_score: float) -> SemaphoreLevel:
     """Map a [0, 1] score into green (strong), amber (medium), or red (weak)."""
@@ -80,8 +41,28 @@ def _softmax(logits: list[float]) -> list[float]:
     return [val / total for val in exps]
 
 
-def _tokenize(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9áéíóúñ]+", text.lower()))
+def _tokenize_sequence(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9áéíóúñ]+", text.lower())
+
+
+def _extract_features(text: str) -> tuple[set[str], set[str]]:
+    tokens = _tokenize_sequence(text)
+    bigrams = {f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)}
+    return set(tokens), bigrams
+
+
+def _criteria_match_score(
+    input_tokens: set[str], input_bigrams: set[str], criteria_text: str
+) -> float:
+    """Domain-agnostic lexical + bigram similarity normalized by rubric length."""
+    if not criteria_text.strip():
+        return 0.0
+    crit_tokens, crit_bigrams = _extract_features(criteria_text)
+    if not crit_tokens:
+        return 0.0
+    unigram_overlap = len(input_tokens & crit_tokens)
+    bigram_overlap = len(input_bigrams & crit_bigrams)
+    return (unigram_overlap + 1.5 * bigram_overlap) / math.sqrt(len(crit_tokens))
 
 
 class DecisionGateway:
@@ -115,7 +96,7 @@ class DecisionGateway:
         if provider == DecisionProvider.CLOUDFLARE_CLEF:
             return self._settings.cf_clef_model
         if provider == DecisionProvider.JEV_API:
-            return "jev-decision-v1"
+            return self._settings.jev_default_model
         return "calibrated-rubric-heuristic-v1"
 
     async def evaluate(
@@ -255,15 +236,11 @@ class DecisionGateway:
                 )
                 for opt_id in criteria
             ]
-            # Derive normalized quality score from option ordering or winning confidence
+            # Derive normalized ordinal score strictly from option order without hardcoded names
             opt_keys = list(criteria.keys())
             if choice_id in opt_keys and len(opt_keys) > 1:
                 idx = opt_keys.index(choice_id)
-                norm = idx / (len(opt_keys) - 1) if choice_id not in {"strong", "medium", "weak"} else {
-                    "strong": 0.9,
-                    "medium": 0.55,
-                    "weak": 0.2,
-                }[choice_id]
+                norm = idx / (len(opt_keys) - 1)
             else:
                 norm = confidence
             return DecisionAnswerResult(
@@ -427,22 +404,26 @@ class DecisionGateway:
     def _evaluate_calibrated_fallback(
         self, request: DecisionEvaluationRequest
     ) -> dict[str, DecisionAnswerResult]:
-        """Deterministic, zero-token-cost calibrated rubric evaluator."""
-        input_tokens = _tokenize(request.input_text)
-        pos_hits = len(input_tokens & _POSITIVE_HINTS)
-        neg_hits = len(input_tokens & _NEGATIVE_HINTS)
-        base_sentiment = max(-2.0, min(2.0, (pos_hits - neg_hits) * 0.6))
+        """Domain-agnostic, zero-token-cost calibrated rubric evaluator."""
+        input_tokens, input_bigrams = _extract_features(request.input_text)
 
         answers: dict[str, DecisionAnswerResult] = {}
         for q in request.questions:
             if q.type == DecisionQuestionType.NOUL:
-                true_tokens = _tokenize(
-                    f"{q.instructions} {q.noul_true_description or ''}"
-                )
-                false_tokens = _tokenize(q.noul_false_description or "")
-                overlap_true = len(input_tokens & true_tokens)
-                overlap_false = len(input_tokens & false_tokens)
-                logit = 0.35 * (overlap_true - overlap_false) + 0.45 * base_sentiment
+                if q.noul_true_description or q.noul_false_description:
+                    score_true = _criteria_match_score(
+                        input_tokens, input_bigrams, q.noul_true_description or ""
+                    )
+                    score_false = _criteria_match_score(
+                        input_tokens, input_bigrams, q.noul_false_description or ""
+                    )
+                    logit = 2.2 * (score_true - score_false)
+                else:
+                    score_instr = _criteria_match_score(
+                        input_tokens, input_bigrams, q.instructions
+                    )
+                    logit = 1.5 * (score_instr - 0.5) if score_instr > 0 else 0.0
+
                 prob_true = max(0.01, min(0.99, 1.0 / (1.0 + math.exp(-logit))))
                 confidence = max(prob_true, 1.0 - prob_true)
                 answers[q.question_id] = DecisionAnswerResult(
@@ -473,26 +454,16 @@ class DecisionGateway:
                 opt_ids = list(criteria.keys())
                 logits: list[float] = []
                 for idx, opt_id in enumerate(opt_ids):
-                    opt_tokens = _tokenize(f"{opt_id} {criteria[opt_id]}")
-                    overlap = len(input_tokens & opt_tokens)
-                    bias = 0.0
-                    if opt_id.lower() in {"strong", "fuerte", "high"}:
-                        bias = 0.5 * base_sentiment
-                    elif opt_id.lower() in {"weak", "flojo", "low"}:
-                        bias = -0.5 * base_sentiment
-                    logits.append(1.1 * overlap + bias + 0.01 * (len(opt_ids) - idx))
+                    match_score = _criteria_match_score(
+                        input_tokens, input_bigrams, f"{opt_id} {criteria[opt_id]}"
+                    )
+                    logits.append(2.5 * match_score + 0.001 * idx)
                 probs_vec = _softmax(logits)
                 best_i = max(range(len(opt_ids)), key=lambda i: probs_vec[i])
                 winning = opt_ids[best_i]
                 confidence = probs_vec[best_i]
-                if winning.lower() in {"strong", "fuerte"}:
-                    norm = max(0.72, confidence)
-                elif winning.lower() in {"medium", "medio"}:
-                    norm = 0.55
-                elif winning.lower() in {"weak", "flojo"}:
-                    norm = min(0.32, 1.0 - confidence)
-                else:
-                    norm = (len(opt_ids) - 1 - best_i) / max(1, len(opt_ids) - 1)
+                denom = max(1, len(opt_ids) - 1)
+                norm = sum((i / denom) * p for i, p in enumerate(probs_vec))
                 answers[q.question_id] = DecisionAnswerResult(
                     question_id=q.question_id,
                     type=q.type,
@@ -512,14 +483,12 @@ class DecisionGateway:
                 continue
 
             # SCORE rubric
-            levels = q.score_criteria or ["weak", "medium", "strong"]
+            levels = q.score_criteria or ["0", "1"]
             n_levels = len(levels)
             logits = []
             for idx, desc in enumerate(levels):
-                level_tokens = _tokenize(desc)
-                overlap = len(input_tokens & level_tokens)
-                center = (idx / max(1, n_levels - 1)) - 0.5
-                logits.append(1.1 * overlap + 1.4 * center * base_sentiment)
+                match_score = _criteria_match_score(input_tokens, input_bigrams, desc)
+                logits.append(2.5 * match_score + 0.001 * idx)
             probs_vec = _softmax(logits)
             expected_score = sum(i * p for i, p in enumerate(probs_vec))
             norm = expected_score / max(1, n_levels - 1)

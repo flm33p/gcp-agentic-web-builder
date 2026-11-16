@@ -139,8 +139,8 @@ async def plan_site(
             plane=InferencePlane.CONTROL_PLANE
         )
     )
-    gen_model = gateway.generative_gateway.default_model_for(
-        gen_provider, InferencePlane.CONTROL_PLANE
+    gen_model = body.planner_model or gateway.generative_gateway.default_model_for(
+        gen_provider, InferencePlane.CONTROL_PLANE, body.planner_effort
     )
 
     # Structural collection recommended for 0-token runtime filtering
@@ -239,7 +239,8 @@ async def plan_site(
                 if settings.use_vertex_ai
                 else GenerativeProvider.GEMINI_AI_STUDIO
             ),
-            model_name=settings.gemini_flash_model,
+            model_name=settings.resolve_gemini_model(body.planner_effort),
+            reasoning_effort=body.planner_effort,
             use_vertex_ai=settings.use_vertex_ai,
             allow_visitor_byok=True,
             rag_collection="rag_chunks",
@@ -335,6 +336,7 @@ async def plan_site(
                     plane=InferencePlane.CONTROL_PLANE,
                     provider=gen_provider,
                     model_name=gen_model,
+                    reasoning_effort=body.planner_effort,
                     prompt=(
                         "Summarize in 2 concise sentences why this architecture splits "
                         f"Firestore (0-token), System 1 Decision Model, and System 2 RAG "

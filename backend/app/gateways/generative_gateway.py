@@ -12,7 +12,7 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.schemas.common import GenerativeProvider, InferencePlane
+from app.schemas.common import GenerativeProvider, InferencePlane, ReasoningEffort
 from app.schemas.inference import (
     EmbeddingRequest,
     GenerativeSynthesisRequest,
@@ -70,18 +70,17 @@ class GenerativeGateway:
         return self._settings.generative_default_provider
 
     def default_model_for(
-        self, provider: GenerativeProvider, plane: InferencePlane
+        self,
+        provider: GenerativeProvider,
+        plane: InferencePlane,
+        effort: ReasoningEffort = ReasoningEffort.LOW,
     ) -> str:
-        """Select appropriate model capacity based on plane (Pro for Admin, Flash for Visitors)."""
+        """Select model by provider and generic effort selector (low/mid/high)."""
         if provider in {
             GenerativeProvider.GEMINI_AI_STUDIO,
             GenerativeProvider.VERTEX_AI,
         }:
-            return (
-                self._settings.gemini_pro_model
-                if plane == InferencePlane.CONTROL_PLANE
-                else self._settings.gemini_flash_model
-            )
+            return self._settings.resolve_gemini_model(effort)
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return self._settings.ollama_default_model
         return self._settings.byok_openai_model

@@ -74,6 +74,14 @@ class GenerativeProvider(StrEnum):
     BYOK_OPENAI_COMPATIBLE = "byok_openai_compatible"
 
 
+class ReasoningEffort(StrEnum):
+    """Reasoning effort selector exposed in Flutter Admin (low=hydrogen, mid=argon, high=carbon)."""
+
+    LOW = "low"
+    MID = "mid"
+    HIGH = "high"
+
+
 class DecisionQuestionType(StrEnum):
     """Typed question modes supported by Gemini Decisions API, Clef, and Jev."""
 

@@ -11,6 +11,7 @@ from app.schemas.common import (
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
+    ReasoningEffort,
     SemaphoreLevel,
     StrictBaseModel,
 )
@@ -102,6 +103,10 @@ class InferenceBinding(StrictBaseModel):
     engine_type: InferenceEngineType
     primary_provider: DecisionProvider | GenerativeProvider | Literal["firestore_native"]
     model_name: str = Field(..., min_length=1, max_length=128)
+    reasoning_effort: ReasoningEffort = Field(
+        default=ReasoningEffort.LOW,
+        description="Effort selector: low (hydrogen default), mid (argon), high (carbon).",
+    )
     use_vertex_ai: bool = Field(
         default=False,
         description="Toggle between Vertex AI (true) and Google AI Studio Free Tier (false).",
@@ -200,6 +205,10 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
     provider: GenerativeProvider | None = Field(default=None)
     model_name: str | None = Field(default=None, max_length=128)
+    reasoning_effort: ReasoningEffort = Field(
+        default=ReasoningEffort.LOW,
+        description="Reasoning effort tier when model_name is not explicitly set.",
+    )
     use_vertex_ai: bool | None = Field(
         default=None,
         description="Overrides global USE_VERTEX_AI switch for this request.",

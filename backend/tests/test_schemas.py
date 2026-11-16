@@ -21,6 +21,7 @@ from app.schemas import (
     PageSectionSpec,
     PageSpec,
     RagIndexConfig,
+    ReasoningEffort,
     SectionBlueprint,
     SiteBlueprint,
     SiteSpec,
@@ -114,7 +115,8 @@ def test_site_blueprint_and_site_spec_roundtrip_for_prd_use_cases() -> None:
             plane=InferencePlane.DATA_PLANE,
             engine_type=InferenceEngineType.GENERATIVE_RAG,
             primary_provider=GenerativeProvider.GEMINI_AI_STUDIO,
-            model_name="gemini-2.5-flash",
+            model_name="gemini-4-hydrogen",
+            reasoning_effort=ReasoningEffort.LOW,
             use_vertex_ai=False,
             allow_visitor_byok=True,
             rag_collection="cv_chunks",
@@ -220,3 +222,4 @@ def test_site_blueprint_and_site_spec_roundtrip_for_prd_use_cases() -> None:
     restored = SiteSpec.model_validate(payload)
     assert restored.site_id == "portfolio-main"
     assert len(restored.inference_bindings) == 3
+    assert restored.rag_indexes[0].embedding_model == "gemini-embedding-001"

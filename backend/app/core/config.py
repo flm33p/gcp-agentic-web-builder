@@ -5,7 +5,7 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.schemas.common import DecisionProvider, GenerativeProvider
+from app.schemas.common import DecisionProvider, GenerativeProvider, ReasoningEffort
 
 
 class Settings(BaseSettings):
@@ -30,11 +30,12 @@ class Settings(BaseSettings):
     gcs_media_bucket: str = Field(default="local-media-bucket")
     use_vertex_ai: bool = Field(default=False)
 
-    # Google AI Studio / Gemini API
+    # Google AI Studio / Gemini API (effort tiers: low, mid, high)
     gemini_api_key: str | None = Field(default=None, repr=False)
-    gemini_flash_model: str = Field(default="gemini-2.5-flash")
-    gemini_pro_model: str = Field(default="gemini-2.5-pro")
-    gemini_embedding_model: str = Field(default="text-embedding-004")
+    gemini_model_low: str = Field(default="gemini-4-hydrogen")
+    gemini_model_mid: str = Field(default="gemini-4-argon")
+    gemini_model_high: str = Field(default="gemini-4-carbon")
+    gemini_embedding_model: str = Field(default="gemini-embedding-001")
     gemini_decision_model: str = Field(default="gemini-decision-1")
 
     # System 1 Decision Providers
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     cf_clef_model: str = Field(default="@cf/clef/clef-flash")
     jev_api_url: str = Field(default="https://api.jev.ai/v1/decide")
     jev_api_key: str | None = Field(default=None, repr=False)
+    jev_default_model: str = Field(default="jev-decision-v1")
 
     # System 2 Generative Providers & Dual Gateway Isolation
     generative_default_provider: GenerativeProvider = Field(
@@ -59,19 +61,29 @@ class Settings(BaseSettings):
 
     # Local AI (Ollama via Cloudflare Tunnel)
     ollama_base_url: str = Field(default="http://localhost:11434")
-    ollama_default_model: str = Field(default="llama3.2")
+    ollama_default_model: str = Field(default="gemma3:4b")
 
     # BYOK OpenAI-Compatible Defaults
     byok_openai_base_url: str = Field(
         default="https://api.openai.com/v1/chat/completions"
     )
-    byok_openai_model: str = Field(default="gpt-4o-mini")
+    byok_openai_model: str = Field(default="gpt-6-luna")
 
     # Telegram Notifications
     telegram_bot_token: str | None = Field(default=None, repr=False)
     telegram_chat_id: str | None = Field(default=None)
 
     request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+
+    def resolve_gemini_model(
+        self, effort: ReasoningEffort = ReasoningEffort.LOW
+    ) -> str:
+        """Map generic ReasoningEffort (low/mid/high) to configured Gemini model ID."""
+        if effort == ReasoningEffort.HIGH:
+            return self.gemini_model_high
+        if effort == ReasoningEffort.MID:
+            return self.gemini_model_mid
+        return self.gemini_model_low
 
 
 @lru_cache(maxsize=1)

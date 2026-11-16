@@ -30,6 +30,7 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "SiteBlueprint",
         "SiteSpec",
         "InferenceBinding",
+        "ReasoningEffort",
         "DecisionQuestionSpec",
         "DecisionEvaluationRequest",
         "DecisionEvaluationResponse",

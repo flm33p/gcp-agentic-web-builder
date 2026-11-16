@@ -20,6 +20,7 @@ from app.schemas.common import (
     DecisionQuestionType,
     GenerativeProvider,
     InferencePlane,
+    ReasoningEffort,
     SemaphoreLevel,
 )
 from app.schemas.inference import (
@@ -99,6 +100,101 @@ async def test_calibrated_fallback_decision_zero_output_tokens() -> None:
     )
     assert weak_resp.answers["is_ml_ready"].winning_option == "false"
     assert weak_resp.answers["tier_choice"].semaphore == SemaphoreLevel.WEAK
+
+
+@pytest.mark.asyncio
+async def test_calibrated_fallback_is_domain_agnostic_using_runtime_rubrics() -> None:
+    """Fallback relies solely on runtime rubric text, working across unrelated domains."""
+    gateway = DualInferenceGateway(Settings())
+    hr_questions = [
+        DecisionQuestionSpec(
+            question_id="cloud_match",
+            type=DecisionQuestionType.NOUL,
+            instructions="Does the candidate match cloud serverless requirements?",
+            noul_true_description="Experienced with FastAPI, Python, Cloud Run, Firestore",
+            noul_false_description="Only desktop COBOL or legacy mainframe experience",
+        ),
+        DecisionQuestionSpec(
+            question_id="screening_bucket",
+            type=DecisionQuestionType.CHOICE,
+            instructions="Select recruiting pipeline stage",
+            choice_criteria={
+                "decline": "Missing backend API or cloud experience, legacy mainframe only",
+                "review": "General software engineering with partial Python familiarity",
+                "shortlist": "Strong Python FastAPI microservices on GCP Cloud Run and Firestore",
+            },
+        ),
+    ]
+
+    match_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="recruiting-site",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="Senior engineer building Python FastAPI APIs on GCP Cloud Run and Firestore.",
+            questions=hr_questions,
+        )
+    )
+    assert match_resp.output_tokens == 0
+    assert match_resp.answers["cloud_match"].winning_option == "true"
+    assert match_resp.answers["screening_bucket"].winning_option == "shortlist"
+    assert match_resp.answers["screening_bucket"].semaphore == SemaphoreLevel.STRONG
+
+    decline_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="recruiting-site",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="20 years maintaining legacy mainframe batch jobs in desktop COBOL.",
+            questions=hr_questions,
+        )
+    )
+    assert decline_resp.answers["cloud_match"].winning_option == "false"
+    assert decline_resp.answers["screening_bucket"].winning_option == "decline"
+    assert decline_resp.answers["screening_bucket"].semaphore == SemaphoreLevel.WEAK
+
+
+@pytest.mark.asyncio
+async def test_reasoning_effort_selector_maps_to_updated_gemini_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify generic low/mid/high effort selector maps to hydrogen/argon/carbon."""
+    called_models: list[str] = []
+
+    class _FakeAsyncModels:
+        async def generate_content(self, *, model: str, contents: str, config):
+            called_models.append(model)
+            return SimpleNamespace(
+                text=f"ok:{model}",
+                usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=2),
+            )
+
+    class _FakeGenAIClient:
+        def __init__(self, **kwargs):
+            self.aio = SimpleNamespace(models=_FakeAsyncModels())
+
+    monkeypatch.setattr("app.gateways.generative_gateway.genai.Client", _FakeGenAIClient)
+
+    dual = DualInferenceGateway(Settings(gemini_api_key="test-key"))
+
+    r_low = await dual.synthesize(
+        GenerativeSynthesisRequest(prompt="p1", use_cache=False)
+    )
+    r_mid = await dual.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="p2", reasoning_effort=ReasoningEffort.MID, use_cache=False
+        )
+    )
+    r_high = await dual.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="p3", reasoning_effort=ReasoningEffort.HIGH, use_cache=False
+        )
+    )
+
+    assert r_low.model_used == "gemini-4-hydrogen"
+    assert r_mid.model_used == "gemini-4-argon"
+    assert r_high.model_used == "gemini-4-carbon"
+    assert called_models == ["gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon"]
 
 
 @pytest.mark.asyncio
@@ -448,7 +544,7 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
 
     headers = {"Authorization": "Bearer secret-admin-token"}
 
-    # 1. Plan
+    # 1. Plan (testing effort selector override -> high)
     plan_resp = client.post(
         "/api/v1/admin/sites/plan",
         headers=headers,
@@ -457,11 +553,17 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
             "subdomain": "laptop-radar",
             "site_title": "Laptop Comparator",
             "goal_prompt": "Compare laptops using calibrated semaphore ratings.",
+            "planner_effort": "high",
             "preferred_decision_provider": "calibrated_fallback",
         },
     )
     assert plan_resp.status_code == 200
     blueprint = plan_resp.json()["blueprint"]
+    rag_binding = next(
+        b for b in blueprint["inference_bindings"] if b["widget_id"] == "rag-assistant"
+    )
+    assert rag_binding["reasoning_effort"] == "high"
+    assert rag_binding["model_name"] == "gemini-4-carbon"
 
     # 2. Build
     build_resp = client.post(

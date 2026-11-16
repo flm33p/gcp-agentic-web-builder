@@ -54,7 +54,7 @@ class RagIndexConfig(StrictBaseModel):
 
     index_id: str = Field(..., min_length=1, max_length=128)
     collection_name: str = Field(..., min_length=1, max_length=64)
-    embedding_model: str = Field(default="text-embedding-004", max_length=128)
+    embedding_model: str = Field(default="gemini-embedding-001", max_length=128)
     dimensions: int = Field(default=768, ge=128, le=3072)
     distance_measure: Literal["COSINE", "EUCLIDEAN", "DOT_PRODUCT"] = Field(default="COSINE")
     top_k_default: int = Field(default=4, ge=1, le=20)
