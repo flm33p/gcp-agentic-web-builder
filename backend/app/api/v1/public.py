@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import time
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.v1.dependencies import (
-    InMemorySiteRegistry,
     get_dual_gateway,
-    get_site_registry,
+    get_rag_service,
+    get_site_service,
 )
 from app.core.exceptions import ResourceNotFoundError
 from app.core.security import extract_client_ip
@@ -31,6 +31,7 @@ from app.schemas.inference import (
     GenerativeSynthesisRequest,
 )
 from app.schemas.site_spec import SiteSpec
+from app.services.site_service import RAGService, SiteService
 
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
 
@@ -38,13 +39,10 @@ router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
 @router.get("/{site_id}/spec", response_model=SiteSpec, summary="Get Published SiteSpec")
 async def get_published_site_spec(
     site_id: str,
-    registry: Annotated[InMemorySiteRegistry, Depends(get_site_registry)],
+    site_service: Annotated[SiteService, Depends(get_site_service)],
 ) -> SiteSpec:
     """Return immutable published SiteSpec consumed by Astro + React multisite engine."""
-    spec = registry.specs.get(site_id)
-    if spec is None:
-        raise ResourceNotFoundError(f"Published SiteSpec not found for site '{site_id}'.")
-    return spec
+    return await site_service.get_published_spec(site_id)
 
 
 @router.get(
@@ -55,31 +53,16 @@ async def get_published_site_spec(
 async def query_site_collection(
     site_id: str,
     name: str,
-    registry: Annotated[InMemorySiteRegistry, Depends(get_site_registry)],
+    site_service: Annotated[SiteService, Depends(get_site_service)],
     tag: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> CollectionQueryResponse:
     """Query structured collection entries directly at zero AI token cost."""
-    site_cols = registry.collections.get(site_id)
-    if site_cols is None or name not in site_cols:
-        raise ResourceNotFoundError(
-            f"Collection '{name}' not found for site '{site_id}'."
-        )
-    items = site_cols[name]
-    if tag:
-        tag_lower = tag.lower()
-        items = [
-            item
-            for item in items
-            if tag_lower in [str(t).lower() for t in item.get("tags", [])]
-        ]
-    sliced = items[:limit]
-    return CollectionQueryResponse(
-        site_id=site_id,
-        collection_name=name,
-        items=sliced,
-        total=len(items),
-        tokens_consumed=0,
+    return await site_service.query_collection(
+        site_id,
+        name,
+        tag=tag,
+        limit=limit,
     )
 
 
@@ -93,12 +76,11 @@ async def execute_visitor_ai_action(
     body: VisitorAIActionRequest,
     http_request: Request,
     gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
-    registry: Annotated[InMemorySiteRegistry, Depends(get_site_registry)],
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    rag_service: Annotated[RAGService, Depends(get_rag_service)],
 ) -> VisitorAIActionResponse:
     """Route visitor interaction strictly on Data Plane based on widget InferenceBinding."""
-    spec = registry.specs.get(site_id)
-    if spec is None:
-        raise ResourceNotFoundError(f"Published SiteSpec not found for site '{site_id}'.")
+    spec = await site_service.get_published_spec(site_id)
 
     binding = next(
         (b for b in spec.inference_bindings if b.widget_id == body.widget_id),
@@ -116,17 +98,12 @@ async def execute_visitor_ai_action(
         collection_name = binding.rag_collection or (
             spec.collections[0].collection_name if spec.collections else "projects"
         )
-        site_cols = registry.collections.get(site_id, {})
-        records: list[dict[str, Any]] = list(site_cols.get(collection_name, []))
-        if body.filters:
-            records = [
-                rec
-                for rec in records
-                if all(
-                    str(rec.get(k, "")).lower() == v.lower()
-                    for k, v in body.filters.items()
-                )
-            ]
+        col_result = await site_service.query_collection(
+            site_id,
+            collection_name,
+            filters=body.filters,
+            limit=100,
+        )
         return VisitorAIActionResponse(
             site_id=site_id,
             widget_id=body.widget_id,
@@ -137,7 +114,7 @@ async def execute_visitor_ai_action(
             latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
             input_tokens=0,
             output_tokens=0,
-            records=records,
+            records=col_result.items,
         )
 
     if binding.engine_type == InferenceEngineType.DECISION_MODEL:
@@ -180,6 +157,11 @@ async def execute_visitor_ai_action(
         else None
     )
     byok_key = body.byok_api_key if binding.allow_visitor_byok else None
+    rag_context = (
+        await rag_service.query(site_id, body.input_text, top_k=binding.top_k)
+        if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
+        else []
+    )
     gen_resp = await gateway.synthesize(
         GenerativeSynthesisRequest(
             site_id=site_id,
@@ -192,6 +174,7 @@ async def execute_visitor_ai_action(
             use_vertex_ai=binding.use_vertex_ai,
             system_instruction=binding.system_instructions,
             prompt=body.input_text,
+            rag_context=rag_context,
             response_locale=body.locale,
             temperature=binding.temperature,
             max_output_tokens=binding.max_output_tokens,
