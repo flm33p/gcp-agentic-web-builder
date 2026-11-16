@@ -2900,7 +2900,7 @@
   "paths": {
     "/api/v1/admin/chaos/trigger-500": {
       "post": {
-        "description": "Deliberately emit HTTP 500 to validate Cloud Logging -> Telegram alerting.",
+        "description": "Deliberately emit HTTP 500 and trigger real-time Telegram alerting.",
         "operationId": "trigger_chaos_500_api_v1_admin_chaos_trigger_500_post",
         "requestBody": {
           "content": {
@@ -3021,7 +3021,7 @@
     },
     "/api/v1/admin/sites/build": {
       "post": {
-        "description": "Validate an approved SiteBlueprint, initialize collections, and publish SiteSpec.",
+        "description": "Validate an approved SiteBlueprint, initialize collections, index RAG, and publish SiteSpec.",
         "operationId": "build_site_api_v1_admin_sites_build_post",
         "requestBody": {
           "content": {

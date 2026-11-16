@@ -1,18 +1,28 @@
-"""FastAPI application entrypoint exporting strict OpenAPI 3.1 contracts."""
+"""FastAPI application entrypoint with shared services and FastMCP SSE server."""
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1.dependencies import InMemorySiteRegistry
 from app.api.v1.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.gateways.dual_gateway import DualInferenceGateway
+from app.mcp.server import create_mcp_asgi_app, create_mcp_server
+from app.services.media_service import MediaService
+from app.services.planner_service import PlannerService
+from app.services.site_service import (
+    FirestoreRepository,
+    InMemorySiteRegistry,
+    RAGService,
+    SiteService,
+    SyncService,
+)
+from app.services.telegram_service import TelegramNotifier
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build and configure the FastAPI application with OpenAPI 3.1.0 enabled."""
+    """Build and configure the FastAPI application with OpenAPI 3.1.0 and FastMCP SSE."""
     resolved_settings = settings or get_settings()
 
     application = FastAPI(
@@ -27,9 +37,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.openapi_version = "3.1.0"
 
+    dual_gateway = DualInferenceGateway(resolved_settings)
+    site_registry = InMemorySiteRegistry()
+    telegram_notifier = TelegramNotifier(resolved_settings)
+    firestore_repository = FirestoreRepository(resolved_settings)
+    site_service = SiteService(
+        settings=resolved_settings,
+        registry=site_registry,
+        gateway=dual_gateway,
+        telegram=telegram_notifier,
+        firestore=firestore_repository,
+    )
+    rag_service = RAGService(site_service)
+    sync_service = SyncService(site_service)
+    planner_service = PlannerService(
+        settings=resolved_settings,
+        gateway=dual_gateway,
+        site_service=site_service,
+    )
+    media_service = MediaService(resolved_settings)
+    mcp_server = create_mcp_server(
+        site_service=site_service,
+        telegram_notifier=telegram_notifier,
+        rag_service=rag_service,
+        sync_service=sync_service,
+    )
+
     application.state.settings = resolved_settings
-    application.state.dual_gateway = DualInferenceGateway(resolved_settings)
-    application.state.site_registry = InMemorySiteRegistry()
+    application.state.dual_gateway = dual_gateway
+    application.state.site_registry = site_registry
+    application.state.telegram_notifier = telegram_notifier
+    application.state.firestore_repository = firestore_repository
+    application.state.site_service = site_service
+    application.state.rag_service = rag_service
+    application.state.sync_service = sync_service
+    application.state.planner_service = planner_service
+    application.state.media_service = media_service
+    application.state.mcp_server = mcp_server
 
     application.add_middleware(
         CORSMiddleware,
@@ -42,6 +86,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(application)
     application.include_router(health_router)
     application.include_router(api_v1_router)
+    application.mount(
+        "/mcp",
+        create_mcp_asgi_app(mcp_server, resolved_settings),
+    )
 
     return application
 

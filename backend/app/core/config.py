@@ -32,7 +32,14 @@ class Settings(BaseSettings):
     gcp_project_id: str = Field(default="local-dev-project")
     gcp_region: str = Field(default="us-central1")
     firestore_database: str = Field(default="(default)")
+    firestore_emulator_host: str | None = Field(default=None)
     gcs_media_bucket: str = Field(default="local-media-bucket")
+    gcs_emulator_host: str | None = Field(default=None)
+    gcs_public_cdn_base_url: str | None = Field(default=None)
+    gcs_signing_service_account_email: str = Field(
+        default="media-signer@local-dev-project.iam.gserviceaccount.com"
+    )
+    gcs_signing_private_key: str | None = Field(default=None, repr=False)
     use_vertex_ai: bool = Field(default=False)
 
     # Google AI Studio / Gemini API (effort tiers: low, mid, high)

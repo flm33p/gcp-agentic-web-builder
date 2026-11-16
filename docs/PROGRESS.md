@@ -7,8 +7,8 @@
 
 ## 1. Estado General del Proyecto
 
-* **Fase Actual**: **Fase 1A completada** (Core, Contratos Pydantic v2, Docker, Dual Inference Gateway y `openapi.json` congelado). Siguiente paso: **Fase 1B** (FastMCP SSE, Telegram Notifier, Signed URLs reales y persistencia Firestore).
-* **Rama Activa**: `feature/phase-1a-core-gateways` (creada desde `develop`).
+* **Fase Actual**: **Fase 1 completada (Fase 1A + Fase 1B)** (Core, Gateways Duales, Servicios Compartidos, Persistencia Firestore REST v1/Emulador, Signed URLs V4 reales, Telegram Notifier y servidor FastMCP sobre SSE en `/mcp/sse`). Siguiente paso: **Fase 2** (Conectores de ingesta GitHub/PDF/`markdown.new` y Motor Web `Astro + React`).
+* **Rama Activa**: `feature/phase-1b-agents-mcp` (creada desde `develop`).
 * **Última Actualización**: 16/11/2026.
 * **Coste Proyectado**: $0.00 / mes (100% Free Tier en GCP y Cloudflare).
 
@@ -42,13 +42,13 @@
   - [x] Conector System 1 (`DecisionGateway`): **Gemini Decisions API (`gemini-decision-1` vía `google-genai` `v1beta` `decisions.create` con preguntas `noul`, `choice`, `score` y 0 tokens de salida)** + **`Clef`** (Cloudflare Workers AI) + **`Jev` API** + **Fallback Calibrado 100% genérico basado en rúbricas en runtime**.
   - [x] Conector System 2 (`GenerativeGateway`): `google-genai` con selector genérico de modelo `ModelTier` (`low`=`gemini-4-hydrogen` por defecto / `mid`=`gemini-4-argon` / `high`=`gemini-4-carbon`) + selector por modelo `ReasoningEffort` (`minimal`/`low`/`medium`/`high`/`xhigh` vía `ThinkingConfig`, validando que `xhigh`/`minimal` solo aplican a `hydrogen`), interruptor `USE_VERTEX_AI`, Ollama Local (`gemma3:4b`), BYOK (`gpt-6-luna`) y Embeddings (`gemini-embedding-001`).
   - [x] Aislamiento estricto Control Plane vs. Data Plane, Rate Limiter por IP/sitio (`HTTP 429`), caché `SHA-256` (0 tokens en hits) y *Circuit Breaker* con failover automático.
-- [ ] **Agente Planeador y Constructor (Fase 1B: Persistencia Firestore & Agentes avanzados)**:
+- [x] **Agente Planeador y Constructor (Fase 1B: Persistencia Firestore & Servicios Compartidos)**:
   - [x] Contratos tipados y flujo base en memoria para `/api/v1/admin/sites/plan` y `/api/v1/admin/sites/build`.
-  - [ ] Persistencia real en Firestore, integración de fuentes y enriquecimiento agéntico completo (Fase 1B / Fase 2).
-- [ ] **Servicios Auxiliares (Fase 1B)**:
-  - [ ] Servicio real de *Signed URLs* contra Google Cloud Storage (contrato REST ya congelado en Fase 1A).
-  - [ ] Notificador de **Telegram** (alertas operativas, sincronizaciones y errores).
-  - [ ] Servidor **FastMCP** montado sobre SSE en `/mcp/sse` con autenticación Bearer.
+  - [x] Persistencia real en Firestore (REST v1 compatible con emulador local de `docker-compose.yml`), extracción de servicios compartidos (`SiteService`, `PlannerService`, `RAGService`, `SyncService`), indexación RAG inicial en `/build` y sincronización delta `ETag`/`SHA-256` (Fase 1B; extractores GitHub/PDF/`markdown.new` en Fase 2).
+- [x] **Servicios Auxiliares (Fase 1B)**:
+  - [x] Servicio real de *Signed URLs* V4 (`GOOG4-RSA-SHA256`) contra Google Cloud Storage y soporte de emulador local (`MediaService`).
+  - [x] Notificador de **Telegram** (`TelegramNotifier`: alertas operativas, `/build`, sincronizaciones, auditoría MCP y error 500 de caos).
+  - [x] Servidor **FastMCP** montado sobre SSE en `/mcp/sse` con autenticación Bearer, 4 herramientas PRD y auditoría en Telegram.
 
 ---
 
@@ -100,16 +100,16 @@
 | `POST` | `/api/v1/gateways/decision` | Dual (Control / Data) | Evaluación System 1 (`gemini-decision-1`/`Clef`/`Jev`/fallback) a 0 output tokens | Implementado (Fase 1A) |
 | `POST` | `/api/v1/gateways/generative` | Dual (Control / Data) | Síntesis System 2 (`Gemini` AI Studio/Vertex, `Ollama`, `BYOK`) | Implementado (Fase 1A) |
 | `POST` | `/api/v1/gateways/embeddings` | Control / RAG | Generación de embeddings densos para Firestore Vector Search | Implementado (Fase 1A) |
-| `GET` | `/api/v1/admin/sites` | Control Plane | Lista los proyectos web y su estado | Contrato + Base en memoria (Fase 1A) |
-| `POST` | `/api/v1/admin/sites/plan` | Control Plane | Analiza fuentes y genera propuesta `SiteBlueprint` (`/plan`) | Contrato + Base en memoria (Fase 1A) |
-| `POST` | `/api/v1/admin/sites/build` | Control Plane | Construye colecciones BD, indexa RAG y publica el `SiteSpec` | Contrato + Base en memoria (Fase 1A) |
-| `POST` | `/api/v1/admin/sites/{site_id}/sync` | Control Plane | Verifica cambios (`ETag`/`SHA-256`) y actualiza el sitio | Contrato + Stub (Fase 1A) |
-| `POST` | `/api/v1/admin/media/signed-url` | Control Plane | Genera Signed URLs para subida directa de imágenes/vídeos a GCS | Contrato + Stub GCS (Fase 1A) |
-| `POST` | `/api/v1/admin/chaos/trigger-500` | Control Plane | Inyecta error controlado para probar alertas en Telegram | Implementado (Fase 1A, alerta TG en 1B) |
-| `GET` | `/api/v1/sites/{site_id}/spec` | Data Plane | Obtiene el `SiteSpec` publicado de una web (para Astro) | Implementado sobre registro local (Fase 1A) |
-| `GET` | `/api/v1/sites/{site_id}/collections/{name}` | Data Plane | Consulta filtrada de colecciones BD (ej. `projects`, `news`) a 0 tokens | Implementado sobre registro local (Fase 1A) |
-| `POST` | `/api/v1/sites/{site_id}/ai-action` | Data Plane | Ejecuta acción de visitante aislada (`gemini-decision-1`/`Clef`/`Jev` o `Gemini` RAG) | Implementado con Gateway Dual (Fase 1A) |
-| `GET/POST` | `/mcp/sse` | Control Plane | Servidor FastMCP sobre SSE para agentes externos (`Claude`/`Cursor`) | Por implementar (Fase 1B) |
+| `GET` | `/api/v1/admin/sites` | Control Plane | Lista los proyectos web y su estado | Implementado con Firestore + hidratación en frío (Fase 1B) |
+| `POST` | `/api/v1/admin/sites/plan` | Control Plane | Analiza fuentes y genera propuesta `SiteBlueprint` (`/plan`) | Implementado (`PlannerService` + Firestore, Fase 1B) |
+| `POST` | `/api/v1/admin/sites/build` | Control Plane | Construye colecciones BD, indexa RAG y publica el `SiteSpec` | Implementado (`SiteService` + Firestore + RAG + Telegram, Fase 1B) |
+| `POST` | `/api/v1/admin/sites/{site_id}/sync` | Control Plane | Verifica cambios (`ETag`/`SHA-256`) y actualiza el sitio | Implementado (`SyncService` + Firestore + Telegram, Fase 1B) |
+| `POST` | `/api/v1/admin/media/signed-url` | Control Plane | Genera Signed URLs para subida directa de imágenes/vídeos a GCS | Implementado (`MediaService` Signed URLs V4 + emulador, Fase 1B) |
+| `POST` | `/api/v1/admin/chaos/trigger-500` | Control Plane | Inyecta error controlado para probar alertas en Telegram | Implementado con alerta real a Telegram (Fase 1B) |
+| `GET` | `/api/v1/sites/{site_id}/spec` | Data Plane | Obtiene el `SiteSpec` publicado de una web (para Astro) | Implementado sobre Firestore + caché local (Fase 1B) |
+| `GET` | `/api/v1/sites/{site_id}/collections/{name}` | Data Plane | Consulta filtrada de colecciones BD (ej. `projects`, `news`) a 0 tokens | Implementado sobre Firestore + caché local a 0 tokens (Fase 1B) |
+| `POST` | `/api/v1/sites/{site_id}/ai-action` | Data Plane | Ejecuta acción de visitante aislada (`gemini-decision-1`/`Clef`/`Jev` o `Gemini` RAG) | Implementado con Gateway Dual y RAG Firestore (Fase 1A/1B) |
+| `GET/POST` | `/mcp/sse` | Control Plane | Servidor FastMCP sobre SSE para agentes externos (`Claude`/`Cursor`) | Implementado (FastMCP SSE + JSON-RPC + Bearer Auth + Telegram Audit, Fase 1B) |
 
 ---
 
@@ -125,3 +125,4 @@
 * **ADR-008 (Monorepo Setup & Git Flow `main` -> `develop`)**: Se establece la estructura base del monorepo (`/backend`, `/admin_panel`, `/web_engine`, `/infra`, `/chaos`, `/docs`), un `.gitignore` integral multi-stack y la transición de trabajo activo a la rama `develop` siguiendo *Conventional Commits*, consolidando `AGENTS.md` como única fuente de verdad para reglas agénticas.
 * **ADR-009 (Gemini Decisions API `gemini-decision-1` & Contrato Congelado `openapi.json`)**: Se integra la nueva **Gemini Decisions API (`gemini-decision-1` en `google-genai>=3.2.0`, `v1beta` `client.aio.decisions.create`)** como motor System 1 principal junto a `Clef` (Cloudflare Workers AI), `Jev` API y un `CalibratedFallback` offline, soportando preguntas tipadas `noul`, `choice` y `score` con **0 tokens de salida facturados**. Asimismo, se congelan los contratos estrictos Pydantic v2 (`extra="forbid"`) y se exporta de forma determinista el contrato `openapi.json` (OpenAPI `3.1.0`) en la raíz del repositorio y en `backend/openapi.json` antes de iniciar los frontends en Astro y Flutter.
 * **ADR-010 (Separación `ModelTier` `low`/`mid`/`high` + `ReasoningEffort` por Modelo y Fallback Agnóstico de Dominio)**: Se sustituyen los identificadores de modelos obsoletos por `GEMINI_MODEL_LOW=gemini-4-hydrogen` (defecto), `GEMINI_MODEL_MID=gemini-4-argon`, `GEMINI_MODEL_HIGH=gemini-4-carbon`, `gemini-embedding-001`, `gemma3:4b` (Ollama) y `gpt-6-luna` (BYOK). Se separa la selección de modelo (`ModelTier`: `low`/`mid`/`high`) del esfuerzo de razonamiento por modelo (`ReasoningEffort`: `minimal`/`low`/`medium`/`high`/`xhigh` mapeado a `google.genai.types.ThinkingConfig`), validando en Pydantic que `xhigh` y `minimal` solo puedan aplicarse a `hydrogen` (mientras `argon` y `carbon` aceptan `low`/`medium`/`high`). En `DecisionGateway`, se eliminan los hints de dominio hardcodeados (`_POSITIVE_HINTS`/`_NEGATIVE_HINTS`) para que la evaluación dependa exclusivamente de las directrices definidas en tiempo de ejecución.
+* **ADR-011 (Servicios Compartidos, Persistencia Firestore REST v1, Signed URLs V4 y FastMCP SSE en `/mcp/sse`)**: Se extraen los servicios de dominio compartidos en `backend/app/services/` (`SiteService`, `PlannerService`, `RAGService`, `SyncService`, `MediaService` y `TelegramNotifier`) consumidos de forma unificada por la API REST y por el servidor MCP. La persistencia en Firestore utiliza un cliente ligero asíncrono REST v1 (`FirestoreRepository`) compatible con el emulador de `docker-compose.yml` (`FIRESTORE_EMULATOR_HOST`) y GCP manteniendo la huella del contenedor por debajo de 512 MiB sin dependencias gRPC pesadas. `MediaService` firma URLs PUT de GCS V4 (`GOOG4-RSA-SHA256`) mediante `cryptography` con soporte para `GCS_EMULATOR_HOST`. El servidor MCP (`mcp>=2.0` `MCPServer` con shim `mcp.server.fastmcp`) se monta en `/mcp/sse` protegido con `Authorization: Bearer <MCP_ADMIN_TOKEN>` en tiempo constante y audita cada ejecución en Telegram.

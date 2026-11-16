@@ -1,39 +1,35 @@
-"""Shared FastAPI dependencies and in-memory Phase 1A site registry."""
+"""Shared FastAPI dependencies retrieving singleton services from app.state."""
 
 from __future__ import annotations
-
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from typing import Any
 
 from fastapi import Request
 
 from app.core.config import Settings, get_settings
 from app.gateways.dual_gateway import DualInferenceGateway
-from app.schemas.blueprint import SiteBlueprint
-from app.schemas.site_spec import SiteSpec
+from app.services.media_service import MediaService
+from app.services.planner_service import PlannerService
+from app.services.site_service import (
+    FirestoreRepository,
+    InMemorySiteRegistry,
+    RAGService,
+    SiteService,
+    SyncService,
+)
+from app.services.telegram_service import TelegramNotifier
 
-
-@dataclass
-class InMemorySiteRegistry:
-    """Lightweight in-memory store used before Phase 1B/2 Firestore persistence wiring."""
-
-    blueprints: dict[str, SiteBlueprint] = field(default_factory=dict)
-    specs: dict[str, SiteSpec] = field(default_factory=dict)
-    collections: dict[str, dict[str, list[dict[str, Any]]]] = field(
-        default_factory=dict
-    )
-    last_synced: dict[str, datetime] = field(default_factory=dict)
-
-    def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
-        site_cols = self.collections.setdefault(site_id, {})
-        for name in collection_names:
-            site_cols.setdefault(name, [])
-
-    def record_sync(self, site_id: str) -> datetime:
-        now = datetime.now(UTC)
-        self.last_synced[site_id] = now
-        return now
+__all__ = [
+    "InMemorySiteRegistry",
+    "get_app_settings",
+    "get_dual_gateway",
+    "get_firestore_repository",
+    "get_media_service",
+    "get_planner_service",
+    "get_rag_service",
+    "get_site_registry",
+    "get_site_service",
+    "get_sync_service",
+    "get_telegram_notifier",
+]
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -61,3 +57,76 @@ def get_site_registry(request: Request) -> InMemorySiteRegistry:
         registry = InMemorySiteRegistry()
         request.app.state.site_registry = registry
     return registry
+
+
+def get_telegram_notifier(request: Request) -> TelegramNotifier:
+    """Retrieve shared TelegramNotifier singleton from app.state."""
+    notifier = getattr(request.app.state, "telegram_notifier", None)
+    if notifier is None:
+        notifier = TelegramNotifier(get_app_settings(request))
+        request.app.state.telegram_notifier = notifier
+    return notifier
+
+
+def get_firestore_repository(request: Request) -> FirestoreRepository:
+    """Retrieve shared FirestoreRepository singleton from app.state."""
+    repo = getattr(request.app.state, "firestore_repository", None)
+    if repo is None:
+        repo = FirestoreRepository(get_app_settings(request))
+        request.app.state.firestore_repository = repo
+    return repo
+
+
+def get_site_service(request: Request) -> SiteService:
+    """Retrieve shared SiteService singleton from app.state."""
+    service = getattr(request.app.state, "site_service", None)
+    if service is None:
+        service = SiteService(
+            settings=get_app_settings(request),
+            registry=get_site_registry(request),
+            gateway=get_dual_gateway(request),
+            telegram=get_telegram_notifier(request),
+            firestore=get_firestore_repository(request),
+        )
+        request.app.state.site_service = service
+    return service
+
+
+def get_rag_service(request: Request) -> RAGService:
+    """Retrieve shared RAGService singleton from app.state."""
+    service = getattr(request.app.state, "rag_service", None)
+    if service is None:
+        service = RAGService(get_site_service(request))
+        request.app.state.rag_service = service
+    return service
+
+
+def get_sync_service(request: Request) -> SyncService:
+    """Retrieve shared SyncService singleton from app.state."""
+    service = getattr(request.app.state, "sync_service", None)
+    if service is None:
+        service = SyncService(get_site_service(request))
+        request.app.state.sync_service = service
+    return service
+
+
+def get_planner_service(request: Request) -> PlannerService:
+    """Retrieve shared PlannerService singleton from app.state."""
+    service = getattr(request.app.state, "planner_service", None)
+    if service is None:
+        service = PlannerService(
+            settings=get_app_settings(request),
+            gateway=get_dual_gateway(request),
+            site_service=get_site_service(request),
+        )
+        request.app.state.planner_service = service
+    return service
+
+
+def get_media_service(request: Request) -> MediaService:
+    """Retrieve shared MediaService singleton from app.state."""
+    service = getattr(request.app.state, "media_service", None)
+    if service is None:
+        service = MediaService(get_app_settings(request))
+        request.app.state.media_service = service
+    return service
