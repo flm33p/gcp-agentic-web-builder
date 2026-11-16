@@ -1,0 +1,3500 @@
+{
+  "components": {
+    "schemas": {
+      "BuildSiteRequest": {
+        "additionalProperties": false,
+        "description": "Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "custom_domain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Domain"
+          },
+          "publish_immediately": {
+            "default": true,
+            "title": "Publish Immediately",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "BuildSiteRequest",
+        "type": "object"
+      },
+      "BuildSiteResponse": {
+        "additionalProperties": false,
+        "description": "Published SiteSpec and summary of provisioned collections/indexes.",
+        "properties": {
+          "collections_provisioned": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collections Provisioned",
+            "type": "array"
+          },
+          "rag_indexes_configured": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rag Indexes Configured",
+            "type": "array"
+          },
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          },
+          "telegram_notified": {
+            "default": false,
+            "title": "Telegram Notified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "site_spec",
+          "collections_provisioned",
+          "rag_indexes_configured"
+        ],
+        "title": "BuildSiteResponse",
+        "type": "object"
+      },
+      "CachePolicy": {
+        "additionalProperties": false,
+        "description": "SHA-256 deterministic response cache settings.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "hash_algorithm": {
+            "const": "sha256",
+            "default": "sha256",
+            "title": "Hash Algorithm",
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "default": 3600,
+            "maximum": 2592000.0,
+            "minimum": 0.0,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "CachePolicy",
+        "type": "object"
+      },
+      "ChaosTriggerRequest": {
+        "additionalProperties": false,
+        "description": "Controlled fault-injection payload for Chaos Engineering tests.",
+        "properties": {
+          "notify_telegram": {
+            "default": true,
+            "title": "Notify Telegram",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "chaos-test-500",
+            "maxLength": 256,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "ChaosTriggerRequest",
+        "type": "object"
+      },
+      "ChaosTriggerResponse": {
+        "additionalProperties": false,
+        "description": "Diagnostic payload when chaos fault simulation completes or is suppressed.",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "triggered": {
+            "title": "Triggered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "triggered",
+          "reason",
+          "timestamp"
+        ],
+        "title": "ChaosTriggerResponse",
+        "type": "object"
+      },
+      "CollectionFieldSpec": {
+        "additionalProperties": false,
+        "description": "Typed field schema for a dynamic Firestore collection.",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Description",
+            "type": "string"
+          },
+          "field_type": {
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "string_array",
+              "datetime",
+              "url"
+            ],
+            "title": "Field Type",
+            "type": "string"
+          },
+          "filterable": {
+            "default": false,
+            "title": "Filterable",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "sortable": {
+            "default": false,
+            "title": "Sortable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "field_type"
+        ],
+        "title": "CollectionFieldSpec",
+        "type": "object"
+      },
+      "CollectionQueryResponse": {
+        "additionalProperties": false,
+        "description": "Zero-token Firestore collection query payload served to Astro + React.",
+        "properties": {
+          "collection_name": {
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "tokens_consumed": {
+            "default": 0,
+            "maximum": 0.0,
+            "title": "Tokens Consumed",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_id",
+          "collection_name",
+          "items",
+          "total"
+        ],
+        "title": "CollectionQueryResponse",
+        "type": "object"
+      },
+      "ComponentSpec": {
+        "additionalProperties": false,
+        "description": "Validated React island or static Astro component specification.",
+        "properties": {
+          "binding_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "component_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Component Id",
+            "type": "string"
+          },
+          "component_kind": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Component Kind",
+            "type": "string"
+          },
+          "engine_type": {
+            "$ref": "#/components/schemas/InferenceEngineType"
+          },
+          "props": {
+            "additionalProperties": true,
+            "title": "Props",
+            "type": "object"
+          },
+          "sandbox_iframe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxIframeConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "widget_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "component_id",
+          "widget_id",
+          "component_kind",
+          "engine_type",
+          "binding_id"
+        ],
+        "title": "ComponentSpec",
+        "type": "object"
+      },
+      "ContextSource": {
+        "additionalProperties": false,
+        "description": "Heterogeneous source attached by Admin (GitHub repo, PDF, URL, media).",
+        "properties": {
+          "content_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Sha256"
+          },
+          "etag": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etag"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Metadata",
+            "type": "object"
+          },
+          "source_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/SourceType"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "uri_or_ref": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Uri Or Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "source_type",
+          "uri_or_ref"
+        ],
+        "title": "ContextSource",
+        "type": "object"
+      },
+      "DecisionAnswerResult": {
+        "additionalProperties": false,
+        "description": "Calibrated result for a single System 1 decision question.",
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "expected_score": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Score"
+          },
+          "normalized_score": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Normalized Score",
+            "type": "number"
+          },
+          "noul_probability": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noul Probability"
+          },
+          "probabilities": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionOptionProbability"
+            },
+            "title": "Probabilities",
+            "type": "array"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "semaphore": {
+            "$ref": "#/components/schemas/SemaphoreLevel"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DecisionQuestionType"
+          },
+          "winning_option": {
+            "title": "Winning Option",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "type",
+          "winning_option",
+          "normalized_score",
+          "confidence",
+          "semaphore"
+        ],
+        "title": "DecisionAnswerResult",
+        "type": "object"
+      },
+      "DecisionEvaluationRequest": {
+        "additionalProperties": false,
+        "description": "Input payload for System 1 parallel decision evaluation.",
+        "properties": {
+          "client_ip": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ip"
+          },
+          "fallback_providers": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionProvider"
+            },
+            "title": "Fallback Providers",
+            "type": "array"
+          },
+          "input_text": {
+            "description": "Shared context evaluated once across all questions.",
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Input Text",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane",
+            "default": "data_plane"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionProvider"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Explicit System 1 provider override."
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionQuestionSpec"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Questions",
+            "type": "array"
+          },
+          "site_id": {
+            "default": "global",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "use_cache": {
+            "default": true,
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "widget_id": {
+            "default": "decision-widget",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_text",
+          "questions"
+        ],
+        "title": "DecisionEvaluationRequest",
+        "type": "object"
+      },
+      "DecisionEvaluationResponse": {
+        "additionalProperties": false,
+        "description": "Unified output from Gemini Decisions API, Clef, Jev, or Calibrated Fallback.",
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DecisionAnswerResult"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "cache_key_sha256": {
+            "title": "Cache Key Sha256",
+            "type": "string"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "fallback_triggered": {
+            "default": false,
+            "title": "Fallback Triggered",
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "output_tokens": {
+            "default": 0,
+            "description": "System 1 decision models never generate or bill output tokens.",
+            "maximum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane"
+          },
+          "provider_used": {
+            "$ref": "#/components/schemas/DecisionProvider"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "plane",
+          "provider_used",
+          "model_used",
+          "answers",
+          "latency_ms",
+          "cache_key_sha256"
+        ],
+        "title": "DecisionEvaluationResponse",
+        "type": "object"
+      },
+      "DecisionOptionProbability": {
+        "additionalProperties": false,
+        "description": "Calibrated probability associated with a candidate choice or rubric level.",
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "option_id": {
+            "title": "Option Id",
+            "type": "string"
+          },
+          "probability": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Probability",
+            "type": "number"
+          }
+        },
+        "required": [
+          "option_id",
+          "probability"
+        ],
+        "title": "DecisionOptionProbability",
+        "type": "object"
+      },
+      "DecisionProvider": {
+        "description": "Supported System 1 decision model providers (0 output tokens).",
+        "enum": [
+          "gemini_decisions",
+          "cloudflare_clef",
+          "jev_api",
+          "calibrated_fallback"
+        ],
+        "title": "DecisionProvider",
+        "type": "string"
+      },
+      "DecisionQuestionSpec": {
+        "additionalProperties": false,
+        "description": "Structured decision question compatible with gemini-decision-1, Clef, and Jev.",
+        "properties": {
+          "choice_criteria": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Map of option_id -> rubric description (2..255 items) when type='choice'.",
+            "title": "Choice Criteria"
+          },
+          "instructions": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "noul_false_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional criteria description for false outcome when type='noul'.",
+            "title": "Noul False Description"
+          },
+          "noul_true_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional criteria description for true outcome when type='noul'.",
+            "title": "Noul True Description"
+          },
+          "question_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$",
+            "title": "Question Id",
+            "type": "string"
+          },
+          "score_criteria": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ordered rubric levels from lowest (0) to highest (N-1) when type='score'.",
+            "title": "Score Criteria"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DecisionQuestionType",
+            "description": "Question mode: noul (boolean), choice (single-select), score (rubric)."
+          }
+        },
+        "required": [
+          "question_id",
+          "type",
+          "instructions"
+        ],
+        "title": "DecisionQuestionSpec",
+        "type": "object"
+      },
+      "DecisionQuestionType": {
+        "description": "Typed question modes supported by Gemini Decisions API, Clef, and Jev.",
+        "enum": [
+          "noul",
+          "choice",
+          "score"
+        ],
+        "title": "DecisionQuestionType",
+        "type": "string"
+      },
+      "DesignTokens": {
+        "additionalProperties": false,
+        "description": "Styles Refero visual token configuration shared with Astro + Tailwind.",
+        "properties": {
+          "accent_color": {
+            "default": "#10B981",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Accent Color",
+            "type": "string"
+          },
+          "background_color": {
+            "default": "#0B0F19",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Background Color",
+            "type": "string"
+          },
+          "border_radius_px": {
+            "default": 12,
+            "maximum": 32.0,
+            "minimum": 0.0,
+            "title": "Border Radius Px",
+            "type": "integer"
+          },
+          "font_body": {
+            "default": "Inter",
+            "maxLength": 128,
+            "title": "Font Body",
+            "type": "string"
+          },
+          "font_heading": {
+            "default": "Inter",
+            "maxLength": 128,
+            "title": "Font Heading",
+            "type": "string"
+          },
+          "primary_color": {
+            "default": "#2563EB",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "surface_color": {
+            "default": "#111827",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Surface Color",
+            "type": "string"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          }
+        },
+        "title": "DesignTokens",
+        "type": "object"
+      },
+      "EmbeddingRequest": {
+        "additionalProperties": false,
+        "description": "Input payload for generating vector embeddings.",
+        "properties": {
+          "model_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane",
+            "default": "control_plane"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerativeProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "site_id": {
+            "default": "global",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "texts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Texts",
+            "type": "array"
+          },
+          "use_vertex_ai": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Vertex Ai"
+          }
+        },
+        "required": [
+          "texts"
+        ],
+        "title": "EmbeddingRequest",
+        "type": "object"
+      },
+      "EmbeddingResponse": {
+        "additionalProperties": false,
+        "description": "Vector embedding output payload.",
+        "properties": {
+          "dimensions": {
+            "minimum": 1.0,
+            "title": "Dimensions",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "provider_used": {
+            "$ref": "#/components/schemas/GenerativeProvider"
+          },
+          "vectors": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Vectors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_used",
+          "model_used",
+          "dimensions",
+          "vectors",
+          "latency_ms"
+        ],
+        "title": "EmbeddingResponse",
+        "type": "object"
+      },
+      "ExportConfig": {
+        "additionalProperties": false,
+        "description": "Static export and deployment target flags.",
+        "properties": {
+          "cloudflare_pages_ready": {
+            "default": true,
+            "title": "Cloudflare Pages Ready",
+            "type": "boolean"
+          },
+          "github_pages_ready": {
+            "default": true,
+            "title": "Github Pages Ready",
+            "type": "boolean"
+          },
+          "zip_export_enabled": {
+            "default": true,
+            "title": "Zip Export Enabled",
+            "type": "boolean"
+          }
+        },
+        "title": "ExportConfig",
+        "type": "object"
+      },
+      "FallbackPolicy": {
+        "additionalProperties": false,
+        "description": "Circuit-breaker and failover policy across providers.",
+        "properties": {
+          "circuit_breaker_enabled": {
+            "default": true,
+            "title": "Circuit Breaker Enabled",
+            "type": "boolean"
+          },
+          "cooldown_seconds": {
+            "default": 60,
+            "maximum": 3600.0,
+            "minimum": 5.0,
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "failure_threshold": {
+            "default": 3,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Failure Threshold",
+            "type": "integer"
+          },
+          "fallback_providers": {
+            "description": "Ordered list of fallback provider identifiers.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallback Providers",
+            "type": "array"
+          }
+        },
+        "title": "FallbackPolicy",
+        "type": "object"
+      },
+      "FirestoreCollectionSchema": {
+        "additionalProperties": false,
+        "description": "Dynamic NoSQL collection specification provisioned per site.",
+        "properties": {
+          "collection_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionFieldSpec"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "firestore_path_template": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Firestore Path Template",
+            "type": "string"
+          },
+          "purpose": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Purpose",
+            "type": "string"
+          },
+          "zero_token_runtime": {
+            "default": true,
+            "title": "Zero Token Runtime",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "collection_name",
+          "firestore_path_template",
+          "purpose"
+        ],
+        "title": "FirestoreCollectionSchema",
+        "type": "object"
+      },
+      "GenerativeProvider": {
+        "description": "Supported System 2 generative and embedding providers.",
+        "enum": [
+          "gemini_ai_studio",
+          "vertex_ai",
+          "ollama_local",
+          "byok_openai_compatible"
+        ],
+        "title": "GenerativeProvider",
+        "type": "string"
+      },
+      "GenerativeSynthesisRequest": {
+        "additionalProperties": false,
+        "description": "Input payload for System 2 generative synthesis (Gemini / Vertex / Ollama / BYOK).",
+        "properties": {
+          "byok_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional visitor or admin BYOK key (never persisted or logged).",
+            "title": "Byok Api Key"
+          },
+          "client_ip": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ip"
+          },
+          "fallback_providers": {
+            "items": {
+              "$ref": "#/components/schemas/GenerativeProvider"
+            },
+            "title": "Fallback Providers",
+            "type": "array"
+          },
+          "max_output_tokens": {
+            "default": 1024,
+            "maximum": 8192.0,
+            "minimum": 1.0,
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_tier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "low",
+            "description": "Model tier when model_name is omitted: low (hydrogen), mid (argon), high (carbon)."
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane",
+            "default": "data_plane"
+          },
+          "prompt": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerativeProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rag_context": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rag Context",
+            "type": "array"
+          },
+          "reasoning_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort",
+            "default": "medium",
+            "description": "Per-model ThinkingConfig effort (minimal, low, medium, high, xhigh)."
+          },
+          "response_locale": {
+            "$ref": "#/components/schemas/LocaleCode",
+            "default": "es"
+          },
+          "site_id": {
+            "default": "global",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "system_instruction": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Instruction"
+          },
+          "temperature": {
+            "default": 0.2,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "type": "number"
+          },
+          "use_cache": {
+            "default": true,
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "use_vertex_ai": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides global USE_VERTEX_AI switch for this request.",
+            "title": "Use Vertex Ai"
+          },
+          "widget_id": {
+            "default": "generative-widget",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "title": "GenerativeSynthesisRequest",
+        "type": "object"
+      },
+      "GenerativeSynthesisResponse": {
+        "additionalProperties": false,
+        "description": "Output payload returned by System 2 generative providers.",
+        "properties": {
+          "cache_key_sha256": {
+            "title": "Cache Key Sha256",
+            "type": "string"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "fallback_triggered": {
+            "default": false,
+            "title": "Fallback Triggered",
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "output_text": {
+            "title": "Output Text",
+            "type": "string"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane"
+          },
+          "provider_used": {
+            "$ref": "#/components/schemas/GenerativeProvider"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "plane",
+          "provider_used",
+          "model_used",
+          "output_text",
+          "latency_ms",
+          "cache_key_sha256"
+        ],
+        "title": "GenerativeSynthesisResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "additionalProperties": false,
+        "description": "Service healthcheck payload for Cloud Run and Admin dashboard.",
+        "properties": {
+          "control_plane_quota": {
+            "$ref": "#/components/schemas/QuotaPlaneSnapshot"
+          },
+          "data_plane_quota": {
+            "$ref": "#/components/schemas/QuotaPlaneSnapshot"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderHealthStatus"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "service": {
+            "default": "gcp-agentic-web-builder-backend",
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "use_vertex_ai": {
+            "title": "Use Vertex Ai",
+            "type": "boolean"
+          },
+          "version": {
+            "default": "0.1.0",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment",
+          "use_vertex_ai",
+          "providers",
+          "control_plane_quota",
+          "data_plane_quota",
+          "timestamp"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "InferenceBinding": {
+        "additionalProperties": false,
+        "description": "Per-widget inference routing, quota, fallback, and cache specification.",
+        "properties": {
+          "allow_visitor_byok": {
+            "default": false,
+            "description": "Whether public visitors can supply their own API key for this widget.",
+            "title": "Allow Visitor Byok",
+            "type": "boolean"
+          },
+          "binding_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "cache": {
+            "$ref": "#/components/schemas/CachePolicy"
+          },
+          "decision_questions": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionQuestionSpec"
+            },
+            "title": "Decision Questions",
+            "type": "array"
+          },
+          "engine_type": {
+            "$ref": "#/components/schemas/InferenceEngineType"
+          },
+          "fallback": {
+            "$ref": "#/components/schemas/FallbackPolicy"
+          },
+          "max_output_tokens": {
+            "default": 1024,
+            "maximum": 8192.0,
+            "minimum": 0.0,
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "model_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_tier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "low",
+            "description": "Model tier selector: low (hydrogen default), mid (argon), high (carbon)."
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane",
+            "default": "data_plane"
+          },
+          "primary_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionProvider"
+              },
+              {
+                "$ref": "#/components/schemas/GenerativeProvider"
+              },
+              {
+                "const": "firestore_native",
+                "type": "string"
+              }
+            ],
+            "title": "Primary Provider"
+          },
+          "rag_collection": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rag Collection"
+          },
+          "rate_limit": {
+            "$ref": "#/components/schemas/RateLimitPolicy"
+          },
+          "reasoning_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort",
+            "default": "medium",
+            "description": "Per-model thinking effort: minimal/low/medium/high/xhigh (xhigh & minimal only on hydrogen)."
+          },
+          "system_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Instructions"
+          },
+          "temperature": {
+            "default": 0.2,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "type": "number"
+          },
+          "top_k": {
+            "default": 4,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "use_vertex_ai": {
+            "default": false,
+            "description": "Toggle between Vertex AI (true) and Google AI Studio Free Tier (false).",
+            "title": "Use Vertex Ai",
+            "type": "boolean"
+          },
+          "widget_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "binding_id",
+          "widget_id",
+          "engine_type",
+          "primary_provider",
+          "model_name"
+        ],
+        "title": "InferenceBinding",
+        "type": "object"
+      },
+      "InferenceEngineType": {
+        "description": "Execution engine assigned to a site widget.",
+        "enum": [
+          "DATABASE_ONLY",
+          "DECISION_MODEL",
+          "GENERATIVE_RAG",
+          "SCHEDULED_EXTRACTOR"
+        ],
+        "title": "InferenceEngineType",
+        "type": "string"
+      },
+      "InferencePlane": {
+        "description": "Strict isolation planes separating admin quota from public visitor traffic.",
+        "enum": [
+          "control_plane",
+          "data_plane"
+        ],
+        "title": "InferencePlane",
+        "type": "string"
+      },
+      "ListSitesResponse": {
+        "additionalProperties": false,
+        "description": "Paginated list of managed websites.",
+        "properties": {
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/SiteSummary"
+            },
+            "title": "Sites",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sites",
+          "total"
+        ],
+        "title": "ListSitesResponse",
+        "type": "object"
+      },
+      "LocaleCode": {
+        "description": "Supported presentation and generation locales.",
+        "enum": [
+          "es",
+          "en"
+        ],
+        "title": "LocaleCode",
+        "type": "string"
+      },
+      "MediaAssetRef": {
+        "additionalProperties": false,
+        "description": "Reference to an image or video uploaded directly to GCS via Signed URL.",
+        "properties": {
+          "alt_text_en": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Alt Text En",
+            "type": "string"
+          },
+          "alt_text_es": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Alt Text Es",
+            "type": "string"
+          },
+          "asset_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "cdn_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Cdn Url",
+            "type": "string"
+          },
+          "gcs_object_path": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Gcs Object Path",
+            "type": "string"
+          },
+          "mime_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "size_bytes": {
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asset_id",
+          "gcs_object_path",
+          "cdn_url",
+          "mime_type",
+          "size_bytes"
+        ],
+        "title": "MediaAssetRef",
+        "type": "object"
+      },
+      "ModelTier": {
+        "description": "Generic model capacity tier (low=hydrogen default, mid=argon, high=carbon).",
+        "enum": [
+          "low",
+          "mid",
+          "high"
+        ],
+        "title": "ModelTier",
+        "type": "string"
+      },
+      "PageSectionSpec": {
+        "additionalProperties": false,
+        "description": "Rendered page section with localized titles and validated components.",
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentSpec"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "layout_variant": {
+            "default": "grid",
+            "maxLength": 64,
+            "title": "Layout Variant",
+            "type": "string"
+          },
+          "order": {
+            "minimum": 0.0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "section_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Section Id",
+            "type": "string"
+          },
+          "title_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Title I18N",
+            "type": "object"
+          }
+        },
+        "required": [
+          "section_id",
+          "order",
+          "title_i18n"
+        ],
+        "title": "PageSectionSpec",
+        "type": "object"
+      },
+      "PageSpec": {
+        "additionalProperties": false,
+        "description": "Routeable page within a published site.",
+        "properties": {
+          "meta_description_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Meta Description I18N",
+            "type": "object"
+          },
+          "page_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Page Id",
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/PageSectionSpec"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "slug": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Slug",
+            "type": "string"
+          },
+          "title_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Title I18N",
+            "type": "object"
+          }
+        },
+        "required": [
+          "page_id",
+          "slug",
+          "title_i18n",
+          "meta_description_i18n"
+        ],
+        "title": "PageSpec",
+        "type": "object"
+      },
+      "PlanSiteRequest": {
+        "additionalProperties": false,
+        "description": "Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan.",
+        "properties": {
+          "goal_prompt": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Goal Prompt",
+            "type": "string"
+          },
+          "planner_effort": {
+            "$ref": "#/components/schemas/ReasoningEffort",
+            "default": "high",
+            "description": "Per-model thinking effort (low, medium, high; xhigh and minimal supported on hydrogen)."
+          },
+          "planner_model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit model override from Admin panel (e.g. Ollama or BYOK model).",
+            "title": "Planner Model"
+          },
+          "planner_model_tier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "low",
+            "description": "Model tier for /plan: low (hydrogen default), mid (argon), high (carbon)."
+          },
+          "planner_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerativeProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preferred_decision_provider": {
+            "$ref": "#/components/schemas/DecisionProvider",
+            "default": "gemini_decisions"
+          },
+          "preferred_theme": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "site_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Site Title",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "subdomain": {
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Subdomain",
+            "type": "string"
+          },
+          "supported_locales": {
+            "items": {
+              "$ref": "#/components/schemas/LocaleCode"
+            },
+            "minItems": 1,
+            "title": "Supported Locales",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_id",
+          "subdomain",
+          "site_title",
+          "goal_prompt"
+        ],
+        "title": "PlanSiteRequest",
+        "type": "object"
+      },
+      "PlanSiteResponse": {
+        "additionalProperties": false,
+        "description": "Generated architectural blueprint awaiting Admin approval.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "planner_provider_used": {
+            "$ref": "#/components/schemas/GenerativeProvider"
+          }
+        },
+        "required": [
+          "blueprint",
+          "planner_provider_used",
+          "latency_ms"
+        ],
+        "title": "PlanSiteResponse",
+        "type": "object"
+      },
+      "ProviderHealthStatus": {
+        "additionalProperties": false,
+        "description": "Health and circuit-breaker telemetry for an AI provider.",
+        "properties": {
+          "circuit_open": {
+            "title": "Circuit Open",
+            "type": "boolean"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "consecutive_failures": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          },
+          "system_tier": {
+            "title": "System Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "system_tier",
+          "configured",
+          "circuit_open"
+        ],
+        "title": "ProviderHealthStatus",
+        "type": "object"
+      },
+      "QuotaPlaneSnapshot": {
+        "additionalProperties": false,
+        "description": "Isolated usage counters per execution plane.",
+        "properties": {
+          "cache_hits": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Cache Hits",
+            "type": "integer"
+          },
+          "plane": {
+            "$ref": "#/components/schemas/InferencePlane"
+          },
+          "rate_limited_requests": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Rate Limited Requests",
+            "type": "integer"
+          },
+          "total_input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Input Tokens",
+            "type": "integer"
+          },
+          "total_output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Output Tokens",
+            "type": "integer"
+          },
+          "total_requests": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plane"
+        ],
+        "title": "QuotaPlaneSnapshot",
+        "type": "object"
+      },
+      "RagIndexConfig": {
+        "additionalProperties": false,
+        "description": "Firestore Vector Search index configuration for site-scoped RAG.",
+        "properties": {
+          "collection_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "dimensions": {
+            "default": 768,
+            "maximum": 3072.0,
+            "minimum": 128.0,
+            "title": "Dimensions",
+            "type": "integer"
+          },
+          "distance_measure": {
+            "default": "COSINE",
+            "enum": [
+              "COSINE",
+              "EUCLIDEAN",
+              "DOT_PRODUCT"
+            ],
+            "title": "Distance Measure",
+            "type": "string"
+          },
+          "embedding_model": {
+            "default": "gemini-embedding-001",
+            "maxLength": 128,
+            "title": "Embedding Model",
+            "type": "string"
+          },
+          "index_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Index Id",
+            "type": "string"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          },
+          "top_k_default": {
+            "default": 4,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K Default",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index_id",
+          "collection_name"
+        ],
+        "title": "RagIndexConfig",
+        "type": "object"
+      },
+      "RateLimitPolicy": {
+        "additionalProperties": false,
+        "description": "Per-IP and daily quota limits enforced on the public Data Plane.",
+        "properties": {
+          "burst_limit": {
+            "default": 10,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Burst Limit",
+            "type": "integer"
+          },
+          "requests_per_day": {
+            "default": 500,
+            "maximum": 50000.0,
+            "minimum": 1.0,
+            "title": "Requests Per Day",
+            "type": "integer"
+          },
+          "requests_per_minute": {
+            "default": 30,
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Requests Per Minute",
+            "type": "integer"
+          }
+        },
+        "title": "RateLimitPolicy",
+        "type": "object"
+      },
+      "ReasoningEffort": {
+        "description": "Per-model thinking/reasoning effort mapped to google.genai.types.ThinkingLevel.",
+        "enum": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "title": "ReasoningEffort",
+        "type": "string"
+      },
+      "SandboxIframeConfig": {
+        "additionalProperties": false,
+        "description": "Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.",
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "html_content": {
+            "default": "",
+            "title": "Html Content",
+            "type": "string"
+          },
+          "sandbox_attributes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sandbox Attributes",
+            "type": "array"
+          }
+        },
+        "title": "SandboxIframeConfig",
+        "type": "object"
+      },
+      "SectionBlueprint": {
+        "additionalProperties": false,
+        "description": "Logical section planned for the generated website.",
+        "properties": {
+          "layout_variant": {
+            "default": "grid",
+            "maxLength": 64,
+            "title": "Layout Variant",
+            "type": "string"
+          },
+          "order": {
+            "minimum": 0.0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "sandbox_html_allowed": {
+            "default": false,
+            "title": "Sandbox Html Allowed",
+            "type": "boolean"
+          },
+          "section_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Section Id",
+            "type": "string"
+          },
+          "storage_strategy": {
+            "$ref": "#/components/schemas/StorageStrategy"
+          },
+          "title_en": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title En",
+            "type": "string"
+          },
+          "title_es": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title Es",
+            "type": "string"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/WidgetBlueprint"
+            },
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "section_id",
+          "order",
+          "title_es",
+          "title_en",
+          "storage_strategy"
+        ],
+        "title": "SectionBlueprint",
+        "type": "object"
+      },
+      "SemaphoreLevel": {
+        "description": "Calibrated visual indicator levels for System 1 evaluations.",
+        "enum": [
+          "strong",
+          "medium",
+          "weak"
+        ],
+        "title": "SemaphoreLevel",
+        "type": "string"
+      },
+      "SignedUrlFileItem": {
+        "additionalProperties": false,
+        "description": "Metadata of a single image, video, or PDF awaiting direct GCS upload.",
+        "properties": {
+          "content_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "size_bytes": {
+            "maximum": 524288000.0,
+            "minimum": 1.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "SignedUrlFileItem",
+        "type": "object"
+      },
+      "SignedUrlRequest": {
+        "additionalProperties": false,
+        "description": "Batch request for temporary GCS PUT Signed URLs.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SignedUrlFileItem"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "site_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "files"
+        ],
+        "title": "SignedUrlRequest",
+        "type": "object"
+      },
+      "SignedUrlResponse": {
+        "additionalProperties": false,
+        "description": "Batch of direct-upload Signed URL targets.",
+        "properties": {
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/SignedUrlUploadTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_id",
+          "targets"
+        ],
+        "title": "SignedUrlResponse",
+        "type": "object"
+      },
+      "SignedUrlUploadTarget": {
+        "additionalProperties": false,
+        "description": "Generated Signed URL target returned to Flutter Web.",
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "default": 900,
+            "maximum": 3600.0,
+            "minimum": 60.0,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "gcs_object_path": {
+            "title": "Gcs Object Path",
+            "type": "string"
+          },
+          "public_cdn_url": {
+            "title": "Public Cdn Url",
+            "type": "string"
+          },
+          "upload_url": {
+            "title": "Upload Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_id",
+          "filename",
+          "gcs_object_path",
+          "upload_url",
+          "public_cdn_url"
+        ],
+        "title": "SignedUrlUploadTarget",
+        "type": "object"
+      },
+      "SiteBlueprint": {
+        "additionalProperties": false,
+        "description": "Complete architecture proposal returned by /plan before building SiteSpec.",
+        "properties": {
+          "blueprint_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Blueprint Id",
+            "type": "string"
+          },
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/FirestoreCollectionSchema"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "default_locale": {
+            "$ref": "#/components/schemas/LocaleCode",
+            "default": "es"
+          },
+          "estimated_monthly_cost_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Monthly Cost Usd",
+            "type": "number"
+          },
+          "inference_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceBinding"
+            },
+            "title": "Inference Bindings",
+            "type": "array"
+          },
+          "planner_rationale": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Planner Rationale",
+            "type": "string"
+          },
+          "rag_indexes": {
+            "items": {
+              "$ref": "#/components/schemas/RagIndexConfig"
+            },
+            "title": "Rag Indexes",
+            "type": "array"
+          },
+          "recommended_theme": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SectionBlueprint"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "site_description": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Site Description",
+            "type": "string"
+          },
+          "site_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Site Title",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "subdomain": {
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Subdomain",
+            "type": "string"
+          },
+          "supported_locales": {
+            "items": {
+              "$ref": "#/components/schemas/LocaleCode"
+            },
+            "minItems": 1,
+            "title": "Supported Locales",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blueprint_id",
+          "site_id",
+          "subdomain",
+          "site_title",
+          "site_description",
+          "planner_rationale",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SiteBlueprint",
+        "type": "object"
+      },
+      "SiteSpec": {
+        "additionalProperties": false,
+        "description": "Published, immutable site specification consumed by Astro + React and ZIP exporter.",
+        "properties": {
+          "blueprint_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Blueprint Id",
+            "type": "string"
+          },
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/FirestoreCollectionSchema"
+            },
+            "title": "Collections",
+            "type": "array"
+          },
+          "custom_domain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Domain"
+          },
+          "default_locale": {
+            "$ref": "#/components/schemas/LocaleCode",
+            "default": "es"
+          },
+          "design_tokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "export_config": {
+            "$ref": "#/components/schemas/ExportConfig"
+          },
+          "i18n_dictionary": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "I18N Dictionary",
+            "type": "object"
+          },
+          "inference_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceBinding"
+            },
+            "title": "Inference Bindings",
+            "type": "array"
+          },
+          "media_catalogue": {
+            "items": {
+              "$ref": "#/components/schemas/MediaAssetRef"
+            },
+            "title": "Media Catalogue",
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageSpec"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "rag_indexes": {
+            "items": {
+              "$ref": "#/components/schemas/RagIndexConfig"
+            },
+            "title": "Rag Indexes",
+            "type": "array"
+          },
+          "site_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "spec_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Spec Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus",
+            "default": "published"
+          },
+          "subdomain": {
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "title": "Subdomain",
+            "type": "string"
+          },
+          "supported_locales": {
+            "items": {
+              "$ref": "#/components/schemas/LocaleCode"
+            },
+            "minItems": 1,
+            "title": "Supported Locales",
+            "type": "array"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spec_id",
+          "site_id",
+          "blueprint_id",
+          "subdomain",
+          "published_at"
+        ],
+        "title": "SiteSpec",
+        "type": "object"
+      },
+      "SiteStatus": {
+        "description": "Lifecycle states of a managed website.",
+        "enum": [
+          "draft",
+          "planned",
+          "building",
+          "published",
+          "archived",
+          "error"
+        ],
+        "title": "SiteStatus",
+        "type": "string"
+      },
+      "SiteSummary": {
+        "additionalProperties": false,
+        "description": "Compact site descriptor for Admin listings and MCP status queries.",
+        "properties": {
+          "estimated_monthly_cost_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Monthly Cost Usd",
+            "type": "number"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
+          "published_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Version"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_title": {
+            "title": "Site Title",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus"
+          },
+          "subdomain": {
+            "title": "Subdomain",
+            "type": "string"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/StyleTheme"
+          }
+        },
+        "required": [
+          "site_id",
+          "subdomain",
+          "site_title",
+          "status",
+          "theme"
+        ],
+        "title": "SiteSummary",
+        "type": "object"
+      },
+      "SourceType": {
+        "description": "Supported heterogeneous context source types ingested from Flutter Admin.",
+        "enum": [
+          "github_repo",
+          "pdf_document",
+          "markdown_url",
+          "raw_text",
+          "media_asset"
+        ],
+        "title": "SourceType",
+        "type": "string"
+      },
+      "StorageStrategy": {
+        "description": "Data persistence strategy chosen during /plan.",
+        "enum": [
+          "firestore_collection",
+          "firestore_vector_rag",
+          "static_cdn"
+        ],
+        "title": "StorageStrategy",
+        "type": "string"
+      },
+      "StyleTheme": {
+        "description": "Styles Refero design token presets for Astro + React output.",
+        "enum": [
+          "minimal",
+          "terminal",
+          "bento",
+          "brutalist"
+        ],
+        "title": "StyleTheme",
+        "type": "string"
+      },
+      "SyncSiteRequest": {
+        "additionalProperties": false,
+        "description": "Request to run ETag + SHA-256 delta detection on site sources.",
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Ids",
+            "type": "array"
+          }
+        },
+        "title": "SyncSiteRequest",
+        "type": "object"
+      },
+      "SyncSiteResponse": {
+        "additionalProperties": false,
+        "description": "Result of conditional ETag / SHA-256 synchronization.",
+        "properties": {
+          "checked_sources": {
+            "minimum": 0.0,
+            "title": "Checked Sources",
+            "type": "integer"
+          },
+          "embeddings_recomputed": {
+            "minimum": 0.0,
+            "title": "Embeddings Recomputed",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "skipped_unchanged": {
+            "minimum": 0.0,
+            "title": "Skipped Unchanged",
+            "type": "integer"
+          },
+          "synced_at": {
+            "format": "date-time",
+            "title": "Synced At",
+            "type": "string"
+          },
+          "updated_sources": {
+            "minimum": 0.0,
+            "title": "Updated Sources",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_id",
+          "checked_sources",
+          "updated_sources",
+          "skipped_unchanged",
+          "embeddings_recomputed",
+          "synced_at"
+        ],
+        "title": "SyncSiteResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "VisitorAIActionRequest": {
+        "additionalProperties": false,
+        "description": "Unified runtime request from Astro React islands routed via Data Plane.",
+        "properties": {
+          "byok_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byok Api Key"
+          },
+          "decision_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DecisionQuestionSpec"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Questions"
+          },
+          "filters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "object"
+          },
+          "input_text": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Input Text",
+            "type": "string"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode",
+            "default": "es"
+          },
+          "widget_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id",
+          "input_text"
+        ],
+        "title": "VisitorAIActionRequest",
+        "type": "object"
+      },
+      "VisitorAIActionResponse": {
+        "additionalProperties": false,
+        "description": "Unified runtime response returned to Astro React islands.",
+        "properties": {
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "decision_answers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DecisionAnswerResult"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Answers"
+          },
+          "engine_used": {
+            "$ref": "#/components/schemas/InferenceEngineType"
+          },
+          "generated_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated Text"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "provider_used": {
+            "title": "Provider Used",
+            "type": "string"
+          },
+          "records": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Records"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "widget_id": {
+            "title": "Widget Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "widget_id",
+          "engine_used",
+          "provider_used",
+          "model_used",
+          "latency_ms"
+        ],
+        "title": "VisitorAIActionResponse",
+        "type": "object"
+      },
+      "WidgetBlueprint": {
+        "additionalProperties": false,
+        "description": "Interactive or static widget planned within a section.",
+        "properties": {
+          "binding_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "engine_type": {
+            "$ref": "#/components/schemas/InferenceEngineType"
+          },
+          "rag_index_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rag Index Id"
+          },
+          "rationale": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "storage_strategy": {
+            "$ref": "#/components/schemas/StorageStrategy"
+          },
+          "title_en": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title En",
+            "type": "string"
+          },
+          "title_es": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title Es",
+            "type": "string"
+          },
+          "widget_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Widget Id",
+            "type": "string"
+          },
+          "widget_type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Widget Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "widget_id",
+          "widget_type",
+          "title_es",
+          "title_en",
+          "storage_strategy",
+          "engine_type",
+          "binding_id",
+          "rationale"
+        ],
+        "title": "WidgetBlueprint",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Backend API and Dual Inference Gateway (System 1 Decision Models: Gemini Decisions API / Clef / Jev + System 2 Generative RAG: Gemini / Vertex AI / Ollama / BYOK) for AI Web & Portfolio Engine.",
+    "license": {
+      "name": "MIT"
+    },
+    "title": "AI Web & Portfolio Engine API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/admin/chaos/trigger-500": {
+      "post": {
+        "description": "Deliberately emit HTTP 500 to validate Cloud Logging -> Telegram alerting.",
+        "operationId": "trigger_chaos_500_api_v1_admin_chaos_trigger_500_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChaosTriggerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChaosTriggerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inject Controlled 500 Fault for Chaos Engineering",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/media/signed-url": {
+      "post": {
+        "description": "Generate direct-to-GCS PUT Signed URLs avoiding Cloud Run 32 MB request limits.",
+        "operationId": "generate_signed_urls_api_v1_admin_media_signed_url_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignedUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedUrlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Generate GCS Signed URLs",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites": {
+      "get": {
+        "description": "List planned and published sites with status and last synchronization timestamp.",
+        "operationId": "list_sites_api_v1_admin_sites_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSitesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Managed Websites",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/build": {
+      "post": {
+        "description": "Validate an approved SiteBlueprint, initialize collections, and publish SiteSpec.",
+        "operationId": "build_site_api_v1_admin_sites_build_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildSiteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuildSiteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Build SiteSpec from Approved Blueprint",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/plan": {
+      "post": {
+        "description": "Analyze heterogeneous sources on Control Plane and propose an editable SiteBlueprint.",
+        "operationId": "plan_site_api_v1_admin_sites_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanSiteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanSiteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Generate /plan SiteBlueprint",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/sync": {
+      "post": {
+        "description": "Check source headers/hashes for updates without recomputing unchanged embeddings.",
+        "operationId": "sync_site_api_v1_admin_sites__site_id__sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncSiteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncSiteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trigger ETag/SHA-256 Sync",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/gateways/decision": {
+      "post": {
+        "description": "Run closed-world noul/choice/score evaluation via gemini-decision-1, Clef, Jev, or fallback.",
+        "operationId": "evaluate_decision_api_v1_gateways_decision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionEvaluationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionEvaluationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate System 1 Decision Questions (0 output tokens)",
+        "tags": [
+          "Dual Inference Gateways"
+        ]
+      }
+    },
+    "/api/v1/gateways/embeddings": {
+      "post": {
+        "description": "Compute vector embeddings via Gemini, Ollama, or deterministic fallback.",
+        "operationId": "create_embeddings_api_v1_gateways_embeddings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbeddingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Dense Embeddings for Firestore Vector Search",
+        "tags": [
+          "Dual Inference Gateways"
+        ]
+      }
+    },
+    "/api/v1/gateways/generative": {
+      "post": {
+        "description": "Run text generation or RAG synthesis via Gemini (AI Studio/Vertex), Ollama, or BYOK.",
+        "operationId": "run_generative_synthesis_api_v1_gateways_generative_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerativeSynthesisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerativeSynthesisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute System 2 Generative Synthesis",
+        "tags": [
+          "Dual Inference Gateways"
+        ]
+      }
+    },
+    "/api/v1/sites/{site_id}/ai-action": {
+      "post": {
+        "description": "Route visitor interaction strictly on Data Plane based on widget InferenceBinding.",
+        "operationId": "execute_visitor_ai_action_api_v1_sites__site_id__ai_action_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitorAIActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisitorAIActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Execute Public Visitor Widget Action (Data Plane)",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
+    "/api/v1/sites/{site_id}/collections/{name}": {
+      "get": {
+        "description": "Query structured collection entries directly at zero AI token cost.",
+        "operationId": "query_site_collection_api_v1_sites__site_id__collections__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionQueryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Firestore Collection (0 Tokens)",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
+    "/api/v1/sites/{site_id}/spec": {
+      "get": {
+        "description": "Return immutable published SiteSpec consumed by Astro + React multisite engine.",
+        "operationId": "get_published_site_spec_api_v1_sites__site_id__spec_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteSpec"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Published SiteSpec",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Return Cloud Run health status, provider circuits, and separated plane quotas.",
+        "operationId": "healthcheck_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Service & AI Gateway Health",
+        "tags": [
+          "Infra & Health"
+        ]
+      }
+    }
+  }
+}

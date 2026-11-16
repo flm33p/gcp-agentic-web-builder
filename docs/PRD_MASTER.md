@@ -2,9 +2,9 @@
 
 > [!IMPORTANT]
 > Este documento consolida **todas las secciones, tablas y los 7 diagramas de arquitectura** en un único documento maestro sin omitir ningún detalle de las iteraciones anteriores:
-> 1. **PRD y los 4 Casos de Uso Generados al Final** (Portfolio + CV, Repo de GitHub con imágenes/vídeos, Comparador con `Clef`/`Jev` y Radar de Noticias IA).
+> 1. **PRD y los 4 Casos de Uso Generados al Final** (Portfolio + CV, Repo de GitHub con imágenes/vídeos, Comparador con `Gemini Decisions API` / `Clef` / `Jev` y Radar de Noticias IA).
 > 2. **Arquitectura Cloud General en GCP (100% Free Tier) + Cloudflare**, incluyendo el flujo de subida multimedia (*Signed URLs*) y el detector de cambios serverless (`ETag` + `SHA-256`).
-> 3. **Flujo Agéntico `/plan` en Flutter Web, Separación Estricta de Inferencia** (**Plano de Control Admin** vs. **Plano de Datos de Visitantes** con **Modelos de Decisión `Clef`/`Jev`** y **Modelos Generativos RAG `Gemini`/`Vertex`/`Local`**) y **Servidor MCP (`FastMCP` sobre SSE)**.
+> 3. **Flujo Agéntico `/plan` en Flutter Web, Separación Estricta de Inferencia** (**Plano de Control Admin** vs. **Plano de Datos de Visitantes** con **Modelos de Decisión `Gemini Decisions (gemini-decision-1)` / `Clef` / `Jev`** y **Modelos Generativos RAG `Gemini`/`Vertex`/`Local`**) y **Servidor MCP (`FastMCP` sobre SSE)**.
 > 4. **Defensa Técnica ("Cloud Council")** con todos los componentes, alternativas descartadas y puntos flojos.
 > 5. **Triángulo Funcionalidad – Seguridad – Usabilidad** y mecanismos de **Optimización de Costes ($0/mes)**.
 > 6. **DevSecOps, Git, CI/CD, Terraform y Chaos Engineering con Locust**.
@@ -16,7 +16,7 @@
 
 ### 1.1 ¿Qué problema empresarial y técnico resuelve?
 Crear y mantener múltiples webs (portfolios técnicos, *landing pages* de repositorios Open Source con vídeos e imágenes, micro-herramientas comparadoras o portales de noticias actualizados) requiere programar, diseñar, decidir la base de datos y desplegar cada sitio por separado. Además, los generadores web con IA convencionales:
-* **Usan un único LLM generativo lento y caro para todo**, incluso para tareas de evaluación o clasificación cerrada donde un **Modelo de Decisión (`Clef` / `Jev`)** es 10 veces más rápido y determinista.
+* **Usan un único LLM generativo lento y caro para todo**, incluso para tareas de evaluación o clasificación cerrada donde un **Modelo de Decisión (`Gemini Decisions API` con `gemini-decision-1` / `Clef` / `Jev`)** es 10 veces más rápido, determinista y no factura tokens de salida.
 * **No diseñan la arquitectura de datos**: generan HTML estático sin distinguir qué secciones necesitan una **Base de Datos estructurada** (ej. grid filtrable de proyectos), cuáles requieren **Búsqueda Vectorial (RAG)** y cuáles son archivos multimedia.
 * **Mezclan las cuotas de administración con el tráfico público**, exponiendo la factura a picos de visitas.
 
@@ -32,7 +32,7 @@ Ningún caso de uso está "hardcodeado" en la plataforma. En la **Fase Final**, 
 | :--- | :--- | :--- | :--- |
 | **1. Tu Portfolio Profesional (Principal)** | API de GitHub (tus repos), PDF exportado de LinkedIn/CV, textos `.md`, imágenes y vídeos de tus proyectos. | • **Base de Datos**: Colección `projects` en Firestore para filtrar proyectos por tecnología.<br>• **Motor Generativo RAG (`Gemini` / `Vertex` / `Local`)**: El visitante pega una oferta laboral y descarga tu **CV en PDF adaptado** a esa oferta (ES/EN). | Demuestra arquitectura híbrida (BD + RAG documental), generación de PDFs a medida e i18n. |
 | **2. Landing Page de un Repo de GitHub** | URL del repositorio de GitHub (`README`, árbol de ficheros, *releases*) + **imágenes y vídeos demostrativos** subidos a Cloud Storage. | • **Multimedia CDN**: Galería de vídeo/imagen servida desde Cloud Storage + Cloudflare.<br>• **Motor RAG / Cron**: Sincronización de nuevas *releases* y buscador técnico sobre la documentación del repo. | Demuestra ingesta automática desde GitHub y entrega multimedia optimizada. |
-| **3. Comparador de Portátiles** | Documento de criterios/rúbricas técnicas (qué CPU/RAM/GPU es fuerte o floja según el uso) + especificaciones. | • **Motor de Decisión "System 1" (`Clef` / `Jev`)**: Dado un portátil, evalúa en paralelo cada componente en ~50–200 ms devolviendo **semáforo (🟢 Fuerte / 🟠 Medio / 🔴 Flojo)** con probabilidades calibradas. | Demuestra dominio de modelos de decisión (`Clef` en Workers AI / `Jev`) frente a LLMs tradicionales. |
+| **3. Comparador de Portátiles** | Documento de criterios/rúbricas técnicas (qué CPU/RAM/GPU es fuerte o floja según el uso) + especificaciones. | • **Motor de Decisión "System 1" (`Gemini Decisions` [`gemini-decision-1`] / `Clef` / `Jev`)**: Dado un portátil, evalúa en paralelo hasta 1.000 preguntas tipadas (`score`, `choice`, `noul`) en una sola pasada (~50–200 ms, **0 tokens de salida**) devolviendo **semáforo (🟢 Fuerte / 🟠 Medio / 🔴 Flojo)** con probabilidades calibradas. | Demuestra dominio de modelos de decisión (`gemini-decision-1`, `Clef` en Workers AI / `Jev`) frente a LLMs tradicionales. |
 | **4. Portal de Novedades IA** | 2 o 3 URLs de medios/blogs de IA convertidas a Markdown limpio (`markdown.new`). | • **Motor Batch Programado (`Cloud Scheduler` + `ETag`/`SHA-256`)**: Revisa una vez al día si las webs cambiaron, resume las novedades e inserta tarjetas en la colección `news` de Firestore (coste 0 por visita). | Demuestra scraping serverless eficiente, deduplicación por hash y automatización. |
 
 ### 1.3 Requisitos Funcionales y No Funcionales Clave
@@ -77,6 +77,7 @@ flowchart TD
     subgraph AI_Providers["🧠 Proveedores de IA Conectados"]
         LocalAI["🏠 IA Local (Ollama / vLLM)\nvía Cloudflare Zero Trust Tunnel"]
         Gemini["✨ Google AI Studio (Free Tier)\no Vertex AI (Créditos iniciales GCP)"]
+        GeminiDec["🎯 Gemini Decisions API\n(gemini-decision-1 · 0 output tokens)"]
         JevAPI["🎯 Jev API (TypeSafe AI)\no Clef en Workers AI"]
         BYOK["🔐 BYOK (OpenRouter / Claude / OpenAI)\nClave en Panel o del Visitante"]
     end
@@ -98,6 +99,7 @@ flowchart TD
     CR --> CM
     CR -->|Inferencia Local| LocalAI
     CR -->|Generativo + Embeddings| Gemini
+    CR -->|Decisiones System 1 noul/choice/score| GeminiDec
     CR -->|Modelos de Decisión| JevAPI
     CR -->|Modelos de Decisión Gratis| CW_AI
     CR -->|Claves externas| BYOK
@@ -180,7 +182,7 @@ flowchart TB
 
         subgraph Engines["Motores de Ejecución Seleccionables por Componente"]
             E_DB["🗄️ 1. Motor de Base de Datos Directo (0 Tokens)\nConsultas y filtros sobre colecciones Firestore\n(ej. Sección filtrable de Proyectos en tu Portfolio)"]
-            E_DEC["🎯 2. Motor de Decisión 'System 1' (Clef / Jev)\nCloudflare Workers AI (Clef-flash) / Jev API\nEvaluación paralela en ~50-200ms con probabilidades\n(ej. Semáforo 🟢/🟠/🔴 de Portátiles)"]
+            E_DEC["🎯 2. Motor de Decisión 'System 1' (Gemini Decisions / Clef / Jev)\ngemini-decision-1 (0 output tokens) / Workers AI (Clef-flash) / Jev API\nEvaluación paralela en ~50-200ms con probabilidades\n(ej. Semáforo 🟢/🟠/🔴 de Portátiles)"]
             E_GEN["✍️ 3. Motor Generativo + RAG 'System 2'\nGemini Flash (AI Studio Free / Vertex) / Ollama / BYOK\nBúsqueda vectorial en Firestore + Síntesis documental\n(ej. Adaptar CV en PDF a una oferta laboral)"]
             E_CRON["⏰ 4. Motor Batch Programado (Cloud Scheduler)\nDetector ETag/SHA-256 + Extracción en background\n(ej. Actualizar Radar de Noticias IA cada 24h)"]
         end
@@ -207,7 +209,7 @@ Cuando en el **Panel de Control en Flutter** creas un sitio y adjuntas tus fuent
 
 | Motor en el Selector de Flutter | Modelos Soportados | ¿Por qué y cuándo lo recomienda el `/plan`? | Ejemplo Real |
 | :--- | :--- | :--- | :--- |
-| **`DECISION_MODEL` (System 1: `Clef` / `Jev`)** | **Clef / Clef-flash** (nativo en Cloudflare Workers AI Free Tier o pesos Apache 2.0) y **Jev API** (TypeSafe AI) | A diferencia de un LLM generativo que escribe prosa token a token, un **Decision Model** evalúa el estado de entrada contra una lista de preguntas tipadas en una sola pasada (*prefill*, ~50–200 ms) y devuelve **probabilidades calibradas** para cada opción (`strong` / `medium` / `weak`). | **Comparador de Portátiles**: Puntúa cada componente (CPU, RAM, GPU, Batería) en **🟢 Fuerte / 🟠 Medio / 🔴 Flojo** con su % de confianza exacto y latencia mínima. |
+| **`DECISION_MODEL` (System 1: `Gemini Decisions` / `Clef` / `Jev`)** | **Gemini Decisions API (`gemini-decision-1` vía `client.decisions.create` en `google-genai` `v1beta`)**, **Clef / Clef-flash** (Cloudflare Workers AI Free Tier) y **Jev API** (TypeSafe AI) | A diferencia de un LLM generativo que escribe prosa token a token, un **Decision Model** evalúa el estado de entrada (texto o multimodal hasta 262k tokens) contra hasta 1.000 preguntas tipadas (`noul`, `choice`, `score`) en una sola pasada (*prefill*, ~50–200 ms) con **0 tokens de salida facturados** y devuelve **probabilidades calibradas** para cada opción (`strong` / `medium` / `weak`). | **Comparador de Portátiles**: Puntúa cada componente (CPU, RAM, GPU, Batería) en **🟢 Fuerte / 🟠 Medio / 🔴 Flojo** con su % de confianza exacto y latencia mínima. |
 | **`GENERATIVE_RAG` (System 2: `Gemini` / `Vertex` / `Local`)** | **Gemini Flash/Pro** (`google-genai`: AI Studio Free Tier o Vertex AI con créditos GCP), **Ollama Local** (Cloudflare Tunnel) y **BYOK** | Cuando el widget necesita recuperar contexto relevante mediante búsqueda vectorial (`find_nearest` en Firestore) y redactar un documento nuevo o respuesta abierta a partir del texto del visitante. | **Adaptador de CV en tu Portfolio**: Cruza la oferta de trabajo pegada por el reclutador con tu RAG y maqueta un CV personalizado en PDF (ES/EN). |
 | **`SCHEDULED_EXTRACTOR` (Cron + `SHA-256`)** | **markdown.new** + **Gemini Flash / Local** vía `Cloud Scheduler` | Cuando el contenido depende de URLs externas o repos de GitHub actualizables. Procesa la IA en background solo si el hash `SHA-256` cambió y guarda el resultado en una colección de Firestore. | **Radar de Novedades IA** o sincronización de *releases* en la **Web de un Repo de GitHub**. |
 | **`DATABASE_ONLY` (0 Tokens en Runtime)** | Consultas directas a **Firestore** + **Cloudflare CDN** | Cuando la interactividad consiste en filtrar tarjetas, reproducir vídeos o buscar por etiquetas sobre datos ya estructurados durante el build. | **Sección de Proyectos de tu Portfolio** o galería multimedia de un repositorio. |
@@ -222,7 +224,7 @@ sequenceDiagram
     participant GCS as 🪣 Cloud Storage
     participant FS as 🔥 Firestore (DB + RAG)
     participant Web as ⚡ Web Pública (Astro + React)
-    participant Clef as 🎯 Clef (Workers AI) / Jev
+    participant Clef as 🎯 System 1 (gemini-decision-1 / Clef / Jev)
     participant Gem as ✨ Gemini / Vertex / Local
 
     rect rgb(235, 245, 255)
@@ -231,7 +233,7 @@ sequenceDiagram
     Admin->>API: 2. Envía fuentes (URLs, GitHub, PDFs) y solicita /plan
     API->>Gem: 3. Agente Planeador analiza fuentes y diseña el SiteBlueprint
     API-->>Admin: 4. Muestra /plan en Flutter (Secciones + Colecciones BD + Motores IA recomendados)
-    Admin->>API: 5. Ajusta selectores (ej. confirma BD para 'Proyectos' y Clef/Jev para semáforo) y Aprueba
+    Admin->>API: 5. Ajusta selectores (ej. confirma BD para 'Proyectos' y gemini-decision-1/Clef/Jev para semáforo) y Aprueba
     API->>FS: 6. Provisiona colecciones BD, indexa vectores RAG y publica SiteSpec
     end
 
@@ -239,7 +241,7 @@ sequenceDiagram
     Note over FS,Gem: FASE 2: Tráfico de Visitantes Aislado por Motor (Plano de Datos — Cuota Pública)
     Web->>FS: Ruta A (Motor BD): Filtra la colección 'projects' por tecnología (0 tokens IA)
     Web->>API: Ruta B (Motor Decisión System 1): Visitante introduce portátil a evaluar
-    API->>Clef: Evalúa especificaciones en paralelo contra rúbrica (Clef/Jev en ~100ms)
+    API->>Clef: Evalúa especificaciones en paralelo contra rúbrica (gemini-decision-1/Clef/Jev en ~100ms, 0 output tokens)
     Clef-->>Web: Devuelve probabilidades calibradas: RAM=🟢(94%), GPU=🟠(78%), Batería=🔴(89%)
     Web->>API: Ruta C (Motor Generativo RAG System 2): Reclutador pega oferta de empleo
     API->>FS: Vector Search (find_nearest) sobre experiencia y repos del autor
@@ -274,7 +276,7 @@ flowchart LR
 
 **Herramientas (`@mcp.tool()`) expuestas a agentes externos**:
 1. `list_sites_status() -> list[dict]`: Lista los sitios web creados, su subdominio, estado y fecha de última sincronización.
-2. `get_site_blueprint(site_id: str) -> dict`: Devuelve el `SiteBlueprint` (secciones, colecciones de BD en Firestore y motores `Clef`/`Jev` o `Gemini` asignados).
+2. `get_site_blueprint(site_id: str) -> dict`: Devuelve el `SiteBlueprint` (secciones, colecciones de BD en Firestore y motores `gemini-decision-1`/`Clef`/`Jev` o `Gemini` asignados).
 3. `query_site_rag(site_id: str, query: str, top_k: int = 4) -> list[str]`: Ejecuta búsqueda vectorial (`find_nearest`) en Firestore sobre el contexto del sitio.
 4. `trigger_site_sync(site_id: str, force: bool = False) -> dict`: Dispara la comprobación `ETag`/`SHA-256` sobre las fuentes del sitio, actualiza vectores si hubo cambios y envía alerta a **Telegram**.
 
@@ -288,7 +290,7 @@ Esta tabla responde directamente a las preguntas de tribunal/entrevista: **¿Qu�
 | :--- | :--- | :--- | :--- |
 | **Panel de Control Admin** | **Flutter Web** (`/admin_panel`, compilado a Web SPA por ahora) | Separar el **Panel de Control en Flutter Web** de las **Webs Generadas en Astro + React** te da una interfaz rica y reactiva para revisar el `/plan` agéntico, gestionar selectores de IA/BD y subir vídeos pesados en una SPA privada, sin meter el peso del motor Canvas/WASM de Flutter (~2 MB) en las webs públicas que visitan los reclutadores (que se mantienen ultraligeras en Astro). | **Punto flojo**: Mantener sincronizados los esquemas de datos del `/plan` entre Dart y Python. **Mitigación**: Contratos tipados mediante la especificación `OpenAPI 3.1` autogenerada por FastAPI. |
 | **Webs Generadas (Output Público)** | **Astro + React + Tailwind (`shadcn/ui`)** con Motor Multisitio + Exportador `.zip` | Carga instantánea (0 JS innecesario salvo en las "islas" interactivas de React), SEO perfecto, soporte de subdominios dinámicos y posibilidad de exportar cualquier web como proyecto estático independiente. | **Punto flojo**: Si la IA genera CSS arbitrario puede romper la coherencia visual. **Mitigación**: Uso de **Design Tokens (*Styles Refero*)** sobre componentes pre-validados + modo **Sandbox `iframe`** aislado para HTML libre. |
-| **Inferencia Runtime: Modelos de Decisión vs. Generativos** | **Dualidad System 1 (`Clef` / `Jev`) + System 2 (`Gemini` / `Vertex` / `Local`)** | Usar un LLM generativo estándar para clasificar características (como el semáforo de portátiles) es más lento, caro y puede fallar al formatear el JSON. **`Clef` (gratis en Cloudflare Workers AI) y `Jev`** evalúan todas las opciones del esquema en una sola pasada de *prefill* (~50–200 ms) devolviendo probabilidades calibradas. | **Punto flojo**: `Clef`/`Jev` evalúan opciones cerradas y no redactan textos largos. **Mitigación**: El `/plan` asigna `Clef`/`Jev` a la puntuación/clasificación y `Gemini`/RAG a la redacción de documentos o CVs. |
+| **Inferencia Runtime: Modelos de Decisión vs. Generativos** | **Dualidad System 1 (`Gemini Decisions` [`gemini-decision-1`] / `Clef` / `Jev`) + System 2 (`Gemini` / `Vertex` / `Local`)** | Usar un LLM generativo estándar para clasificar características (como el semáforo de portátiles) es más lento, caro y puede fallar al formatear el JSON. **`gemini-decision-1` (Gemini Decisions API en `v1beta`), `Clef` (Workers AI) y `Jev`** evalúan todas las preguntas (`noul`, `choice`, `score`) en una sola pasada de *prefill* (~50–200 ms) con **0 tokens de salida** devolviendo probabilidades calibradas. | **Punto flojo**: Los Decision Models evalúan opciones cerradas y no redactan textos largos. **Mitigación**: El `/plan` asigna `gemini-decision-1`/`Clef`/`Jev` a la puntuación/clasificación y `Gemini`/RAG a la redacción de documentos o CVs. |
 | **Separación de Inferencia** | **Control Plane Gateway (Admin) separado de Data Plane Gateway (Visitantes)** | Evita que un pico de visitantes públicos en una web generada consuma la cuota de modelos con la que tú administras y construyes sitios desde Flutter. | **Punto flojo**: Requiere gestionar límites y claves por ámbito. **Mitigación**: Objeto `InferenceBinding` por sitio con *Rate Limiting* por IP, caché en Firestore y soporte **BYOK** para visitantes. |
 | **Cómputo Serverless** | **GCP Cloud Run** (Contenedor Docker con FastAPI + FastMCP) | **Vs AWS Lambda / Cloud Functions**: Permite empaquetar todo el ecosistema Python + MCP en Docker sin límites rígidos de librerías, soporta alta concurrencia por instancia y escala a **0 instancias ($0/mes en reposo)**. **Vs GKE**: Kubernetes cobra por nodos activos 24/7. | **Punto flojo**: *Cold Start* (~1–2 s tras inactividad). **Mitigación**: Imagen Docker `python:3.12-slim` multi-stage con `uv` y cacheo de las webs y vídeos en **Cloudflare CDN**. |
 | **Base de Datos + Vectores (RAG)** | **GCP Firestore** (Colecciones dinámicas NoSQL + Vector Search `find_nearest`) | **Vs Cloud SQL (PostgreSQL)**: En GCP, Cloud SQL **no tiene capa gratuita permanente** (~10–15 $/mes mínimo porque no escala a cero). Firestore ofrece **1 GiB y 50.000 lecturas/día gratis para siempre**, permite crear colecciones al vuelo cuando el `/plan` lo decide (ej. `projects`) y soporta búsqueda vectorial nativa para el RAG sin pagar Pinecone. | **Punto flojo**: No soporta `JOINs` relacionales complejos. **Mitigación**: Cada sitio (`site_id`) es un documento/subcolección autónoma que no necesita `JOINs` entre sitios distintos. |
@@ -304,7 +306,7 @@ Esta tabla responde directamente a las preguntas de tribunal/entrevista: **¿Qu�
 
 ```mermaid
 flowchart LR
-    F["⚙️ Funcionalidad\n• Harness /plan Agéntico en Flutter\n• Motores Clef/Jev + Gemini RAG + BD\n• Soporte Imágenes/Vídeos + Multisitio\n• Servidor FastMCP + Exportación .zip"]
+    F["⚙️ Funcionalidad\n• Harness /plan Agéntico en Flutter\n• Motores gemini-decision-1/Clef/Jev + Gemini RAG + BD\n• Soporte Imágenes/Vídeos + Multisitio\n• Servidor FastMCP + Exportación .zip"]
     S["🛡️ Seguridad (DevSecOps)\n• Panel Flutter privado (OAuth JWT)\n• Planos de Inferencia Aislados\n• OIDC sin claves JSON en GitHub\n• Trivy + Bandit + Gitleaks + Pydantic"]
     U["✨ Usabilidad\n• Webs Astro + React ultrarrápidas\n• Selector de estilo en 1 clic\n• Multi-idioma (ES/EN)\n• Alertas claras en Telegram"]
 
@@ -316,7 +318,7 @@ flowchart LR
 ### 5.2 ¿Cómo evitamos que el coste se dispare en GCP y en APIs de IA?
 1. **Escalado acotado en Terraform (`Cloud Run`)**: `min_instance_count = 0` (coste $0 cuando no hay tráfico), `max_instance_count = 2` y `cpu_throttling = true`.
 2. **Enrutamiento Inteligente de Coste $0**:
-   * **Tareas de clasificación/evaluación**: Se envían a **`Clef` en Cloudflare Workers AI** (10.000 neuronas/día gratis) o modelo local.
+   * **Tareas de clasificación/evaluación**: Se envían a **`Gemini Decisions API` (`gemini-decision-1` — tier gratuito en AI Studio o $0.10/1M input tokens con $0 por tokens de salida)** o a **`Clef` en Cloudflare Workers AI** (10.000 neuronas/día gratis) / modelo local.
    * **Tareas generativas/RAG**: Prioridad a **IA Local (Ollama por Cloudflare Tunnel)** -> fallback a **Google AI Studio Free Tier** (o **Vertex AI** mientras uses los $300 de crédito inicial con interruptor `USE_VERTEX_AI=true/false`) -> opción **BYOK** si el visitante aporta su clave.
    * **Secciones de datos (ej. Proyectos)**: Se sirven desde colecciones de **Firestore** sin invocar a ningún modelo en tiempo de visita.
 3. **Caché por Hash en Firestore + Rate Limiting por IP**: Si dos visitantes evalúan el mismo portátil o piden adaptar el CV a la misma oferta, se devuelve el resultado cacheado en `<50 ms` y `0 tokens`. Límite estricto de peticiones públicas por IP/día (`slowapi`).
@@ -348,7 +350,7 @@ Suite lista para ejecutar y grabar en tus vídeos demostrativos:
 
 ## 7. Plan de Ejecución por Fases (De Cero a los 4 Sitios Finales)
 
-### Fase 1: Prototipo en Docker del Backend, Agente `/plan` y Motores de Inferencia (`Clef`/`Jev` + `Gemini`/Local)
+### Fase 1: Prototipo en Docker del Backend, Agente `/plan` y Motores de Inferencia (`Gemini Decisions`/`Clef`/`Jev` + `Gemini`/Local)
 - [ ] Inicializar el monorepo con licencia `MIT` y estructura limpia:
   * `/backend` (FastAPI + Agente `/plan` & Builder + Gateway de Inferencia Dual + FastMCP + Telegram Notifier)
   * `/admin_panel` (App en Flutter Web — SPA privada — para controlar toda la plataforma)
@@ -357,7 +359,7 @@ Suite lista para ejecutar y grabar en tus vídeos demostrativos:
   * `/chaos` (Scripts de pruebas de estrés y caos con Locust)
 - [ ] Crear `Dockerfile` multi-stage optimizado y `docker-compose.yml` para desarrollo local.
 - [ ] Implementar en `/backend`:
-  1. **Gateway de Inferencia Dual (Control Plane vs. Data Plane)**: Conector para **Modelos de Decisión (`Clef` en Cloudflare Workers AI / `Jev` / fallback calibrado)** y conector para **Modelos Generativos + Embeddings (`google-genai` con interruptor AI Studio/Vertex + Ollama Local + BYOK)**.
+  1. **Gateway de Inferencia Dual (Control Plane vs. Data Plane)**: Conector para **Modelos de Decisión (`Gemini Decisions API` [`gemini-decision-1`] / `Clef` en Cloudflare Workers AI / `Jev` / fallback calibrado)** y conector para **Modelos Generativos + Embeddings (`google-genai` con interruptor AI Studio/Vertex + Ollama Local + BYOK)**.
   2. **Agente Planeador (`/api/v1/admin/sites/plan`) y Constructor (`/build`)**: Analiza las fuentes y devuelve el `SiteBlueprint` recomendando secciones, colecciones de Base de Datos en Firestore y motores de inferencia por widget.
   3. **Gestor de Multimedia (`Signed URLs`)**, notificaciones a **Telegram** y servidor **FastMCP**.
 
@@ -365,14 +367,14 @@ Suite lista para ejecutar y grabar en tus vídeos demostrativos:
 - [ ] Implementar conectores de fuentes en el backend: cliente **GitHub API**, parser **PDF/TXT** y extractor web vía `markdown.new` con detector de cambios (`ETag` + `SHA-256`).
 - [ ] Construir `/web_engine` en **Astro + React + Tailwind** capaz de:
   1. Renderizar dinámicamente por subdominio cualquier sitio generado leyendo sus colecciones de Firestore (ej. `projects`, `news`), vídeos/imágenes de Cloud Storage, selector de temas (*Styles Refero*), modo **Sandbox `iframe`** y soporte **ES/EN**.
-  2. Conectar cada widget interactivo con su motor asignado en el `/plan` (`DATABASE_ONLY`, `DECISION_MODEL` con `Clef`/`Jev`, o `GENERATIVE_RAG` con `Gemini`).
+  2. Conectar cada widget interactivo con su motor asignado en el `/plan` (`DATABASE_ONLY`, `DECISION_MODEL` con `gemini-decision-1`/`Clef`/`Jev`, o `GENERATIVE_RAG` con `Gemini`).
   3. Exportar cualquier web generada como paquete `.zip` listo para desplegar.
 
 ### Fase 3: Panel de Control Admin en Flutter Web (con Interfaz `/plan`)
 - [ ] Construir la aplicación en **Flutter Web** (`/admin_panel`, compilada con `flutter build web` como SPA privada) con autenticación Admin:
   1. **Creador de Proyectos y Subida Multimedia**: Formulario para añadir repos de GitHub, PDFs, URLs externas y subir imágenes/vídeos mediante *Signed URLs*.
   2. **Mesa de Diseño `/plan` Interactiva**: Muestra el plan propuesto por el agente (secciones, colecciones de Base de Datos recomendadas y motores de IA sugeridos) con selectores manuales para cambiar cualquier opción antes de pulsar **"Aprobar Plan y Publicar Web"**.
-  3. **Dashboard de Estado, Cuotas y Exportación**: Consumo separado del Plano Admin vs. Plano Visitantes, estado de los proveedores (`Clef`/`Jev`, `Gemini`/`Vertex`, `Túnel Local`), test de alertas a Telegram y descarga del `.zip`.
+  3. **Dashboard de Estado, Cuotas y Exportación**: Consumo separado del Plano Admin vs. Plano Visitantes, estado de los proveedores (`gemini-decision-1`/`Clef`/`Jev`, `Gemini`/`Vertex`, `Túnel Local`), test de alertas a Telegram y descarga del `.zip`.
 
 ### Fase 4: Terraform, CI/CD DevSecOps, Chaos Testing y Generación de las 4 Webs Reales
 - [ ] Escribir los módulos **Terraform** (`/infra`) para GCP (`Cloud Run`, `Firestore`, `Cloud Storage`, `Secret Manager`, `Artifact Registry`, `Cloud Scheduler`, `Monitoring`) y configurar el pipeline **GitHub Actions** (`Gitleaks`, `Bandit`, `pip-audit`, `Trivy`, `pytest`, `flutter test`).
@@ -380,5 +382,5 @@ Suite lista para ejecutar y grabar en tus vídeos demostrativos:
 - [ ] **Prueba de Fuego Final (Dogfooding)**: Usar nuestro propio **Panel de Control en Flutter** para planificar (`/plan`) y generar las 4 webs reales:
   1. **Tu Portfolio personal** (con colección de BD para la sección de `Proyectos` + motor `Gemini RAG` para descargar el CV adaptado a ofertas).
   2. **La Landing Page de un Repo de GitHub** (con vídeos e imágenes demostrativas subidas desde Flutter).
-  3. **El Comparador de Portátiles** (con el motor de decisión `Clef`/`Jev` evaluando componentes en 🟢/🟠/🔴 con probabilidades calibradas).
+  3. **El Comparador de Portátiles** (con el motor de decisión `gemini-decision-1`/`Clef`/`Jev` evaluando componentes en 🟢/🟠/🔴 con probabilidades calibradas).
   4. **El Portal de Novedades IA** (con actualización diaria programada y detección de cambios `SHA-256`).

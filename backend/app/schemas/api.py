@@ -1,0 +1,255 @@
+"""REST API request and response contracts frozen in OpenAPI 3.1."""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import Field, model_validator
+
+from app.schemas.blueprint import ContextSource, SiteBlueprint
+from app.schemas.common import (
+    DecisionProvider,
+    GenerativeProvider,
+    InferenceEngineType,
+    InferencePlane,
+    LocaleCode,
+    ModelTier,
+    ReasoningEffort,
+    SiteStatus,
+    StrictBaseModel,
+    StyleTheme,
+)
+from app.schemas.inference import (
+    DecisionAnswerResult,
+    DecisionQuestionSpec,
+    validate_model_and_effort,
+)
+from app.schemas.site_spec import SiteSpec
+
+
+class ProviderHealthStatus(StrictBaseModel):
+    """Health and circuit-breaker telemetry for an AI provider."""
+
+    provider_id: str
+    system_tier: str
+    configured: bool
+    circuit_open: bool
+    consecutive_failures: int = Field(default=0, ge=0)
+
+
+class QuotaPlaneSnapshot(StrictBaseModel):
+    """Isolated usage counters per execution plane."""
+
+    plane: InferencePlane
+    total_requests: int = Field(default=0, ge=0)
+    cache_hits: int = Field(default=0, ge=0)
+    rate_limited_requests: int = Field(default=0, ge=0)
+    total_input_tokens: int = Field(default=0, ge=0)
+    total_output_tokens: int = Field(default=0, ge=0)
+
+
+class HealthResponse(StrictBaseModel):
+    """Service healthcheck payload for Cloud Run and Admin dashboard."""
+
+    status: str = Field(default="ok")
+    service: str = Field(default="gcp-agentic-web-builder-backend")
+    version: str = Field(default="0.1.0")
+    environment: str
+    use_vertex_ai: bool
+    providers: list[ProviderHealthStatus]
+    control_plane_quota: QuotaPlaneSnapshot
+    data_plane_quota: QuotaPlaneSnapshot
+    timestamp: datetime
+
+
+class SiteSummary(StrictBaseModel):
+    """Compact site descriptor for Admin listings and MCP status queries."""
+
+    site_id: str
+    subdomain: str
+    site_title: str
+    status: SiteStatus
+    theme: StyleTheme
+    last_synced_at: datetime | None = None
+    published_version: int | None = None
+    estimated_monthly_cost_usd: float = Field(default=0.0, ge=0.0)
+
+
+class ListSitesResponse(StrictBaseModel):
+    """Paginated list of managed websites."""
+
+    sites: list[SiteSummary]
+    total: int = Field(..., ge=0)
+
+
+class PlanSiteRequest(StrictBaseModel):
+    """Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan."""
+
+    site_id: str = Field(..., min_length=1, max_length=128)
+    subdomain: str = Field(
+        ...,
+        min_length=1,
+        max_length=63,
+        pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+    )
+    site_title: str = Field(..., min_length=1, max_length=200)
+    goal_prompt: str = Field(..., min_length=1, max_length=8000)
+    preferred_theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    supported_locales: list[LocaleCode] = Field(
+        default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
+        min_length=1,
+    )
+    sources: list[ContextSource] = Field(default_factory=list)
+    planner_provider: GenerativeProvider | None = Field(default=None)
+    planner_model_tier: ModelTier = Field(
+        default=ModelTier.LOW,
+        description="Model tier for /plan: low (hydrogen default), mid (argon), high (carbon).",
+    )
+    planner_effort: ReasoningEffort = Field(
+        default=ReasoningEffort.HIGH,
+        description="Per-model thinking effort (low, medium, high; xhigh and minimal supported on hydrogen).",
+    )
+    planner_model: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional explicit model override from Admin panel (e.g. Ollama or BYOK model).",
+    )
+    preferred_decision_provider: DecisionProvider = Field(
+        default=DecisionProvider.GEMINI_DECISIONS
+    )
+
+    @model_validator(mode="after")
+    def validate_planner_model_and_effort(self) -> "PlanSiteRequest":
+        """Ensure planner_effort is valid for the chosen planner_model or tier."""
+        validate_model_and_effort(
+            self.planner_model, self.planner_model_tier, self.planner_effort
+        )
+        return self
+
+
+class PlanSiteResponse(StrictBaseModel):
+    """Generated architectural blueprint awaiting Admin approval."""
+
+    blueprint: SiteBlueprint
+    planner_provider_used: GenerativeProvider
+    latency_ms: float = Field(..., ge=0.0)
+
+
+class BuildSiteRequest(StrictBaseModel):
+    """Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec."""
+
+    blueprint: SiteBlueprint
+    custom_domain: str | None = Field(default=None, max_length=255)
+    publish_immediately: bool = Field(default=True)
+
+
+class BuildSiteResponse(StrictBaseModel):
+    """Published SiteSpec and summary of provisioned collections/indexes."""
+
+    site_spec: SiteSpec
+    collections_provisioned: list[str]
+    rag_indexes_configured: list[str]
+    telegram_notified: bool = Field(default=False)
+
+
+class SyncSiteRequest(StrictBaseModel):
+    """Request to run ETag + SHA-256 delta detection on site sources."""
+
+    force: bool = Field(default=False)
+    source_ids: list[str] = Field(default_factory=list)
+
+
+class SyncSiteResponse(StrictBaseModel):
+    """Result of conditional ETag / SHA-256 synchronization."""
+
+    site_id: str
+    checked_sources: int = Field(..., ge=0)
+    updated_sources: int = Field(..., ge=0)
+    skipped_unchanged: int = Field(..., ge=0)
+    embeddings_recomputed: int = Field(..., ge=0)
+    synced_at: datetime
+
+
+class SignedUrlFileItem(StrictBaseModel):
+    """Metadata of a single image, video, or PDF awaiting direct GCS upload."""
+
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_type: str = Field(..., min_length=3, max_length=128)
+    size_bytes: int = Field(..., ge=1, le=524288000)
+
+
+class SignedUrlRequest(StrictBaseModel):
+    """Batch request for temporary GCS PUT Signed URLs."""
+
+    site_id: str = Field(..., min_length=1, max_length=128)
+    files: list[SignedUrlFileItem] = Field(..., min_length=1, max_length=20)
+
+
+class SignedUrlUploadTarget(StrictBaseModel):
+    """Generated Signed URL target returned to Flutter Web."""
+
+    asset_id: str
+    filename: str
+    gcs_object_path: str
+    upload_url: str
+    public_cdn_url: str
+    expires_in_seconds: int = Field(default=900, ge=60, le=3600)
+
+
+class SignedUrlResponse(StrictBaseModel):
+    """Batch of direct-upload Signed URL targets."""
+
+    site_id: str
+    targets: list[SignedUrlUploadTarget]
+
+
+class ChaosTriggerRequest(StrictBaseModel):
+    """Controlled fault-injection payload for Chaos Engineering tests."""
+
+    reason: str = Field(default="chaos-test-500", max_length=256)
+    notify_telegram: bool = Field(default=True)
+
+
+class ChaosTriggerResponse(StrictBaseModel):
+    """Diagnostic payload when chaos fault simulation completes or is suppressed."""
+
+    triggered: bool
+    reason: str
+    timestamp: datetime
+
+
+class CollectionQueryResponse(StrictBaseModel):
+    """Zero-token Firestore collection query payload served to Astro + React."""
+
+    site_id: str
+    collection_name: str
+    items: list[dict[str, Any]]
+    total: int = Field(..., ge=0)
+    tokens_consumed: int = Field(default=0, le=0)
+
+
+class VisitorAIActionRequest(StrictBaseModel):
+    """Unified runtime request from Astro React islands routed via Data Plane."""
+
+    widget_id: str = Field(..., min_length=1, max_length=128)
+    locale: LocaleCode = Field(default=LocaleCode.ES)
+    input_text: str = Field(..., min_length=1, max_length=100000)
+    decision_questions: list[DecisionQuestionSpec] | None = Field(default=None)
+    filters: dict[str, str] = Field(default_factory=dict)
+    byok_api_key: str | None = Field(default=None, repr=False)
+
+
+class VisitorAIActionResponse(StrictBaseModel):
+    """Unified runtime response returned to Astro React islands."""
+
+    site_id: str
+    widget_id: str
+    engine_used: InferenceEngineType
+    provider_used: str
+    model_used: str
+    cached: bool = Field(default=False)
+    latency_ms: float = Field(..., ge=0.0)
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    decision_answers: dict[str, DecisionAnswerResult] | None = None
+    generated_text: str | None = None
+    records: list[dict[str, Any]] | None = None

@@ -1,0 +1,662 @@
+"""Tests for Dual Inference Gateway (System 1 Decisions, System 2 Generative, Cache, Circuit Breaker, Isolation) and API endpoints."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from google.genai import types as genai_types
+
+from app.core.config import Settings
+from app.core.exceptions import ProviderExecutionError, RateLimitExceededError
+from app.gateways.decision_gateway import DecisionGateway
+from app.gateways.dual_gateway import DualInferenceGateway
+from app.gateways.generative_gateway import GenerativeGateway
+from app.main import create_app
+from app.schemas.common import (
+    DecisionProvider,
+    DecisionQuestionType,
+    GenerativeProvider,
+    InferencePlane,
+    ModelTier,
+    ReasoningEffort,
+    SemaphoreLevel,
+)
+from app.schemas.inference import (
+    DecisionEvaluationRequest,
+    DecisionQuestionSpec,
+    EmbeddingRequest,
+    GenerativeSynthesisRequest,
+)
+
+
+def _sample_decision_questions() -> list[DecisionQuestionSpec]:
+    return [
+        DecisionQuestionSpec(
+            question_id="is_ml_ready",
+            type=DecisionQuestionType.NOUL,
+            instructions="Is this laptop suitable for local AI/ML inference?",
+            noul_true_description="Has RTX dedicated GPU and 32GB RAM",
+            noul_false_description="Has integrated GPU or <=8GB RAM",
+        ),
+        DecisionQuestionSpec(
+            question_id="tier_choice",
+            type=DecisionQuestionType.CHOICE,
+            instructions="Classify overall hardware tier",
+            choice_criteria={
+                "weak": "Entry-level specs like 8GB RAM or Celeron",
+                "medium": "Balanced ultrabook specs",
+                "strong": "High-end RTX + 32GB RAM + OLED",
+            },
+        ),
+        DecisionQuestionSpec(
+            question_id="gpu_rubric",
+            type=DecisionQuestionType.SCORE,
+            instructions="Score GPU capability from 0 to 2",
+            score_criteria=[
+                "Integrated slow GPU",
+                "Mid-range discrete GPU",
+                "RTX Pro high-VRAM GPU",
+            ],
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_calibrated_fallback_decision_zero_output_tokens() -> None:
+    """System 1 calibrated fallback evaluates noul/choice/score with 0 output tokens."""
+    settings = Settings()
+    gateway = DualInferenceGateway(settings)
+
+    strong_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="Workstation Laptop: RTX 4070 dedicated GPU, 32GB RAM, NVMe SSD, OLED",
+            questions=_sample_decision_questions(),
+        )
+    )
+    assert strong_resp.output_tokens == 0
+    assert strong_resp.provider_used == DecisionProvider.CALIBRATED_FALLBACK
+    assert strong_resp.answers["is_ml_ready"].winning_option == "true"
+    assert strong_resp.answers["tier_choice"].winning_option == "strong"
+    assert strong_resp.answers["tier_choice"].semaphore == SemaphoreLevel.STRONG
+
+    choice_prob_sum = sum(
+        p.probability for p in strong_resp.answers["tier_choice"].probabilities
+    )
+    assert choice_prob_sum == pytest.approx(1.0, abs=0.01)
+
+    weak_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="Budget Laptop: Celeron, 4GB RAM, HDD, integrated GPU, slow",
+            questions=_sample_decision_questions(),
+        )
+    )
+    assert weak_resp.answers["is_ml_ready"].winning_option == "false"
+    assert weak_resp.answers["tier_choice"].semaphore == SemaphoreLevel.WEAK
+
+
+@pytest.mark.asyncio
+async def test_calibrated_fallback_is_domain_agnostic_using_runtime_rubrics() -> None:
+    """Fallback relies solely on runtime rubric text, working across unrelated domains."""
+    gateway = DualInferenceGateway(Settings())
+    hr_questions = [
+        DecisionQuestionSpec(
+            question_id="cloud_match",
+            type=DecisionQuestionType.NOUL,
+            instructions="Does the candidate match cloud serverless requirements?",
+            noul_true_description="Experienced with FastAPI, Python, Cloud Run, Firestore",
+            noul_false_description="Only desktop COBOL or legacy mainframe experience",
+        ),
+        DecisionQuestionSpec(
+            question_id="screening_bucket",
+            type=DecisionQuestionType.CHOICE,
+            instructions="Select recruiting pipeline stage",
+            choice_criteria={
+                "decline": "Missing backend API or cloud experience, legacy mainframe only",
+                "review": "General software engineering with partial Python familiarity",
+                "shortlist": "Strong Python FastAPI microservices on GCP Cloud Run and Firestore",
+            },
+        ),
+    ]
+
+    match_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="recruiting-site",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="Senior engineer building Python FastAPI APIs on GCP Cloud Run and Firestore.",
+            questions=hr_questions,
+        )
+    )
+    assert match_resp.output_tokens == 0
+    assert match_resp.answers["cloud_match"].winning_option == "true"
+    assert match_resp.answers["screening_bucket"].winning_option == "shortlist"
+    assert match_resp.answers["screening_bucket"].semaphore == SemaphoreLevel.STRONG
+
+    decline_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="recruiting-site",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="20 years maintaining legacy mainframe batch jobs in desktop COBOL.",
+            questions=hr_questions,
+        )
+    )
+    assert decline_resp.answers["cloud_match"].winning_option == "false"
+    assert decline_resp.answers["screening_bucket"].winning_option == "decline"
+    assert decline_resp.answers["screening_bucket"].semaphore == SemaphoreLevel.WEAK
+
+
+@pytest.mark.asyncio
+async def test_model_tier_and_per_model_thinking_effort_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify ModelTier (low/mid/high) maps to hydrogen/argon/carbon and passes ThinkingLevel."""
+    called_calls: list[tuple[str, genai_types.ThinkingLevel | None]] = []
+
+    class _FakeAsyncModels:
+        async def generate_content(self, *, model: str, contents: str, config):
+            level = (
+                config.thinking_config.thinking_level
+                if config and config.thinking_config
+                else None
+            )
+            called_calls.append((model, level))
+            return SimpleNamespace(
+                text=f"ok:{model}",
+                usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=2),
+            )
+
+    class _FakeGenAIClient:
+        def __init__(self, **kwargs):
+            self.aio = SimpleNamespace(models=_FakeAsyncModels())
+
+    monkeypatch.setattr("app.gateways.generative_gateway.genai.Client", _FakeGenAIClient)
+
+    dual = DualInferenceGateway(Settings(gemini_api_key="test-key"))
+
+    r_hydrogen_xhigh = await dual.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="p1",
+            model_tier=ModelTier.LOW,
+            reasoning_effort=ReasoningEffort.XHIGH,
+            use_cache=False,
+        )
+    )
+    r_argon_high = await dual.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="p2",
+            model_tier=ModelTier.MID,
+            reasoning_effort=ReasoningEffort.HIGH,
+            use_cache=False,
+        )
+    )
+    r_carbon_low = await dual.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="p3",
+            model_tier=ModelTier.HIGH,
+            reasoning_effort=ReasoningEffort.LOW,
+            use_cache=False,
+        )
+    )
+
+    assert r_hydrogen_xhigh.model_used == "gemini-4-hydrogen"
+    assert r_argon_high.model_used == "gemini-4-argon"
+    assert r_carbon_low.model_used == "gemini-4-carbon"
+    assert called_calls == [
+        ("gemini-4-hydrogen", genai_types.ThinkingLevel.XHIGH),
+        ("gemini-4-argon", genai_types.ThinkingLevel.HIGH),
+        ("gemini-4-carbon", genai_types.ThinkingLevel.LOW),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_gemini_decisions_api_connector_with_mocked_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify google-genai v1beta client.aio.decisions.create mapping for noul/choice/score."""
+    captured: dict = {}
+
+    class _FakeAsyncDecisions:
+        async def create(self, *, model: str, input: str, questions: dict):
+            captured["model"] = model
+            captured["input"] = input
+            captured["questions"] = questions
+            return SimpleNamespace(
+                answers={
+                    "is_ml_ready": SimpleNamespace(
+                        type="noul", noul=0.94, confidence=0.94
+                    ),
+                    "tier_choice": SimpleNamespace(
+                        type="choice",
+                        choice="strong",
+                        confidence=0.91,
+                        probabilities={"weak": 0.02, "medium": 0.07, "strong": 0.91},
+                    ),
+                    "gpu_rubric": SimpleNamespace(
+                        type="score",
+                        score=1.88,
+                        confidence=0.89,
+                        probabilities={"0": 0.02, "1": 0.08, "2": 0.90},
+                    ),
+                },
+                usage=SimpleNamespace(total_input_tokens=42, total_output_tokens=0),
+            )
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            captured["client_kwargs"] = kwargs
+            self.aio = SimpleNamespace(decisions=_FakeAsyncDecisions())
+
+    monkeypatch.setattr("app.gateways.decision_gateway.genai.Client", _FakeClient)
+
+    settings = Settings(gemini_api_key="test-key")
+    gateway = DualInferenceGateway(settings)
+    resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.GEMINI_DECISIONS,
+            input_text="RTX 4080 + 32GB RAM",
+            questions=_sample_decision_questions(),
+        )
+    )
+
+    assert captured["client_kwargs"]["http_options"] == {"api_version": "v1beta"}
+    assert captured["model"] == "gemini-decision-1"
+    assert resp.provider_used == DecisionProvider.GEMINI_DECISIONS
+    assert resp.input_tokens == 42
+    assert resp.output_tokens == 0
+    assert resp.answers["is_ml_ready"].noul_probability == pytest.approx(0.94)
+    assert resp.answers["tier_choice"].semaphore == SemaphoreLevel.STRONG
+    assert resp.answers["gpu_rubric"].expected_score == pytest.approx(1.88)
+
+
+@pytest.mark.asyncio
+async def test_clef_and_jev_connectors_via_httpx_mock_transport() -> None:
+    """Verify Cloudflare Clef and Jev API System 1 HTTP connectors."""
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if "cloudflare.com" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "answers": {
+                            "is_ml_ready": {
+                                "winning_option": "true",
+                                "noul": 0.87,
+                                "normalized_score": 0.87,
+                                "confidence": 0.87,
+                                "probabilities": {"true": 0.87, "false": 0.13},
+                            }
+                        },
+                        "input_tokens": 18,
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "is_ml_ready": {
+                        "winning_option": "true",
+                        "noul": 0.82,
+                        "normalized_score": 0.82,
+                        "confidence": 0.82,
+                        "probabilities": {"true": 0.82, "false": 0.18},
+                    }
+                },
+                "input_tokens": 15,
+            },
+        )
+
+    transport = httpx.MockTransport(_handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        settings = Settings(
+            cloudflare_account_id="cf-acc",
+            cloudflare_api_token="cf-tok",
+            jev_api_key="jev-tok",
+        )
+        dec_gw = DecisionGateway(settings, http_client=client)
+        dual = DualInferenceGateway(settings, decision_gateway=dec_gw)
+        single_q = [_sample_decision_questions()[0]]
+
+        clef_resp = await dual.evaluate_decision(
+            DecisionEvaluationRequest(
+                provider=DecisionProvider.CLOUDFLARE_CLEF,
+                input_text="RTX 4060",
+                questions=single_q,
+            )
+        )
+        assert clef_resp.provider_used == DecisionProvider.CLOUDFLARE_CLEF
+        assert clef_resp.output_tokens == 0
+        assert clef_resp.answers["is_ml_ready"].semaphore == SemaphoreLevel.STRONG
+
+        jev_resp = await dual.evaluate_decision(
+            DecisionEvaluationRequest(
+                provider=DecisionProvider.JEV_API,
+                input_text="RTX 4060",
+                questions=single_q,
+            )
+        )
+        assert jev_resp.provider_used == DecisionProvider.JEV_API
+        assert jev_resp.output_tokens == 0
+
+
+@pytest.mark.asyncio
+async def test_sha256_cache_and_circuit_breaker_failover() -> None:
+    """Verify SHA-256 cache hits consume 0 tokens and Circuit Breaker fails over automatically."""
+    calls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        calls.append(url)
+        if "11434" in url:
+            return httpx.Response(503, text="Ollama tunnel offline")
+        if "openai.com" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": "Fallback answer from BYOK"}}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                },
+            )
+        return httpx.Response(500)
+
+    transport = httpx.MockTransport(_handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        settings = Settings(decision_circuit_breaker_threshold=2)
+        gen_gw = GenerativeGateway(settings, http_client=client)
+        dual = DualInferenceGateway(settings, generative_gateway=gen_gw)
+
+        # First call fails on ollama_local and fails over to byok_openai_compatible
+        resp1 = await dual.synthesize(
+            GenerativeSynthesisRequest(
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.OLLAMA_LOCAL,
+                prompt="Draft tailored summary",
+                byok_api_key="sk-test-byok",
+                fallback_providers=[GenerativeProvider.BYOK_OPENAI_COMPATIBLE],
+            )
+        )
+        assert resp1.provider_used == GenerativeProvider.BYOK_OPENAI_COMPATIBLE
+        assert resp1.fallback_triggered is True
+        assert "Fallback answer" in resp1.output_text
+
+        # Second call trips circuit breaker threshold=2 on ollama_local
+        await dual.synthesize(
+            GenerativeSynthesisRequest(
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.OLLAMA_LOCAL,
+                prompt="Second prompt",
+                byok_api_key="sk-test-byok",
+                fallback_providers=[GenerativeProvider.BYOK_OPENAI_COMPATIBLE],
+            )
+        )
+        health = {h.provider_id: h for h in dual.get_provider_health()}
+        assert health[GenerativeProvider.OLLAMA_LOCAL.value].circuit_open is True
+
+        # Third call skips ollama_local completely because circuit is open
+        ollama_calls_before = sum(1 for u in calls if "11434" in u)
+        await dual.synthesize(
+            GenerativeSynthesisRequest(
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.OLLAMA_LOCAL,
+                prompt="Third prompt",
+                byok_api_key="sk-test-byok",
+                fallback_providers=[GenerativeProvider.BYOK_OPENAI_COMPATIBLE],
+            )
+        )
+        ollama_calls_after = sum(1 for u in calls if "11434" in u)
+        assert ollama_calls_after == ollama_calls_before
+
+    # SHA-256 caching test on DecisionGateway (0 tokens on cache hit)
+    cache_gw = DualInferenceGateway(Settings())
+    req = DecisionEvaluationRequest(
+        site_id="s1",
+        plane=InferencePlane.DATA_PLANE,
+        provider=DecisionProvider.CALIBRATED_FALLBACK,
+        input_text="Same laptop payload",
+        questions=[_sample_decision_questions()[0]],
+    )
+    first = await cache_gw.evaluate_decision(req)
+    second = await cache_gw.evaluate_decision(req)
+    assert first.cached is False
+    assert first.input_tokens > 0
+    assert second.cached is True
+    assert second.input_tokens == 0
+    assert second.output_tokens == 0
+    assert first.cache_key_sha256 == second.cache_key_sha256
+
+
+@pytest.mark.asyncio
+async def test_plane_isolation_data_plane_rate_limit_does_not_block_control_plane() -> None:
+    """Data Plane HTTP 429 abuse must never block Admin Control Plane operations."""
+    settings = Settings(data_plane_rate_limit_per_min=2)
+    dual = DualInferenceGateway(settings)
+    q = [_sample_decision_questions()[0]]
+
+    for _ in range(2):
+        await dual.evaluate_decision(
+            DecisionEvaluationRequest(
+                site_id="public-site",
+                plane=InferencePlane.DATA_PLANE,
+                provider=DecisionProvider.CALIBRATED_FALLBACK,
+                input_text="Visitor query",
+                questions=q,
+                client_ip="203.0.113.5",
+                use_cache=False,
+            )
+        )
+
+    with pytest.raises(RateLimitExceededError):
+        await dual.evaluate_decision(
+            DecisionEvaluationRequest(
+                site_id="public-site",
+                plane=InferencePlane.DATA_PLANE,
+                provider=DecisionProvider.CALIBRATED_FALLBACK,
+                input_text="Abusive burst query",
+                questions=q,
+                client_ip="203.0.113.5",
+                use_cache=False,
+            )
+        )
+
+    # Control plane stays completely unaffected
+    admin_resp = await dual.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="public-site",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=DecisionProvider.CALIBRATED_FALLBACK,
+            input_text="Admin evaluation",
+            questions=q,
+            use_cache=False,
+        )
+    )
+    assert admin_resp.plane == InferencePlane.CONTROL_PLANE
+    ctrl_quota, data_quota = dual.get_quota_snapshots()
+    assert data_quota.rate_limited_requests == 1
+    assert ctrl_quota.rate_limited_requests == 0
+
+
+@pytest.mark.asyncio
+async def test_generative_vertex_switch_and_embeddings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify USE_VERTEX_AI flag alternates google-genai client between AI Studio and Vertex."""
+    init_calls: list[dict] = []
+
+    class _FakeAsyncModels:
+        async def generate_content(self, *, model: str, contents: str, config):
+            return SimpleNamespace(
+                text=f"Generated by {model}",
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10, candidates_token_count=5
+                ),
+            )
+
+        async def embed_content(self, *, model: str, contents: list[str]):
+            return SimpleNamespace(
+                embeddings=[SimpleNamespace(values=[0.1] * 768) for _ in contents]
+            )
+
+    class _FakeGenAIClient:
+        def __init__(self, **kwargs):
+            init_calls.append(kwargs)
+            self.aio = SimpleNamespace(models=_FakeAsyncModels())
+
+    monkeypatch.setattr("app.gateways.generative_gateway.genai.Client", _FakeGenAIClient)
+
+    settings = Settings(gemini_api_key="ai-studio-key", use_vertex_ai=False)
+    dual = DualInferenceGateway(settings)
+
+    # Default (AI Studio)
+    res_studio = await dual.synthesize(
+        GenerativeSynthesisRequest(prompt="Hello", use_vertex_ai=False)
+    )
+    assert res_studio.provider_used == GenerativeProvider.GEMINI_AI_STUDIO
+    assert init_calls[-1]["vertexai"] is False
+
+    # Override to Vertex AI
+    res_vertex = await dual.synthesize(
+        GenerativeSynthesisRequest(prompt="Hello Vertex", use_vertex_ai=True)
+    )
+    assert res_vertex.provider_used == GenerativeProvider.VERTEX_AI
+    assert init_calls[-1]["vertexai"] is True
+
+    emb = await dual.generate_embeddings(EmbeddingRequest(texts=["Chunk 1", "Chunk 2"]))
+    assert emb.dimensions == 768
+    assert len(emb.vectors) == 2
+
+    # Missing BYOK key raises ProviderExecutionError
+    with pytest.raises(ProviderExecutionError):
+        await dual.synthesize(
+            GenerativeSynthesisRequest(
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                prompt="No key",
+                fallback_providers=[],
+            )
+        )
+
+
+def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
+    """Verify Control Plane Bearer auth and full /plan -> /build -> public /ai-action flow."""
+    settings = Settings(mcp_admin_token="secret-admin-token")
+    app = create_app(settings)
+    client = TestClient(app)
+
+    # Public healthcheck
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    # Admin auth enforced
+    unauth = client.get("/api/v1/admin/sites")
+    assert unauth.status_code == 401
+
+    headers = {"Authorization": "Bearer secret-admin-token"}
+
+    # Invalid effort (xhigh on argon mid tier) rejected cleanly with 422
+    invalid_plan = client.post(
+        "/api/v1/admin/sites/plan",
+        headers=headers,
+        json={
+            "site_id": "laptop-radar",
+            "subdomain": "laptop-radar",
+            "site_title": "Laptop Comparator",
+            "goal_prompt": "Compare laptops.",
+            "planner_model_tier": "mid",
+            "planner_effort": "xhigh",
+        },
+    )
+    assert invalid_plan.status_code == 422
+
+    # 1. Plan (hydrogen default low tier with xhigh thinking effort)
+    plan_resp = client.post(
+        "/api/v1/admin/sites/plan",
+        headers=headers,
+        json={
+            "site_id": "laptop-radar",
+            "subdomain": "laptop-radar",
+            "site_title": "Laptop Comparator",
+            "goal_prompt": "Compare laptops using calibrated semaphore ratings.",
+            "planner_model_tier": "low",
+            "planner_effort": "xhigh",
+            "preferred_decision_provider": "calibrated_fallback",
+        },
+    )
+    assert plan_resp.status_code == 200
+    blueprint = plan_resp.json()["blueprint"]
+    rag_binding = next(
+        b for b in blueprint["inference_bindings"] if b["widget_id"] == "rag-assistant"
+    )
+    assert rag_binding["model_tier"] == "low"
+    assert rag_binding["reasoning_effort"] == "xhigh"
+    assert rag_binding["model_name"] == "gemini-4-hydrogen"
+
+    # 2. Build
+    build_resp = client.post(
+        "/api/v1/admin/sites/build",
+        headers=headers,
+        json={"blueprint": blueprint, "publish_immediately": True},
+    )
+    assert build_resp.status_code == 200
+    assert build_resp.json()["site_spec"]["site_id"] == "laptop-radar"
+
+    # 3. Signed URL
+    signed_resp = client.post(
+        "/api/v1/admin/media/signed-url",
+        headers=headers,
+        json={
+            "site_id": "laptop-radar",
+            "files": [
+                {
+                    "filename": "demo.mp4",
+                    "content_type": "video/mp4",
+                    "size_bytes": 1024000,
+                }
+            ],
+        },
+    )
+    assert signed_resp.status_code == 200
+    assert "storage.googleapis.com" in signed_resp.json()["targets"][0]["upload_url"]
+
+    # 4. Public Data Plane spec + collection (0 tokens) + System 1 ai-action
+    spec_resp = client.get("/api/v1/sites/laptop-radar/spec")
+    assert spec_resp.status_code == 200
+
+    col_resp = client.get("/api/v1/sites/laptop-radar/collections/projects")
+    assert col_resp.status_code == 200
+    assert col_resp.json()["tokens_consumed"] == 0
+
+    action_resp = client.post(
+        "/api/v1/sites/laptop-radar/ai-action",
+        json={
+            "widget_id": "system1-evaluator",
+            "locale": "es",
+            "input_text": "RTX 4070, 32GB RAM, OLED display, NVMe SSD",
+        },
+    )
+    assert action_resp.status_code == 200
+    action_data = action_resp.json()
+    assert action_data["engine_used"] == "DECISION_MODEL"
+    assert action_data["output_tokens"] == 0
+    assert "overall_fit" in json.dumps(action_data["decision_answers"])
+
+    # 5. Chaos 500 endpoint
+    chaos_resp = client.post(
+        "/api/v1/admin/chaos/trigger-500",
+        headers=headers,
+        json={"reason": "test-alert", "notify_telegram": True},
+    )
+    assert chaos_resp.status_code == 500
