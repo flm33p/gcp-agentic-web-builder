@@ -1,0 +1,111 @@
+"""Common strict Pydantic v2 base models and domain enumerations."""
+
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict
+
+
+class StrictBaseModel(BaseModel):
+    """Base model enforcing strict validation for OpenAPI 3.1 contract fidelity."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+        validate_assignment=True,
+        str_strip_whitespace=True,
+    )
+
+
+class LocaleCode(StrEnum):
+    """Supported presentation and generation locales."""
+
+    ES = "es"
+    EN = "en"
+
+
+class StyleTheme(StrEnum):
+    """Styles Refero design token presets for Astro + React output."""
+
+    MINIMAL = "minimal"
+    TERMINAL = "terminal"
+    BENTO = "bento"
+    BRUTALIST = "brutalist"
+
+
+class StorageStrategy(StrEnum):
+    """Data persistence strategy chosen during /plan."""
+
+    FIRESTORE_COLLECTION = "firestore_collection"
+    FIRESTORE_VECTOR_RAG = "firestore_vector_rag"
+    STATIC_CDN = "static_cdn"
+
+
+class InferenceEngineType(StrEnum):
+    """Execution engine assigned to a site widget."""
+
+    DATABASE_ONLY = "DATABASE_ONLY"
+    DECISION_MODEL = "DECISION_MODEL"
+    GENERATIVE_RAG = "GENERATIVE_RAG"
+    SCHEDULED_EXTRACTOR = "SCHEDULED_EXTRACTOR"
+
+
+class InferencePlane(StrEnum):
+    """Strict isolation planes separating admin quota from public visitor traffic."""
+
+    CONTROL_PLANE = "control_plane"
+    DATA_PLANE = "data_plane"
+
+
+class DecisionProvider(StrEnum):
+    """Supported System 1 decision model providers (0 output tokens)."""
+
+    GEMINI_DECISIONS = "gemini_decisions"
+    CLOUDFLARE_CLEF = "cloudflare_clef"
+    JEV_API = "jev_api"
+    CALIBRATED_FALLBACK = "calibrated_fallback"
+
+
+class GenerativeProvider(StrEnum):
+    """Supported System 2 generative and embedding providers."""
+
+    GEMINI_AI_STUDIO = "gemini_ai_studio"
+    VERTEX_AI = "vertex_ai"
+    OLLAMA_LOCAL = "ollama_local"
+    BYOK_OPENAI_COMPATIBLE = "byok_openai_compatible"
+
+
+class DecisionQuestionType(StrEnum):
+    """Typed question modes supported by Gemini Decisions API, Clef, and Jev."""
+
+    NOUL = "noul"
+    CHOICE = "choice"
+    SCORE = "score"
+
+
+class SemaphoreLevel(StrEnum):
+    """Calibrated visual indicator levels for System 1 evaluations."""
+
+    STRONG = "strong"
+    MEDIUM = "medium"
+    WEAK = "weak"
+
+
+class SiteStatus(StrEnum):
+    """Lifecycle states of a managed website."""
+
+    DRAFT = "draft"
+    PLANNED = "planned"
+    BUILDING = "building"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
+    ERROR = "error"
+
+
+class SourceType(StrEnum):
+    """Supported heterogeneous context source types ingested from Flutter Admin."""
+
+    GITHUB_REPO = "github_repo"
+    PDF_DOCUMENT = "pdf_document"
+    MARKDOWN_URL = "markdown_url"
+    RAW_TEXT = "raw_text"
+    MEDIA_ASSET = "media_asset"

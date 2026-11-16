@@ -1,0 +1,262 @@
+"""Inference configuration and Dual Gateway execution contracts (System 1 & System 2)."""
+
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from app.schemas.common import (
+    DecisionProvider,
+    DecisionQuestionType,
+    GenerativeProvider,
+    InferenceEngineType,
+    InferencePlane,
+    LocaleCode,
+    SemaphoreLevel,
+    StrictBaseModel,
+)
+
+
+class RateLimitPolicy(StrictBaseModel):
+    """Per-IP and daily quota limits enforced on the public Data Plane."""
+
+    requests_per_minute: int = Field(default=30, ge=1, le=600)
+    requests_per_day: int = Field(default=500, ge=1, le=50000)
+    burst_limit: int = Field(default=10, ge=1, le=100)
+
+
+class CachePolicy(StrictBaseModel):
+    """SHA-256 deterministic response cache settings."""
+
+    enabled: bool = Field(default=True)
+    ttl_seconds: int = Field(default=3600, ge=0, le=2592000)
+    hash_algorithm: Literal["sha256"] = Field(default="sha256")
+
+
+class FallbackPolicy(StrictBaseModel):
+    """Circuit-breaker and failover policy across providers."""
+
+    circuit_breaker_enabled: bool = Field(default=True)
+    failure_threshold: int = Field(default=3, ge=1, le=20)
+    cooldown_seconds: int = Field(default=60, ge=5, le=3600)
+    fallback_providers: list[str] = Field(
+        default_factory=list,
+        description="Ordered list of fallback provider identifiers.",
+    )
+
+
+class DecisionQuestionSpec(StrictBaseModel):
+    """Structured decision question compatible with gemini-decision-1, Clef, and Jev."""
+
+    question_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-zA-Z0-9_-]+$",
+    )
+    type: DecisionQuestionType = Field(
+        ...,
+        description="Question mode: noul (boolean), choice (single-select), score (rubric).",
+    )
+    instructions: str = Field(..., min_length=1, max_length=4000)
+    noul_true_description: str | None = Field(
+        default=None,
+        description="Optional criteria description for true outcome when type='noul'.",
+    )
+    noul_false_description: str | None = Field(
+        default=None,
+        description="Optional criteria description for false outcome when type='noul'.",
+    )
+    choice_criteria: dict[str, str] | None = Field(
+        default=None,
+        description="Map of option_id -> rubric description (2..255 items) when type='choice'.",
+    )
+    score_criteria: list[str] | None = Field(
+        default=None,
+        description="Ordered rubric levels from lowest (0) to highest (N-1) when type='score'.",
+    )
+
+    @model_validator(mode="after")
+    def validate_criteria_for_type(self) -> "DecisionQuestionSpec":
+        """Ensure type-specific rubric or option criteria are well-formed."""
+        if self.type == DecisionQuestionType.CHOICE:
+            if not self.choice_criteria or not (2 <= len(self.choice_criteria) <= 255):
+                raise ValueError("choice questions require between 2 and 255 choice_criteria items.")
+            for opt_id in self.choice_criteria:
+                if not opt_id.strip():
+                    raise ValueError("choice_criteria option IDs must be non-empty.")
+        elif self.type == DecisionQuestionType.SCORE:
+            if not self.score_criteria or not (2 <= len(self.score_criteria) <= 255):
+                raise ValueError("score questions require between 2 and 255 score_criteria levels.")
+            for level_desc in self.score_criteria:
+                if not level_desc.strip():
+                    raise ValueError("score_criteria level descriptions must be non-empty.")
+        return self
+
+
+class InferenceBinding(StrictBaseModel):
+    """Per-widget inference routing, quota, fallback, and cache specification."""
+
+    binding_id: str = Field(..., min_length=1, max_length=128)
+    widget_id: str = Field(..., min_length=1, max_length=128)
+    plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
+    engine_type: InferenceEngineType
+    primary_provider: DecisionProvider | GenerativeProvider | Literal["firestore_native"]
+    model_name: str = Field(..., min_length=1, max_length=128)
+    use_vertex_ai: bool = Field(
+        default=False,
+        description="Toggle between Vertex AI (true) and Google AI Studio Free Tier (false).",
+    )
+    allow_visitor_byok: bool = Field(
+        default=False,
+        description="Whether public visitors can supply their own API key for this widget.",
+    )
+    system_instructions: str | None = Field(default=None, max_length=4000)
+    decision_questions: list[DecisionQuestionSpec] = Field(default_factory=list)
+    rag_collection: str | None = Field(default=None, max_length=128)
+    top_k: int = Field(default=4, ge=1, le=20)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    max_output_tokens: int = Field(default=1024, ge=0, le=8192)
+    rate_limit: RateLimitPolicy = Field(default_factory=RateLimitPolicy)
+    cache: CachePolicy = Field(default_factory=CachePolicy)
+    fallback: FallbackPolicy = Field(default_factory=FallbackPolicy)
+
+
+class DecisionEvaluationRequest(StrictBaseModel):
+    """Input payload for System 1 parallel decision evaluation."""
+
+    site_id: str = Field(default="global", min_length=1, max_length=128)
+    widget_id: str = Field(default="decision-widget", min_length=1, max_length=128)
+    plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
+    provider: DecisionProvider | None = Field(
+        default=None,
+        description="Explicit System 1 provider override.",
+    )
+    model_name: str | None = Field(default=None, max_length=128)
+    input_text: str = Field(
+        ...,
+        min_length=1,
+        max_length=100000,
+        description="Shared context evaluated once across all questions.",
+    )
+    questions: list[DecisionQuestionSpec] = Field(..., min_length=1, max_length=1000)
+    fallback_providers: list[DecisionProvider] = Field(
+        default_factory=lambda: [
+            DecisionProvider.CLOUDFLARE_CLEF,
+            DecisionProvider.JEV_API,
+            DecisionProvider.CALIBRATED_FALLBACK,
+        ]
+    )
+    use_cache: bool = Field(default=True)
+    client_ip: str | None = Field(default=None, max_length=64)
+
+
+class DecisionOptionProbability(StrictBaseModel):
+    """Calibrated probability associated with a candidate choice or rubric level."""
+
+    option_id: str
+    label: str | None = None
+    probability: float = Field(..., ge=0.0, le=1.0)
+
+
+class DecisionAnswerResult(StrictBaseModel):
+    """Calibrated result for a single System 1 decision question."""
+
+    question_id: str
+    type: DecisionQuestionType
+    winning_option: str
+    noul_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    expected_score: float | None = Field(default=None, ge=0.0)
+    normalized_score: float = Field(..., ge=0.0, le=1.0)
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    semaphore: SemaphoreLevel
+    probabilities: list[DecisionOptionProbability] = Field(default_factory=list)
+
+
+class DecisionEvaluationResponse(StrictBaseModel):
+    """Unified output from Gemini Decisions API, Clef, Jev, or Calibrated Fallback."""
+
+    request_id: str
+    plane: InferencePlane
+    provider_used: DecisionProvider
+    model_used: str
+    answers: dict[str, DecisionAnswerResult]
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(
+        default=0,
+        le=0,
+        description="System 1 decision models never generate or bill output tokens.",
+    )
+    latency_ms: float = Field(..., ge=0.0)
+    cached: bool = Field(default=False)
+    cache_key_sha256: str
+    fallback_triggered: bool = Field(default=False)
+
+
+class GenerativeSynthesisRequest(StrictBaseModel):
+    """Input payload for System 2 generative synthesis (Gemini / Vertex / Ollama / BYOK)."""
+
+    site_id: str = Field(default="global", min_length=1, max_length=128)
+    widget_id: str = Field(default="generative-widget", min_length=1, max_length=128)
+    plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
+    provider: GenerativeProvider | None = Field(default=None)
+    model_name: str | None = Field(default=None, max_length=128)
+    use_vertex_ai: bool | None = Field(
+        default=None,
+        description="Overrides global USE_VERTEX_AI switch for this request.",
+    )
+    system_instruction: str | None = Field(default=None, max_length=8000)
+    prompt: str = Field(..., min_length=1, max_length=100000)
+    rag_context: list[str] = Field(default_factory=list)
+    response_locale: LocaleCode = Field(default=LocaleCode.ES)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    max_output_tokens: int = Field(default=1024, ge=1, le=8192)
+    byok_api_key: str | None = Field(
+        default=None,
+        repr=False,
+        description="Optional visitor or admin BYOK key (never persisted or logged).",
+    )
+    fallback_providers: list[GenerativeProvider] = Field(
+        default_factory=lambda: [
+            GenerativeProvider.GEMINI_AI_STUDIO,
+            GenerativeProvider.OLLAMA_LOCAL,
+        ]
+    )
+    use_cache: bool = Field(default=True)
+    client_ip: str | None = Field(default=None, max_length=64)
+
+
+class GenerativeSynthesisResponse(StrictBaseModel):
+    """Output payload returned by System 2 generative providers."""
+
+    request_id: str
+    plane: InferencePlane
+    provider_used: GenerativeProvider
+    model_used: str
+    output_text: str
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    latency_ms: float = Field(..., ge=0.0)
+    cached: bool = Field(default=False)
+    cache_key_sha256: str
+    fallback_triggered: bool = Field(default=False)
+
+
+class EmbeddingRequest(StrictBaseModel):
+    """Input payload for generating vector embeddings."""
+
+    site_id: str = Field(default="global", min_length=1, max_length=128)
+    plane: InferencePlane = Field(default=InferencePlane.CONTROL_PLANE)
+    provider: GenerativeProvider | None = Field(default=None)
+    model_name: str | None = Field(default=None, max_length=128)
+    texts: list[str] = Field(..., min_length=1, max_length=100)
+    use_vertex_ai: bool | None = Field(default=None)
+
+
+class EmbeddingResponse(StrictBaseModel):
+    """Vector embedding output payload."""
+
+    provider_used: GenerativeProvider
+    model_used: str
+    dimensions: int = Field(..., ge=1)
+    vectors: list[list[float]]
+    latency_ms: float = Field(..., ge=0.0)

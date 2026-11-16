@@ -7,9 +7,9 @@
 
 ## 1. Estado General del Proyecto
 
-* **Fase Actual**: **Setup Inicial completado** (`main` -> `develop`). Listos para iniciar el desarrollo del Backend en **Fase 1: Prototipo Backend en Docker**.
-* **Rama Activa**: `develop` (creada desde `main`).
-* **Última Actualización**: 11/11/2026.
+* **Fase Actual**: **Fase 1A completada** (Core, Contratos Pydantic v2, Docker, Dual Inference Gateway y `openapi.json` congelado). Siguiente paso: **Fase 1B** (FastMCP SSE, Telegram Notifier, Signed URLs reales y persistencia Firestore).
+* **Rama Activa**: `feature/phase-1a-core-gateways` (creada desde `develop`).
+* **Última Actualización**: 16/11/2026.
 * **Coste Proyectado**: $0.00 / mes (100% Free Tier en GCP y Cloudflare).
 
 ---
@@ -28,23 +28,25 @@
   - [x] Crear estructura base de carpetas: `/backend`, `/admin_panel`, `/web_engine`, `/infra`, `/chaos`, `/docs` con documentación `README.md` y `.gitkeep`.
   - [x] Añadir `.gitignore` global unificado, plantilla `.env.example` y licencia `MIT` (`LICENSE`).
   - [x] Establecer flujo de ramas Git (`main` -> `develop`).
-- [ ] **Entorno Backend (`uv`)**:
-  - [ ] Configurar entorno backend con `uv` y `pyproject.toml` (FastAPI, Pydantic v2, FastMCP, etc.).
-- [ ] **Dockerización Local**:
-  - [ ] `Dockerfile` multi-stage optimizado para `/backend` (sin dependencias pesadas, <300 MB).
-  - [ ] `docker-compose.yml` para desarrollo local (FastAPI + Emulador Firestore / conexión a Ollama local).
-- [ ] **Modelos de Dominio (Pydantic v2)**:
-  - [ ] `SiteBlueprint` (esquema del plan: secciones, colecciones de BD, índices RAG y asignación de motores).
-  - [ ] `InferenceBinding` (proveedor, cuota, fallback, caché y rate-limiting por widget).
-  - [ ] `SiteSpec` (especificación completa de la web generada).
-- [ ] **Gateway de Inferencia Dual**:
-  - [ ] Conector para Modelos de Decisión "System 1" (`Clef` en Cloudflare Workers AI / `Jev` / fallback calibrado).
-  - [ ] Conector para Modelos Generativos "System 2" (`google-genai` con soporte AI Studio/Vertex + Ollama Local + BYOK).
-- [ ] **Agente Planeador y Constructor**:
-  - [ ] Endpoint `/api/v1/admin/sites/plan` (analiza contexto y devuelve `SiteBlueprint`).
-  - [ ] Endpoint `/api/v1/admin/sites/build` (valida el plan aprobado y genera `SiteSpec`).
-- [ ] **Servicios Auxiliares**:
-  - [ ] Servicio de *Signed URLs* para subida directa de multimedia (imágenes/vídeos) a Cloud Storage.
+- [x] **Entorno Backend (`uv`)**:
+  - [x] Configurar entorno backend con `uv` (`pyproject.toml` y `uv.lock`, Python 3.12, FastAPI, Pydantic v2, `google-genai>=3.2.0`, `httpx`, `mcp`, `pytest`, `ruff`, `bandit`).
+- [x] **Dockerización Local**:
+  - [x] `Dockerfile` multi-stage optimizado para `/backend` (`python:3.12-slim` + `uv`, usuario no privilegiado, sin dependencias pesadas).
+  - [x] `docker-compose.yml` para desarrollo local (FastAPI + Emulador oficial Firestore + conexión a Ollama local vía `host.docker.internal`).
+- [x] **Modelos de Dominio (Pydantic v2)**:
+  - [x] `SiteBlueprint` (esquema del plan: secciones, colecciones de BD, índices RAG y asignación de motores).
+  - [x] `InferenceBinding` (proveedor, cuota, fallback, caché `SHA-256` y rate-limiting por widget).
+  - [x] `SiteSpec` (especificación completa de la web generada, *Styles Refero* e i18n ES/EN).
+  - [x] Exportación determinista del contrato congelado `openapi.json` (OpenAPI 3.1.0) en raíz y `/backend/openapi.json`.
+- [x] **Gateway de Inferencia Dual (`DualInferenceGateway`)**:
+  - [x] Conector System 1 (`DecisionGateway`): **Gemini Decisions API (`gemini-decision-1` vía `google-genai` `v1beta` `decisions.create` con preguntas `noul`, `choice`, `score` y 0 tokens de salida)** + **`Clef`** (Cloudflare Workers AI) + **`Jev` API** + **Fallback Calibrado Determinista**.
+  - [x] Conector System 2 (`GenerativeGateway`): `google-genai` con interruptor `USE_VERTEX_AI` (AI Studio Free Tier / Vertex AI) + Ollama Local + BYOK + Embeddings.
+  - [x] Aislamiento estricto Control Plane vs. Data Plane, Rate Limiter por IP/sitio (`HTTP 429`), caché `SHA-256` (0 tokens en hits) y *Circuit Breaker* con failover automático.
+- [ ] **Agente Planeador y Constructor (Fase 1B: Persistencia Firestore & Agentes avanzados)**:
+  - [x] Contratos tipados y flujo base en memoria para `/api/v1/admin/sites/plan` y `/api/v1/admin/sites/build`.
+  - [ ] Persistencia real en Firestore, integración de fuentes y enriquecimiento agéntico completo (Fase 1B / Fase 2).
+- [ ] **Servicios Auxiliares (Fase 1B)**:
+  - [ ] Servicio real de *Signed URLs* contra Google Cloud Storage (contrato REST ya congelado en Fase 1A).
   - [ ] Notificador de **Telegram** (alertas operativas, sincronizaciones y errores).
   - [ ] Servidor **FastMCP** montado sobre SSE en `/mcp/sse` con autenticación Bearer.
 
@@ -94,17 +96,20 @@
 
 | Método | Endpoint | Plano (Control / Data) | Descripción | Estado |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Público / Infra | Healthcheck de Cloud Run y estado de proveedores IA | Por implementar |
-| `GET` | `/api/v1/admin/sites` | Control Plane | Lista los proyectos web y su estado | Por implementar |
-| `POST` | `/api/v1/admin/sites/plan` | Control Plane | Analiza fuentes y genera propuesta `SiteBlueprint` (`/plan`) | Por implementar |
-| `POST` | `/api/v1/admin/sites/build` | Control Plane | Construye colecciones BD, indexa RAG y publica el `SiteSpec` | Por implementar |
-| `POST` | `/api/v1/admin/sites/{site_id}/sync` | Control Plane | Verifica cambios (`ETag`/`SHA-256`) y actualiza el sitio | Por implementar |
-| `POST` | `/api/v1/admin/media/signed-url` | Control Plane | Genera Signed URLs para subida directa de imágenes/vídeos a GCS | Por implementar |
-| `POST` | `/api/v1/admin/chaos/trigger-500` | Control Plane | Inyecta error controlado para probar alertas en Telegram | Por implementar |
-| `GET` | `/api/v1/sites/{site_id}/spec` | Data Plane | Obtiene el `SiteSpec` publicado de una web (para Astro) | Por implementar |
-| `GET` | `/api/v1/sites/{site_id}/collections/{name}` | Data Plane | Consulta filtrada de colecciones BD (ej. `projects`, `news`) a 0 tokens | Por implementar |
-| `POST` | `/api/v1/sites/{site_id}/ai-action` | Data Plane | Ejecuta acción de visitante aislada (`Clef`/`Jev` o `Gemini` RAG) | Por implementar |
-| `GET/POST` | `/mcp/sse` | Control Plane | Servidor FastMCP sobre SSE para agentes externos (`Claude`/`Cursor`) | Por implementar |
+| `GET` | `/health` | Público / Infra | Healthcheck de Cloud Run, circuitos y cuotas por plano | Implementado (Fase 1A) |
+| `POST` | `/api/v1/gateways/decision` | Dual (Control / Data) | Evaluación System 1 (`gemini-decision-1`/`Clef`/`Jev`/fallback) a 0 output tokens | Implementado (Fase 1A) |
+| `POST` | `/api/v1/gateways/generative` | Dual (Control / Data) | Síntesis System 2 (`Gemini` AI Studio/Vertex, `Ollama`, `BYOK`) | Implementado (Fase 1A) |
+| `POST` | `/api/v1/gateways/embeddings` | Control / RAG | Generación de embeddings densos para Firestore Vector Search | Implementado (Fase 1A) |
+| `GET` | `/api/v1/admin/sites` | Control Plane | Lista los proyectos web y su estado | Contrato + Base en memoria (Fase 1A) |
+| `POST` | `/api/v1/admin/sites/plan` | Control Plane | Analiza fuentes y genera propuesta `SiteBlueprint` (`/plan`) | Contrato + Base en memoria (Fase 1A) |
+| `POST` | `/api/v1/admin/sites/build` | Control Plane | Construye colecciones BD, indexa RAG y publica el `SiteSpec` | Contrato + Base en memoria (Fase 1A) |
+| `POST` | `/api/v1/admin/sites/{site_id}/sync` | Control Plane | Verifica cambios (`ETag`/`SHA-256`) y actualiza el sitio | Contrato + Stub (Fase 1A) |
+| `POST` | `/api/v1/admin/media/signed-url` | Control Plane | Genera Signed URLs para subida directa de imágenes/vídeos a GCS | Contrato + Stub GCS (Fase 1A) |
+| `POST` | `/api/v1/admin/chaos/trigger-500` | Control Plane | Inyecta error controlado para probar alertas en Telegram | Implementado (Fase 1A, alerta TG en 1B) |
+| `GET` | `/api/v1/sites/{site_id}/spec` | Data Plane | Obtiene el `SiteSpec` publicado de una web (para Astro) | Implementado sobre registro local (Fase 1A) |
+| `GET` | `/api/v1/sites/{site_id}/collections/{name}` | Data Plane | Consulta filtrada de colecciones BD (ej. `projects`, `news`) a 0 tokens | Implementado sobre registro local (Fase 1A) |
+| `POST` | `/api/v1/sites/{site_id}/ai-action` | Data Plane | Ejecuta acción de visitante aislada (`gemini-decision-1`/`Clef`/`Jev` o `Gemini` RAG) | Implementado con Gateway Dual (Fase 1A) |
+| `GET/POST` | `/mcp/sse` | Control Plane | Servidor FastMCP sobre SSE para agentes externos (`Claude`/`Cursor`) | Por implementar (Fase 1B) |
 
 ---
 
@@ -118,3 +123,4 @@
 * **ADR-006 (Agente `/plan` y Colecciones Dinámicas)**: Antes de construir una web, el agente `/plan` propone un `SiteBlueprint` recomendando qué secciones deben usar colecciones estructuradas en Firestore (ej. `projects`), cuáles búsqueda vectorial RAG y qué motor IA asignar a cada widget.
 * **ADR-007 (FastMCP sobre SSE)**: El servidor MCP se monta como sub-aplicación ASGI sobre SSE en `/mcp/sse`, protegido con `Bearer Token`, reutilizando los servicios internos y auditando cada acción en Telegram.
 * **ADR-008 (Monorepo Setup & Git Flow `main` -> `develop`)**: Se establece la estructura base del monorepo (`/backend`, `/admin_panel`, `/web_engine`, `/infra`, `/chaos`, `/docs`), un `.gitignore` integral multi-stack y la transición de trabajo activo a la rama `develop` siguiendo *Conventional Commits*, consolidando `AGENTS.md` como única fuente de verdad para reglas agénticas.
+* **ADR-009 (Gemini Decisions API `gemini-decision-1` & Contrato Congelado `openapi.json`)**: Se integra la nueva **Gemini Decisions API (`gemini-decision-1` en `google-genai>=3.2.0`, `v1beta` `client.aio.decisions.create`)** como motor System 1 principal junto a `Clef` (Cloudflare Workers AI), `Jev` API y un `CalibratedFallback` offline, soportando preguntas tipadas `noul`, `choice` y `score` con **0 tokens de salida facturados**. Asimismo, se congelan los contratos estrictos Pydantic v2 (`extra="forbid"`) y se exporta de forma determinista el contrato `openapi.json` (OpenAPI `3.1.0`) en la raíz del repositorio y en `backend/openapi.json` antes de iniciar los frontends en Astro y Flutter.

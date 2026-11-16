@@ -29,7 +29,7 @@ Este documento contiene las reglas de arquitectura, restricciones técnicas y di
   * Solo para el administrador. Se utiliza para `/plan` y construcción de sitios con modelos potentes (Gemini Pro, Claude, Ollama local o BYOK).
 * **Plano de Datos (Visitantes - Webs Públicas)**:
   * Las cuotas y claves de los visitantes están **estrictamente aisladas** del Plano de Control.
-  * **Modelos de Decisión "System 1" (`Clef` en Cloudflare Workers AI / `Jev`)**: Se utilizan para clasificaciones cerradas, rúbricas y semáforos (evaluación paralela de probabilidades en ~50–200 ms).
+  * **Modelos de Decisión "System 1" (`Gemini Decisions API` [`gemini-decision-1`] / `Clef` en Cloudflare Workers AI / `Jev`)**: Se utilizan para clasificaciones cerradas, routing, rúbricas (`score`), selección única (`choice`) y comprobaciones booleanas (`noul`) con evaluación paralela en una sola pasada (~50–200 ms), probabilidades calibradas y **0 tokens de salida facturados** (`client.decisions.create` en `google-genai` `v1beta`).
   * **Modelos Generativos "System 2" (`Gemini Flash` / `Local` / `BYOK`)**: Solo para redacción de texto abierto o síntesis RAG (ej. generar un CV adaptado en PDF). Se usa el SDK oficial `google-genai` con interruptor `USE_VERTEX_AI=true|false` para alternar sin cambios de código entre **Vertex AI** (créditos iniciales GCP + IAM) y **Google AI Studio** (Free Tier perpetuo).
   * **Motor Base de Datos (0 Tokens)**: Secciones repetitivas (ej. `projects` o `news`) se consultan directamente en Firestore sin invocar LLMs en tiempo de visita.
   * **Detección Serverless (`ETag` + `SHA-256`)**: Evitar recalcular embeddings si el texto limpio de una fuente (`markdown.new`) no ha variado.

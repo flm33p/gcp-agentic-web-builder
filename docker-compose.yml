@@ -1,0 +1,61 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: agentic-web-builder-backend
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      PORT: 8080
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MCP_ADMIN_TOKEN: ${MCP_ADMIN_TOKEN:-dev-mcp-admin-token}
+      GCP_PROJECT_ID: ${GCP_PROJECT_ID:-local-dev-project}
+      GCP_REGION: ${GCP_REGION:-us-central1}
+      FIRESTORE_DATABASE: ${FIRESTORE_DATABASE:-(default)}
+      FIRESTORE_EMULATOR_HOST: firestore-emulator:8085
+      GCS_MEDIA_BUCKET: ${GCS_MEDIA_BUCKET:-local-media-bucket}
+      USE_VERTEX_AI: ${USE_VERTEX_AI:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_FLASH_MODEL: ${GEMINI_FLASH_MODEL:-gemini-2.5-flash}
+      GEMINI_PRO_MODEL: ${GEMINI_PRO_MODEL:-gemini-2.5-pro}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-text-embedding-004}
+      GEMINI_DECISION_MODEL: ${GEMINI_DECISION_MODEL:-gemini-decision-1}
+      DECISION_DEFAULT_PROVIDER: ${DECISION_DEFAULT_PROVIDER:-gemini_decisions}
+      CF_CLEF_MODEL: ${CF_CLEF_MODEL:-@cf/clef/clef-flash}
+      JEV_API_URL: ${JEV_API_URL:-https://api.jev.ai/v1/decide}
+      JEV_API_KEY: ${JEV_API_KEY:-}
+      GENERATIVE_DEFAULT_PROVIDER: ${GENERATIVE_DEFAULT_PROVIDER:-gemini_ai_studio}
+      DATA_PLANE_RATE_LIMIT_PER_MIN: ${DATA_PLANE_RATE_LIMIT_PER_MIN:-30}
+      DECISION_CIRCUIT_BREAKER_THRESHOLD: ${DECISION_CIRCUIT_BREAKER_THRESHOLD:-3}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-llama3.2}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - firestore-emulator
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    restart: unless-stopped
+
+  firestore-emulator:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    container_name: agentic-web-builder-firestore
+    command: >
+      gcloud beta emulators firestore start
+      --host-port=0.0.0.0:8085
+      --project=${GCP_PROJECT_ID:-local-dev-project}
+    ports:
+      - "8085:8085"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    restart: unless-stopped
