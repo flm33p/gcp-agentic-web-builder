@@ -140,7 +140,7 @@ async def plan_site(
         )
     )
     gen_model = body.planner_model or gateway.generative_gateway.default_model_for(
-        gen_provider, InferencePlane.CONTROL_PLANE, body.planner_effort
+        gen_provider, InferencePlane.CONTROL_PLANE, body.planner_model_tier
     )
 
     # Structural collection recommended for 0-token runtime filtering
@@ -239,7 +239,8 @@ async def plan_site(
                 if settings.use_vertex_ai
                 else GenerativeProvider.GEMINI_AI_STUDIO
             ),
-            model_name=settings.resolve_gemini_model(body.planner_effort),
+            model_name=settings.resolve_gemini_model(body.planner_model_tier),
+            model_tier=body.planner_model_tier,
             reasoning_effort=body.planner_effort,
             use_vertex_ai=settings.use_vertex_ai,
             allow_visitor_byok=True,
@@ -336,6 +337,7 @@ async def plan_site(
                     plane=InferencePlane.CONTROL_PLANE,
                     provider=gen_provider,
                     model_name=gen_model,
+                    model_tier=body.planner_model_tier,
                     reasoning_effort=body.planner_effort,
                     prompt=(
                         "Summarize in 2 concise sentences why this architecture splits "

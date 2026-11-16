@@ -74,12 +74,22 @@ class GenerativeProvider(StrEnum):
     BYOK_OPENAI_COMPATIBLE = "byok_openai_compatible"
 
 
-class ReasoningEffort(StrEnum):
-    """Reasoning effort selector exposed in Flutter Admin (low=hydrogen, mid=argon, high=carbon)."""
+class ModelTier(StrEnum):
+    """Generic model capacity tier (low=hydrogen default, mid=argon, high=carbon)."""
 
     LOW = "low"
     MID = "mid"
     HIGH = "high"
+
+
+class ReasoningEffort(StrEnum):
+    """Per-model thinking/reasoning effort mapped to google.genai.types.ThinkingLevel."""
+
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
 
 
 class DecisionQuestionType(StrEnum):

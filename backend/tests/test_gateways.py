@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError, RateLimitExceededError
@@ -20,6 +21,7 @@ from app.schemas.common import (
     DecisionQuestionType,
     GenerativeProvider,
     InferencePlane,
+    ModelTier,
     ReasoningEffort,
     SemaphoreLevel,
 )
@@ -155,15 +157,20 @@ async def test_calibrated_fallback_is_domain_agnostic_using_runtime_rubrics() ->
 
 
 @pytest.mark.asyncio
-async def test_reasoning_effort_selector_maps_to_updated_gemini_models(
+async def test_model_tier_and_per_model_thinking_effort_mapping(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify generic low/mid/high effort selector maps to hydrogen/argon/carbon."""
-    called_models: list[str] = []
+    """Verify ModelTier (low/mid/high) maps to hydrogen/argon/carbon and passes ThinkingLevel."""
+    called_calls: list[tuple[str, genai_types.ThinkingLevel | None]] = []
 
     class _FakeAsyncModels:
         async def generate_content(self, *, model: str, contents: str, config):
-            called_models.append(model)
+            level = (
+                config.thinking_config.thinking_level
+                if config and config.thinking_config
+                else None
+            )
+            called_calls.append((model, level))
             return SimpleNamespace(
                 text=f"ok:{model}",
                 usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=2),
@@ -177,24 +184,39 @@ async def test_reasoning_effort_selector_maps_to_updated_gemini_models(
 
     dual = DualInferenceGateway(Settings(gemini_api_key="test-key"))
 
-    r_low = await dual.synthesize(
-        GenerativeSynthesisRequest(prompt="p1", use_cache=False)
-    )
-    r_mid = await dual.synthesize(
+    r_hydrogen_xhigh = await dual.synthesize(
         GenerativeSynthesisRequest(
-            prompt="p2", reasoning_effort=ReasoningEffort.MID, use_cache=False
+            prompt="p1",
+            model_tier=ModelTier.LOW,
+            reasoning_effort=ReasoningEffort.XHIGH,
+            use_cache=False,
         )
     )
-    r_high = await dual.synthesize(
+    r_argon_high = await dual.synthesize(
         GenerativeSynthesisRequest(
-            prompt="p3", reasoning_effort=ReasoningEffort.HIGH, use_cache=False
+            prompt="p2",
+            model_tier=ModelTier.MID,
+            reasoning_effort=ReasoningEffort.HIGH,
+            use_cache=False,
+        )
+    )
+    r_carbon_low = await dual.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="p3",
+            model_tier=ModelTier.HIGH,
+            reasoning_effort=ReasoningEffort.LOW,
+            use_cache=False,
         )
     )
 
-    assert r_low.model_used == "gemini-4-hydrogen"
-    assert r_mid.model_used == "gemini-4-argon"
-    assert r_high.model_used == "gemini-4-carbon"
-    assert called_models == ["gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon"]
+    assert r_hydrogen_xhigh.model_used == "gemini-4-hydrogen"
+    assert r_argon_high.model_used == "gemini-4-argon"
+    assert r_carbon_low.model_used == "gemini-4-carbon"
+    assert called_calls == [
+        ("gemini-4-hydrogen", genai_types.ThinkingLevel.XHIGH),
+        ("gemini-4-argon", genai_types.ThinkingLevel.HIGH),
+        ("gemini-4-carbon", genai_types.ThinkingLevel.LOW),
+    ]
 
 
 @pytest.mark.asyncio
@@ -544,7 +566,22 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
 
     headers = {"Authorization": "Bearer secret-admin-token"}
 
-    # 1. Plan (testing effort selector override -> high)
+    # Invalid effort (xhigh on argon mid tier) rejected cleanly with 422
+    invalid_plan = client.post(
+        "/api/v1/admin/sites/plan",
+        headers=headers,
+        json={
+            "site_id": "laptop-radar",
+            "subdomain": "laptop-radar",
+            "site_title": "Laptop Comparator",
+            "goal_prompt": "Compare laptops.",
+            "planner_model_tier": "mid",
+            "planner_effort": "xhigh",
+        },
+    )
+    assert invalid_plan.status_code == 422
+
+    # 1. Plan (hydrogen default low tier with xhigh thinking effort)
     plan_resp = client.post(
         "/api/v1/admin/sites/plan",
         headers=headers,
@@ -553,7 +590,8 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
             "subdomain": "laptop-radar",
             "site_title": "Laptop Comparator",
             "goal_prompt": "Compare laptops using calibrated semaphore ratings.",
-            "planner_effort": "high",
+            "planner_model_tier": "low",
+            "planner_effort": "xhigh",
             "preferred_decision_provider": "calibrated_fallback",
         },
     )
@@ -562,8 +600,9 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
     rag_binding = next(
         b for b in blueprint["inference_bindings"] if b["widget_id"] == "rag-assistant"
     )
-    assert rag_binding["reasoning_effort"] == "high"
-    assert rag_binding["model_name"] == "gemini-4-carbon"
+    assert rag_binding["model_tier"] == "low"
+    assert rag_binding["reasoning_effort"] == "xhigh"
+    assert rag_binding["model_name"] == "gemini-4-hydrogen"
 
     # 2. Build
     build_resp = client.post(

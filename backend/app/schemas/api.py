@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.schemas.blueprint import ContextSource, SiteBlueprint
 from app.schemas.common import (
@@ -12,6 +12,7 @@ from app.schemas.common import (
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
+    ModelTier,
     ReasoningEffort,
     SiteStatus,
     StrictBaseModel,
@@ -20,6 +21,7 @@ from app.schemas.common import (
 from app.schemas.inference import (
     DecisionAnswerResult,
     DecisionQuestionSpec,
+    validate_model_and_effort,
 )
 from app.schemas.site_spec import SiteSpec
 
@@ -98,9 +100,13 @@ class PlanSiteRequest(StrictBaseModel):
     )
     sources: list[ContextSource] = Field(default_factory=list)
     planner_provider: GenerativeProvider | None = Field(default=None)
+    planner_model_tier: ModelTier = Field(
+        default=ModelTier.LOW,
+        description="Model tier for /plan: low (hydrogen default), mid (argon), high (carbon).",
+    )
     planner_effort: ReasoningEffort = Field(
-        default=ReasoningEffort.LOW,
-        description="Effort tier for /plan agent: low (hydrogen default), mid (argon), high (carbon).",
+        default=ReasoningEffort.HIGH,
+        description="Per-model thinking effort (low, medium, high; xhigh and minimal supported on hydrogen).",
     )
     planner_model: str | None = Field(
         default=None,
@@ -110,6 +116,14 @@ class PlanSiteRequest(StrictBaseModel):
     preferred_decision_provider: DecisionProvider = Field(
         default=DecisionProvider.GEMINI_DECISIONS
     )
+
+    @model_validator(mode="after")
+    def validate_planner_model_and_effort(self) -> "PlanSiteRequest":
+        """Ensure planner_effort is valid for the chosen planner_model or tier."""
+        validate_model_and_effort(
+            self.planner_model, self.planner_model_tier, self.planner_effort
+        )
+        return self
 
 
 class PlanSiteResponse(StrictBaseModel):

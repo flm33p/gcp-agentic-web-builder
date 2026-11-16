@@ -12,7 +12,12 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.schemas.common import GenerativeProvider, InferencePlane, ReasoningEffort
+from app.schemas.common import (
+    GenerativeProvider,
+    InferencePlane,
+    ModelTier,
+    ReasoningEffort,
+)
 from app.schemas.inference import (
     EmbeddingRequest,
     GenerativeSynthesisRequest,
@@ -73,14 +78,14 @@ class GenerativeGateway:
         self,
         provider: GenerativeProvider,
         plane: InferencePlane,
-        effort: ReasoningEffort = ReasoningEffort.LOW,
+        model_tier: ModelTier = ModelTier.LOW,
     ) -> str:
-        """Select model by provider and generic effort selector (low/mid/high)."""
+        """Select model by provider and generic ModelTier (low/mid/high)."""
         if provider in {
             GenerativeProvider.GEMINI_AI_STUDIO,
             GenerativeProvider.VERTEX_AI,
         }:
-            return self._settings.resolve_gemini_model(effort)
+            return self._settings.resolve_gemini_model(model_tier)
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return self._settings.ollama_default_model
         return self._settings.byok_openai_model
@@ -114,6 +119,7 @@ class GenerativeGateway:
                 system_instruction=request.system_instruction,
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
+                reasoning_effort=request.reasoning_effort,
                 api_key=request.byok_api_key or self._settings.gemini_api_key,
             )
         if provider == GenerativeProvider.VERTEX_AI:
@@ -124,6 +130,7 @@ class GenerativeGateway:
                 system_instruction=request.system_instruction,
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
+                reasoning_effort=request.reasoning_effort,
                 api_key=None,
             )
         if provider == GenerativeProvider.OLLAMA_LOCAL:
@@ -248,6 +255,7 @@ class GenerativeGateway:
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
+        reasoning_effort: ReasoningEffort,
         api_key: str | None,
     ) -> tuple[str, int, int]:
         provider = (
@@ -256,10 +264,16 @@ class GenerativeGateway:
             else GenerativeProvider.GEMINI_AI_STUDIO
         )
         client = self._build_genai_client(use_vertex_ai=use_vertex_ai, api_key=api_key)
+        thinking_level = getattr(
+            genai_types.ThinkingLevel,
+            reasoning_effort.name,
+            genai_types.ThinkingLevel.MEDIUM,
+        )
         config = genai_types.GenerateContentConfig(
             system_instruction=system_instruction,
             temperature=temperature,
             max_output_tokens=max_output_tokens,
+            thinking_config=genai_types.ThinkingConfig(thinking_level=thinking_level),
         )
         try:
             response = await client.aio.models.generate_content(

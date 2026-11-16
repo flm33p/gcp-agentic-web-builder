@@ -18,6 +18,7 @@ from app.schemas import (
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
+    ModelTier,
     PageSectionSpec,
     PageSpec,
     RagIndexConfig,
@@ -73,6 +74,42 @@ def test_decision_question_validation_rules() -> None:
     assert valid_score.type == DecisionQuestionType.SCORE
 
 
+def test_per_model_reasoning_effort_validation() -> None:
+    """Hydrogen supports minimal..xhigh, while Argon and Carbon support only low/medium/high."""
+    hydrogen_xhigh = InferenceBinding(
+        binding_id="b-h",
+        widget_id="w-h",
+        engine_type=InferenceEngineType.GENERATIVE_RAG,
+        primary_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        model_name="gemini-4-hydrogen",
+        model_tier=ModelTier.LOW,
+        reasoning_effort=ReasoningEffort.XHIGH,
+    )
+    assert hydrogen_xhigh.reasoning_effort == ReasoningEffort.XHIGH
+
+    with pytest.raises(ValidationError):
+        InferenceBinding(
+            binding_id="b-a",
+            widget_id="w-a",
+            engine_type=InferenceEngineType.GENERATIVE_RAG,
+            primary_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+            model_name="gemini-4-argon",
+            model_tier=ModelTier.MID,
+            reasoning_effort=ReasoningEffort.XHIGH,
+        )
+
+    with pytest.raises(ValidationError):
+        InferenceBinding(
+            binding_id="b-c",
+            widget_id="w-c",
+            engine_type=InferenceEngineType.GENERATIVE_RAG,
+            primary_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+            model_name="gemini-4-carbon",
+            model_tier=ModelTier.HIGH,
+            reasoning_effort=ReasoningEffort.MINIMAL,
+        )
+
+
 def test_site_blueprint_and_site_spec_roundtrip_for_prd_use_cases() -> None:
     """Validate SiteBlueprint -> SiteSpec instantiation covering Decision + RAG + DB."""
     now = datetime.now(UTC)
@@ -116,7 +153,8 @@ def test_site_blueprint_and_site_spec_roundtrip_for_prd_use_cases() -> None:
             engine_type=InferenceEngineType.GENERATIVE_RAG,
             primary_provider=GenerativeProvider.GEMINI_AI_STUDIO,
             model_name="gemini-4-hydrogen",
-            reasoning_effort=ReasoningEffort.LOW,
+            model_tier=ModelTier.LOW,
+            reasoning_effort=ReasoningEffort.MEDIUM,
             use_vertex_ai=False,
             allow_visitor_byok=True,
             rag_collection="cv_chunks",

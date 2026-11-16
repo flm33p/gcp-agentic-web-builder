@@ -5,7 +5,12 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.schemas.common import DecisionProvider, GenerativeProvider, ReasoningEffort
+from app.schemas.common import (
+    DecisionProvider,
+    GenerativeProvider,
+    ModelTier,
+    ReasoningEffort,
+)
 
 
 class Settings(BaseSettings):
@@ -76,14 +81,32 @@ class Settings(BaseSettings):
     request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
 
     def resolve_gemini_model(
-        self, effort: ReasoningEffort = ReasoningEffort.LOW
+        self, tier: ModelTier = ModelTier.LOW
     ) -> str:
-        """Map generic ReasoningEffort (low/mid/high) to configured Gemini model ID."""
-        if effort == ReasoningEffort.HIGH:
+        """Map generic ModelTier (low/mid/high) to configured Gemini model ID."""
+        if tier == ModelTier.HIGH:
             return self.gemini_model_high
-        if effort == ReasoningEffort.MID:
+        if tier == ModelTier.MID:
             return self.gemini_model_mid
         return self.gemini_model_low
+
+    @staticmethod
+    def allowed_efforts_for_model(model_name: str) -> tuple[ReasoningEffort, ...]:
+        """Return supported ReasoningEffort levels for a given model identifier."""
+        lower = model_name.lower()
+        if "argon" in lower or "carbon" in lower:
+            return (
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            )
+        return (
+            ReasoningEffort.MINIMAL,
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+            ReasoningEffort.XHIGH,
+        )
 
 
 @lru_cache(maxsize=1)

@@ -187,6 +187,7 @@ async def execute_visitor_ai_action(
             plane=InferencePlane.DATA_PLANE,
             provider=gen_provider,
             model_name=binding.model_name,
+            model_tier=binding.model_tier,
             reasoning_effort=binding.reasoning_effort,
             use_vertex_ai=binding.use_vertex_ai,
             system_instruction=binding.system_instructions,

@@ -1074,6 +1074,11 @@
             ],
             "title": "Model Name"
           },
+          "model_tier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "low",
+            "description": "Model tier when model_name is omitted: low (hydrogen), mid (argon), high (carbon)."
+          },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
             "default": "data_plane"
@@ -1103,8 +1108,8 @@
           },
           "reasoning_effort": {
             "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "low",
-            "description": "Reasoning effort tier when model_name is not explicitly set."
+            "default": "medium",
+            "description": "Per-model ThinkingConfig effort (minimal, low, medium, high, xhigh)."
           },
           "response_locale": {
             "$ref": "#/components/schemas/LocaleCode",
@@ -1348,6 +1353,11 @@
             "title": "Model Name",
             "type": "string"
           },
+          "model_tier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "low",
+            "description": "Model tier selector: low (hydrogen default), mid (argon), high (carbon)."
+          },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
             "default": "data_plane"
@@ -1384,8 +1394,8 @@
           },
           "reasoning_effort": {
             "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "low",
-            "description": "Effort selector: low (hydrogen default), mid (argon), high (carbon)."
+            "default": "medium",
+            "description": "Per-model thinking effort: minimal/low/medium/high/xhigh (xhigh & minimal only on hydrogen)."
           },
           "system_instructions": {
             "anyOf": [
@@ -1545,6 +1555,16 @@
         "title": "MediaAssetRef",
         "type": "object"
       },
+      "ModelTier": {
+        "description": "Generic model capacity tier (low=hydrogen default, mid=argon, high=carbon).",
+        "enum": [
+          "low",
+          "mid",
+          "high"
+        ],
+        "title": "ModelTier",
+        "type": "string"
+      },
       "PageSectionSpec": {
         "additionalProperties": false,
         "description": "Rendered page section with localized titles and validated components.",
@@ -1648,8 +1668,8 @@
           },
           "planner_effort": {
             "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "low",
-            "description": "Effort tier for /plan agent: low (hydrogen default), mid (argon), high (carbon)."
+            "default": "high",
+            "description": "Per-model thinking effort (low, medium, high; xhigh and minimal supported on hydrogen)."
           },
           "planner_model": {
             "anyOf": [
@@ -1663,6 +1683,11 @@
             ],
             "description": "Optional explicit model override from Admin panel (e.g. Ollama or BYOK model).",
             "title": "Planner Model"
+          },
+          "planner_model_tier": {
+            "$ref": "#/components/schemas/ModelTier",
+            "default": "low",
+            "description": "Model tier for /plan: low (hydrogen default), mid (argon), high (carbon)."
           },
           "planner_provider": {
             "anyOf": [
@@ -1921,11 +1946,13 @@
         "type": "object"
       },
       "ReasoningEffort": {
-        "description": "Reasoning effort selector exposed in Flutter Admin (low=hydrogen, mid=argon, high=carbon).",
+        "description": "Per-model thinking/reasoning effort mapped to google.genai.types.ThinkingLevel.",
         "enum": [
+          "minimal",
           "low",
-          "mid",
-          "high"
+          "medium",
+          "high",
+          "xhigh"
         ],
         "title": "ReasoningEffort",
         "type": "string"

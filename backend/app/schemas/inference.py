@@ -11,10 +11,35 @@ from app.schemas.common import (
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
+    ModelTier,
     ReasoningEffort,
     SemaphoreLevel,
     StrictBaseModel,
 )
+
+
+def validate_model_and_effort(
+    model_name: str | None,
+    model_tier: ModelTier,
+    reasoning_effort: ReasoningEffort,
+) -> None:
+    """Validate that per-model reasoning effort is supported by the selected model/tier."""
+    is_argon_or_carbon = False
+    if model_name:
+        lower = model_name.lower()
+        is_argon_or_carbon = "argon" in lower or "carbon" in lower
+    elif model_tier in {ModelTier.MID, ModelTier.HIGH}:
+        is_argon_or_carbon = True
+
+    if is_argon_or_carbon and reasoning_effort in {
+        ReasoningEffort.MINIMAL,
+        ReasoningEffort.XHIGH,
+    }:
+        target = model_name or f"tier:{model_tier.value}"
+        raise ValueError(
+            f"Reasoning effort '{reasoning_effort.value}' is only supported on "
+            f"hydrogen (low tier), not on '{target}'."
+        )
 
 
 class RateLimitPolicy(StrictBaseModel):
@@ -103,9 +128,13 @@ class InferenceBinding(StrictBaseModel):
     engine_type: InferenceEngineType
     primary_provider: DecisionProvider | GenerativeProvider | Literal["firestore_native"]
     model_name: str = Field(..., min_length=1, max_length=128)
+    model_tier: ModelTier = Field(
+        default=ModelTier.LOW,
+        description="Model tier selector: low (hydrogen default), mid (argon), high (carbon).",
+    )
     reasoning_effort: ReasoningEffort = Field(
-        default=ReasoningEffort.LOW,
-        description="Effort selector: low (hydrogen default), mid (argon), high (carbon).",
+        default=ReasoningEffort.MEDIUM,
+        description="Per-model thinking effort: minimal/low/medium/high/xhigh (xhigh & minimal only on hydrogen).",
     )
     use_vertex_ai: bool = Field(
         default=False,
@@ -124,6 +153,18 @@ class InferenceBinding(StrictBaseModel):
     rate_limit: RateLimitPolicy = Field(default_factory=RateLimitPolicy)
     cache: CachePolicy = Field(default_factory=CachePolicy)
     fallback: FallbackPolicy = Field(default_factory=FallbackPolicy)
+
+    @model_validator(mode="after")
+    def validate_binding_effort(self) -> "InferenceBinding":
+        """Ensure generative widget binding uses a valid effort for its selected model."""
+        if self.engine_type not in {
+            InferenceEngineType.DATABASE_ONLY,
+            InferenceEngineType.DECISION_MODEL,
+        }:
+            validate_model_and_effort(
+                self.model_name, self.model_tier, self.reasoning_effort
+            )
+        return self
 
 
 class DecisionEvaluationRequest(StrictBaseModel):
@@ -205,9 +246,13 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
     provider: GenerativeProvider | None = Field(default=None)
     model_name: str | None = Field(default=None, max_length=128)
+    model_tier: ModelTier = Field(
+        default=ModelTier.LOW,
+        description="Model tier when model_name is omitted: low (hydrogen), mid (argon), high (carbon).",
+    )
     reasoning_effort: ReasoningEffort = Field(
-        default=ReasoningEffort.LOW,
-        description="Reasoning effort tier when model_name is not explicitly set.",
+        default=ReasoningEffort.MEDIUM,
+        description="Per-model ThinkingConfig effort (minimal, low, medium, high, xhigh).",
     )
     use_vertex_ai: bool | None = Field(
         default=None,
@@ -232,6 +277,14 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     )
     use_cache: bool = Field(default=True)
     client_ip: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_request_effort(self) -> "GenerativeSynthesisRequest":
+        """Validate that reasoning_effort is supported by the selected model/tier."""
+        validate_model_and_effort(
+            self.model_name, self.model_tier, self.reasoning_effort
+        )
+        return self
 
 
 class GenerativeSynthesisResponse(StrictBaseModel):
