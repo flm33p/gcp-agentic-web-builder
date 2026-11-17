@@ -3431,6 +3431,45 @@
         ]
       }
     },
+    "/api/v1/sites/{site_id}/export.zip": {
+      "get": {
+        "description": "Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip.",
+        "operationId": "export_published_site_zip_api_v1_sites__site_id__export_zip_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Published Site as Portable ZIP",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
     "/api/v1/sites/{site_id}/spec": {
       "get": {
         "description": "Return immutable published SiteSpec consumed by Astro + React multisite engine.",

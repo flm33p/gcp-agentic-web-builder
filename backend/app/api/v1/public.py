@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.api.v1.dependencies import (
     get_dual_gateway,
@@ -43,6 +43,26 @@ async def get_published_site_spec(
 ) -> SiteSpec:
     """Return immutable published SiteSpec consumed by Astro + React multisite engine."""
     return await site_service.get_published_spec(site_id)
+
+
+@router.get(
+    "/{site_id}/export.zip",
+    summary="Export Published Site as Portable ZIP",
+    responses={200: {"content": {"application/zip": {}}}},
+    response_class=Response,
+)
+async def export_published_site_zip(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> Response:
+    """Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip."""
+    zip_bytes = await site_service.export_site_zip(site_id)
+    safe_name = "".join(ch for ch in site_id if ch.isalnum() or ch in {"-", "_"}) or "site"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-site.zip"'},
+    )
 
 
 @router.get(

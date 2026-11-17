@@ -38,6 +38,8 @@ services:
       BYOK_OPENAI_MODEL: ${BYOK_OPENAI_MODEL:-gpt-6-luna}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      MARKDOWN_NEW_BASE_URL: ${MARKDOWN_NEW_BASE_URL:-https://markdown.new}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

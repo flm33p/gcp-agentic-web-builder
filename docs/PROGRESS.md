@@ -7,9 +7,9 @@
 
 ## 1. Estado General del Proyecto
 
-* **Fase Actual**: **Fase 1 completada (Fase 1A + Fase 1B)** (Core, Gateways Duales, Servicios Compartidos, Persistencia Firestore REST v1/Emulador, Signed URLs V4 reales, Telegram Notifier y servidor FastMCP sobre SSE en `/mcp/sse`). Siguiente paso: **Fase 2** (Conectores de ingesta GitHub/PDF/`markdown.new` y Motor Web `Astro + React`).
-* **Rama Activa**: `feature/phase-1b-agents-mcp` (creada desde `develop`).
-* **Última Actualización**: 16/11/2026.
+* **Fase Actual**: **Fase 2 completada** (Conectores de Ingesta RAG `GitHub API` / `PDF` / `markdown.new` con detector en dos etapas `ETag` + `SHA-256` por chunk contra Firestore, exportación `.zip` y Motor Web Multisitio `/web_engine` en Astro + islas React + *Styles Refero* + Sandbox `iframe` + exportador `.zip`). Siguiente paso: **Fase 3** (Panel de Control Admin en Flutter Web).
+* **Rama Activa**: `feature/phase-2-RAG-web-engine` (creada desde `develop`).
+* **Última Actualización**: 17/11/2026.
 * **Coste Proyectado**: $0.00 / mes (100% Free Tier en GCP y Cloudflare).
 
 ---
@@ -53,16 +53,16 @@
 ---
 
 ### Fase 2: Ingesta RAG (`ETag`/`SHA-256`), Colecciones Dinámicas en BD y Motor Web (`Astro + React`)
-- [ ] **Conectores de Ingesta y Detección de Cambios**:
-  - [ ] Extractor oficial de repositorios de GitHub (`README`, estructura, *releases*).
-  - [ ] Parser de documentos PDF (CV/LinkedIn) y `.txt`/`.md`.
-  - [ ] Extractor web ligero vía `markdown.new` con comprobación de cabeceras `ETag` y hash `SHA-256`.
-- [ ] **Motor Web Multisitio (`/web_engine` en Astro + React)**:
-  - [ ] Renderizador dinámico por subdominio que lee de Firestore y Cloud Storage.
-  - [ ] Sistema de componentes modulares con *Design Tokens* (*Styles Refero*) y soporte multi-idioma (ES/EN).
-  - [ ] Modo Sandbox `iframe` para páginas HTML/Tailwind libres.
-  - [ ] Exportador de proyectos web a archivo `.zip`.
-  - [ ] Endpoint genérico de acciones de visitantes: `/api/v1/sites/{site_id}/ai-action`.
+- [x] **Conectores de Ingesta y Detección de Cambios**:
+  - [x] Extractor oficial de repositorios de GitHub (`README`, estructura, *releases*, `If-None-Match`/`ETag` y colección `projects`).
+  - [x] Parser de documentos PDF (CV/LinkedIn con extractor puro Python `/FlateDecode`) y `.txt`/`.md`.
+  - [x] Extractor web ligero vía `markdown.new` con comprobación de cabeceras `ETag`/`Last-Modified`, limpieza de ruido dinámico y hash `SHA-256` por sección (`chunk_id`), actualizando solo los chunks modificados y la colección `news`.
+- [x] **Motor Web Multisitio (`/web_engine` en Astro + React)**:
+  - [x] Renderizador dinámico por subdominio/ruta (`resolveTenantFromRequest`) que lee `SiteSpec` y colecciones de Firestore y multimedia de Cloud Storage CDN.
+  - [x] Sistema de componentes modulares (islas React `FilterableCardGrid`, `SemaphoreEvaluator`, `RagSynthesisBox`, `MediaGalleryIsland`, `ThemeLocaleToolbar`) con *Design Tokens* (*Styles Refero*: `minimal`, `terminal`, `bento`, `brutalist`) y soporte multi-idioma (ES/EN).
+  - [x] Modo Sandbox `iframe` (`SandboxIframeBlock`) con saneo de atributos (`allow-same-origin` bloqueado junto a `allow-scripts`) y CSP estricta.
+  - [x] Exportador de proyectos web a archivo `.zip` (PKZIP/CRC-32 en `/web_engine` + endpoint SSR `/api/export/{site_id}.zip` + endpoint backend `GET /api/v1/sites/{site_id}/export.zip`).
+  - [x] Endpoint genérico de acciones de visitantes: `/api/v1/sites/{site_id}/ai-action`.
 
 ---
 
@@ -107,6 +107,7 @@
 | `POST` | `/api/v1/admin/media/signed-url` | Control Plane | Genera Signed URLs para subida directa de imágenes/vídeos a GCS | Implementado (`MediaService` Signed URLs V4 + emulador, Fase 1B) |
 | `POST` | `/api/v1/admin/chaos/trigger-500` | Control Plane | Inyecta error controlado para probar alertas en Telegram | Implementado con alerta real a Telegram (Fase 1B) |
 | `GET` | `/api/v1/sites/{site_id}/spec` | Data Plane | Obtiene el `SiteSpec` publicado de una web (para Astro) | Implementado sobre Firestore + caché local (Fase 1B) |
+| `GET` | `/api/v1/sites/{site_id}/export.zip` | Data Plane | Empaqueta `SiteSpec`, colecciones y *Styles Refero* en un `.zip` descargable | Implementado (Fase 2) |
 | `GET` | `/api/v1/sites/{site_id}/collections/{name}` | Data Plane | Consulta filtrada de colecciones BD (ej. `projects`, `news`) a 0 tokens | Implementado sobre Firestore + caché local a 0 tokens (Fase 1B) |
 | `POST` | `/api/v1/sites/{site_id}/ai-action` | Data Plane | Ejecuta acción de visitante aislada (`gemini-decision-1`/`Clef`/`Jev` o `Gemini` RAG) | Implementado con Gateway Dual y RAG Firestore (Fase 1A/1B) |
 | `GET/POST` | `/mcp/sse` | Control Plane | Servidor FastMCP sobre SSE para agentes externos (`Claude`/`Cursor`) | Implementado (FastMCP SSE + JSON-RPC + Bearer Auth + Telegram Audit, Fase 1B) |
@@ -126,3 +127,4 @@
 * **ADR-009 (Gemini Decisions API `gemini-decision-1` & Contrato Congelado `openapi.json`)**: Se integra la nueva **Gemini Decisions API (`gemini-decision-1` en `google-genai>=3.2.0`, `v1beta` `client.aio.decisions.create`)** como motor System 1 principal junto a `Clef` (Cloudflare Workers AI), `Jev` API y un `CalibratedFallback` offline, soportando preguntas tipadas `noul`, `choice` y `score` con **0 tokens de salida facturados**. Asimismo, se congelan los contratos estrictos Pydantic v2 (`extra="forbid"`) y se exporta de forma determinista el contrato `openapi.json` (OpenAPI `3.1.0`) en la raíz del repositorio y en `backend/openapi.json` antes de iniciar los frontends en Astro y Flutter.
 * **ADR-010 (Separación `ModelTier` `low`/`mid`/`high` + `ReasoningEffort` por Modelo y Fallback Agnóstico de Dominio)**: Se sustituyen los identificadores de modelos obsoletos por `GEMINI_MODEL_LOW=gemini-4-hydrogen` (defecto), `GEMINI_MODEL_MID=gemini-4-argon`, `GEMINI_MODEL_HIGH=gemini-4-carbon`, `gemini-embedding-001`, `gemma3:4b` (Ollama) y `gpt-6-luna` (BYOK). Se separa la selección de modelo (`ModelTier`: `low`/`mid`/`high`) del esfuerzo de razonamiento por modelo (`ReasoningEffort`: `minimal`/`low`/`medium`/`high`/`xhigh` mapeado a `google.genai.types.ThinkingConfig`), validando en Pydantic que `xhigh` y `minimal` solo puedan aplicarse a `hydrogen` (mientras `argon` y `carbon` aceptan `low`/`medium`/`high`). En `DecisionGateway`, se eliminan los hints de dominio hardcodeados (`_POSITIVE_HINTS`/`_NEGATIVE_HINTS`) para que la evaluación dependa exclusivamente de las directrices definidas en tiempo de ejecución.
 * **ADR-011 (Servicios Compartidos, Persistencia Firestore REST v1, Signed URLs V4 y FastMCP SSE en `/mcp/sse`)**: Se extraen los servicios de dominio compartidos en `backend/app/services/` (`SiteService`, `PlannerService`, `RAGService`, `SyncService`, `MediaService` y `TelegramNotifier`) consumidos de forma unificada por la API REST y por el servidor MCP. La persistencia en Firestore utiliza un cliente ligero asíncrono REST v1 (`FirestoreRepository`) compatible con el emulador de `docker-compose.yml` (`FIRESTORE_EMULATOR_HOST`) y GCP manteniendo la huella del contenedor por debajo de 512 MiB sin dependencias gRPC pesadas. `MediaService` firma URLs PUT de GCS V4 (`GOOG4-RSA-SHA256`) mediante `cryptography` con soporte para `GCS_EMULATOR_HOST`. El servidor MCP (`mcp>=2.0` `MCPServer` con shim `mcp.server.fastmcp`) se monta en `/mcp/sse` protegido con `Authorization: Bearer <MCP_ADMIN_TOKEN>` en tiempo constante y audita cada ejecución en Telegram.
+* **ADR-012 (Ingesta RAG Serverless en Dos Etapas `ETag` + `SHA-256` por Chunk y Motor Web `/web_engine` en Astro + React)**: En `backend/app/services/ingestion_service.py` se implementan los conectores ligeros `GitHubRepoExtractor` (API v3 con `If-None-Match` y extracción de `README`, árbol de ficheros y *releases*), `DocumentParser` (parser PDF puro en Python con descompresión `zlib` `/FlateDecode` y operadores `BT...ET`/`Tj`/`TJ` sin dependencias pesadas ni Chromium, además de `.txt`/`.md`) y `MarkdownUrlExtractor` (`markdown.new` con limpieza de ruido dinámico `clean_dynamic_noise`). `SiteService.sync_site` ejecuta comprobación en dos etapas (HTTP `304 Not Modified` y comparación `SHA-256` por `chunk_id`) recomputando embeddings únicamente para los fragmentos modificados y actualizando las colecciones `projects` y `news` en Firestore. En `/web_engine` se construye el motor multisitio **Astro + React + Tailwind** tipado 1:1 contra `backend/openapi.json`, con resolución dinámica por subdominio (`resolveTenantFromRequest`), soporte bilingüe `ES/EN`, 4 temas *Styles Refero* intercambiables en 1 clic, modo Sandbox `iframe` con saneo estricto de `allow-same-origin` + CSP, y exportador `.zip` PKZIP/CRC-32 sin dependencias nativas.

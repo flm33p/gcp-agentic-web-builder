@@ -1,0 +1,30 @@
+{
+  "name": "gcp-agentic-web-builder-engine",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Multisite Astro + React public rendering engine with Styles Refero design tokens, sandboxed HTML blocks, and portable .zip exporter.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "astro dev --port 4321 --host",
+    "start": "astro preview --port 4321 --host",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check && tsc --noEmit",
+    "test": "deno test --allow-read tests/web_engine.test.ts"
+  },
+  "dependencies": {
+    "@astrojs/node": "^9.0.0",
+    "@astrojs/react": "^4.0.0",
+    "@astrojs/tailwind": "^6.0.0",
+    "astro": "^5.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^3.4.17"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.2"
+  }
+}

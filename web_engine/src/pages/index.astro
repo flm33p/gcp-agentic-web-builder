@@ -1,0 +1,144 @@
+---
+import SiteLayout from "../layouts/SiteLayout.astro";
+import { SiteExperience } from "../components/islands/SiteExperience.tsx";
+import {
+  DataPlaneClient,
+  FALLBACK_SITE_SPECS,
+} from "../lib/api-client.ts";
+import { pickLocalizedText, t } from "../lib/i18n.ts";
+import { STYLES_REFERO_PRESETS } from "../lib/styles-refero.ts";
+import { resolveTenantFromRequest } from "../lib/tenant.ts";
+
+const backendBaseUrl =
+  import.meta.env.BACKEND_API_URL ??
+  import.meta.env.PUBLIC_API_BASE_URL ??
+  "http://localhost:8080";
+const cdnBaseUrl = import.meta.env.PUBLIC_CDN_BASE_URL;
+
+const tenant = resolveTenantFromRequest(
+  Astro.request.headers.get("host"),
+  Astro.url.pathname,
+  Astro.url.searchParams,
+  Astro.request.headers.get("accept-language"),
+);
+
+const client = new DataPlaneClient({
+  baseUrl: backendBaseUrl,
+  allowFallback: true,
+});
+
+let resolvedSpec = tenant.siteId
+  ? await client.fetchSiteSpec(tenant.siteId)
+  : null;
+
+const initialCollections: Record<string, Record<string, unknown>[]> = {};
+if (resolvedSpec) {
+  for (const col of resolvedSpec.collections) {
+    const res = await client.fetchSiteCollection(
+      resolvedSpec.site_id,
+      col.collection_name,
+      { limit: 50 },
+    );
+    initialCollections[col.collection_name] = res.items;
+  }
+}
+
+const defaultHubTokens = {
+  theme: "bento" as const,
+  primary_color: STYLES_REFERO_PRESETS.bento.primary_color,
+  accent_color: STYLES_REFERO_PRESETS.bento.accent_color,
+  background_color: STYLES_REFERO_PRESETS.bento.background_color,
+  surface_color: STYLES_REFERO_PRESETS.bento.surface_color,
+  font_heading: STYLES_REFERO_PRESETS.bento.font_heading,
+  font_body: STYLES_REFERO_PRESETS.bento.font_body,
+  border_radius_px: STYLES_REFERO_PRESETS.bento.border_radius_px,
+};
+
+const page = resolvedSpec?.pages[0];
+const docTitle = resolvedSpec
+  ? pickLocalizedText(page?.title_i18n, tenant.locale, resolvedSpec.subdomain)
+  : t(null, tenant.locale, "hub_title");
+const docDesc = resolvedSpec
+  ? pickLocalizedText(page?.meta_description_i18n, tenant.locale, "")
+  : t(null, tenant.locale, "hub_subtitle");
+const showcaseSites = Object.values(FALLBACK_SITE_SPECS);
+---
+
+<SiteLayout
+  title={docTitle}
+  description={docDesc}
+  locale={tenant.locale}
+  tokens={resolvedSpec?.design_tokens ?? defaultHubTokens}
+>
+  {resolvedSpec ? (
+    <SiteExperience
+      client:load
+      spec={resolvedSpec}
+      initialCollections={initialCollections}
+      initialLocale={tenant.locale}
+      apiBaseUrl={backendBaseUrl}
+      cdnBaseUrl={cdnBaseUrl}
+    />
+  ) : (
+    <main class="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
+      <header class="mb-10 space-y-3">
+        <span class="refero-badge-accent inline-block px-3 py-1 text-xs font-semibold">
+          Astro + React Islands · Styles Refero · $0/mo Data Plane
+        </span>
+        <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">
+          {t(null, tenant.locale, "hub_title")}
+        </h1>
+        <p class="max-w-3xl text-sm text-refero-muted sm:text-base">
+          {t(null, tenant.locale, "hub_subtitle")}
+        </p>
+      </header>
+
+      <section class="grid gap-6 md:grid-cols-2">
+        {showcaseSites.map((site) => {
+          const sitePage = site.pages[0];
+          const title = pickLocalizedText(
+            sitePage?.title_i18n,
+            tenant.locale,
+            site.subdomain,
+          );
+          const desc = pickLocalizedText(
+            sitePage?.meta_description_i18n,
+            tenant.locale,
+            "",
+          );
+          return (
+            <article class="refero-surface-card flex flex-col justify-between p-6">
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-mono text-refero-accent">
+                    {site.subdomain}.tudominio.com
+                  </span>
+                  <span class="refero-badge-accent px-2 py-0.5 text-[11px] uppercase">
+                    {site.design_tokens.theme}
+                  </span>
+                </div>
+                <h2 class="text-xl font-bold">{title}</h2>
+                <p class="text-sm text-refero-muted">{desc}</p>
+              </div>
+              <div class="mt-6 flex flex-wrap items-center gap-3">
+                <a
+                  href={`/sites/${site.site_id}?lang=${tenant.locale}`}
+                  class="refero-btn-primary px-4 py-2 text-xs font-semibold no-underline"
+                >
+                  {t(null, tenant.locale, "open_site")} →
+                </a>
+                <a
+                  href={`/api/export/${site.site_id}.zip`}
+                  class="border border-refero-border px-3.5 py-2 text-xs font-medium text-refero-text no-underline hover:opacity-80"
+                  style="border-radius: var(--refero-radius);"
+                >
+                  {t(null, tenant.locale, "export_zip")}
+                </a>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+    </main>
+  )}
+</SiteLayout>

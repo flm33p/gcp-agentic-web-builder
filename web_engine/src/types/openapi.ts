@@ -1,0 +1,273 @@
+/**
+ * Strict TypeScript domain & Data Plane API contracts synchronized 1:1 with
+ * `backend/openapi.json` (OpenAPI 3.1.0).
+ */
+
+export type LocaleCode = "es" | "en";
+
+export type StyleTheme = "minimal" | "terminal" | "bento" | "brutalist";
+
+export type StorageStrategy =
+  | "firestore_collection"
+  | "firestore_vector_rag"
+  | "static_cdn";
+
+export type InferenceEngineType =
+  | "DATABASE_ONLY"
+  | "DECISION_MODEL"
+  | "GENERATIVE_RAG"
+  | "SCHEDULED_EXTRACTOR";
+
+export type InferencePlane = "control_plane" | "data_plane";
+
+export type DecisionProvider =
+  | "gemini_decisions"
+  | "cloudflare_clef"
+  | "jev_api"
+  | "calibrated_fallback";
+
+export type GenerativeProvider =
+  | "gemini_ai_studio"
+  | "vertex_ai"
+  | "ollama_local"
+  | "byok_openai_compatible";
+
+export type ModelTier = "low" | "mid" | "high";
+
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
+
+export type DecisionQuestionType = "noul" | "choice" | "score";
+
+export type SemaphoreLevel = "strong" | "medium" | "weak";
+
+export type SiteStatus =
+  | "draft"
+  | "planned"
+  | "building"
+  | "published"
+  | "archived"
+  | "error";
+
+export type SourceType =
+  | "github_repo"
+  | "pdf_document"
+  | "markdown_url"
+  | "raw_text"
+  | "media_asset";
+
+export interface DesignTokens {
+  theme: StyleTheme;
+  primary_color: string;
+  accent_color: string;
+  background_color: string;
+  surface_color: string;
+  font_heading: string;
+  font_body: string;
+  border_radius_px: number;
+}
+
+export interface MediaAssetRef {
+  asset_id: string;
+  gcs_object_path: string;
+  cdn_url: string;
+  mime_type: string;
+  size_bytes: number;
+  alt_text_es: string;
+  alt_text_en: string;
+}
+
+export interface SandboxIframeConfig {
+  enabled: boolean;
+  html_content: string;
+  sandbox_attributes: string[];
+}
+
+export interface ComponentSpec {
+  component_id: string;
+  widget_id: string;
+  component_kind: string;
+  engine_type: InferenceEngineType;
+  binding_id: string;
+  collection_name: string | null;
+  props: Record<string, unknown>;
+  sandbox_iframe: SandboxIframeConfig | null;
+}
+
+export interface PageSectionSpec {
+  section_id: string;
+  order: number;
+  title_i18n: Record<string, string>;
+  layout_variant: string;
+  components: ComponentSpec[];
+}
+
+export interface PageSpec {
+  page_id: string;
+  slug: string;
+  title_i18n: Record<string, string>;
+  meta_description_i18n: Record<string, string>;
+  sections: PageSectionSpec[];
+}
+
+export interface ExportConfig {
+  zip_export_enabled: boolean;
+  cloudflare_pages_ready: boolean;
+  github_pages_ready: boolean;
+}
+
+export type CollectionFieldType =
+  | "string"
+  | "number"
+  | "boolean"
+  | "string_array"
+  | "datetime"
+  | "url";
+
+export interface CollectionFieldSpec {
+  name: string;
+  field_type: CollectionFieldType;
+  filterable: boolean;
+  sortable: boolean;
+  required: boolean;
+  description: string;
+}
+
+export interface FirestoreCollectionSchema {
+  collection_name: string;
+  firestore_path_template: string;
+  purpose: string;
+  fields: CollectionFieldSpec[];
+  zero_token_runtime: boolean;
+}
+
+export interface RagIndexConfig {
+  index_id: string;
+  collection_name: string;
+  embedding_model: string;
+  dimensions: number;
+  distance_measure: "COSINE" | "EUCLIDEAN" | "DOT_PRODUCT";
+  top_k_default: number;
+  source_ids: string[];
+}
+
+export interface RateLimitPolicy {
+  requests_per_minute: number;
+  requests_per_day: number;
+  burst_limit: number;
+}
+
+export interface CachePolicy {
+  enabled: boolean;
+  ttl_seconds: number;
+  hash_algorithm: "sha256";
+}
+
+export interface FallbackPolicy {
+  circuit_breaker_enabled: boolean;
+  failure_threshold: number;
+  cooldown_seconds: number;
+  fallback_providers: string[];
+}
+
+export interface DecisionQuestionSpec {
+  question_id: string;
+  type: DecisionQuestionType;
+  instructions: string;
+  noul_true_description?: string | null;
+  noul_false_description?: string | null;
+  choice_criteria?: Record<string, string> | null;
+  score_criteria?: string[] | null;
+}
+
+export interface DecisionOptionProbability {
+  option_id: string;
+  label: string | null;
+  probability: number;
+}
+
+export interface DecisionAnswerResult {
+  question_id: string;
+  type: DecisionQuestionType;
+  winning_option: string;
+  noul_probability: number | null;
+  expected_score: number | null;
+  normalized_score: number;
+  confidence: number;
+  semaphore: SemaphoreLevel;
+  probabilities: DecisionOptionProbability[];
+}
+
+export interface InferenceBinding {
+  binding_id: string;
+  widget_id: string;
+  plane: InferencePlane;
+  engine_type: InferenceEngineType;
+  primary_provider: DecisionProvider | GenerativeProvider | "firestore_native";
+  model_name: string;
+  model_tier: ModelTier;
+  reasoning_effort: ReasoningEffort;
+  use_vertex_ai: boolean;
+  allow_visitor_byok: boolean;
+  system_instructions: string | null;
+  decision_questions: DecisionQuestionSpec[];
+  rag_collection: string | null;
+  top_k: number;
+  temperature: number;
+  max_output_tokens: number;
+  rate_limit: RateLimitPolicy;
+  cache: CachePolicy;
+  fallback: FallbackPolicy;
+}
+
+export interface SiteSpec {
+  spec_id: string;
+  site_id: string;
+  blueprint_id: string;
+  version: number;
+  status: SiteStatus;
+  subdomain: string;
+  custom_domain: string | null;
+  supported_locales: LocaleCode[];
+  default_locale: LocaleCode;
+  design_tokens: DesignTokens;
+  pages: PageSpec[];
+  collections: FirestoreCollectionSchema[];
+  rag_indexes: RagIndexConfig[];
+  inference_bindings: InferenceBinding[];
+  media_catalogue: MediaAssetRef[];
+  i18n_dictionary: Record<string, Record<string, string>>;
+  export_config: ExportConfig;
+  published_at: string;
+}
+
+export interface CollectionQueryResponse {
+  site_id: string;
+  collection_name: string;
+  items: Record<string, unknown>[];
+  total: number;
+  tokens_consumed: number;
+}
+
+export interface VisitorAIActionRequest {
+  widget_id: string;
+  locale: LocaleCode;
+  input_text: string;
+  decision_questions?: DecisionQuestionSpec[] | null;
+  filters?: Record<string, string>;
+  byok_api_key?: string | null;
+}
+
+export interface VisitorAIActionResponse {
+  site_id: string;
+  widget_id: string;
+  engine_used: InferenceEngineType;
+  provider_used: string;
+  model_used: string;
+  cached: boolean;
+  latency_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  decision_answers: Record<string, DecisionAnswerResult> | null;
+  generated_text: string | null;
+  records: Record<string, unknown>[] | null;
+}

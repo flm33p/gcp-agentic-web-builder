@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import html
+import io
+import json
 import logging
 import math
 import os
+import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -25,7 +29,7 @@ from app.schemas.api import (
     SyncSiteResponse,
 )
 from app.schemas.blueprint import ContextSource, SiteBlueprint
-from app.schemas.common import InferencePlane, SiteStatus, StyleTheme
+from app.schemas.common import InferencePlane, SiteStatus, SourceType, StyleTheme
 from app.schemas.inference import EmbeddingRequest
 from app.schemas.site_spec import (
     ComponentSpec,
@@ -34,6 +38,7 @@ from app.schemas.site_spec import (
     PageSpec,
     SiteSpec,
 )
+from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.telegram_service import TelegramNotifier
 
 logger = logging.getLogger(__name__)
@@ -56,6 +61,8 @@ class InMemorySiteRegistry:
     last_synced: dict[str, datetime] = field(default_factory=dict)
     rag_chunks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     source_fingerprints: dict[str, dict[str, str]] = field(default_factory=dict)
+    source_last_modified: dict[str, dict[str, str]] = field(default_factory=dict)
+    source_spec_signatures: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
         """Initialize empty lists for declared dynamic collections."""
@@ -275,8 +282,20 @@ def _source_sha256(source: ContextSource) -> str:
     return hashlib.sha256(_source_text(source).encode("utf-8")).hexdigest()
 
 
-def _source_fingerprint(source: ContextSource) -> str:
-    return f"{source.etag or ''}:{_source_sha256(source)}"
+def _source_spec_signature(source: ContextSource) -> str:
+    """Stable signature of Admin-configured source fields to detect blueprint edits."""
+    meta_hash = hashlib.sha256(
+        json.dumps(source.metadata, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return f"{source.uri_or_ref}|{source.etag or ''}|{source.content_sha256 or ''}|{meta_hash}"
+
+
+def _parse_fingerprint(fp: str) -> tuple[str, str]:
+    """Split a stored `<etag>:<sha256>` fingerprint cleanly from the right."""
+    if ":" not in fp:
+        return "", fp
+    etag_part, _, sha_part = fp.rpartition(":")
+    return etag_part, sha_part
 
 
 class SiteService:
@@ -289,12 +308,14 @@ class SiteService:
         gateway: DualInferenceGateway,
         telegram: TelegramNotifier,
         firestore: FirestoreRepository | None = None,
+        ingestion_service: IngestionService | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
         self.gateway = gateway
         self.telegram = telegram
         self.firestore = firestore or FirestoreRepository(settings)
+        self.ingestion_service = ingestion_service or IngestionService(settings)
 
     def _ingest_site_document(self, doc: dict[str, Any]) -> str | None:
         site_id = doc.get("site_id")
@@ -324,6 +345,16 @@ class SiteService:
         raw_fp = doc.get("source_fingerprints")
         if isinstance(raw_fp, dict):
             self.registry.source_fingerprints[site_id] = {str(k): str(v) for k, v in raw_fp.items()}
+
+        raw_lm = doc.get("source_last_modified")
+        if isinstance(raw_lm, dict):
+            self.registry.source_last_modified[site_id] = {str(k): str(v) for k, v in raw_lm.items()}
+
+        raw_sig = doc.get("source_spec_signatures")
+        if isinstance(raw_sig, dict):
+            self.registry.source_spec_signatures[site_id] = {
+                str(k): str(v) for k, v in raw_sig.items()
+            }
         return site_id
 
     async def _hydrate_site_from_firestore(self, site_id: str) -> bool:
@@ -355,6 +386,8 @@ class SiteService:
             "estimated_monthly_cost_usd": (bp.estimated_monthly_cost_usd if bp else 0.0),
             "last_synced_at": synced.isoformat() if synced else None,
             "source_fingerprints": self.registry.source_fingerprints.get(site_id, {}),
+            "source_last_modified": self.registry.source_last_modified.get(site_id, {}),
+            "source_spec_signatures": self.registry.source_spec_signatures.get(site_id, {}),
             "blueprint": bp.model_dump(mode="json") if bp else None,
             "site_spec": spec.model_dump(mode="json") if spec else None,
         }
@@ -542,7 +575,7 @@ class SiteService:
         collection_names = [c.collection_name for c in bp.collections]
         self.registry.ensure_site_collections(bp.site_id, collection_names)
 
-        # Build RAG chunks and baseline source SHA-256 fingerprints
+        # Build RAG chunks and baseline source ETag + SHA-256 fingerprints via IngestionService
         overview_text = (
             f"{bp.site_title} ({bp.subdomain}): {bp.site_description}. {bp.planner_rationale}"
         )
@@ -551,23 +584,37 @@ class SiteService:
                 "chunk_id": f"site-{bp.site_id}-overview",
                 "site_id": bp.site_id,
                 "source_id": "__site__",
+                "section_title": "Overview",
                 "text": overview_text,
                 "content_sha256": hashlib.sha256(overview_text.encode("utf-8")).hexdigest(),
             }
         ]
         fp_map = self.registry.source_fingerprints.setdefault(bp.site_id, {})
+        last_mod_map = self.registry.source_last_modified.setdefault(bp.site_id, {})
+        spec_sig_map = self.registry.source_spec_signatures.setdefault(bp.site_id, {})
+
         for src in bp.sources:
-            src_txt = _source_text(src)
-            src_sha = _source_sha256(src)
-            fp_map[src.source_id] = _source_fingerprint(src)
-            chunks_to_index.append(
-                {
-                    "chunk_id": f"src-{src.source_id}",
-                    "site_id": bp.site_id,
-                    "source_id": src.source_id,
-                    "text": src_txt,
-                    "content_sha256": src_sha,
-                }
+            extracted = await self.ingestion_service.extract_source(src)
+            eff_etag = extracted.etag if extracted.etag is not None else (src.etag or "")
+            eff_sha = extracted.content_sha256 or _source_sha256(src)
+            fp_map[src.source_id] = f"{eff_etag}:{eff_sha}"
+            spec_sig_map[src.source_id] = _source_spec_signature(src)
+            if extracted.last_modified:
+                last_mod_map[src.source_id] = extracted.last_modified
+
+            for chunk in extracted.chunks:
+                chunks_to_index.append(
+                    {
+                        "chunk_id": chunk.chunk_id,
+                        "site_id": bp.site_id,
+                        "source_id": src.source_id,
+                        "section_title": chunk.section_title,
+                        "text": chunk.text,
+                        "content_sha256": chunk.content_sha256,
+                    }
+                )
+            await self._populate_extracted_collections(
+                bp.site_id, collection_names, src, extracted
             )
 
         indexed_chunks = await self._index_site_rag_chunks(bp.site_id, chunks_to_index)
@@ -690,6 +737,46 @@ class SiteService:
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [str(chunk.get("text", "")) for _, chunk in scored[:bounded_k]]
 
+    async def _populate_extracted_collections(
+        self,
+        site_id: str,
+        collection_names: list[str],
+        source: ContextSource,
+        extracted: ExtractedSourceResult,
+    ) -> None:
+        """Upsert live extracted records (e.g., GitHub projects, markdown.new news) into Firestore."""
+        if not extracted.from_live_source or not extracted.structured_items or not collection_names:
+            return
+
+        explicit_col = source.metadata.get("collection_name")
+        if explicit_col and explicit_col in collection_names:
+            target_col = explicit_col
+        elif source.source_type == SourceType.GITHUB_REPO and "projects" in collection_names:
+            target_col = "projects"
+        elif source.source_type == SourceType.MARKDOWN_URL and "news" in collection_names:
+            target_col = "news"
+        else:
+            target_col = collection_names[0]
+
+        site_cols = self.registry.collections.setdefault(site_id, {})
+        existing_items = site_cols.setdefault(target_col, [])
+        by_key: dict[str, dict[str, Any]] = {}
+        for item in existing_items:
+            key = str(item.get("id") or item.get("title") or "")
+            if key:
+                by_key[key] = item
+
+        for idx, new_item in enumerate(extracted.structured_items):
+            item_id = str(new_item.get("id") or f"{source.source_id}-{idx}")
+            by_key[item_id] = new_item
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{site_id}/collections/{target_col}/{item_id}",
+                    new_item,
+                )
+
+        site_cols[target_col] = list(by_key.values())
+
     async def sync_site(
         self,
         site_id: str,
@@ -697,47 +784,142 @@ class SiteService:
         *,
         notify_telegram: bool = True,
     ) -> SyncSiteResponse:
-        """Detect ETag/SHA-256 deltas on site sources and recompute changed embeddings."""
+        """Detect ETag/SHA-256 deltas on site sources and recompute only changed chunk embeddings."""
         if site_id not in self.registry.blueprints and site_id not in self.registry.specs:
             hydrated = await self._hydrate_site_from_firestore(site_id)
             if not hydrated:
                 raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
 
         bp = self.registry.blueprints.get(site_id)
+        spec = self.registry.specs.get(site_id)
+        collection_names = (
+            [c.collection_name for c in bp.collections]
+            if bp
+            else ([c.collection_name for c in spec.collections] if spec else [])
+        )
         sources = bp.sources if bp else []
         target_sources = (
             [s for s in sources if s.source_id in body.source_ids] if body.source_ids else sources
         )
 
+        existing_chunks = self.registry.rag_chunks.get(site_id)
+        if existing_chunks is None and self.firestore.is_remote_enabled():
+            existing_chunks = await self.firestore.list_documents(f"sites/{site_id}/rag_chunks")
+            if existing_chunks:
+                self.registry.rag_chunks[site_id] = existing_chunks
+        existing_chunks = list(existing_chunks or [])
+
         fingerprints = self.registry.source_fingerprints.setdefault(site_id, {})
+        last_mods = self.registry.source_last_modified.setdefault(site_id, {})
+        spec_sigs = self.registry.source_spec_signatures.setdefault(site_id, {})
+
         changed_chunks: list[dict[str, Any]] = []
+        replaced_source_ids: set[str] = set()
+        retained_chunk_ids_by_source: dict[str, set[str]] = {}
         updated = 0
         skipped = 0
 
         for src in target_sources:
-            fp = _source_fingerprint(src)
-            if body.force or fingerprints.get(src.source_id) != fp:
-                updated += 1
-                fingerprints[src.source_id] = fp
-                changed_chunks.append(
-                    {
-                        "chunk_id": f"src-{src.source_id}",
-                        "site_id": site_id,
-                        "source_id": src.source_id,
-                        "text": _source_text(src),
-                        "content_sha256": _source_sha256(src),
-                    }
-                )
-            else:
-                skipped += 1
+            prev_fp = fingerprints.get(src.source_id, "")
+            prev_etag, prev_sha = _parse_fingerprint(prev_fp)
+            cur_spec_sig = _source_spec_signature(src)
+            admin_mutated = (
+                src.source_id in spec_sigs and spec_sigs[src.source_id] != cur_spec_sig
+            )
 
+            extracted = await self.ingestion_service.extract_source(
+                src,
+                stored_etag=None if admin_mutated else (prev_etag or None),
+                stored_last_modified=last_mods.get(src.source_id),
+                force=body.force,
+            )
+
+            # Stage 1: HTTP 304 Not Modified -> 0 embeddings, 0 DB writes
+            if extracted.not_modified and not body.force:
+                if extracted.etag:
+                    fingerprints[src.source_id] = f"{extracted.etag}:{prev_sha}"
+                if extracted.last_modified:
+                    last_mods[src.source_id] = extracted.last_modified
+                spec_sigs[src.source_id] = cur_spec_sig
+                skipped += 1
+                continue
+
+            # Stage 2: Per-chunk SHA-256 comparison after dynamic noise removal
+            existing_for_source = {
+                str(c.get("chunk_id")): c
+                for c in existing_chunks
+                if c.get("source_id") == src.source_id
+            }
+
+            delta_chunks: list[dict[str, Any]] = []
+            for chunk in extracted.chunks:
+                prev_chunk = existing_for_source.get(chunk.chunk_id)
+                prev_chunk_sha = str(prev_chunk.get("content_sha256", "")) if prev_chunk else ""
+                if body.force or prev_chunk is None or prev_chunk_sha != chunk.content_sha256:
+                    delta_chunks.append(
+                        {
+                            "chunk_id": chunk.chunk_id,
+                            "site_id": site_id,
+                            "source_id": src.source_id,
+                            "section_title": chunk.section_title,
+                            "text": chunk.text,
+                            "content_sha256": chunk.content_sha256,
+                        }
+                    )
+
+            new_etag = extracted.etag if extracted.etag is not None else prev_etag
+            if not body.force and not delta_chunks and (
+                not existing_for_source
+                and prev_sha == extracted.content_sha256
+                or bool(existing_for_source)
+                and {c.chunk_id for c in extracted.chunks} == set(existing_for_source.keys())
+            ):
+                # Dynamic noise / timestamp only changed on remote page -> skip re-indexing
+                fingerprints[src.source_id] = f"{new_etag}:{extracted.content_sha256}"
+                if extracted.last_modified:
+                    last_mods[src.source_id] = extracted.last_modified
+                spec_sigs[src.source_id] = cur_spec_sig
+                skipped += 1
+                continue
+
+            updated += 1
+            fingerprints[src.source_id] = f"{new_etag}:{extracted.content_sha256}"
+            if extracted.last_modified:
+                last_mods[src.source_id] = extracted.last_modified
+            spec_sigs[src.source_id] = cur_spec_sig
+            replaced_source_ids.add(src.source_id)
+            retained_chunk_ids_by_source[src.source_id] = {c.chunk_id for c in extracted.chunks}
+            changed_chunks.extend(delta_chunks)
+
+            await self._populate_extracted_collections(
+                site_id, collection_names, src, extracted
+            )
+
+        embeddings_recomputed = 0
         if changed_chunks:
             new_indexed = await self._index_site_rag_chunks(site_id, changed_chunks)
-            existing = self.registry.rag_chunks.setdefault(site_id, [])
-            by_id = {str(c.get("chunk_id")): c for c in existing}
+            embeddings_recomputed = len(new_indexed)
+            by_id: dict[str, dict[str, Any]] = {}
+            for chunk in existing_chunks:
+                cid = str(chunk.get("chunk_id"))
+                sid = str(chunk.get("source_id", ""))
+                if sid in replaced_source_ids and cid not in retained_chunk_ids_by_source.get(
+                    sid, set()
+                ):
+                    continue
+                by_id[cid] = chunk
             for item in new_indexed:
                 by_id[str(item["chunk_id"])] = item
             self.registry.rag_chunks[site_id] = list(by_id.values())
+        elif replaced_source_ids:
+            # Prune removed chunks without recomputing unchanged embeddings
+            self.registry.rag_chunks[site_id] = [
+                c
+                for c in existing_chunks
+                if str(c.get("source_id", "")) not in replaced_source_ids
+                or str(c.get("chunk_id"))
+                in retained_chunk_ids_by_source.get(str(c.get("source_id", "")), set())
+            ]
 
         synced_at = self.registry.record_sync(site_id)
         if self.firestore.is_remote_enabled():
@@ -748,12 +930,129 @@ class SiteService:
             checked_sources=len(target_sources),
             updated_sources=updated,
             skipped_unchanged=skipped,
-            embeddings_recomputed=updated,
+            embeddings_recomputed=embeddings_recomputed,
             synced_at=synced_at,
         )
         if notify_telegram and (updated > 0 or body.force):
             await self.telegram.notify_site_synced(sync_result)
         return sync_result
+
+    async def export_site_zip(self, site_id: str) -> bytes:
+        """Package a published SiteSpec, collections, and Styles Refero assets as a portable .zip."""
+        spec = await self.get_published_spec(site_id)
+        collections_data: dict[str, list[dict[str, Any]]] = {}
+        for col in spec.collections:
+            try:
+                res = await self.query_collection(site_id, col.collection_name, limit=100)
+                collections_data[col.collection_name] = res.items
+            except ResourceNotFoundError:
+                collections_data[col.collection_name] = []
+
+        tokens = spec.design_tokens
+        refero_css = (
+            ":root {\n"
+            f"  --refero-primary: {tokens.primary_color};\n"
+            f"  --refero-accent: {tokens.accent_color};\n"
+            f"  --refero-bg: {tokens.background_color};\n"
+            f"  --refero-surface: {tokens.surface_color};\n"
+            f"  --refero-radius: {tokens.border_radius_px}px;\n"
+            f"  --refero-font-heading: '{tokens.font_heading}', system-ui, sans-serif;\n"
+            f"  --refero-font-body: '{tokens.font_body}', system-ui, sans-serif;\n"
+            "}\n"
+            "body { margin: 0; background: var(--refero-bg); color: #f8fafc; font-family: var(--refero-font-body); }\n"
+            ".refero-card { background: var(--refero-surface); border-radius: var(--refero-radius); padding: 1.25rem; border: 1px solid rgba(148,163,184,0.2); }\n"
+        )
+
+        def _render_locale_html(locale_str: str) -> str:
+            page = spec.pages[0] if spec.pages else None
+            page_title = (
+                page.title_i18n.get(locale_str) or spec.subdomain
+                if page
+                else spec.subdomain
+            )
+            page_desc = (
+                page.meta_description_i18n.get(locale_str) or ""
+                if page
+                else ""
+            )
+            sec_blocks: list[str] = []
+            if page:
+                for sec in sorted(page.sections, key=lambda s: s.order):
+                    sec_title = html.escape(sec.title_i18n.get(locale_str) or sec.section_id)
+                    comp_html = []
+                    for comp in sec.components:
+                        c_title = html.escape(
+                            str(comp.props.get(f"title_{locale_str}") or comp.component_kind)
+                        )
+                        comp_html.append(
+                            f'<article class="refero-card"><h3>{c_title}</h3>'
+                            f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p></article>"
+                        )
+                    sec_blocks.append(
+                        f"<section><h2>{sec_title}</h2>"
+                        f'<div class="grid">{"".join(comp_html)}</div></section>'
+                    )
+            return (
+                "<!doctype html>\n"
+                f'<html lang="{html.escape(locale_str)}" data-theme="{html.escape(tokens.theme.value)}">\n'
+                "<head>\n"
+                '  <meta charset="utf-8" />\n'
+                '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
+                f"  <title>{html.escape(page_title)}</title>\n"
+                f'  <meta name="description" content="{html.escape(page_desc)}" />\n'
+                '  <link rel="stylesheet" href="styles/refero-theme.css" />\n'
+                "</head>\n"
+                "<body>\n"
+                f"  <main><h1>{html.escape(page_title)}</h1>{''.join(sec_blocks)}</main>\n"
+                "</body>\n"
+                "</html>\n"
+            )
+
+        pkg_json = json.dumps(
+            {
+                "name": f"site-{spec.subdomain}",
+                "version": f"0.1.{spec.version}",
+                "private": True,
+                "scripts": {"dev": "astro dev", "build": "astro build"},
+            },
+            indent=2,
+        )
+        wrangler_toml = (
+            f'name = "{spec.subdomain}"\n'
+            'compatibility_date = "2026-01-01"\n'
+            'pages_build_output_dir = "dist"\n'
+        )
+        readme_md = (
+            f"# {spec.subdomain} (Exported Site Package)\n\n"
+            f"- Site ID: `{spec.site_id}`\n"
+            f"- Theme (*Styles Refero*): `{tokens.theme.value}`\n"
+            f"- Locales: `{', '.join(loc.value for loc in spec.supported_locales)}`\n"
+        )
+
+        buf = io.BytesIO()
+        fixed_dt = (2026, 11, 17, 0, 0, 0)
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+
+            def _add(path: str, content: str) -> None:
+                info = zipfile.ZipInfo(path, date_time=fixed_dt)
+                zf.writestr(info, content.encode("utf-8"))
+
+            _add("README.md", readme_md)
+            _add("package.json", pkg_json)
+            _add("wrangler.toml", wrangler_toml)
+            _add("styles/refero-theme.css", refero_css)
+            _add("data/site-spec.json", spec.model_dump_json(indent=2))
+            for col_name, items in collections_data.items():
+                _add(
+                    f"data/collections/{col_name}.json",
+                    json.dumps(items, indent=2, ensure_ascii=False),
+                )
+            default_loc = spec.default_locale.value
+            _add("index.html", _render_locale_html(default_loc))
+            for loc in spec.supported_locales:
+                _add(f"{loc.value}/index.html", _render_locale_html(loc.value))
+
+        return buf.getvalue()
 
 
 class RAGService:

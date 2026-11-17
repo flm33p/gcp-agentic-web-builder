@@ -64,6 +64,7 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "/api/v1/admin/media/signed-url",
         "/api/v1/admin/chaos/trigger-500",
         "/api/v1/sites/{site_id}/spec",
+        "/api/v1/sites/{site_id}/export.zip",
         "/api/v1/sites/{site_id}/collections/{name}",
         "/api/v1/sites/{site_id}/ai-action",
     }

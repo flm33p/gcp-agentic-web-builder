@@ -6,6 +6,7 @@ from fastapi import Request
 
 from app.core.config import Settings, get_settings
 from app.gateways.dual_gateway import DualInferenceGateway
+from app.services.ingestion_service import IngestionService
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
 from app.services.site_service import (
@@ -22,6 +23,7 @@ __all__ = [
     "get_app_settings",
     "get_dual_gateway",
     "get_firestore_repository",
+    "get_ingestion_service",
     "get_media_service",
     "get_planner_service",
     "get_rag_service",
@@ -77,6 +79,15 @@ def get_firestore_repository(request: Request) -> FirestoreRepository:
     return repo
 
 
+def get_ingestion_service(request: Request) -> IngestionService:
+    """Retrieve shared IngestionService singleton from app.state."""
+    service = getattr(request.app.state, "ingestion_service", None)
+    if service is None:
+        service = IngestionService(get_app_settings(request))
+        request.app.state.ingestion_service = service
+    return service
+
+
 def get_site_service(request: Request) -> SiteService:
     """Retrieve shared SiteService singleton from app.state."""
     service = getattr(request.app.state, "site_service", None)
@@ -87,6 +98,7 @@ def get_site_service(request: Request) -> SiteService:
             gateway=get_dual_gateway(request),
             telegram=get_telegram_notifier(request),
             firestore=get_firestore_repository(request),
+            ingestion_service=get_ingestion_service(request),
         )
         request.app.state.site_service = service
     return service
