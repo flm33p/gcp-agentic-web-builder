@@ -75,6 +75,7 @@
   - [x] Asistente de Proyectos (`ProjectWizardView`): Selector de plantillas de los 4 casos de uso PRD, gestor de fuentes heterogéneas (`github_repo`, `pdf_document`, `markdown_url`, `raw_text`, `media_asset`) y subida directa a GCS con *Signed URLs* (`POST /api/v1/admin/media/signed-url` + `PUT` directo).
   - [x] Mesa de Diseño `/plan` (`PlanDesignerView`): Vista visual e interactiva del `SiteBlueprint` con selectores manuales de tema (*Styles Refero*), colecciones Firestore, índices RAG, estrategias de almacenamiento y motores IA (`DATABASE_ONLY`, `DECISION_MODEL`, `GENERATIVE_RAG`, `SCHEDULED_EXTRACTOR`) con `ModelTier` y `ReasoningEffort` validados antes de construir (`POST /api/v1/admin/sites/build`).
   - [x] Dashboard de Monitorización (`MonitoringDashboardView`): Métricas aisladas Control Plane vs. Data Plane, estado de proveedores y *Circuit Breakers*, disparo de sync `ETag`/`SHA-256`, inspector `SiteSpec`, descarga `.zip` y prueba de alerta Telegram (`/api/v1/admin/chaos/trigger-500`).
+  - [x] Corrección de imports relativos MVVM, parámetros `NavigationDestination.label` en `app.dart` y escape en `generate_openapi_models.dart`, verificando `flutter analyze` (0 errores), `flutter test` (6/6 tests OK) y `flutter build web --release`.
 
 ---
 

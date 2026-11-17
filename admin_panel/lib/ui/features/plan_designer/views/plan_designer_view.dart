@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../../data/models/openapi_models.dart';
-import '../../core/theme/admin_theme.dart';
-import '../../core/widgets/admin_widgets.dart';
+import '../../../../data/models/openapi_models.dart';
+import '../../../core/theme/admin_theme.dart';
+import '../../../core/widgets/admin_widgets.dart';
 import '../view_models/plan_designer_view_model.dart';
 
 /// View 2: Interactive /plan Design Table to review & override DB collections and AI engines.

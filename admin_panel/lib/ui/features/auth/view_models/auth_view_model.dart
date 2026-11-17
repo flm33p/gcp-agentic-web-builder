@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../../../data/services/auth_service.dart';
+import '../../../../data/services/auth_service.dart';
 
 /// ViewModel managing the Control Plane Admin login state.
 class AuthViewModel extends ChangeNotifier {

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../../data/services/auth_service.dart';
-import '../../core/theme/admin_theme.dart';
+import '../../../../data/services/auth_service.dart';
+import '../../../core/theme/admin_theme.dart';
 import '../view_models/auth_view_model.dart';
 
 /// Private Admin SPA authentication screen supporting Firebase/OAuth JWT & Bearer Token.

@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
-import '../../../data/models/openapi_models.dart';
-import '../../../data/repositories/admin_repository.dart';
+import '../../../../data/models/openapi_models.dart';
+import '../../../../data/repositories/admin_repository.dart';
 
 /// ViewModel for View 3: Quota Monitoring, Provider Health, Sync, ZIP Export, and Chaos Tests.
 class MonitoringViewModel extends ChangeNotifier {

@@ -190,15 +190,15 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                         destinations: const <NavigationDestination>[
                           NavigationDestination(
                             icon: Icon(Icons.add_box_outlined),
-                            label: Text('Proyectos'),
+                            label: 'Proyectos',
                           ),
                           NavigationDestination(
                             icon: Icon(Icons.architecture_outlined),
-                            label: Text('Mesa /plan'),
+                            label: 'Mesa /plan',
                           ),
                           NavigationDestination(
                             icon: Icon(Icons.monitor_heart_outlined),
-                            label: Text('Monitor'),
+                            label: 'Monitor',
                           ),
                         ],
                       ),

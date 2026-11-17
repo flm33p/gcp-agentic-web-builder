@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../models/openapi_models.dart';
-import 'admin_api_client.dart';
-import 'auth_service.dart';
+import '../services/admin_api_client.dart';
+import '../services/auth_service.dart';
 
 /// Uploaded asset descriptor linking a GCS Signed URL upload to a site's media catalogue.
 class UploadedMediaRecord {
