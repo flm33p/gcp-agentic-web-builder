@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = Field(default=None, repr=False)
     telegram_chat_id: str | None = Field(default=None)
 
+    # Ingestion Connectors (GitHub API + markdown.new)
+    github_api_base_url: str = Field(default="https://api.github.com")
+    github_token: str | None = Field(default=None, repr=False)
+    markdown_new_base_url: str = Field(default="https://markdown.new")
+
     request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
 
     def resolve_gemini_model(

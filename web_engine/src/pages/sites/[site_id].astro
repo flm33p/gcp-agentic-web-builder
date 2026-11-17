@@ -1,0 +1,61 @@
+---
+import SiteLayout from "../../layouts/SiteLayout.astro";
+import { SiteExperience } from "../../components/islands/SiteExperience.tsx";
+import { DataPlaneClient } from "../../lib/api-client.ts";
+import { pickLocalizedText } from "../../lib/i18n.ts";
+import { resolveTenantFromRequest } from "../../lib/tenant.ts";
+
+const siteId = Astro.params.site_id ?? "portfolio";
+const tenant = resolveTenantFromRequest(
+  Astro.request.headers.get("host"),
+  Astro.url.pathname,
+  Astro.url.searchParams,
+  Astro.request.headers.get("accept-language"),
+);
+
+const backendBaseUrl =
+  import.meta.env.BACKEND_API_URL ??
+  import.meta.env.PUBLIC_API_BASE_URL ??
+  "http://localhost:8080";
+const cdnBaseUrl = import.meta.env.PUBLIC_CDN_BASE_URL;
+
+const client = new DataPlaneClient({
+  baseUrl: backendBaseUrl,
+  allowFallback: true,
+});
+
+const spec = await client.fetchSiteSpec(siteId);
+if (!spec) {
+  return new Response(`Site '${siteId}' not found`, { status: 404 });
+}
+
+const initialCollections: Record<string, Record<string, unknown>[]> = {};
+for (const col of spec.collections) {
+  const colRes = await client.fetchSiteCollection(
+    spec.site_id,
+    col.collection_name,
+    { limit: 50 },
+  );
+  initialCollections[col.collection_name] = colRes.items;
+}
+
+const page = spec.pages[0];
+const title = pickLocalizedText(page?.title_i18n, tenant.locale, spec.subdomain);
+const desc = pickLocalizedText(page?.meta_description_i18n, tenant.locale, "");
+---
+
+<SiteLayout
+  title={title}
+  description={desc}
+  locale={tenant.locale}
+  tokens={spec.design_tokens}
+>
+  <SiteExperience
+    client:load
+    spec={spec}
+    initialCollections={initialCollections}
+    initialLocale={tenant.locale}
+    apiBaseUrl={backendBaseUrl}
+    cdnBaseUrl={cdnBaseUrl}
+  />
+</SiteLayout>
