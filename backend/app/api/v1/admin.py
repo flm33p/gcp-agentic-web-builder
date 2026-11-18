@@ -8,18 +8,24 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.v1.dependencies import (
+    get_endpoint_catalog_service,
     get_media_service,
     get_planner_service,
+    get_secret_vault_service,
     get_site_service,
     get_sync_service,
     get_telegram_notifier,
 )
 from app.core.security import verify_admin_bearer_token
 from app.schemas.api import (
+    AdminSettingsPayload,
+    AdminSettingsResponse,
     BuildSiteRequest,
     BuildSiteResponse,
     ChaosTriggerRequest,
     ChaosTriggerResponse,
+    EndpointProbeRequest,
+    EndpointProbeResponse,
     ListSitesResponse,
     PlanSiteRequest,
     PlanSiteResponse,
@@ -27,9 +33,13 @@ from app.schemas.api import (
     SignedUrlResponse,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpsertSecretRequest,
 )
+from app.schemas.common import SecretProviderKey
+from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
+from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import SiteService, SyncService
 from app.services.telegram_service import TelegramNotifier
 
@@ -56,8 +66,10 @@ async def list_sites(
 async def plan_site(
     body: PlanSiteRequest,
     planner_service: Annotated[PlannerService, Depends(get_planner_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
 ) -> PlanSiteResponse:
     """Analyze heterogeneous sources on Control Plane and propose an editable SiteBlueprint."""
+    await vault_service.purge_expired_secrets()
     return await planner_service.plan_site(body)
 
 
@@ -69,8 +81,10 @@ async def plan_site(
 async def build_site(
     body: BuildSiteRequest,
     site_service: Annotated[SiteService, Depends(get_site_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
 ) -> BuildSiteResponse:
     """Validate an approved SiteBlueprint, initialize collections, index RAG, and publish SiteSpec."""
+    await vault_service.purge_expired_secrets()
     return await site_service.build_site(body)
 
 
@@ -83,8 +97,10 @@ async def sync_site(
     site_id: str,
     body: SyncSiteRequest,
     sync_service: Annotated[SyncService, Depends(get_sync_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
 ) -> SyncSiteResponse:
     """Check source headers/hashes for updates without recomputing unchanged embeddings."""
+    await vault_service.purge_expired_secrets()
     return await sync_service.sync_site(site_id, body, notify_telegram=True)
 
 
@@ -99,6 +115,74 @@ async def generate_signed_urls(
 ) -> SignedUrlResponse:
     """Generate direct-to-GCS PUT Signed URLs avoiding Cloud Run 32 MB request limits."""
     return media_service.generate_signed_urls(body)
+
+
+@router.get(
+    "/settings",
+    response_model=AdminSettingsResponse,
+    summary="Get Control Plane Configuration & Masked Secret Vault",
+)
+async def get_admin_settings(
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Return global Control Plane settings and masked API key statuses (never plaintext)."""
+    return await vault_service.get_admin_settings()
+
+
+@router.put(
+    "/settings",
+    response_model=AdminSettingsResponse,
+    summary="Update Control Plane Technical Configuration",
+)
+async def update_admin_settings(
+    body: AdminSettingsPayload,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Update pre-configured technical options, enabled providers, and quota limits."""
+    return await vault_service.update_admin_settings(body)
+
+
+@router.post(
+    "/settings/secrets",
+    response_model=AdminSettingsResponse,
+    summary="Encrypt and Store API Key with Target & Expiration",
+)
+async def upsert_secret(
+    body: UpsertSecretRequest,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Encrypt an API key with AES-256-GCM into the chosen storage backend with optional expiration."""
+    return await vault_service.upsert_secret(body)
+
+
+@router.delete(
+    "/settings/secrets/{secret_key}",
+    response_model=AdminSettingsResponse,
+    summary="Delete Stored API Key from Vault",
+)
+async def delete_secret(
+    secret_key: SecretProviderKey,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Remove an API key immediately from runtime and persistent vault storage."""
+    return await vault_service.delete_secret(secret_key)
+
+
+@router.post(
+    "/endpoints/probe",
+    response_model=EndpointProbeResponse,
+    summary="Probe AI Endpoint, Discover Models & Supported Efforts",
+)
+async def probe_endpoint(
+    body: EndpointProbeRequest,
+    catalog_service: Annotated[
+        EndpointCatalogService, Depends(get_endpoint_catalog_service)
+    ],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> EndpointProbeResponse:
+    """Test endpoint reachability, fetch available models, and optionally smoke-test inference."""
+    await vault_service.purge_expired_secrets()
+    return await catalog_service.probe_endpoint(body)
 
 
 @router.post(
@@ -122,3 +206,4 @@ async def trigger_chaos_500(
             "timestamp": datetime.now(UTC).isoformat(),
         },
     )
+

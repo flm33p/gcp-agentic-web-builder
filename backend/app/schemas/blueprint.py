@@ -6,8 +6,10 @@ from typing import Literal
 from pydantic import Field
 
 from app.schemas.common import (
+    DeploymentTarget,
     InferenceEngineType,
     LocaleCode,
+    PlannedSectionType,
     SourceType,
     StorageStrategy,
     StrictBaseModel,
@@ -80,6 +82,7 @@ class SectionBlueprint(StrictBaseModel):
     """Logical section planned for the generated website."""
 
     section_id: str = Field(..., min_length=1, max_length=128)
+    section_type: PlannedSectionType = Field(default=PlannedSectionType.CATALOG_DB)
     order: int = Field(..., ge=0)
     title_es: str = Field(..., min_length=1, max_length=256)
     title_en: str = Field(..., min_length=1, max_length=256)
@@ -87,6 +90,8 @@ class SectionBlueprint(StrictBaseModel):
     storage_strategy: StorageStrategy
     widgets: list[WidgetBlueprint] = Field(default_factory=list)
     sandbox_html_allowed: bool = Field(default=False)
+    enabled: bool = Field(default=True)
+    recommended_by_ai: bool = Field(default=True)
 
 
 class SiteBlueprint(StrictBaseModel):
@@ -103,6 +108,7 @@ class SiteBlueprint(StrictBaseModel):
     site_title: str = Field(..., min_length=1, max_length=200)
     site_description: str = Field(..., min_length=1, max_length=1000)
     recommended_theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
     supported_locales: list[LocaleCode] = Field(
         default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
         min_length=1,
@@ -117,3 +123,4 @@ class SiteBlueprint(StrictBaseModel):
     estimated_monthly_cost_usd: float = Field(default=0.0, ge=0.0)
     created_at: datetime
     updated_at: datetime
+

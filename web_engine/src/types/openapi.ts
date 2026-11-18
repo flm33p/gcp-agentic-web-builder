@@ -109,10 +109,16 @@ export interface PageSpec {
   sections: PageSectionSpec[];
 }
 
+export type DeploymentTarget =
+  | "gcp_primary"
+  | "cloudflare_edge"
+  | "hybrid_load_balanced";
+
 export interface ExportConfig {
   zip_export_enabled: boolean;
   cloudflare_pages_ready: boolean;
   github_pages_ready: boolean;
+  deployment_target?: DeploymentTarget;
 }
 
 export type CollectionFieldType =
@@ -225,6 +231,7 @@ export interface SiteSpec {
   blueprint_id: string;
   version: number;
   status: SiteStatus;
+  deployment_target?: DeploymentTarget;
   subdomain: string;
   custom_domain: string | null;
   supported_locales: LocaleCode[];

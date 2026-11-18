@@ -16,6 +16,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     status: "published",
     subdomain: "portfolio",
     custom_domain: null,
+    deployment_target: "hybrid_load_balanced",
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -212,6 +213,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     status: "published",
     subdomain: "repo-landing",
     custom_domain: null,
+    deployment_target: "gcp_primary",
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -408,6 +410,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     status: "published",
     subdomain: "laptop-comparator",
     custom_domain: null,
+    deployment_target: "gcp_primary",
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -529,6 +532,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     status: "published",
     subdomain: "ai-news",
     custom_domain: null,
+    deployment_target: "gcp_primary",
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {

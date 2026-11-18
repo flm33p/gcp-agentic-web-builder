@@ -5,8 +5,11 @@ import 'data/repositories/admin_repository.dart';
 import 'data/services/admin_api_client.dart';
 import 'data/services/auth_service.dart';
 import 'ui/core/theme/admin_theme.dart';
+import 'ui/core/utils/picked_local_file.dart';
 import 'ui/features/auth/view_models/auth_view_model.dart';
 import 'ui/features/auth/views/login_view.dart';
+import 'ui/features/configuration/view_models/configuration_view_model.dart';
+import 'ui/features/configuration/views/configuration_view.dart';
 import 'ui/features/monitoring/view_models/monitoring_view_model.dart';
 import 'ui/features/monitoring/views/monitoring_dashboard_view.dart';
 import 'ui/features/plan_designer/view_models/plan_designer_view_model.dart';
@@ -20,10 +23,12 @@ class AdminPanelApp extends StatefulWidget {
     super.key,
     this.apiClient,
     this.authService,
+    this.pickFilesOverride,
   });
 
   final AdminApiClient? apiClient;
   final AuthService? authService;
+  final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
 
   @override
   State<AdminPanelApp> createState() => _AdminPanelAppState();
@@ -37,6 +42,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
   late final ProjectWizardViewModel _wizardViewModel;
   late final PlanDesignerViewModel _planDesignerViewModel;
   late final MonitoringViewModel _monitoringViewModel;
+  late final ConfigurationViewModel _configurationViewModel;
 
   int _selectedIndex = 0;
 
@@ -49,10 +55,14 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
       apiClient: _apiClient,
       authService: _authService,
     );
-    _authViewModel = AuthViewModel(authService: _authService);
+    _authViewModel = AuthViewModel(
+      authService: _authService,
+      apiClient: _apiClient,
+    );
     _wizardViewModel = ProjectWizardViewModel(repository: _repository);
     _planDesignerViewModel = PlanDesignerViewModel(repository: _repository);
     _monitoringViewModel = MonitoringViewModel(repository: _repository);
+    _configurationViewModel = ConfigurationViewModel(repository: _repository);
   }
 
   @override
@@ -61,6 +71,15 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
       _apiClient.dispose();
     }
     super.dispose();
+  }
+
+  void _onDestinationSelected(int idx) {
+    setState(() => _selectedIndex = idx);
+    if (idx == 2) {
+      _monitoringViewModel.refreshDashboard();
+    } else if (idx == 3) {
+      _configurationViewModel.loadSettings();
+    }
   }
 
   @override
@@ -85,6 +104,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                 children: <Widget>[
                   ProjectWizardView(
                     viewModel: _wizardViewModel,
+                    pickFilesOverride: widget.pickFilesOverride,
                     onPlanGenerated: (PlanSiteResponse resp) {
                       _planDesignerViewModel.loadPlan(resp);
                       setState(() => _selectedIndex = 1);
@@ -99,6 +119,9 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                   ),
                   MonitoringDashboardView(
                     viewModel: _monitoringViewModel,
+                  ),
+                  ConfigurationView(
+                    viewModel: _configurationViewModel,
                   ),
                 ],
               );
@@ -115,7 +138,9 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                         style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                       ),
                       AdminTagChip(
-                        label: session.demoMode ? 'Modo Demo Offline' : 'Live FastAPI',
+                        label: session.demoMode
+                            ? 'Modo Demo Offline (Red Aislada)'
+                            : 'Live FastAPI (GCP Host Principal)',
                         color: session.demoMode ? AdminColors.warning : AdminColors.accent,
                       ),
                     ],
@@ -148,27 +173,27 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                             backgroundColor: AdminColors.surface,
                             selectedIndex: _selectedIndex,
                             labelType: NavigationRailLabelType.all,
-                            onDestinationSelected: (int idx) {
-                              setState(() => _selectedIndex = idx);
-                              if (idx == 2) {
-                                _monitoringViewModel.refreshDashboard();
-                              }
-                            },
+                            onDestinationSelected: _onDestinationSelected,
                             destinations: const <NavigationRailDestination>[
                               NavigationRailDestination(
                                 icon: Icon(Icons.add_box_outlined),
                                 selectedIcon: Icon(Icons.add_box),
-                                label: Text('Proyectos'),
+                                label: Text('Crear Proyecto'),
                               ),
                               NavigationRailDestination(
                                 icon: Icon(Icons.architecture_outlined),
                                 selectedIcon: Icon(Icons.architecture),
-                                label: Text('Mesa /plan'),
+                                label: Text('Revisar Plan'),
                               ),
                               NavigationRailDestination(
                                 icon: Icon(Icons.monitor_heart_outlined),
                                 selectedIcon: Icon(Icons.monitor_heart),
                                 label: Text('Monitor'),
+                              ),
+                              NavigationRailDestination(
+                                icon: Icon(Icons.security_outlined),
+                                selectedIcon: Icon(Icons.security),
+                                label: Text('Configuración'),
                               ),
                             ],
                           ),
@@ -181,24 +206,23 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                     ? null
                     : NavigationBar(
                         selectedIndex: _selectedIndex,
-                        onDestinationSelected: (int idx) {
-                          setState(() => _selectedIndex = idx);
-                          if (idx == 2) {
-                            _monitoringViewModel.refreshDashboard();
-                          }
-                        },
+                        onDestinationSelected: _onDestinationSelected,
                         destinations: const <NavigationDestination>[
                           NavigationDestination(
                             icon: Icon(Icons.add_box_outlined),
-                            label: 'Proyectos',
+                            label: 'Crear Proyecto',
                           ),
                           NavigationDestination(
                             icon: Icon(Icons.architecture_outlined),
-                            label: 'Mesa /plan',
+                            label: 'Revisar Plan',
                           ),
                           NavigationDestination(
                             icon: Icon(Icons.monitor_heart_outlined),
                             label: 'Monitor',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.security_outlined),
+                            label: 'Configuración',
                           ),
                         ],
                       ),

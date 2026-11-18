@@ -19,19 +19,38 @@ class PrdSiteTemplate {
 class PlanAndBuildUseCase {
   const PlanAndBuildUseCase();
 
-  /// The 4 showcase sites described in `docs/PRD_MASTER.md` Section 1.2 & 7.
+  /// Empty default template ("0. Vacío") plus the 4 PRD showcase websites.
   static const List<PrdSiteTemplate> prdTemplates = <PrdSiteTemplate>[
+    PrdSiteTemplate(
+      id: 'empty',
+      label: '0. Vacío',
+      subtitle: 'Proyecto en blanco: define tu objetivo, arrastra fuentes o multimedia y la IA recomendará el plan.',
+      request: PlanSiteRequest(
+        siteId: '',
+        subdomain: '',
+        siteTitle: '',
+        goalPrompt: '',
+        preferredTheme: StyleTheme.bento,
+        deploymentTarget: DeploymentTarget.gcpPrimary,
+        plannerModelTier: ModelTier.low,
+        plannerEffort: ReasoningEffort.high,
+        preferredDecisionProvider: DecisionProvider.geminiDecisions,
+        sources: <ContextSource>[],
+        requestedSections: <PlannedSectionType>[],
+      ),
+    ),
     PrdSiteTemplate(
       id: 'portfolio',
       label: '1. Portfolio Profesional + CV RAG',
-      subtitle: 'Colección projects (0 tokens) + Gemini RAG para adaptar CV en PDF (ES/EN).',
+      subtitle: 'Load Balancer GCP + Cloudflare · Colección projects (0 tokens) + Gemini RAG CV PDF.',
       request: PlanSiteRequest(
         siteId: 'portfolio',
         subdomain: 'portfolio',
         siteTitle: 'Portfolio Cloud & AI Architect',
         goalPrompt:
-            'Portfolio técnico \$0/mes con colección projects filtrable en Firestore (0 tokens) y generador de CV en PDF adaptado mediante búsqueda vectorial RAG.',
+            'Portfolio técnico \$0/mes con balanceador entre GCP y Cloudflare, colección projects filtrable en Firestore (0 tokens) y generador de CV en PDF adaptado mediante búsqueda vectorial RAG.',
         preferredTheme: StyleTheme.bento,
+        deploymentTarget: DeploymentTarget.hybridLoadBalanced,
         plannerModelTier: ModelTier.low,
         plannerEffort: ReasoningEffort.high,
         preferredDecisionProvider: DecisionProvider.geminiDecisions,
@@ -60,8 +79,9 @@ class PlanAndBuildUseCase {
         subdomain: 'repo-landing',
         siteTitle: 'Landing Open Source · GitHub + CDN',
         goalPrompt:
-            'Landing page técnica para repositorio Open Source con sincronización de releases, galería multimedia desde GCS CDN y asistente RAG de documentación.',
+            'Landing page técnica para repositorio Open Source con sincronización de releases, galería multimedia de vídeos e imágenes desde GCS CDN y asistente RAG de documentación.',
         preferredTheme: StyleTheme.terminal,
+        deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
         plannerEffort: ReasoningEffort.medium,
         preferredDecisionProvider: DecisionProvider.geminiDecisions,
@@ -86,6 +106,7 @@ class PlanAndBuildUseCase {
         goalPrompt:
             'Comparador de hardware para portátiles usando modelos de decisión System 1 (gemini-decision-1 / Clef / Jev) con evaluación paralela y semáforo calibrado.',
         preferredTheme: StyleTheme.minimal,
+        deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
         plannerEffort: ReasoningEffort.high,
         preferredDecisionProvider: DecisionProvider.geminiDecisions,
@@ -114,6 +135,7 @@ class PlanAndBuildUseCase {
         goalPrompt:
             'Portal automatizado de novedades IA (news) usando markdown.new con detección de cambios ETag + SHA-256 sin recalcular embeddings sin cambios.',
         preferredTheme: StyleTheme.brutalist,
+        deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
         plannerEffort: ReasoningEffort.low,
         preferredDecisionProvider: DecisionProvider.cloudflareClef,
@@ -134,6 +156,55 @@ class PlanAndBuildUseCase {
       ),
     ),
   ];
+
+  /// Automatically detects [SourceType] from a filename, URL, or raw text snippet.
+  static SourceType autoDetectContextSourceType(String input) {
+    final String trimmed = input.trim();
+    final String lower = trimmed.toLowerCase();
+    if (lower.contains('github.com/') ||
+        RegExp(r'^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$').hasMatch(trimmed)) {
+      return SourceType.githubRepo;
+    }
+    if (lower.endsWith('.pdf') || lower.contains('.pdf?')) {
+      return SourceType.pdfDocument;
+    }
+    if (lower.endsWith('.mp4') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg')) {
+      return SourceType.mediaAsset;
+    }
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('markdown.new/')) {
+      return SourceType.markdownUrl;
+    }
+    return SourceType.rawText;
+  }
+
+  /// Infers MIME type from a media filename.
+  static String inferMediaMimeType(String filename) {
+    final String lower = filename.trim().toLowerCase();
+    if (lower.endsWith('.mp4')) {
+      return 'video/mp4';
+    }
+    if (lower.endsWith('.webm')) {
+      return 'video/webm';
+    }
+    if (lower.endsWith('.png')) {
+      return 'image/png';
+    }
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+    if (lower.endsWith('.pdf')) {
+      return 'application/pdf';
+    }
+    return 'image/webp';
+  }
 
   /// Maps a provider + tier choice to its default configured model identifier.
   String defaultModelForProvider({
@@ -204,6 +275,231 @@ class PlanAndBuildUseCase {
     );
   }
 
+  /// Toggles whether a planned section is enabled in the final SiteSpec build.
+  SiteBlueprint toggleSectionEnabled(
+    SiteBlueprint blueprint,
+    String sectionId,
+    bool enabled,
+  ) {
+    final List<SectionBlueprint> updatedSections = blueprint.sections.map((SectionBlueprint sec) {
+      if (sec.sectionId != sectionId) {
+        return sec;
+      }
+      return sec.copyWith(enabled: enabled);
+    }).toList();
+    return blueprint.copyWith(
+      sections: updatedSections,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Adds a section of [sectionType] to the blueprint if not already present, or enables it.
+  SiteBlueprint addOrEnableSectionByType(
+    SiteBlueprint blueprint,
+    PlannedSectionType sectionType,
+  ) {
+    final int existingIdx = blueprint.sections
+        .indexWhere((SectionBlueprint s) => s.sectionType == sectionType);
+    if (existingIdx >= 0) {
+      final SectionBlueprint existing = blueprint.sections[existingIdx];
+      return toggleSectionEnabled(blueprint, existing.sectionId, true);
+    }
+
+    final int nextOrder = blueprint.sections.length;
+    final String colName = blueprint.collections.isNotEmpty
+        ? blueprint.collections.first.collectionName
+        : 'projects';
+    final String ragIdx = blueprint.ragIndexes.isNotEmpty
+        ? blueprint.ragIndexes.first.indexId
+        : '${blueprint.siteId}-rag-primary';
+
+    late final SectionBlueprint newSection;
+    late final InferenceBinding newBinding;
+
+    switch (sectionType) {
+      case PlannedSectionType.catalogDb:
+        final String bId = '${blueprint.siteId}-binding-db-$nextOrder';
+        newBinding = InferenceBinding(
+          bindingId: bId,
+          widgetId: 'catalog-grid-$nextOrder',
+          engineType: InferenceEngineType.databaseOnly,
+          primaryProvider: PrimaryProviderConstants.firestoreNative,
+          modelName: 'firestore-query-v1',
+          ragCollection: colName,
+        );
+        newSection = SectionBlueprint(
+          sectionId: 'sec-catalog-$nextOrder',
+          sectionType: PlannedSectionType.catalogDb,
+          order: nextOrder,
+          titleEs: 'Catálogo Estructurado (0 Tokens)',
+          titleEn: 'Structured Catalog (0 Tokens)',
+          layoutVariant: 'bento-grid',
+          storageStrategy: StorageStrategy.firestoreCollection,
+          enabled: true,
+          recommendedByAi: false,
+          widgets: <WidgetBlueprint>[
+            WidgetBlueprint(
+              widgetId: 'catalog-grid-$nextOrder',
+              widgetType: 'FilterableCardGrid',
+              titleEs: 'Tarjetas Filtrables',
+              titleEn: 'Filterable Cards',
+              storageStrategy: StorageStrategy.firestoreCollection,
+              engineType: InferenceEngineType.databaseOnly,
+              bindingId: bId,
+              collectionName: colName,
+              rationale: 'Consulta directa a Firestore sin consumir tokens de IA.',
+            ),
+          ],
+        );
+      case PlannedSectionType.decisionEvaluator:
+        final String bId = '${blueprint.siteId}-binding-decision-$nextOrder';
+        newBinding = InferenceBinding(
+          bindingId: bId,
+          widgetId: 'system1-evaluator-$nextOrder',
+          engineType: InferenceEngineType.decisionModel,
+          primaryProvider: DecisionProvider.geminiDecisions.value,
+          modelName: 'gemini-decision-1',
+          decisionQuestions: const <DecisionQuestionSpec>[
+            DecisionQuestionSpec(
+              questionId: 'overall_fit',
+              type: DecisionQuestionType.score,
+              instructions: 'Evaluate item fit against the rubric.',
+              scoreCriteria: <String>['Weak', 'Medium', 'Strong'],
+            ),
+          ],
+        );
+        newSection = SectionBlueprint(
+          sectionId: 'sec-decision-$nextOrder',
+          sectionType: PlannedSectionType.decisionEvaluator,
+          order: nextOrder,
+          titleEs: 'Evaluador Instantáneo (System 1)',
+          titleEn: 'Instant Evaluator (System 1)',
+          layoutVariant: 'split-panel',
+          storageStrategy: StorageStrategy.staticCdn,
+          enabled: true,
+          recommendedByAi: false,
+          widgets: <WidgetBlueprint>[
+            WidgetBlueprint(
+              widgetId: 'system1-evaluator-$nextOrder',
+              widgetType: 'SemaphoreEvaluator',
+              titleEs: 'Semáforo Calibrado',
+              titleEn: 'Calibrated Semaphore',
+              storageStrategy: StorageStrategy.staticCdn,
+              engineType: InferenceEngineType.decisionModel,
+              bindingId: bId,
+              rationale: 'Evaluación System 1 en una sola pasada a 0 tokens de salida.',
+            ),
+          ],
+        );
+      case PlannedSectionType.ragAssistant:
+        final String bId = '${blueprint.siteId}-binding-rag-$nextOrder';
+        newBinding = InferenceBinding(
+          bindingId: bId,
+          widgetId: 'rag-assistant-$nextOrder',
+          engineType: InferenceEngineType.generativeRag,
+          primaryProvider: GenerativeProvider.geminiAiStudio.value,
+          modelName: 'gemini-4-hydrogen',
+          allowVisitorByok: true,
+          ragCollection: 'rag_chunks',
+        );
+        newSection = SectionBlueprint(
+          sectionId: 'sec-rag-$nextOrder',
+          sectionType: PlannedSectionType.ragAssistant,
+          order: nextOrder,
+          titleEs: 'Asistente Documental RAG (System 2)',
+          titleEn: 'Document RAG Assistant (System 2)',
+          layoutVariant: 'interactive-island',
+          storageStrategy: StorageStrategy.firestoreVectorRag,
+          enabled: true,
+          recommendedByAi: false,
+          widgets: <WidgetBlueprint>[
+            WidgetBlueprint(
+              widgetId: 'rag-assistant-$nextOrder',
+              widgetType: 'RagSynthesisBox',
+              titleEs: 'Síntesis Adaptada',
+              titleEn: 'Tailored Synthesis',
+              storageStrategy: StorageStrategy.firestoreVectorRag,
+              engineType: InferenceEngineType.generativeRag,
+              bindingId: bId,
+              ragIndexId: ragIdx,
+              rationale: 'Síntesis generativa conectada a búsqueda vectorial en Firestore.',
+            ),
+          ],
+        );
+      case PlannedSectionType.mediaGallery:
+        final String bId = '${blueprint.siteId}-binding-media-$nextOrder';
+        newBinding = InferenceBinding(
+          bindingId: bId,
+          widgetId: 'media-showcase-$nextOrder',
+          engineType: InferenceEngineType.databaseOnly,
+          primaryProvider: PrimaryProviderConstants.firestoreNative,
+          modelName: 'firestore-query-v1',
+        );
+        newSection = SectionBlueprint(
+          sectionId: 'sec-media-$nextOrder',
+          sectionType: PlannedSectionType.mediaGallery,
+          order: nextOrder,
+          titleEs: 'Galería Multimedia & Demos CDN',
+          titleEn: 'Multimedia Gallery & CDN Demos',
+          layoutVariant: 'media-showcase',
+          storageStrategy: StorageStrategy.staticCdn,
+          enabled: true,
+          recommendedByAi: false,
+          widgets: <WidgetBlueprint>[
+            WidgetBlueprint(
+              widgetId: 'media-showcase-$nextOrder',
+              widgetType: 'MediaGalleryIsland',
+              titleEs: 'Imágenes y Vídeos del Proyecto',
+              titleEn: 'Project Images & Videos',
+              storageStrategy: StorageStrategy.staticCdn,
+              engineType: InferenceEngineType.databaseOnly,
+              bindingId: bId,
+              rationale: 'Muestra los vídeos e imágenes subidos a GCS mediante Signed URLs.',
+            ),
+          ],
+        );
+      case PlannedSectionType.sandboxHtml:
+        final String bId = '${blueprint.siteId}-binding-sandbox-$nextOrder';
+        newBinding = InferenceBinding(
+          bindingId: bId,
+          widgetId: 'sandbox-block-$nextOrder',
+          engineType: InferenceEngineType.databaseOnly,
+          primaryProvider: PrimaryProviderConstants.firestoreNative,
+          modelName: 'firestore-query-v1',
+        );
+        newSection = SectionBlueprint(
+          sectionId: 'sec-sandbox-$nextOrder',
+          sectionType: PlannedSectionType.sandboxHtml,
+          order: nextOrder,
+          titleEs: 'Bloque Interactivo Sandbox HTML',
+          titleEn: 'Interactive Sandbox HTML Block',
+          layoutVariant: 'full-width',
+          storageStrategy: StorageStrategy.staticCdn,
+          sandboxHtmlAllowed: true,
+          enabled: true,
+          recommendedByAi: false,
+          widgets: <WidgetBlueprint>[
+            WidgetBlueprint(
+              widgetId: 'sandbox-block-$nextOrder',
+              widgetType: 'SandboxIframeBlock',
+              titleEs: 'Widget HTML Aislado',
+              titleEn: 'Isolated HTML Widget',
+              storageStrategy: StorageStrategy.staticCdn,
+              engineType: InferenceEngineType.databaseOnly,
+              bindingId: bId,
+              rationale: 'Renderiza HTML libre en un iframe aislado con CSP estricta.',
+            ),
+          ],
+        );
+    }
+
+    return blueprint.copyWith(
+      sections: <SectionBlueprint>[...blueprint.sections, newSection],
+      inferenceBindings: <InferenceBinding>[...blueprint.inferenceBindings, newBinding],
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
   /// Updates a widget's execution engine and updates its corresponding [InferenceBinding].
   SiteBlueprint updateWidgetEngine(
     SiteBlueprint blueprint,
@@ -244,14 +540,23 @@ class PlanAndBuildUseCase {
       if (b.widgetId != widgetId && b.bindingId != targetBindingId) {
         return b;
       }
+      final String nextModel = defaultModelForProvider(
+        providerId: defaultProvider,
+        tier: b.modelTier,
+      );
+      final List<ReasoningEffort> allowed = allowedEffortsForModel(
+        modelName: nextModel,
+        modelTier: b.modelTier,
+        provider: defaultProvider,
+      );
+      final ReasoningEffort nextEffort = engineType == InferenceEngineType.decisionModel
+          ? (allowed.contains(ReasoningEffort.low) ? ReasoningEffort.low : allowed.first)
+          : (allowed.contains(ReasoningEffort.medium) ? ReasoningEffort.medium : allowed.first);
       return b.copyWith(
         engineType: engineType,
         primaryProvider: defaultProvider,
-        modelName: defaultModelForProvider(
-          providerId: defaultProvider,
-          tier: b.modelTier,
-        ),
-        reasoningEffort: ReasoningEffort.medium,
+        modelName: nextModel,
+        reasoningEffort: nextEffort,
       );
     }).toList();
 
@@ -268,20 +573,26 @@ class PlanAndBuildUseCase {
     InferenceBinding updated,
   ) {
     InferenceBinding sanitized = updated;
-    if (sanitized.engineType != InferenceEngineType.databaseOnly &&
-        sanitized.engineType != InferenceEngineType.decisionModel) {
+    if (sanitized.engineType != InferenceEngineType.databaseOnly) {
       final List<ReasoningEffort> allowed = allowedEffortsForModel(
         modelName: sanitized.modelName,
         modelTier: sanitized.modelTier,
+        provider: sanitized.primaryProvider,
       );
       if (!allowed.contains(sanitized.reasoningEffort)) {
-        sanitized = sanitized.copyWith(reasoningEffort: ReasoningEffort.high);
+        final ReasoningEffort fallbackEffort = allowed.contains(ReasoningEffort.medium)
+            ? ReasoningEffort.medium
+            : (allowed.contains(ReasoningEffort.high) ? ReasoningEffort.high : allowed.first);
+        sanitized = sanitized.copyWith(reasoningEffort: fallbackEffort);
       }
-      validateModelAndEffort(
-        modelName: sanitized.modelName,
-        modelTier: sanitized.modelTier,
-        reasoningEffort: sanitized.reasoningEffort,
-      );
+      if (sanitized.engineType != InferenceEngineType.decisionModel) {
+        validateModelAndEffort(
+          modelName: sanitized.modelName,
+          modelTier: sanitized.modelTier,
+          reasoningEffort: sanitized.reasoningEffort,
+          provider: sanitized.primaryProvider,
+        );
+      }
     }
 
     final List<InferenceBinding> updatedBindings =
@@ -322,3 +633,4 @@ class PlanAndBuildUseCase {
     );
   }
 }
+

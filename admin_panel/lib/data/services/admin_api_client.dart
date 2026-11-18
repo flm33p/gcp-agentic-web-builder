@@ -52,15 +52,40 @@ class AdminApiClient {
   }
 
   Map<String, dynamic> _decodeObject(http.Response response) {
-    final Object? decoded = jsonDecode(response.body);
-    if (decoded is Map<dynamic, dynamic>) {
-      return Map<String, dynamic>.from(decoded);
+    try {
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is Map<dynamic, dynamic>) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {
+      // Handled below with structured context.
     }
+    final String preview = _summarizeBody(response.body);
     throw AdminApiException(
       statusCode: response.statusCode,
-      message: 'Unexpected JSON response shape from server.',
+      message: preview.isEmpty
+          ? 'La respuesta del servidor no es un JSON válido.'
+          : 'El servidor no devolvió JSON de FastAPI ($preview).',
       rawBody: response.body,
     );
+  }
+
+  static String _summarizeBody(String body) {
+    final String trimmed = body.trim();
+    if (trimmed.isEmpty) {
+      return '';
+    }
+    final String lower = trimmed.toLowerCase();
+    if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) {
+      final RegExpMatch? titleMatch = RegExp(
+        r'<title>(.*?)</title>',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(trimmed);
+      final String title = titleMatch?.group(1)?.trim() ?? 'página HTML';
+      return 'respuesta HTML "$title" — en el entorno Preview usa Modo Demo Offline o verifica la URL del backend FastAPI';
+    }
+    return trimmed.length > 240 ? '${trimmed.substring(0, 240)}...' : trimmed;
   }
 
   Never _throwHttpError(http.Response response) {
@@ -83,8 +108,9 @@ class AdminApiClient {
         errorCode ??= decoded['error_code']?.toString() ?? decoded['error']?.toString();
       }
     } catch (_) {
-      if (response.body.isNotEmpty) {
-        message = response.body;
+      final String summary = _summarizeBody(response.body);
+      if (summary.isNotEmpty) {
+        message = 'HTTP ${response.statusCode}: $summary';
       }
     }
     throw AdminApiException(
@@ -232,6 +258,107 @@ class AdminApiClient {
         rawBody: response.body,
       );
     }
+  }
+
+  /// GET /api/v1/admin/settings — Get Control Plane configuration and masked secret vault statuses.
+  Future<AdminSettingsResponse> getAdminSettings({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/settings'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// PUT /api/v1/admin/settings — Update global Control Plane technical presets.
+  Future<AdminSettingsResponse> updateAdminSettings({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required AdminSettingsPayload payload,
+  }) async {
+    final http.Response response = await _httpClient.put(
+      Uri.parse('$baseUrl/api/v1/admin/settings'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(payload.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/settings/secrets — Encrypt and store an API key with storage target and expiration.
+  Future<AdminSettingsResponse> upsertSecret({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required UpsertSecretRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/settings/secrets'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/settings/secrets/{secret_key} — Purge an API key from the vault.
+  Future<AdminSettingsResponse> deleteSecret({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required SecretProviderKey secretKey,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/settings/secrets/${Uri.encodeComponent(secretKey.value)}',
+      ),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/endpoints/probe — Test endpoint connectivity and discover models + efforts.
+  Future<EndpointProbeResponse> probeEndpoint({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required EndpointProbeRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/endpoints/probe'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return EndpointProbeResponse.fromJson(_decodeObject(response));
   }
 
   /// POST /api/v1/admin/chaos/trigger-500 — Inject controlled 500 fault & Telegram alert.

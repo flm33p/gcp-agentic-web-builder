@@ -1,7 +1,21 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <base href="$FLUTTER_BASE_HREF">
+  <base id="app-base-href" href="/">
+  <script>
+    (function () {
+      var loc = window.location.href || '';
+      var blobMatch = loc.match(/^blob:(https?:\/\/[^\/]+)/i);
+      var baseEl = document.getElementById('app-base-href');
+      if (!baseEl) return;
+      if (blobMatch) {
+        baseEl.setAttribute('href', blobMatch[1] + '/');
+      } else if (window.location.origin && window.location.origin !== 'null') {
+        var pathDir = window.location.pathname.replace(/[^\/]*$/, '');
+        baseEl.setAttribute('href', window.location.origin + (pathDir || '/'));
+      }
+    })();
+  </script>
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,7 +24,33 @@
   <title>AI Web Engine · Control Plane Admin</title>
   <link rel="manifest" href="manifest.json">
 </head>
-<body style="background-color:#0B0F19;margin:0;">
+<body style="background-color:#0B0F19;color:#E2E8F0;font-family:system-ui,sans-serif;margin:0;">
+  <div id="flutter-loader-status" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;pointer-events:none;z-index:1;padding:24px;">
+    <div style="font-size:15px;font-weight:600;letter-spacing:0.2px;">Iniciando Panel de Control Admin...</div>
+    <div id="flutter-loader-detail" style="font-size:12px;color:#94A3B8;max-width:560px;text-align:center;word-break:break-word;">Cargando CanvasKit local y aplicación Flutter Web</div>
+  </div>
+  <script>
+    (function () {
+      function showErr(prefix, msg) {
+        var el = document.getElementById('flutter-loader-detail');
+        if (el) {
+          el.style.color = '#FCA5A5';
+          el.textContent = prefix + ': ' + msg + ' (baseURI=' + document.baseURI + ')';
+        }
+      }
+      window.addEventListener('error', function (e) {
+        showErr('Error JS', e.message || e.filename || 'recurso bloqueado');
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var reason = e.reason && (e.reason.message || String(e.reason)) || 'Promise rechazada';
+        showErr('Error Async', reason);
+      });
+      window.addEventListener('flutter-first-frame', function () {
+        var el = document.getElementById('flutter-loader-status');
+        if (el) el.remove();
+      });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

@@ -18,27 +18,109 @@ from app.schemas.common import (
 )
 
 
+def supported_efforts_for_model(
+    model_name: str | None,
+    model_tier: ModelTier = ModelTier.LOW,
+    provider: str | None = None,
+) -> list[ReasoningEffort]:
+    """Return allowed ReasoningEffort options tailored to a specific model & endpoint/provider."""
+    lower = (model_name or "").strip().lower()
+    provider_lower = (provider or "").strip().lower()
+
+    if (
+        "gemini-decision" in lower
+        or "clef" in lower
+        or "jev-decision" in lower
+        or "calibrated-rubric" in lower
+        or provider_lower in {"gemini_decisions", "cloudflare_clef", "jev_api", "calibrated_fallback"}
+    ):
+        return [ReasoningEffort.MINIMAL, ReasoningEffort.LOW]
+
+    if "argon" in lower or "carbon" in lower or (
+        not lower and model_tier in {ModelTier.MID, ModelTier.HIGH}
+    ):
+        return [
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+        ]
+
+    if "o1" in lower:
+        return [
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+        ]
+
+    if provider_lower == "ollama_local" or ":" in lower:
+        return [
+            ReasoningEffort.MINIMAL,
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+        ]
+
+    if any(
+        kw in lower
+        for kw in (
+            "hydrogen",
+            "flash",
+            "lite",
+            "gpt-5",
+            "gpt-6",
+            "o3",
+            "o4",
+            "deepseek-r1",
+            "qwq",
+            "thinking",
+        )
+    ):
+        return [
+            ReasoningEffort.MINIMAL,
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+            ReasoningEffort.XHIGH,
+        ]
+
+    if lower.startswith(("gpt-4", "claude", "llama", "mistral", "mixtral")):
+        return [
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+        ]
+
+    return [
+        ReasoningEffort.MINIMAL,
+        ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH,
+        ReasoningEffort.XHIGH,
+    ]
+
+
 def validate_model_and_effort(
     model_name: str | None,
     model_tier: ModelTier,
     reasoning_effort: ReasoningEffort,
+    provider: str | None = None,
 ) -> None:
     """Validate that per-model reasoning effort is supported by the selected model/tier."""
-    is_argon_or_carbon = False
-    if model_name:
-        lower = model_name.lower()
-        is_argon_or_carbon = "argon" in lower or "carbon" in lower
-    elif model_tier in {ModelTier.MID, ModelTier.HIGH}:
-        is_argon_or_carbon = True
-
-    if is_argon_or_carbon and reasoning_effort in {
-        ReasoningEffort.MINIMAL,
-        ReasoningEffort.XHIGH,
-    }:
+    allowed = supported_efforts_for_model(model_name, model_tier, provider=provider)
+    if reasoning_effort not in allowed:
         target = model_name or f"tier:{model_tier.value}"
+        is_argon_or_carbon = (
+            bool(model_name)
+            and ("argon" in model_name.lower() or "carbon" in model_name.lower())
+        ) or (not model_name and model_tier in {ModelTier.MID, ModelTier.HIGH})
+        if is_argon_or_carbon:
+            raise ValueError(
+                f"Reasoning effort '{reasoning_effort.value}' is only supported on "
+                f"hydrogen (low tier), not on '{target}'."
+            )
         raise ValueError(
-            f"Reasoning effort '{reasoning_effort.value}' is only supported on "
-            f"hydrogen (low tier), not on '{target}'."
+            f"Reasoning effort '{reasoning_effort.value}' is not supported on '{target}' "
+            f"(allowed: {[e.value for e in allowed]})."
         )
 
 
@@ -162,7 +244,10 @@ class InferenceBinding(StrictBaseModel):
             InferenceEngineType.DECISION_MODEL,
         }:
             validate_model_and_effort(
-                self.model_name, self.model_tier, self.reasoning_effort
+                self.model_name,
+                self.model_tier,
+                self.reasoning_effort,
+                provider=str(self.primary_provider),
             )
         return self
 
@@ -282,7 +367,10 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     def validate_request_effort(self) -> "GenerativeSynthesisRequest":
         """Validate that reasoning_effort is supported by the selected model/tier."""
         validate_model_and_effort(
-            self.model_name, self.model_tier, self.reasoning_effort
+            self.model_name,
+            self.model_tier,
+            self.reasoning_effort,
+            provider=self.provider.value if self.provider else None,
         )
         return self
 

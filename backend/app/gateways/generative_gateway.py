@@ -140,6 +140,7 @@ class GenerativeGateway:
                 system_instruction=request.system_instruction,
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
+                reasoning_effort=request.reasoning_effort,
             )
         return await self._synthesize_byok_openai(
             full_prompt,
@@ -147,6 +148,7 @@ class GenerativeGateway:
             system_instruction=request.system_instruction,
             temperature=request.temperature,
             max_output_tokens=request.max_output_tokens,
+            reasoning_effort=request.reasoning_effort,
             byok_api_key=request.byok_api_key,
         )
 
@@ -301,6 +303,7 @@ class GenerativeGateway:
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
+        reasoning_effort: ReasoningEffort = ReasoningEffort.MEDIUM,
     ) -> tuple[str, int, int]:
         url = f"{self._settings.ollama_base_url.rstrip('/')}/api/generate"
         payload: dict[str, Any] = {
@@ -312,6 +315,9 @@ class GenerativeGateway:
                 "num_predict": max_output_tokens,
             },
         }
+        lower_model = model_name.lower()
+        if any(kw in lower_model for kw in ("qwen3", "deepseek-r1", "qwq", "gpt-oss", "thinking")):
+            payload["think"] = reasoning_effort != ReasoningEffort.MINIMAL
         if system_instruction:
             payload["system"] = system_instruction
 
@@ -351,9 +357,11 @@ class GenerativeGateway:
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
+        reasoning_effort: ReasoningEffort = ReasoningEffort.MEDIUM,
         byok_api_key: str | None,
     ) -> tuple[str, int, int]:
-        if not byok_api_key:
+        effective_key = byok_api_key or self._settings.byok_api_key
+        if not effective_key:
             raise ProviderExecutionError(
                 "BYOK provider selected without a user-supplied API key.",
                 details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
@@ -363,13 +371,19 @@ class GenerativeGateway:
             messages.append({"role": "system", "content": system_instruction})
         messages.append({"role": "user", "content": prompt})
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": model_name,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_output_tokens,
         }
-        headers = {"Authorization": f"Bearer {byok_api_key}"}
+        lower_model = model_name.lower()
+        if any(
+            kw in lower_model
+            for kw in ("gpt-5", "gpt-6", "o1", "o3", "o4", "deepseek-r1", "qwq", "thinking")
+        ):
+            payload["reasoning_effort"] = reasoning_effort.value
+        headers = {"Authorization": f"Bearer {effective_key}"}
         data = await self._post_json(
             self._settings.byok_openai_base_url,
             headers,
@@ -406,10 +420,17 @@ class GenerativeGateway:
                     timeout=self._settings.request_timeout_seconds,
                 )
             else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds
-                ) as client:
-                    resp = await client.post(url, headers=headers, json=payload)
+                try:
+                    async with httpx.AsyncClient(
+                        timeout=self._settings.request_timeout_seconds
+                    ) as client:
+                        resp = await client.post(url, headers=headers, json=payload)
+                except httpx.InvalidURL:
+                    async with httpx.AsyncClient(
+                        timeout=self._settings.request_timeout_seconds,
+                        trust_env=False,
+                    ) as client:
+                        resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:

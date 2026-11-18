@@ -23,6 +23,7 @@ from app.schemas.common import (
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
+    PlannedSectionType,
     SourceType,
     StorageStrategy,
 )
@@ -47,6 +48,62 @@ class PlannerService:
         self.gateway = gateway
         self.site_service = site_service
 
+    @staticmethod
+    def _detect_recommended_sections(
+        body: PlanSiteRequest,
+    ) -> set[PlannedSectionType]:
+        """Recommend required sections based on goal prompt, context sources, and uploaded media."""
+        if body.requested_sections:
+            return set(body.requested_sections)
+
+        goal_lower = body.goal_prompt.lower()
+        has_media = any(s.source_type == SourceType.MEDIA_ASSET for s in body.sources)
+        has_docs_or_repos = any(
+            s.source_type
+            in {
+                SourceType.GITHUB_REPO,
+                SourceType.PDF_DOCUMENT,
+                SourceType.MARKDOWN_URL,
+                SourceType.RAW_TEXT,
+            }
+            for s in body.sources
+        )
+        wants_decision = any(
+            kw in goal_lower
+            for kw in (
+                "system 1",
+                "semaforo",
+                "semáforo",
+                "comparador",
+                "comparator",
+                "rubric",
+                "rúbrica",
+                "clef",
+                "jev",
+                "decision",
+                "score",
+                "evalua",
+            )
+        )
+        wants_sandbox = any(
+            kw in goal_lower for kw in ("sandbox", "iframe", "html libre", "custom html")
+        )
+
+        recommended: set[PlannedSectionType] = {
+            PlannedSectionType.CATALOG_DB,
+            PlannedSectionType.RAG_ASSISTANT,
+        }
+        if wants_decision or not has_docs_or_repos:
+            recommended.add(PlannedSectionType.DECISION_EVALUATOR)
+        if has_media or any(
+            kw in goal_lower for kw in ("video", "vídeo", "imagen", "galería", "gallery", "media")
+        ):
+            recommended.add(PlannedSectionType.MEDIA_GALLERY)
+        if wants_sandbox:
+            recommended.add(PlannedSectionType.SANDBOX_HTML)
+
+        return recommended
+
     async def plan_site(self, body: PlanSiteRequest) -> PlanSiteResponse:
         """Analyze heterogeneous sources on Control Plane and propose an editable SiteBlueprint."""
         started = time.perf_counter()
@@ -63,6 +120,9 @@ class PlannerService:
         gen_model = body.planner_model or self.gateway.generative_gateway.default_model_for(
             gen_provider, InferencePlane.CONTROL_PLANE, body.planner_model_tier
         )
+
+        recommended_types = self._detect_recommended_sections(body)
+        has_media_sources = any(s.source_type == SourceType.MEDIA_ASSET for s in body.sources)
 
         # Structural collection recommended for 0-token runtime filtering
         collection_name = (
@@ -117,6 +177,8 @@ class PlannerService:
         db_binding_id = f"{body.site_id}-binding-db"
         dec_binding_id = f"{body.site_id}-binding-decision"
         rag_binding_id = f"{body.site_id}-binding-rag"
+        media_binding_id = f"{body.site_id}-binding-media"
+        sandbox_binding_id = f"{body.site_id}-binding-sandbox"
 
         inference_bindings = [
             InferenceBinding(
@@ -170,14 +232,17 @@ class PlannerService:
             ),
         ]
 
-        sections = [
+        sections: list[SectionBlueprint] = [
             SectionBlueprint(
                 section_id="sec-catalog",
+                section_type=PlannedSectionType.CATALOG_DB,
                 order=0,
                 title_es="Catálogo Estructurado",
                 title_en="Structured Catalog",
                 layout_variant="bento-grid",
                 storage_strategy=StorageStrategy.FIRESTORE_COLLECTION,
+                enabled=PlannedSectionType.CATALOG_DB in recommended_types,
+                recommended_by_ai=PlannedSectionType.CATALOG_DB in recommended_types,
                 widgets=[
                     WidgetBlueprint(
                         widget_id="catalog-grid",
@@ -194,11 +259,14 @@ class PlannerService:
             ),
             SectionBlueprint(
                 section_id="sec-decision",
+                section_type=PlannedSectionType.DECISION_EVALUATOR,
                 order=1,
                 title_es="Evaluador Instantáneo (System 1)",
                 title_en="Instant Evaluator (System 1)",
                 layout_variant="split-panel",
                 storage_strategy=StorageStrategy.STATIC_CDN,
+                enabled=PlannedSectionType.DECISION_EVALUATOR in recommended_types,
+                recommended_by_ai=PlannedSectionType.DECISION_EVALUATOR in recommended_types,
                 widgets=[
                     WidgetBlueprint(
                         widget_id="system1-evaluator",
@@ -217,11 +285,14 @@ class PlannerService:
             ),
             SectionBlueprint(
                 section_id="sec-rag",
+                section_type=PlannedSectionType.RAG_ASSISTANT,
                 order=2,
                 title_es="Asistente Documental RAG (System 2)",
                 title_en="Document RAG Assistant (System 2)",
                 layout_variant="interactive-island",
                 storage_strategy=StorageStrategy.FIRESTORE_VECTOR_RAG,
+                enabled=PlannedSectionType.RAG_ASSISTANT in recommended_types,
+                recommended_by_ai=PlannedSectionType.RAG_ASSISTANT in recommended_types,
                 widgets=[
                     WidgetBlueprint(
                         widget_id="rag-assistant",
@@ -238,8 +309,86 @@ class PlannerService:
             ),
         ]
 
+        if has_media_sources or PlannedSectionType.MEDIA_GALLERY in recommended_types:
+            inference_bindings.append(
+                InferenceBinding(
+                    binding_id=media_binding_id,
+                    widget_id="media-showcase",
+                    plane=InferencePlane.DATA_PLANE,
+                    engine_type=InferenceEngineType.DATABASE_ONLY,
+                    primary_provider="firestore_native",
+                    model_name="firestore-query-v1",
+                )
+            )
+            sections.append(
+                SectionBlueprint(
+                    section_id="sec-media",
+                    section_type=PlannedSectionType.MEDIA_GALLERY,
+                    order=len(sections),
+                    title_es="Galería Multimedia & Demos CDN",
+                    title_en="Multimedia Gallery & CDN Demos",
+                    layout_variant="media-showcase",
+                    storage_strategy=StorageStrategy.STATIC_CDN,
+                    enabled=True,
+                    recommended_by_ai=True,
+                    widgets=[
+                        WidgetBlueprint(
+                            widget_id="media-showcase",
+                            widget_type="MediaGalleryIsland",
+                            title_es="Imágenes y Vídeos del Proyecto",
+                            title_en="Project Images & Videos",
+                            storage_strategy=StorageStrategy.STATIC_CDN,
+                            engine_type=InferenceEngineType.DATABASE_ONLY,
+                            binding_id=media_binding_id,
+                            rationale=(
+                                "Displays uploaded GCS Signed URL images and videos directly from CDN at 0 tokens."
+                            ),
+                        )
+                    ],
+                )
+            )
+
+        if PlannedSectionType.SANDBOX_HTML in recommended_types:
+            inference_bindings.append(
+                InferenceBinding(
+                    binding_id=sandbox_binding_id,
+                    widget_id="sandbox-block",
+                    plane=InferencePlane.DATA_PLANE,
+                    engine_type=InferenceEngineType.DATABASE_ONLY,
+                    primary_provider="firestore_native",
+                    model_name="firestore-query-v1",
+                )
+            )
+            sections.append(
+                SectionBlueprint(
+                    section_id="sec-sandbox",
+                    section_type=PlannedSectionType.SANDBOX_HTML,
+                    order=len(sections),
+                    title_es="Bloque Interactivo Sandbox HTML",
+                    title_en="Interactive Sandbox HTML Block",
+                    layout_variant="full-width",
+                    storage_strategy=StorageStrategy.STATIC_CDN,
+                    sandbox_html_allowed=True,
+                    enabled=True,
+                    recommended_by_ai=True,
+                    widgets=[
+                        WidgetBlueprint(
+                            widget_id="sandbox-block",
+                            widget_type="SandboxIframeBlock",
+                            title_es="Widget HTML Aislado",
+                            title_en="Isolated HTML Widget",
+                            storage_strategy=StorageStrategy.STATIC_CDN,
+                            engine_type=InferenceEngineType.DATABASE_ONLY,
+                            binding_id=sandbox_binding_id,
+                            rationale="Renders custom HTML inside a strict CSP sandboxed iframe.",
+                        )
+                    ],
+                )
+            )
+
         rationale = (
-            f"Hybrid $0/month architecture for '{body.site_title}': "
+            f"Hybrid $0/month architecture for '{body.site_title}' "
+            f"(target: {body.deployment_target.value}): "
             f"Firestore collection '{collection_name}' handles filtering at 0 tokens, "
             f"System 1 ({decision_provider.value}) handles closed-set scoring at 0 output tokens, "
             f"and System 2 ({gen_provider.value}) powers open-ended RAG synthesis."
@@ -280,6 +429,7 @@ class PlannerService:
             site_title=body.site_title,
             site_description=body.goal_prompt[:1000],
             recommended_theme=body.preferred_theme,
+            deployment_target=body.deployment_target,
             supported_locales=body.supported_locales,
             default_locale=body.supported_locales[0],
             sources=body.sources,
@@ -299,3 +449,4 @@ class PlannerService:
             planner_provider_used=used_provider,
             latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
         )
+

@@ -62,6 +62,7 @@ class DecisionProvider(StrEnum):
     GEMINI_DECISIONS = "gemini_decisions"
     CLOUDFLARE_CLEF = "cloudflare_clef"
     JEV_API = "jev_api"
+    OLLAMA_LOCAL = "ollama_local"
     CALIBRATED_FALLBACK = "calibrated_fallback"
 
 
@@ -127,3 +128,44 @@ class SourceType(StrEnum):
     MARKDOWN_URL = "markdown_url"
     RAW_TEXT = "raw_text"
     MEDIA_ASSET = "media_asset"
+
+
+class SecretStorageTarget(StrEnum):
+    """Selectable encrypted storage backend for Control Plane API keys and secrets."""
+
+    BACKEND_LOCAL = "backend_local"
+    GCP = "gcp"
+    CLOUDFLARE = "cloudflare"
+    HYBRID_SYNC = "hybrid_sync"
+
+
+class SecretProviderKey(StrEnum):
+    """Supported runtime API keys managed from the Control Plane Configuration tab."""
+
+    GEMINI_API_KEY = "gemini_api_key"
+    CLOUDFLARE_ACCOUNT_ID = "cloudflare_account_id"
+    CLOUDFLARE_API_TOKEN = "cloudflare_api_token"
+    JEV_API_KEY = "jev_api_key"
+    BYOK_API_KEY = "byok_api_key"
+    GITHUB_TOKEN = "github_token"
+    TELEGRAM_BOT_TOKEN = "telegram_bot_token"
+    TELEGRAM_CHAT_ID = "telegram_chat_id"
+
+
+class DeploymentTarget(StrEnum):
+    """Target hosting & edge routing strategy per site or platform."""
+
+    GCP_PRIMARY = "gcp_primary"
+    CLOUDFLARE_EDGE = "cloudflare_edge"
+    HYBRID_LOAD_BALANCED = "hybrid_load_balanced"
+
+
+class PlannedSectionType(StrEnum):
+    """Architectural section kinds selectable before /plan or recommended by AI."""
+
+    CATALOG_DB = "catalog_db"
+    DECISION_EVALUATOR = "decision_evaluator"
+    RAG_ASSISTANT = "rag_assistant"
+    MEDIA_GALLERY = "media_gallery"
+    SANDBOX_HTML = "sandbox_html"
+

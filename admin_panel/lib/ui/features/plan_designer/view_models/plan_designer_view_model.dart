@@ -4,7 +4,7 @@ import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
 import '../../../../domain/use_cases/plan_and_build_use_case.dart';
 
-/// ViewModel for View 2: Interactive /plan Design Table & Build Publisher.
+/// ViewModel for View 2 (`Revisar Plan`): Interactive `/plan` Review, Theme Preview, Section Manager & Build Publisher.
 class PlanDesignerViewModel extends ChangeNotifier {
   PlanDesignerViewModel({
     required AdminRepository repository,
@@ -22,6 +22,7 @@ class PlanDesignerViewModel extends ChangeNotifier {
   String? _statusMessage;
   String? _errorMessage;
   BuildSiteResponse? _buildResult;
+  final Set<String> _probingProviders = <String>{};
 
   SiteBlueprint? get blueprint => _blueprint;
   String get customDomain => _customDomain;
@@ -31,12 +32,39 @@ class PlanDesignerViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   BuildSiteResponse? get buildResult => _buildResult;
 
+  bool isProbingProvider(String provider) =>
+      _probingProviders.contains(provider.trim().toLowerCase());
+
+  EndpointProbeResponse? probeResultFor(String provider) =>
+      _repository.lastProbeFor(provider);
+
+  List<DiscoveredModelInfo> catalogForProvider(String provider) =>
+      _repository.catalogForProvider(provider);
+
+  List<ReasoningEffort> allowedEffortsForBinding(InferenceBinding binding) {
+    return _repository.supportedEffortsFor(
+      provider: binding.primaryProvider,
+      modelName: binding.modelName,
+      modelTier: binding.modelTier,
+    );
+  }
+
+  List<String> get enabledGenerativeProviderIds => _repository
+      .cachedSettings.enabledGenerativeProviders
+      .map((GenerativeProvider p) => p.value)
+      .toList();
+
+  List<String> get enabledDecisionProviderIds => _repository
+      .cachedSettings.enabledDecisionProviders
+      .map((DecisionProvider p) => p.value)
+      .toList();
+
   void loadPlan(PlanSiteResponse response) {
     _blueprint = response.blueprint;
     _buildResult = null;
     _errorMessage = null;
     _statusMessage =
-        'Plan "${response.blueprint.blueprintId}" listo (${response.plannerProviderUsed.value}, ${response.latencyMs.toStringAsFixed(1)} ms). Ajusta colecciones o motores antes de publicar.';
+        'Plan "${response.blueprint.blueprintId}" listo (${response.plannerProviderUsed.value}, ${response.latencyMs.toStringAsFixed(1)} ms). Revisa temas, secciones recomendadas por la IA y motores antes de aprobar al final.';
     notifyListeners();
   }
 
@@ -66,6 +94,37 @@ class PlanDesignerViewModel extends ChangeNotifier {
       recommendedTheme: theme,
       updatedAt: DateTime.now().toUtc(),
     );
+    notifyListeners();
+  }
+
+  void updateDeploymentTarget(DeploymentTarget target) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _blueprint = current.copyWith(
+      deploymentTarget: target,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    notifyListeners();
+  }
+
+  void toggleSectionEnabled(String sectionId, bool enabled) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _blueprint = _useCase.toggleSectionEnabled(current, sectionId, enabled);
+    notifyListeners();
+  }
+
+  void addOrEnableSectionByType(PlannedSectionType sectionType) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _blueprint = _useCase.addOrEnableSectionByType(current, sectionType);
+    _statusMessage = 'Sección ${sectionType.value} habilitada en el plan.';
     notifyListeners();
   }
 
@@ -115,14 +174,40 @@ class PlanDesignerViewModel extends ChangeNotifier {
     if (current == null) {
       return;
     }
-    final String nextModel = _useCase.defaultModelForProvider(
-      providerId: newProvider,
-      tier: binding.modelTier,
-    );
+    final List<DiscoveredModelInfo> catalog = catalogForProvider(newProvider);
+    final String nextModel = catalog.isNotEmpty
+        ? catalog.first.modelId
+        : _useCase.defaultModelForProvider(
+            providerId: newProvider,
+            tier: binding.modelTier,
+          );
     final InferenceBinding next = binding.copyWith(
       primaryProvider: newProvider,
       modelName: nextModel,
       useVertexAi: newProvider == GenerativeProvider.vertexAi.value,
+    );
+    _blueprint = _useCase.updateInferenceBinding(current, next);
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  void updateBindingModel(InferenceBinding binding, String newModelName) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    final String lower = newModelName.trim().toLowerCase();
+    ModelTier nextTier = binding.modelTier;
+    if (lower.contains('argon')) {
+      nextTier = ModelTier.mid;
+    } else if (lower.contains('carbon')) {
+      nextTier = ModelTier.high;
+    } else if (lower.contains('hydrogen')) {
+      nextTier = ModelTier.low;
+    }
+    final InferenceBinding next = binding.copyWith(
+      modelName: newModelName.trim(),
+      modelTier: nextTier,
     );
     _blueprint = _useCase.updateInferenceBinding(current, next);
     _errorMessage = null;
@@ -163,6 +248,42 @@ class PlanDesignerViewModel extends ChangeNotifier {
       _errorMessage = err.toString();
     }
     notifyListeners();
+  }
+
+  Future<EndpointProbeResponse?> probeBindingEndpoint(
+    String provider, {
+    String? modelName,
+  }) async {
+    final String key = provider.trim().toLowerCase();
+    _probingProviders.add(key);
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final AdminSettingsPayload settings = _repository.cachedSettings;
+      final String? urlOverride = switch (key) {
+        'ollama_local' => settings.ollamaBaseUrl,
+        'byok_openai_compatible' => settings.byokOpenaiBaseUrl,
+        'jev_api' => settings.jevApiUrl,
+        _ => null,
+      };
+      final EndpointProbeResponse resp = await _repository.probeEndpoint(
+        EndpointProbeRequest(
+          provider: key,
+          endpointUrl: urlOverride,
+          modelName: modelName,
+        ),
+      );
+      _statusMessage = resp.reachable
+          ? 'Endpoint $key verificado: ${resp.models.length} modelo(s) disponible(s).'
+          : 'Endpoint $key no accesible: ${resp.message}';
+      return resp;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return null;
+    } finally {
+      _probingProviders.remove(key);
+      notifyListeners();
+    }
   }
 
   void toggleBindingVisitorByok(InferenceBinding binding, bool allowed) {
@@ -296,7 +417,13 @@ class PlanDesignerViewModel extends ChangeNotifier {
   Future<BuildSiteResponse?> approveAndBuild() async {
     final SiteBlueprint? current = _blueprint;
     if (current == null) {
-      _errorMessage = 'Genera primero un /plan desde el Asistente de Proyectos.';
+      _errorMessage = 'Genera primero un /plan desde Crear Proyecto.';
+      notifyListeners();
+      return null;
+    }
+    final bool hasEnabledSection = current.sections.any((SectionBlueprint s) => s.enabled);
+    if (!hasEnabledSection) {
+      _errorMessage = 'Debes mantener al menos una sección habilitada para publicar el sitio.';
       notifyListeners();
       return null;
     }

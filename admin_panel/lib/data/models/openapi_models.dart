@@ -36,6 +36,7 @@ enum DecisionProvider {
   geminiDecisions('gemini_decisions'),
   cloudflareClef('cloudflare_clef'),
   jevApi('jev_api'),
+  ollamaLocal('ollama_local'),
   calibratedFallback('calibrated_fallback');
 
   const DecisionProvider(this.value);
@@ -71,6 +72,27 @@ enum DecisionQuestionType {
       }
     }
     throw ArgumentError.value(raw, 'DecisionQuestionType', 'Unknown DecisionQuestionType value: $raw');
+  }
+}
+
+/// Target hosting & edge routing strategy per site or platform.
+enum DeploymentTarget {
+  gcpPrimary('gcp_primary'),
+  cloudflareEdge('cloudflare_edge'),
+  hybridLoadBalanced('hybrid_load_balanced');
+
+  const DeploymentTarget(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static DeploymentTarget fromJson(String raw) {
+    for (final DeploymentTarget item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'DeploymentTarget', 'Unknown DeploymentTarget value: $raw');
   }
 }
 
@@ -179,6 +201,29 @@ enum ModelTier {
   }
 }
 
+/// Architectural section kinds selectable before /plan or recommended by AI.
+enum PlannedSectionType {
+  catalogDb('catalog_db'),
+  decisionEvaluator('decision_evaluator'),
+  ragAssistant('rag_assistant'),
+  mediaGallery('media_gallery'),
+  sandboxHtml('sandbox_html');
+
+  const PlannedSectionType(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static PlannedSectionType fromJson(String raw) {
+    for (final PlannedSectionType item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'PlannedSectionType', 'Unknown PlannedSectionType value: $raw');
+  }
+}
+
 /// Vector distance metrics supported by Firestore Vector Search.
 enum RagDistanceMeasure {
   cosine('COSINE'),
@@ -220,6 +265,54 @@ enum ReasoningEffort {
       }
     }
     throw ArgumentError.value(raw, 'ReasoningEffort', 'Unknown ReasoningEffort value: $raw');
+  }
+}
+
+/// Supported runtime API keys managed from the Control Plane Configuration tab.
+enum SecretProviderKey {
+  geminiApiKey('gemini_api_key'),
+  cloudflareAccountId('cloudflare_account_id'),
+  cloudflareApiToken('cloudflare_api_token'),
+  jevApiKey('jev_api_key'),
+  byokApiKey('byok_api_key'),
+  githubToken('github_token'),
+  telegramBotToken('telegram_bot_token'),
+  telegramChatId('telegram_chat_id');
+
+  const SecretProviderKey(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static SecretProviderKey fromJson(String raw) {
+    for (final SecretProviderKey item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'SecretProviderKey', 'Unknown SecretProviderKey value: $raw');
+  }
+}
+
+/// Selectable encrypted storage backend for Control Plane API keys and secrets.
+enum SecretStorageTarget {
+  backendLocal('backend_local'),
+  gcp('gcp'),
+  cloudflare('cloudflare'),
+  hybridSync('hybrid_sync');
+
+  const SecretStorageTarget(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static SecretStorageTarget fromJson(String raw) {
+    for (final SecretStorageTarget item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'SecretStorageTarget', 'Unknown SecretStorageTarget value: $raw');
   }
 }
 
@@ -365,12 +458,63 @@ bool isArgonOrCarbonModel({
   return modelTier == ModelTier.mid || modelTier == ModelTier.high;
 }
 
-/// Returns supported [ReasoningEffort] levels for a given model/tier.
+/// Returns supported [ReasoningEffort] levels for a given model/tier/endpoint.
 List<ReasoningEffort> allowedEffortsForModel({
   String? modelName,
   ModelTier modelTier = ModelTier.low,
+  String? provider,
 }) {
-  if (isArgonOrCarbonModel(modelName: modelName, modelTier: modelTier)) {
+  final String lower = (modelName ?? '').trim().toLowerCase();
+  final String providerLower = (provider ?? '').trim().toLowerCase();
+  if (lower.contains('gemini-decision') ||
+      lower.contains('clef') ||
+      lower.contains('jev-decision') ||
+      lower.contains('calibrated-rubric') ||
+      providerLower == 'gemini_decisions' ||
+      providerLower == 'cloudflare_clef' ||
+      providerLower == 'jev_api' ||
+      providerLower == 'calibrated_fallback') {
+    return const <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low];
+  }
+  if (isArgonOrCarbonModel(modelName: modelName, modelTier: modelTier) ||
+      lower.contains('o1')) {
+    return const <ReasoningEffort>[
+      ReasoningEffort.low,
+      ReasoningEffort.medium,
+      ReasoningEffort.high,
+    ];
+  }
+  if (providerLower == 'ollama_local' || lower.contains(':')) {
+    return const <ReasoningEffort>[
+      ReasoningEffort.minimal,
+      ReasoningEffort.low,
+      ReasoningEffort.medium,
+      ReasoningEffort.high,
+    ];
+  }
+  if (lower.contains('hydrogen') ||
+      lower.contains('flash') ||
+      lower.contains('lite') ||
+      lower.contains('gpt-5') ||
+      lower.contains('gpt-6') ||
+      lower.contains('o3') ||
+      lower.contains('o4') ||
+      lower.contains('deepseek-r1') ||
+      lower.contains('qwq') ||
+      lower.contains('thinking')) {
+    return const <ReasoningEffort>[
+      ReasoningEffort.minimal,
+      ReasoningEffort.low,
+      ReasoningEffort.medium,
+      ReasoningEffort.high,
+      ReasoningEffort.xhigh,
+    ];
+  }
+  if (lower.startsWith('gpt-4') ||
+      lower.startsWith('claude') ||
+      lower.startsWith('llama') ||
+      lower.startsWith('mistral') ||
+      lower.startsWith('mixtral')) {
     return const <ReasoningEffort>[
       ReasoningEffort.low,
       ReasoningEffort.medium,
@@ -392,18 +536,207 @@ void validateModelAndEffort({
   String? modelName,
   required ModelTier modelTier,
   required ReasoningEffort reasoningEffort,
+  String? provider,
 }) {
-  if (isArgonOrCarbonModel(modelName: modelName, modelTier: modelTier) &&
-      (reasoningEffort == ReasoningEffort.minimal ||
-          reasoningEffort == ReasoningEffort.xhigh)) {
+  final List<ReasoningEffort> allowed = allowedEffortsForModel(
+    modelName: modelName,
+    modelTier: modelTier,
+    provider: provider,
+  );
+  if (!allowed.contains(reasoningEffort)) {
     final String target = (modelName != null && modelName.trim().isNotEmpty)
         ? modelName
         : 'tier:${modelTier.value}';
+    if (isArgonOrCarbonModel(modelName: modelName, modelTier: modelTier)) {
+      throw ArgumentError.value(
+        reasoningEffort.value,
+        'reasoningEffort',
+        "Reasoning effort '${reasoningEffort.value}' is only supported on "
+            "hydrogen (low tier), not on '$target'.",
+      );
+    }
     throw ArgumentError.value(
       reasoningEffort.value,
       'reasoningEffort',
-      "Reasoning effort '${reasoningEffort.value}' is only supported on "
-          "hydrogen (low tier), not on '$target'.",
+      "Reasoning effort '${reasoningEffort.value}' is not supported on '$target'.",
+    );
+  }
+}
+
+/// Pre-configured technical decisions and active providers managed in Configuration.
+class AdminSettingsPayload {
+  const AdminSettingsPayload({
+    this.byokDefaultModel = 'gpt-6-luna',
+    this.byokOpenaiBaseUrl = 'https://api.openai.com/v1/chat/completions',
+    this.dataPlaneRateLimitPerMin = 30,
+    this.defaultDecisionProvider = DecisionProvider.geminiDecisions,
+    this.defaultDeploymentTarget = DeploymentTarget.gcpPrimary,
+    this.defaultGenerativeProvider = GenerativeProvider.geminiAiStudio,
+    this.defaultModelTier = ModelTier.low,
+    this.defaultReasoningEffort = ReasoningEffort.high,
+    this.defaultSecretStorage = SecretStorageTarget.gcp,
+    this.demoPanelIsolatedNetwork = true,
+    this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
+    this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
+    this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist],
+    this.jevApiUrl = 'https://api.jev.ai/v1/decide',
+    this.ollamaBaseUrl = 'http://localhost:11434',
+    this.ollamaDefaultModel = 'gemma3:4b',
+    this.portfolioDeploymentTarget = DeploymentTarget.hybridLoadBalanced,
+    this.useVertexAi = false,
+  });
+
+  final String byokDefaultModel;
+  final String byokOpenaiBaseUrl;
+  final int dataPlaneRateLimitPerMin;
+  final DecisionProvider defaultDecisionProvider;
+  final DeploymentTarget defaultDeploymentTarget;
+  final GenerativeProvider defaultGenerativeProvider;
+  final ModelTier defaultModelTier;
+  final ReasoningEffort defaultReasoningEffort;
+  final SecretStorageTarget defaultSecretStorage;
+  final bool demoPanelIsolatedNetwork;
+  final List<DecisionProvider> enabledDecisionProviders;
+  final List<GenerativeProvider> enabledGenerativeProviders;
+  final List<StyleTheme> enabledThemes;
+  final String jevApiUrl;
+  final String ollamaBaseUrl;
+  final String ollamaDefaultModel;
+  final DeploymentTarget portfolioDeploymentTarget;
+  final bool useVertexAi;
+
+  factory AdminSettingsPayload.fromJson(Map<String, dynamic> json) {
+    return AdminSettingsPayload(
+      byokDefaultModel: json['byok_default_model'] as String? ?? 'gpt-6-luna',
+      byokOpenaiBaseUrl: json['byok_openai_base_url'] as String? ?? 'https://api.openai.com/v1/chat/completions',
+      dataPlaneRateLimitPerMin: (json['data_plane_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      defaultDecisionProvider: json['default_decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['default_decision_provider'] as String),
+      defaultDeploymentTarget: json['default_deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['default_deployment_target'] as String),
+      defaultGenerativeProvider: json['default_generative_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['default_generative_provider'] as String),
+      defaultModelTier: json['default_model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['default_model_tier'] as String),
+      defaultReasoningEffort: json['default_reasoning_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['default_reasoning_effort'] as String),
+      defaultSecretStorage: json['default_secret_storage'] == null ? SecretStorageTarget.gcp : SecretStorageTarget.fromJson(json['default_secret_storage'] as String),
+      demoPanelIsolatedNetwork: json['demo_panel_isolated_network'] as bool? ?? true,
+      enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
+      enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
+      enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
+      jevApiUrl: json['jev_api_url'] as String? ?? 'https://api.jev.ai/v1/decide',
+      ollamaBaseUrl: json['ollama_base_url'] as String? ?? 'http://localhost:11434',
+      ollamaDefaultModel: json['ollama_default_model'] as String? ?? 'gemma3:4b',
+      portfolioDeploymentTarget: json['portfolio_deployment_target'] == null ? DeploymentTarget.hybridLoadBalanced : DeploymentTarget.fromJson(json['portfolio_deployment_target'] as String),
+      useVertexAi: json['use_vertex_ai'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'byok_default_model': byokDefaultModel,
+      'byok_openai_base_url': byokOpenaiBaseUrl,
+      'data_plane_rate_limit_per_min': dataPlaneRateLimitPerMin,
+      'default_decision_provider': defaultDecisionProvider.toJson(),
+      'default_deployment_target': defaultDeploymentTarget.toJson(),
+      'default_generative_provider': defaultGenerativeProvider.toJson(),
+      'default_model_tier': defaultModelTier.toJson(),
+      'default_reasoning_effort': defaultReasoningEffort.toJson(),
+      'default_secret_storage': defaultSecretStorage.toJson(),
+      'demo_panel_isolated_network': demoPanelIsolatedNetwork,
+      'enabled_decision_providers': enabledDecisionProviders.map((DecisionProvider e) => e.toJson()).toList(),
+      'enabled_generative_providers': enabledGenerativeProviders.map((GenerativeProvider e) => e.toJson()).toList(),
+      'enabled_themes': enabledThemes.map((StyleTheme e) => e.toJson()).toList(),
+      'jev_api_url': jevApiUrl,
+      'ollama_base_url': ollamaBaseUrl,
+      'ollama_default_model': ollamaDefaultModel,
+      'portfolio_deployment_target': portfolioDeploymentTarget.toJson(),
+      'use_vertex_ai': useVertexAi,
+    };
+  }
+
+  AdminSettingsPayload copyWith({
+    String? byokDefaultModel,
+    String? byokOpenaiBaseUrl,
+    int? dataPlaneRateLimitPerMin,
+    DecisionProvider? defaultDecisionProvider,
+    DeploymentTarget? defaultDeploymentTarget,
+    GenerativeProvider? defaultGenerativeProvider,
+    ModelTier? defaultModelTier,
+    ReasoningEffort? defaultReasoningEffort,
+    SecretStorageTarget? defaultSecretStorage,
+    bool? demoPanelIsolatedNetwork,
+    List<DecisionProvider>? enabledDecisionProviders,
+    List<GenerativeProvider>? enabledGenerativeProviders,
+    List<StyleTheme>? enabledThemes,
+    String? jevApiUrl,
+    String? ollamaBaseUrl,
+    String? ollamaDefaultModel,
+    DeploymentTarget? portfolioDeploymentTarget,
+    bool? useVertexAi,
+  }) {
+    return AdminSettingsPayload(
+      byokDefaultModel: byokDefaultModel ?? this.byokDefaultModel,
+      byokOpenaiBaseUrl: byokOpenaiBaseUrl ?? this.byokOpenaiBaseUrl,
+      dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin ?? this.dataPlaneRateLimitPerMin,
+      defaultDecisionProvider: defaultDecisionProvider ?? this.defaultDecisionProvider,
+      defaultDeploymentTarget: defaultDeploymentTarget ?? this.defaultDeploymentTarget,
+      defaultGenerativeProvider: defaultGenerativeProvider ?? this.defaultGenerativeProvider,
+      defaultModelTier: defaultModelTier ?? this.defaultModelTier,
+      defaultReasoningEffort: defaultReasoningEffort ?? this.defaultReasoningEffort,
+      defaultSecretStorage: defaultSecretStorage ?? this.defaultSecretStorage,
+      demoPanelIsolatedNetwork: demoPanelIsolatedNetwork ?? this.demoPanelIsolatedNetwork,
+      enabledDecisionProviders: enabledDecisionProviders ?? this.enabledDecisionProviders,
+      enabledGenerativeProviders: enabledGenerativeProviders ?? this.enabledGenerativeProviders,
+      enabledThemes: enabledThemes ?? this.enabledThemes,
+      jevApiUrl: jevApiUrl ?? this.jevApiUrl,
+      ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
+      ollamaDefaultModel: ollamaDefaultModel ?? this.ollamaDefaultModel,
+      portfolioDeploymentTarget: portfolioDeploymentTarget ?? this.portfolioDeploymentTarget,
+      useVertexAi: useVertexAi ?? this.useVertexAi,
+    );
+  }
+}
+
+/// Complete Control Plane configuration and masked secret vault state.
+class AdminSettingsResponse {
+  const AdminSettingsResponse({
+    this.purgedExpiredKeys = const <SecretProviderKey>[],
+    required this.secrets,
+    required this.settings,
+    required this.updatedAt,
+  });
+
+  final List<SecretProviderKey> purgedExpiredKeys;
+  final List<SecretStatusItem> secrets;
+  final AdminSettingsPayload settings;
+  final DateTime updatedAt;
+
+  factory AdminSettingsResponse.fromJson(Map<String, dynamic> json) {
+    return AdminSettingsResponse(
+      purgedExpiredKeys: json['purged_expired_keys'] == null ? const <SecretProviderKey>[] : (json['purged_expired_keys'] as List<dynamic>).map<SecretProviderKey>((dynamic e) => SecretProviderKey.fromJson(e as String)).toList(),
+      secrets: (json['secrets'] as List<dynamic>).map<SecretStatusItem>((dynamic e) => SecretStatusItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      settings: AdminSettingsPayload.fromJson(Map<String, dynamic>.from(json['settings'] as Map<dynamic, dynamic>)),
+      updatedAt: DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'purged_expired_keys': purgedExpiredKeys.map((SecretProviderKey e) => e.toJson()).toList(),
+      'secrets': secrets.map((SecretStatusItem e) => e.toJson()).toList(),
+      'settings': settings.toJson(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
+  AdminSettingsResponse copyWith({
+    List<SecretProviderKey>? purgedExpiredKeys,
+    List<SecretStatusItem>? secrets,
+    AdminSettingsPayload? settings,
+    DateTime? updatedAt,
+  }) {
+    return AdminSettingsResponse(
+      purgedExpiredKeys: purgedExpiredKeys ?? this.purgedExpiredKeys,
+      secrets: secrets ?? this.secrets,
+      settings: settings ?? this.settings,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }
@@ -1287,6 +1620,77 @@ class DesignTokens {
   }
 }
 
+/// Model metadata and supported ReasoningEffort levels discovered from an endpoint.
+class DiscoveredModelInfo {
+  const DiscoveredModelInfo({
+    this.contextWindow,
+    this.defaultEffort = ReasoningEffort.medium,
+    required this.displayName,
+    required this.modelId,
+    this.parameterSize,
+    this.supportedEfforts = const <ReasoningEffort>[ReasoningEffort.low, ReasoningEffort.medium, ReasoningEffort.high],
+    this.supportsDecision = false,
+    this.supportsGenerative = true,
+  });
+
+  final int? contextWindow;
+  final ReasoningEffort defaultEffort;
+  final String displayName;
+  final String modelId;
+  final String? parameterSize;
+  final List<ReasoningEffort> supportedEfforts;
+  final bool supportsDecision;
+  final bool supportsGenerative;
+
+  factory DiscoveredModelInfo.fromJson(Map<String, dynamic> json) {
+    return DiscoveredModelInfo(
+      contextWindow: (json['context_window'] as num?)?.toInt(),
+      defaultEffort: json['default_effort'] == null ? ReasoningEffort.medium : ReasoningEffort.fromJson(json['default_effort'] as String),
+      displayName: json['display_name'] as String,
+      modelId: json['model_id'] as String,
+      parameterSize: json['parameter_size'] as String?,
+      supportedEfforts: json['supported_efforts'] == null ? const <ReasoningEffort>[ReasoningEffort.low, ReasoningEffort.medium, ReasoningEffort.high] : (json['supported_efforts'] as List<dynamic>).map<ReasoningEffort>((dynamic e) => ReasoningEffort.fromJson(e as String)).toList(),
+      supportsDecision: json['supports_decision'] as bool? ?? false,
+      supportsGenerative: json['supports_generative'] as bool? ?? true,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (contextWindow case final v?) 'context_window': v,
+      'default_effort': defaultEffort.toJson(),
+      'display_name': displayName,
+      'model_id': modelId,
+      if (parameterSize case final v?) 'parameter_size': v,
+      'supported_efforts': supportedEfforts.map((ReasoningEffort e) => e.toJson()).toList(),
+      'supports_decision': supportsDecision,
+      'supports_generative': supportsGenerative,
+    };
+  }
+
+  DiscoveredModelInfo copyWith({
+    Object? contextWindow = _unset,
+    ReasoningEffort? defaultEffort,
+    String? displayName,
+    String? modelId,
+    Object? parameterSize = _unset,
+    List<ReasoningEffort>? supportedEfforts,
+    bool? supportsDecision,
+    bool? supportsGenerative,
+  }) {
+    return DiscoveredModelInfo(
+      contextWindow: identical(contextWindow, _unset) ? this.contextWindow : contextWindow as int?,
+      defaultEffort: defaultEffort ?? this.defaultEffort,
+      displayName: displayName ?? this.displayName,
+      modelId: modelId ?? this.modelId,
+      parameterSize: identical(parameterSize, _unset) ? this.parameterSize : parameterSize as String?,
+      supportedEfforts: supportedEfforts ?? this.supportedEfforts,
+      supportsDecision: supportsDecision ?? this.supportsDecision,
+      supportsGenerative: supportsGenerative ?? this.supportsGenerative,
+    );
+  }
+}
+
 /// Input payload for generating vector embeddings.
 class EmbeddingRequest {
   const EmbeddingRequest({
@@ -1399,21 +1803,160 @@ class EmbeddingResponse {
   }
 }
 
+/// Request to test an AI provider endpoint and discover available models + efforts.
+class EndpointProbeRequest {
+  const EndpointProbeRequest({
+    this.apiKeyOverride,
+    this.endpointUrl,
+    this.modelName,
+    required this.provider,
+    this.reasoningEffort,
+    this.testPrompt,
+  });
+
+  final String? apiKeyOverride;
+  final String? endpointUrl;
+  final String? modelName;
+  final String provider;
+  final ReasoningEffort? reasoningEffort;
+  final String? testPrompt;
+
+  factory EndpointProbeRequest.fromJson(Map<String, dynamic> json) {
+    return EndpointProbeRequest(
+      apiKeyOverride: json['api_key_override'] as String?,
+      endpointUrl: json['endpoint_url'] as String?,
+      modelName: json['model_name'] as String?,
+      provider: json['provider'] as String,
+      reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
+      testPrompt: json['test_prompt'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (apiKeyOverride case final v?) 'api_key_override': v,
+      if (endpointUrl case final v?) 'endpoint_url': v,
+      if (modelName case final v?) 'model_name': v,
+      'provider': provider,
+      if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
+      if (testPrompt case final v?) 'test_prompt': v,
+    };
+  }
+
+  EndpointProbeRequest copyWith({
+    Object? apiKeyOverride = _unset,
+    Object? endpointUrl = _unset,
+    Object? modelName = _unset,
+    String? provider,
+    Object? reasoningEffort = _unset,
+    Object? testPrompt = _unset,
+  }) {
+    return EndpointProbeRequest(
+      apiKeyOverride: identical(apiKeyOverride, _unset) ? this.apiKeyOverride : apiKeyOverride as String?,
+      endpointUrl: identical(endpointUrl, _unset) ? this.endpointUrl : endpointUrl as String?,
+      modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
+      provider: provider ?? this.provider,
+      reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
+      testPrompt: identical(testPrompt, _unset) ? this.testPrompt : testPrompt as String?,
+    );
+  }
+}
+
+/// Live connectivity result, smoke-test output, and discovered models from an endpoint.
+class EndpointProbeResponse {
+  const EndpointProbeResponse({
+    required this.configured,
+    required this.endpointUrl,
+    required this.latencyMs,
+    required this.message,
+    this.models = const <DiscoveredModelInfo>[],
+    required this.provider,
+    required this.reachable,
+    this.smokeTestOutput,
+    this.statusCode,
+  });
+
+  final bool configured;
+  final String endpointUrl;
+  final double latencyMs;
+  final String message;
+  final List<DiscoveredModelInfo> models;
+  final String provider;
+  final bool reachable;
+  final String? smokeTestOutput;
+  final int? statusCode;
+
+  factory EndpointProbeResponse.fromJson(Map<String, dynamic> json) {
+    return EndpointProbeResponse(
+      configured: json['configured'] as bool,
+      endpointUrl: json['endpoint_url'] as String,
+      latencyMs: (json['latency_ms'] as num).toDouble(),
+      message: json['message'] as String,
+      models: json['models'] == null ? const <DiscoveredModelInfo>[] : (json['models'] as List<dynamic>).map<DiscoveredModelInfo>((dynamic e) => DiscoveredModelInfo.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      provider: json['provider'] as String,
+      reachable: json['reachable'] as bool,
+      smokeTestOutput: json['smoke_test_output'] as String?,
+      statusCode: (json['status_code'] as num?)?.toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'configured': configured,
+      'endpoint_url': endpointUrl,
+      'latency_ms': latencyMs,
+      'message': message,
+      'models': models.map((DiscoveredModelInfo e) => e.toJson()).toList(),
+      'provider': provider,
+      'reachable': reachable,
+      if (smokeTestOutput case final v?) 'smoke_test_output': v,
+      if (statusCode case final v?) 'status_code': v,
+    };
+  }
+
+  EndpointProbeResponse copyWith({
+    bool? configured,
+    String? endpointUrl,
+    double? latencyMs,
+    String? message,
+    List<DiscoveredModelInfo>? models,
+    String? provider,
+    bool? reachable,
+    Object? smokeTestOutput = _unset,
+    Object? statusCode = _unset,
+  }) {
+    return EndpointProbeResponse(
+      configured: configured ?? this.configured,
+      endpointUrl: endpointUrl ?? this.endpointUrl,
+      latencyMs: latencyMs ?? this.latencyMs,
+      message: message ?? this.message,
+      models: models ?? this.models,
+      provider: provider ?? this.provider,
+      reachable: reachable ?? this.reachable,
+      smokeTestOutput: identical(smokeTestOutput, _unset) ? this.smokeTestOutput : smokeTestOutput as String?,
+      statusCode: identical(statusCode, _unset) ? this.statusCode : statusCode as int?,
+    );
+  }
+}
+
 /// Static export and deployment target flags.
 class ExportConfig {
   const ExportConfig({
     this.cloudflarePagesReady = true,
+    this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.githubPagesReady = true,
     this.zipExportEnabled = true,
   });
 
   final bool cloudflarePagesReady;
+  final DeploymentTarget deploymentTarget;
   final bool githubPagesReady;
   final bool zipExportEnabled;
 
   factory ExportConfig.fromJson(Map<String, dynamic> json) {
     return ExportConfig(
       cloudflarePagesReady: json['cloudflare_pages_ready'] as bool? ?? true,
+      deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       githubPagesReady: json['github_pages_ready'] as bool? ?? true,
       zipExportEnabled: json['zip_export_enabled'] as bool? ?? true,
     );
@@ -1422,6 +1965,7 @@ class ExportConfig {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'cloudflare_pages_ready': cloudflarePagesReady,
+      'deployment_target': deploymentTarget.toJson(),
       'github_pages_ready': githubPagesReady,
       'zip_export_enabled': zipExportEnabled,
     };
@@ -1429,11 +1973,13 @@ class ExportConfig {
 
   ExportConfig copyWith({
     bool? cloudflarePagesReady,
+    DeploymentTarget? deploymentTarget,
     bool? githubPagesReady,
     bool? zipExportEnabled,
   }) {
     return ExportConfig(
       cloudflarePagesReady: cloudflarePagesReady ?? this.cloudflarePagesReady,
+      deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       githubPagesReady: githubPagesReady ?? this.githubPagesReady,
       zipExportEnabled: zipExportEnabled ?? this.zipExportEnabled,
     );
@@ -2211,6 +2757,7 @@ class PageSpec {
 /// Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan.
 class PlanSiteRequest {
   const PlanSiteRequest({
+    this.deploymentTarget = DeploymentTarget.gcpPrimary,
     required this.goalPrompt,
     this.plannerEffort = ReasoningEffort.high,
     this.plannerModel,
@@ -2218,6 +2765,7 @@ class PlanSiteRequest {
     this.plannerProvider,
     this.preferredDecisionProvider = DecisionProvider.geminiDecisions,
     this.preferredTheme = StyleTheme.bento,
+    this.requestedSections = const <PlannedSectionType>[],
     required this.siteId,
     required this.siteTitle,
     this.sources = const <ContextSource>[],
@@ -2225,6 +2773,7 @@ class PlanSiteRequest {
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
   });
 
+  final DeploymentTarget deploymentTarget;
   final String goalPrompt;
   final ReasoningEffort plannerEffort;
   final String? plannerModel;
@@ -2232,6 +2781,7 @@ class PlanSiteRequest {
   final GenerativeProvider? plannerProvider;
   final DecisionProvider preferredDecisionProvider;
   final StyleTheme preferredTheme;
+  final List<PlannedSectionType> requestedSections;
   final String siteId;
   final String siteTitle;
   final List<ContextSource> sources;
@@ -2240,6 +2790,7 @@ class PlanSiteRequest {
 
   factory PlanSiteRequest.fromJson(Map<String, dynamic> json) {
     return PlanSiteRequest(
+      deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       goalPrompt: json['goal_prompt'] as String,
       plannerEffort: json['planner_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['planner_effort'] as String),
       plannerModel: json['planner_model'] as String?,
@@ -2247,6 +2798,7 @@ class PlanSiteRequest {
       plannerProvider: json['planner_provider'] == null ? null : GenerativeProvider.fromJson(json['planner_provider'] as String),
       preferredDecisionProvider: json['preferred_decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['preferred_decision_provider'] as String),
       preferredTheme: json['preferred_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['preferred_theme'] as String),
+      requestedSections: json['requested_sections'] == null ? const <PlannedSectionType>[] : (json['requested_sections'] as List<dynamic>).map<PlannedSectionType>((dynamic e) => PlannedSectionType.fromJson(e as String)).toList(),
       siteId: json['site_id'] as String,
       siteTitle: json['site_title'] as String,
       sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -2257,6 +2809,7 @@ class PlanSiteRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'deployment_target': deploymentTarget.toJson(),
       'goal_prompt': goalPrompt,
       'planner_effort': plannerEffort.toJson(),
       if (plannerModel case final v?) 'planner_model': v,
@@ -2264,6 +2817,7 @@ class PlanSiteRequest {
       if (plannerProvider case final v?) 'planner_provider': v.toJson(),
       'preferred_decision_provider': preferredDecisionProvider.toJson(),
       'preferred_theme': preferredTheme.toJson(),
+      'requested_sections': requestedSections.map((PlannedSectionType e) => e.toJson()).toList(),
       'site_id': siteId,
       'site_title': siteTitle,
       'sources': sources.map((ContextSource e) => e.toJson()).toList(),
@@ -2273,6 +2827,7 @@ class PlanSiteRequest {
   }
 
   PlanSiteRequest copyWith({
+    DeploymentTarget? deploymentTarget,
     String? goalPrompt,
     ReasoningEffort? plannerEffort,
     Object? plannerModel = _unset,
@@ -2280,6 +2835,7 @@ class PlanSiteRequest {
     Object? plannerProvider = _unset,
     DecisionProvider? preferredDecisionProvider,
     StyleTheme? preferredTheme,
+    List<PlannedSectionType>? requestedSections,
     String? siteId,
     String? siteTitle,
     List<ContextSource>? sources,
@@ -2287,6 +2843,7 @@ class PlanSiteRequest {
     List<LocaleCode>? supportedLocales,
   }) {
     return PlanSiteRequest(
+      deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       goalPrompt: goalPrompt ?? this.goalPrompt,
       plannerEffort: plannerEffort ?? this.plannerEffort,
       plannerModel: identical(plannerModel, _unset) ? this.plannerModel : plannerModel as String?,
@@ -2294,6 +2851,7 @@ class PlanSiteRequest {
       plannerProvider: identical(plannerProvider, _unset) ? this.plannerProvider : plannerProvider as GenerativeProvider?,
       preferredDecisionProvider: preferredDecisionProvider ?? this.preferredDecisionProvider,
       preferredTheme: preferredTheme ?? this.preferredTheme,
+      requestedSections: requestedSections ?? this.requestedSections,
       siteId: siteId ?? this.siteId,
       siteTitle: siteTitle ?? this.siteTitle,
       sources: sources ?? this.sources,
@@ -2603,23 +3161,106 @@ class SandboxIframeConfig {
   }
 }
 
+/// Masked metadata of an encrypted API key stored in the Control Plane vault.
+class SecretStatusItem {
+  const SecretStatusItem({
+    this.configured = false,
+    this.expired = false,
+    this.expiresAt,
+    this.fingerprintSha256 = '',
+    required this.label,
+    this.maskedValue = '',
+    required this.secretKey,
+    this.storageTarget = SecretStorageTarget.gcp,
+    this.updatedAt,
+  });
+
+  final bool configured;
+  final bool expired;
+  final DateTime? expiresAt;
+  final String fingerprintSha256;
+  final String label;
+  final String maskedValue;
+  final SecretProviderKey secretKey;
+  final SecretStorageTarget storageTarget;
+  final DateTime? updatedAt;
+
+  factory SecretStatusItem.fromJson(Map<String, dynamic> json) {
+    return SecretStatusItem(
+      configured: json['configured'] as bool? ?? false,
+      expired: json['expired'] as bool? ?? false,
+      expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
+      fingerprintSha256: json['fingerprint_sha256'] as String? ?? '',
+      label: json['label'] as String,
+      maskedValue: json['masked_value'] as String? ?? '',
+      secretKey: SecretProviderKey.fromJson(json['secret_key'] as String),
+      storageTarget: json['storage_target'] == null ? SecretStorageTarget.gcp : SecretStorageTarget.fromJson(json['storage_target'] as String),
+      updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'configured': configured,
+      'expired': expired,
+      if (expiresAt case final v?) 'expires_at': v.toUtc().toIso8601String(),
+      'fingerprint_sha256': fingerprintSha256,
+      'label': label,
+      'masked_value': maskedValue,
+      'secret_key': secretKey.toJson(),
+      'storage_target': storageTarget.toJson(),
+      if (updatedAt case final v?) 'updated_at': v.toUtc().toIso8601String(),
+    };
+  }
+
+  SecretStatusItem copyWith({
+    bool? configured,
+    bool? expired,
+    Object? expiresAt = _unset,
+    String? fingerprintSha256,
+    String? label,
+    String? maskedValue,
+    SecretProviderKey? secretKey,
+    SecretStorageTarget? storageTarget,
+    Object? updatedAt = _unset,
+  }) {
+    return SecretStatusItem(
+      configured: configured ?? this.configured,
+      expired: expired ?? this.expired,
+      expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
+      fingerprintSha256: fingerprintSha256 ?? this.fingerprintSha256,
+      label: label ?? this.label,
+      maskedValue: maskedValue ?? this.maskedValue,
+      secretKey: secretKey ?? this.secretKey,
+      storageTarget: storageTarget ?? this.storageTarget,
+      updatedAt: identical(updatedAt, _unset) ? this.updatedAt : updatedAt as DateTime?,
+    );
+  }
+}
+
 /// Logical section planned for the generated website.
 class SectionBlueprint {
   const SectionBlueprint({
+    this.enabled = true,
     this.layoutVariant = 'grid',
     required this.order,
+    this.recommendedByAi = true,
     this.sandboxHtmlAllowed = false,
     required this.sectionId,
+    this.sectionType = PlannedSectionType.catalogDb,
     required this.storageStrategy,
     required this.titleEn,
     required this.titleEs,
     this.widgets = const <WidgetBlueprint>[],
   });
 
+  final bool enabled;
   final String layoutVariant;
   final int order;
+  final bool recommendedByAi;
   final bool sandboxHtmlAllowed;
   final String sectionId;
+  final PlannedSectionType sectionType;
   final StorageStrategy storageStrategy;
   final String titleEn;
   final String titleEs;
@@ -2627,10 +3268,13 @@ class SectionBlueprint {
 
   factory SectionBlueprint.fromJson(Map<String, dynamic> json) {
     return SectionBlueprint(
+      enabled: json['enabled'] as bool? ?? true,
       layoutVariant: json['layout_variant'] as String? ?? 'grid',
       order: (json['order'] as num).toInt(),
+      recommendedByAi: json['recommended_by_ai'] as bool? ?? true,
       sandboxHtmlAllowed: json['sandbox_html_allowed'] as bool? ?? false,
       sectionId: json['section_id'] as String,
+      sectionType: json['section_type'] == null ? PlannedSectionType.catalogDb : PlannedSectionType.fromJson(json['section_type'] as String),
       storageStrategy: StorageStrategy.fromJson(json['storage_strategy'] as String),
       titleEn: json['title_en'] as String,
       titleEs: json['title_es'] as String,
@@ -2640,10 +3284,13 @@ class SectionBlueprint {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'enabled': enabled,
       'layout_variant': layoutVariant,
       'order': order,
+      'recommended_by_ai': recommendedByAi,
       'sandbox_html_allowed': sandboxHtmlAllowed,
       'section_id': sectionId,
+      'section_type': sectionType.toJson(),
       'storage_strategy': storageStrategy.toJson(),
       'title_en': titleEn,
       'title_es': titleEs,
@@ -2652,20 +3299,26 @@ class SectionBlueprint {
   }
 
   SectionBlueprint copyWith({
+    bool? enabled,
     String? layoutVariant,
     int? order,
+    bool? recommendedByAi,
     bool? sandboxHtmlAllowed,
     String? sectionId,
+    PlannedSectionType? sectionType,
     StorageStrategy? storageStrategy,
     String? titleEn,
     String? titleEs,
     List<WidgetBlueprint>? widgets,
   }) {
     return SectionBlueprint(
+      enabled: enabled ?? this.enabled,
       layoutVariant: layoutVariant ?? this.layoutVariant,
       order: order ?? this.order,
+      recommendedByAi: recommendedByAi ?? this.recommendedByAi,
       sandboxHtmlAllowed: sandboxHtmlAllowed ?? this.sandboxHtmlAllowed,
       sectionId: sectionId ?? this.sectionId,
+      sectionType: sectionType ?? this.sectionType,
       storageStrategy: storageStrategy ?? this.storageStrategy,
       titleEn: titleEn ?? this.titleEn,
       titleEs: titleEs ?? this.titleEs,
@@ -2851,6 +3504,7 @@ class SiteBlueprint {
     this.collections = const <FirestoreCollectionSchema>[],
     required this.createdAt,
     this.defaultLocale = LocaleCode.es,
+    this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.estimatedMonthlyCostUsd = 0.0,
     this.inferenceBindings = const <InferenceBinding>[],
     required this.plannerRationale,
@@ -2870,6 +3524,7 @@ class SiteBlueprint {
   final List<FirestoreCollectionSchema> collections;
   final DateTime createdAt;
   final LocaleCode defaultLocale;
+  final DeploymentTarget deploymentTarget;
   final double estimatedMonthlyCostUsd;
   final List<InferenceBinding> inferenceBindings;
   final String plannerRationale;
@@ -2890,6 +3545,7 @@ class SiteBlueprint {
       collections: json['collections'] == null ? const <FirestoreCollectionSchema>[] : (json['collections'] as List<dynamic>).map<FirestoreCollectionSchema>((dynamic e) => FirestoreCollectionSchema.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       createdAt: DateTime.parse(json['created_at'] as String),
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
+      deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       estimatedMonthlyCostUsd: (json['estimated_monthly_cost_usd'] as num?)?.toDouble() ?? 0.0,
       inferenceBindings: json['inference_bindings'] == null ? const <InferenceBinding>[] : (json['inference_bindings'] as List<dynamic>).map<InferenceBinding>((dynamic e) => InferenceBinding.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       plannerRationale: json['planner_rationale'] as String,
@@ -2912,6 +3568,7 @@ class SiteBlueprint {
       'collections': collections.map((FirestoreCollectionSchema e) => e.toJson()).toList(),
       'created_at': createdAt.toUtc().toIso8601String(),
       'default_locale': defaultLocale.toJson(),
+      'deployment_target': deploymentTarget.toJson(),
       'estimated_monthly_cost_usd': estimatedMonthlyCostUsd,
       'inference_bindings': inferenceBindings.map((InferenceBinding e) => e.toJson()).toList(),
       'planner_rationale': plannerRationale,
@@ -2933,6 +3590,7 @@ class SiteBlueprint {
     List<FirestoreCollectionSchema>? collections,
     DateTime? createdAt,
     LocaleCode? defaultLocale,
+    DeploymentTarget? deploymentTarget,
     double? estimatedMonthlyCostUsd,
     List<InferenceBinding>? inferenceBindings,
     String? plannerRationale,
@@ -2952,6 +3610,7 @@ class SiteBlueprint {
       collections: collections ?? this.collections,
       createdAt: createdAt ?? this.createdAt,
       defaultLocale: defaultLocale ?? this.defaultLocale,
+      deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       estimatedMonthlyCostUsd: estimatedMonthlyCostUsd ?? this.estimatedMonthlyCostUsd,
       inferenceBindings: inferenceBindings ?? this.inferenceBindings,
       plannerRationale: plannerRationale ?? this.plannerRationale,
@@ -2976,6 +3635,7 @@ class SiteSpec {
     this.collections = const <FirestoreCollectionSchema>[],
     this.customDomain,
     this.defaultLocale = LocaleCode.es,
+    this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.designTokens = const DesignTokens(),
     this.exportConfig = const ExportConfig(),
     this.i18nDictionary = const <String, Map<String, String>>{},
@@ -2996,6 +3656,7 @@ class SiteSpec {
   final List<FirestoreCollectionSchema> collections;
   final String? customDomain;
   final LocaleCode defaultLocale;
+  final DeploymentTarget deploymentTarget;
   final DesignTokens designTokens;
   final ExportConfig exportConfig;
   final Map<String, Map<String, String>> i18nDictionary;
@@ -3017,6 +3678,7 @@ class SiteSpec {
       collections: json['collections'] == null ? const <FirestoreCollectionSchema>[] : (json['collections'] as List<dynamic>).map<FirestoreCollectionSchema>((dynamic e) => FirestoreCollectionSchema.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       customDomain: json['custom_domain'] as String?,
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
+      deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
       exportConfig: json['export_config'] == null ? const ExportConfig() : ExportConfig.fromJson(Map<String, dynamic>.from(json['export_config'] as Map<dynamic, dynamic>)),
       i18nDictionary: json['i18n_dictionary'] == null ? const <String, Map<String, String>>{} : (json['i18n_dictionary'] as Map<dynamic, dynamic>).map<String, Map<String, String>>((dynamic k, dynamic v) => MapEntry<String, Map<String, String>>(k as String, (v as Map<dynamic, dynamic>).map<String, String>((dynamic ik, dynamic iv) => MapEntry<String, String>(ik as String, iv as String)))),
@@ -3040,6 +3702,7 @@ class SiteSpec {
       'collections': collections.map((FirestoreCollectionSchema e) => e.toJson()).toList(),
       if (customDomain case final v?) 'custom_domain': v,
       'default_locale': defaultLocale.toJson(),
+      'deployment_target': deploymentTarget.toJson(),
       'design_tokens': designTokens.toJson(),
       'export_config': exportConfig.toJson(),
       'i18n_dictionary': i18nDictionary,
@@ -3062,6 +3725,7 @@ class SiteSpec {
     List<FirestoreCollectionSchema>? collections,
     Object? customDomain = _unset,
     LocaleCode? defaultLocale,
+    DeploymentTarget? deploymentTarget,
     DesignTokens? designTokens,
     ExportConfig? exportConfig,
     Map<String, Map<String, String>>? i18nDictionary,
@@ -3082,6 +3746,7 @@ class SiteSpec {
       collections: collections ?? this.collections,
       customDomain: identical(customDomain, _unset) ? this.customDomain : customDomain as String?,
       defaultLocale: defaultLocale ?? this.defaultLocale,
+      deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       designTokens: designTokens ?? this.designTokens,
       exportConfig: exportConfig ?? this.exportConfig,
       i18nDictionary: i18nDictionary ?? this.i18nDictionary,
@@ -3103,6 +3768,7 @@ class SiteSpec {
 /// Compact site descriptor for Admin listings and MCP status queries.
 class SiteSummary {
   const SiteSummary({
+    this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.estimatedMonthlyCostUsd = 0.0,
     this.lastSyncedAt,
     this.publishedVersion,
@@ -3113,6 +3779,7 @@ class SiteSummary {
     required this.theme,
   });
 
+  final DeploymentTarget deploymentTarget;
   final double estimatedMonthlyCostUsd;
   final DateTime? lastSyncedAt;
   final int? publishedVersion;
@@ -3124,6 +3791,7 @@ class SiteSummary {
 
   factory SiteSummary.fromJson(Map<String, dynamic> json) {
     return SiteSummary(
+      deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       estimatedMonthlyCostUsd: (json['estimated_monthly_cost_usd'] as num?)?.toDouble() ?? 0.0,
       lastSyncedAt: json['last_synced_at'] == null ? null : DateTime.parse(json['last_synced_at'] as String),
       publishedVersion: (json['published_version'] as num?)?.toInt(),
@@ -3137,6 +3805,7 @@ class SiteSummary {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'deployment_target': deploymentTarget.toJson(),
       'estimated_monthly_cost_usd': estimatedMonthlyCostUsd,
       if (lastSyncedAt case final v?) 'last_synced_at': v.toUtc().toIso8601String(),
       if (publishedVersion case final v?) 'published_version': v,
@@ -3149,6 +3818,7 @@ class SiteSummary {
   }
 
   SiteSummary copyWith({
+    DeploymentTarget? deploymentTarget,
     double? estimatedMonthlyCostUsd,
     Object? lastSyncedAt = _unset,
     Object? publishedVersion = _unset,
@@ -3159,6 +3829,7 @@ class SiteSummary {
     StyleTheme? theme,
   }) {
     return SiteSummary(
+      deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       estimatedMonthlyCostUsd: estimatedMonthlyCostUsd ?? this.estimatedMonthlyCostUsd,
       lastSyncedAt: identical(lastSyncedAt, _unset) ? this.lastSyncedAt : lastSyncedAt as DateTime?,
       publishedVersion: identical(publishedVersion, _unset) ? this.publishedVersion : publishedVersion as int?,
@@ -3261,6 +3932,53 @@ class SyncSiteResponse {
       skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
       syncedAt: syncedAt ?? this.syncedAt,
       updatedSources: updatedSources ?? this.updatedSources,
+    );
+  }
+}
+
+/// Write-only payload to encrypt and persist an API key with optional auto-expiration.
+class UpsertSecretRequest {
+  const UpsertSecretRequest({
+    this.expiresAt,
+    required this.secretKey,
+    required this.secretValue,
+    this.storageTarget = SecretStorageTarget.gcp,
+  });
+
+  final DateTime? expiresAt;
+  final SecretProviderKey secretKey;
+  final String secretValue;
+  final SecretStorageTarget storageTarget;
+
+  factory UpsertSecretRequest.fromJson(Map<String, dynamic> json) {
+    return UpsertSecretRequest(
+      expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
+      secretKey: SecretProviderKey.fromJson(json['secret_key'] as String),
+      secretValue: json['secret_value'] as String,
+      storageTarget: json['storage_target'] == null ? SecretStorageTarget.gcp : SecretStorageTarget.fromJson(json['storage_target'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (expiresAt case final v?) 'expires_at': v.toUtc().toIso8601String(),
+      'secret_key': secretKey.toJson(),
+      'secret_value': secretValue,
+      'storage_target': storageTarget.toJson(),
+    };
+  }
+
+  UpsertSecretRequest copyWith({
+    Object? expiresAt = _unset,
+    SecretProviderKey? secretKey,
+    String? secretValue,
+    SecretStorageTarget? storageTarget,
+  }) {
+    return UpsertSecretRequest(
+      expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
+      secretKey: secretKey ?? this.secretKey,
+      secretValue: secretValue ?? this.secretValue,
+      storageTarget: storageTarget ?? this.storageTarget,
     );
   }
 }

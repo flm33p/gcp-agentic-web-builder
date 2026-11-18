@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     port: int = Field(default=8080, ge=1, le=65535)
     log_level: str = Field(default="INFO")
     mcp_admin_token: str = Field(default="dev-mcp-admin-token", repr=False)
+    secret_vault_key: str = Field(default="dev-secret-vault-master-key", repr=False)
 
     # Google Cloud Platform (Free Tier / Serverless)
     gcp_project_id: str = Field(default="local-dev-project")
@@ -74,12 +75,14 @@ class Settings(BaseSettings):
     # Local AI (Ollama via Cloudflare Tunnel)
     ollama_base_url: str = Field(default="http://localhost:11434")
     ollama_default_model: str = Field(default="gemma3:4b")
+    ollama_decision_model: str | None = Field(default=None)
 
     # BYOK OpenAI-Compatible Defaults
     byok_openai_base_url: str = Field(
         default="https://api.openai.com/v1/chat/completions"
     )
     byok_openai_model: str = Field(default="gpt-6-luna")
+    byok_api_key: str | None = Field(default=None, repr=False)
 
     # Telegram Notifications
     telegram_bot_token: str | None = Field(default=None, repr=False)
@@ -103,15 +106,75 @@ class Settings(BaseSettings):
         return self.gemini_model_low
 
     @staticmethod
-    def allowed_efforts_for_model(model_name: str) -> tuple[ReasoningEffort, ...]:
-        """Return supported ReasoningEffort levels for a given model identifier."""
-        lower = model_name.lower()
-        if "argon" in lower or "carbon" in lower:
+    def allowed_efforts_for_model(
+        model_name: str | None,
+        *,
+        model_tier: ModelTier = ModelTier.LOW,
+        provider: str | None = None,
+    ) -> tuple[ReasoningEffort, ...]:
+        """Return supported ReasoningEffort levels for a given model and endpoint/provider."""
+        lower = (model_name or "").strip().lower()
+        provider_lower = (provider or "").strip().lower()
+
+        if (
+            "gemini-decision" in lower
+            or "clef" in lower
+            or "jev-decision" in lower
+            or "calibrated-rubric" in lower
+            or provider_lower in {"gemini_decisions", "cloudflare_clef", "jev_api", "calibrated_fallback"}
+        ):
+            return (ReasoningEffort.MINIMAL, ReasoningEffort.LOW)
+
+        if "argon" in lower or "carbon" in lower or (
+            not lower and model_tier in {ModelTier.MID, ModelTier.HIGH}
+        ):
             return (
                 ReasoningEffort.LOW,
                 ReasoningEffort.MEDIUM,
                 ReasoningEffort.HIGH,
             )
+
+        if "o1" in lower:
+            return (
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            )
+
+        if any(
+            kw in lower
+            for kw in ("hydrogen", "flash", "lite", "gpt-5", "gpt-6", "o3", "o4", "deepseek-r1", "qwq", "thinking")
+        ):
+            return (
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+            )
+
+        if provider_lower == "ollama_local" or ":" in lower:
+            if any(kw in lower for kw in ("qwen3", "deepseek", "qwq", "gpt-oss", "r1")):
+                return (
+                    ReasoningEffort.MINIMAL,
+                    ReasoningEffort.LOW,
+                    ReasoningEffort.MEDIUM,
+                    ReasoningEffort.HIGH,
+                )
+            return (
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            )
+
+        if lower.startswith(("gpt-4", "claude", "llama", "mistral", "mixtral")):
+            return (
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            )
+
         return (
             ReasoningEffort.MINIMAL,
             ReasoningEffort.LOW,

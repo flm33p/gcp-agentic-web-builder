@@ -237,5 +237,36 @@ void main() {
       expect(chaosResp.reason, equals('chaos-panel-verify'));
       expect(seenCalls.length, equals(9));
     });
+
+    test('probes endpoints and resolves models and efforts per endpoint in Demo mode', () async {
+      final AuthService authService = AuthService();
+      authService.signInDemo();
+      final AdminRepository repo = AdminRepository(
+        apiClient: AdminApiClient(),
+        authService: authService,
+      );
+
+      final EndpointProbeResponse ollamaProbe = await repo.probeEndpoint(
+        const EndpointProbeRequest(
+          provider: 'ollama_local',
+          endpointUrl: 'http://localhost:11434',
+          testPrompt: 'Ping',
+        ),
+      );
+      expect(ollamaProbe.reachable, isTrue);
+      expect(ollamaProbe.models.isNotEmpty, isTrue);
+      expect(
+        repo.supportedEffortsFor(provider: 'ollama_local', modelName: 'qwen3:8b'),
+        isNot(contains(ReasoningEffort.xhigh)),
+      );
+      expect(
+        repo.supportedEffortsFor(provider: 'gemini_decisions', modelName: 'gemini-decision-1'),
+        equals(const <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low]),
+      );
+      expect(
+        repo.cachedSettings.enabledDecisionProviders,
+        contains(DecisionProvider.ollamaLocal),
+      );
+    });
   });
 }

@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import '../../../../data/models/openapi_models.dart';
 import '../../../core/theme/admin_theme.dart';
 import '../../../core/widgets/admin_widgets.dart';
+import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/plan_designer_view_model.dart';
 
-/// View 2: Interactive /plan Design Table to review & override DB collections and AI engines.
+/// View 2 (`Revisar Plan`): Interactive `/plan` Review, Theme Preview, Section Manager & Bottom Build Publisher.
 class PlanDesignerView extends StatefulWidget {
   const PlanDesignerView({
     super.key,
@@ -35,6 +36,16 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
     super.dispose();
   }
 
+  String _sectionTypeLabel(PlannedSectionType type) {
+    return switch (type) {
+      PlannedSectionType.catalogDb => 'Catálogo BD (0 Tokens)',
+      PlannedSectionType.decisionEvaluator => 'Evaluador System 1 (0 Output)',
+      PlannedSectionType.ragAssistant => 'Asistente RAG System 2',
+      PlannedSectionType.mediaGallery => 'Galería Multimedia CDN',
+      PlannedSectionType.sandboxHtml => 'Sandbox HTML Aislado',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -56,13 +67,13 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                       const Icon(Icons.architecture, size: 48, color: AdminColors.primary),
                       const SizedBox(height: 12),
                       const Text(
-                        'Ningún SiteBlueprint activo en la Mesa de Diseño',
+                        'Ningún SiteBlueprint activo en Revisar Plan',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Configura un sitio y sus fuentes en el Asistente de Proyectos y pulsa "Generar /plan de Arquitectura".',
+                        'Configura un sitio y sus fuentes en "Crear Proyecto" y pulsa "Generar Plan de Arquitectura".',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: AdminColors.textMuted),
                       ),
@@ -70,7 +81,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                       FilledButton.icon(
                         onPressed: widget.onGoToWizard,
                         icon: const Icon(Icons.arrow_back),
-                        label: const Text('Ir al Asistente de Proyectos'),
+                        label: const Text('Ir a Crear Proyecto'),
                       ),
                     ],
                   ),
@@ -88,7 +99,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _buildHeader(context, vm, bp),
+                  _buildHeader(context, bp),
                   const SizedBox(height: 16),
                   if (vm.errorMessage != null) ...<Widget>[
                     AdminStatusBanner(
@@ -112,9 +123,17 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                   ],
                   _buildBlueprintSummaryCard(context, vm, bp),
                   const SizedBox(height: 16),
+                  ThemePreviewCard(
+                    selectedTheme: bp.recommendedTheme,
+                    siteTitle: bp.siteTitle,
+                    onThemeSelected: vm.updateTheme,
+                  ),
+                  const SizedBox(height: 16),
                   _buildSectionsAndWidgetsPanel(context, vm, bp),
                   const SizedBox(height: 16),
                   _buildCollectionsAndRagPanel(context, vm, bp),
+                  const SizedBox(height: 24),
+                  _buildBottomApproveBar(context, vm, bp),
                 ],
               ),
             ),
@@ -126,54 +145,38 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
 
   Widget _buildHeader(
     BuildContext context,
-    PlanDesignerViewModel vm,
     SiteBlueprint bp,
   ) {
-    return Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                'Mesa de Diseño /plan · ${bp.siteTitle}',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Blueprint ${bp.blueprintId} · Subdominio ${bp.subdomain}.tudominio.com · Modifica colecciones Firestore, estrategias RAG o motores System 1/2 antes de construir.',
-                style: const TextStyle(color: AdminColors.textMuted),
-              ),
-            ],
-          ),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text(
+              'Revisar Plan · ${bp.siteTitle}',
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+            AdminTagChip(
+              label: 'Topología: ${bp.deploymentTarget.value}',
+              color: AdminColors.primary,
+              icon: Icons.cloud_done_outlined,
+            ),
+            AdminTagChip(
+              label: 'Coste Estimado: \$${bp.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
+              color: AdminColors.accent,
+              icon: Icons.savings_outlined,
+            ),
+          ],
         ),
-        FilledButton.icon(
-          key: const Key('approve_and_build_button'),
-          onPressed: vm.isBuilding
-              ? null
-              : () async {
-                  final BuildSiteResponse? resp = await vm.approveAndBuild();
-                  if (resp != null && mounted) {
-                    widget.onSiteBuilt(resp);
-                  }
-                },
-          icon: vm.isBuilding
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.rocket_launch_outlined),
-          label: Text(
-            vm.isBuilding ? 'Publicando SiteSpec...' : 'Aprobar Plan y Publicar Web',
-          ),
+        const SizedBox(height: 4),
+        Text(
+          'Blueprint ${bp.blueprintId} · Subdominio ${bp.subdomain}.tudominio.com · Previsualiza el tema visual, revisa las secciones recomendadas por la IA y ajusta los motores preconfigurados antes de aprobar el plan al final.',
+          style: const TextStyle(color: AdminColors.textMuted),
         ),
       ],
     );
@@ -194,14 +197,14 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Publicado: ${res.siteSpec.specId} (v${res.siteSpec.version})',
+                  'Publicado: ${res.siteSpec.specId} (v${res.siteSpec.version}) · ${res.siteSpec.deploymentTarget.value}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     color: AdminColors.accent,
                   ),
                 ),
                 Text(
-                  'Colecciones: ${res.collectionsProvisioned.join(", ")} · Índices RAG: ${res.ragIndexesConfigured.join(", ")}',
+                  'Colecciones: ${res.collectionsProvisioned.join(", ")} · Índices RAG: ${res.ragIndexesConfigured.join(", ")} · Multimedia: ${res.siteSpec.mediaCatalogue.length} archivos',
                   style: const TextStyle(color: AdminColors.textMuted, fontSize: 13),
                 ),
               ],
@@ -222,6 +225,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
     PlanDesignerViewModel vm,
     SiteBlueprint bp,
   ) {
+    final int enabledCount = bp.sections.where((SectionBlueprint s) => s.enabled).length;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -233,21 +237,21 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
               runSpacing: 8,
               children: <Widget>[
                 AdminTagChip(
-                  label: 'Coste Estimado: \$${bp.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
-                  color: AdminColors.accent,
-                  icon: Icons.savings_outlined,
-                ),
-                AdminTagChip(
-                  label: '${bp.sections.length} Secciones',
+                  label: '$enabledCount/${bp.sections.length} Secciones Activas',
                   color: AdminColors.primary,
                 ),
                 AdminTagChip(
-                  label: '${bp.collections.length} Colecciones BD',
+                  label: '${bp.collections.length} Colecciones BD (0 Tokens)',
                   color: AdminColors.warning,
                 ),
                 AdminTagChip(
                   label: '${bp.ragIndexes.length} Índices RAG',
                   color: AdminColors.primary,
+                ),
+                AdminTagChip(
+                  label:
+                      '${bp.sources.where((ContextSource s) => s.sourceType == SourceType.mediaAsset).length} Activos Multimedia CDN',
+                  color: AdminColors.accent,
                 ),
               ],
             ),
@@ -266,18 +270,18 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
             const SizedBox(height: 16),
             LayoutBuilder(
               builder: (BuildContext context, BoxConstraints box) {
-                final bool narrow = box.maxWidth < 700;
+                final bool narrow = box.maxWidth < 760;
                 final List<Widget> controls = <Widget>[
-                  AdminLabeledDropdown<StyleTheme>(
-                    labelText: 'Tema Visual (Styles Refero)',
-                    value: bp.recommendedTheme,
-                    items: <DropdownMenuItem<StyleTheme>>[
-                      for (final StyleTheme t in StyleTheme.values)
-                        DropdownMenuItem<StyleTheme>(value: t, child: Text(t.value)),
+                  AdminLabeledDropdown<DeploymentTarget>(
+                    labelText: 'Topología de Despliegue',
+                    value: bp.deploymentTarget,
+                    items: <DropdownMenuItem<DeploymentTarget>>[
+                      for (final DeploymentTarget dt in DeploymentTarget.values)
+                        DropdownMenuItem<DeploymentTarget>(value: dt, child: Text(dt.value)),
                     ],
-                    onChanged: (StyleTheme? t) {
-                      if (t != null) {
-                        vm.updateTheme(t);
+                    onChanged: (DeploymentTarget? dt) {
+                      if (dt != null) {
+                        vm.updateDeploymentTarget(dt);
                       }
                     },
                   ),
@@ -333,109 +337,216 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         const Text(
-          'Secciones y Selectores Manuales de Motor IA por Widget',
+          'Secciones Recomendadas por la IA y Selectores de Motor Preconfigurados',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
+        const SizedBox(height: 6),
+        const Text(
+          'Activa, desactiva o añade secciones al plan. Los proveedores mostrados en cada widget corresponden a las opciones habilitadas en la pestaña "Configuración".',
+          style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+        ),
         const SizedBox(height: 10),
-        ...bp.sections.map((SectionBlueprint sec) {
-          return Card(
-            margin: const EdgeInsets.only(bottom: 14),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            '${sec.order + 1}. ${sec.titleEs} / ${sec.titleEn}',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            'section_id: ${sec.sectionId} · layout: ${sec.layoutVariant}',
-                            style: const TextStyle(
-                              color: AdminColors.textMuted,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
+        Card(
+          color: AdminColors.surfaceElevated,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  'Mapa Rápido de Secciones Disponibles (clic para añadir o activar/desactivar):',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: PlannedSectionType.values.map((PlannedSectionType st) {
+                    SectionBlueprint? existing;
+                    for (final SectionBlueprint sec in bp.sections) {
+                      if (sec.sectionType == st) {
+                        existing = sec;
+                        break;
+                      }
+                    }
+                    final bool isActive = existing != null && existing.enabled;
+                    return FilterChip(
+                      key: Key('section_type_chip_${st.value}'),
+                      label: Text(
+                        existing != null && existing.recommendedByAi
+                            ? '${_sectionTypeLabel(st)} ★ IA'
+                            : _sectionTypeLabel(st),
                       ),
-                      SizedBox(
-                        width: 260,
-                        child: AdminLabeledDropdown<StorageStrategy>(
-                          labelText: 'Estrategia de Almacenamiento',
-                          value: sec.storageStrategy,
-                          items: <DropdownMenuItem<StorageStrategy>>[
-                            for (final StorageStrategy st in StorageStrategy.values)
-                              DropdownMenuItem<StorageStrategy>(
-                                value: st,
-                                child: Text(st.value),
-                              ),
-                          ],
-                          onChanged: (StorageStrategy? st) {
-                            if (st != null) {
-                              vm.updateSectionStorageStrategy(sec.sectionId, st);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Permitir modo Sandbox iframe HTML aislado'),
-                    value: sec.sandboxHtmlAllowed,
-                    onChanged: (bool val) =>
-                        vm.updateSectionSandboxHtml(sec.sectionId, val),
-                  ),
-                  const Divider(height: 20),
-                  ...sec.widgets.map((WidgetBlueprint widgetSpec) {
-                    final InferenceBinding? binding = vm.bindingForWidget(widgetSpec);
-                    return _WidgetBindingEditorCard(
-                      widgetSpec: widgetSpec,
-                      binding: binding,
-                      onEngineChanged: (InferenceEngineType eng) =>
-                          vm.updateWidgetEngine(widgetSpec.widgetId, eng),
-                      onProviderChanged: binding == null
-                          ? null
-                          : (String p) => vm.updateBindingProvider(binding, p),
-                      onTierChanged: binding == null
-                          ? null
-                          : (ModelTier tier) => vm.updateBindingModelTier(binding, tier),
-                      onEffortChanged: binding == null
-                          ? null
-                          : (ReasoningEffort eff) =>
-                              vm.updateBindingReasoningEffort(binding, eff),
-                      onVertexChanged: binding == null
-                          ? null
-                          : (bool v) => vm.toggleBindingVertexAi(binding, v),
-                      onByokChanged: binding == null
-                          ? null
-                          : (bool v) => vm.toggleBindingVisitorByok(binding, v),
-                      onAddDecisionQuestion: binding == null
-                          ? null
-                          : (String qId, DecisionQuestionType type, String instr) =>
-                              vm.addDecisionQuestion(
-                                binding: binding,
-                                questionId: qId,
-                                type: type,
-                                instructions: instr,
-                              ),
+                      selected: isActive,
+                      onSelected: (bool selected) {
+                        if (existing == null) {
+                          vm.addOrEnableSectionByType(st);
+                        } else {
+                          vm.toggleSectionEnabled(existing.sectionId, selected);
+                        }
+                      },
                     );
-                  }),
-                ],
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        ...bp.sections.map((SectionBlueprint sec) {
+          return Opacity(
+            opacity: sec.enabled ? 1.0 : 0.55,
+            child: Card(
+              margin: const EdgeInsets.only(bottom: 14),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Wrap(
+                              spacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: <Widget>[
+                                Text(
+                                  '${sec.order + 1}. ${sec.titleEs} / ${sec.titleEn}',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                AdminTagChip(
+                                  label: sec.recommendedByAi
+                                      ? 'Recomendado por IA'
+                                      : 'Añadido Manualmente',
+                                  color: sec.recommendedByAi
+                                      ? AdminColors.accent
+                                      : AdminColors.primary,
+                                  icon: sec.recommendedByAi
+                                      ? Icons.auto_awesome
+                                      : Icons.touch_app_outlined,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'section_id: ${sec.sectionId} · tipo: ${sec.sectionType.value} · layout: ${sec.layoutVariant}',
+                              style: const TextStyle(
+                                color: AdminColors.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Switch(
+                                  key: Key('toggle_section_${sec.sectionId}'),
+                                  value: sec.enabled,
+                                  onChanged: (bool val) =>
+                                      vm.toggleSectionEnabled(sec.sectionId, val),
+                                ),
+                                Text(sec.enabled ? 'Activa' : 'Omitida'),
+                              ],
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 220,
+                              child: AdminLabeledDropdown<StorageStrategy>(
+                                labelText: 'Almacenamiento',
+                                value: sec.storageStrategy,
+                                items: <DropdownMenuItem<StorageStrategy>>[
+                                  for (final StorageStrategy st in StorageStrategy.values)
+                                    DropdownMenuItem<StorageStrategy>(
+                                      value: st,
+                                      child: Text(st.value),
+                                    ),
+                                ],
+                                onChanged: (StorageStrategy? st) {
+                                  if (st != null) {
+                                    vm.updateSectionStorageStrategy(sec.sectionId, st);
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Permitir modo Sandbox iframe HTML aislado'),
+                      value: sec.sandboxHtmlAllowed,
+                      onChanged: (bool val) =>
+                          vm.updateSectionSandboxHtml(sec.sectionId, val),
+                    ),
+                    const Divider(height: 18),
+                    ...sec.widgets.map((WidgetBlueprint widgetSpec) {
+                      final InferenceBinding? binding = vm.bindingForWidget(widgetSpec);
+                      return _WidgetBindingEditorCard(
+                        widgetSpec: widgetSpec,
+                        binding: binding,
+                        enabledGenerativeProviders: vm.enabledGenerativeProviderIds,
+                        enabledDecisionProviders: vm.enabledDecisionProviderIds,
+                        modelCatalog: binding == null
+                            ? const <DiscoveredModelInfo>[]
+                            : vm.catalogForProvider(binding.primaryProvider),
+                        allowedEfforts: binding == null
+                            ? const <ReasoningEffort>[ReasoningEffort.medium]
+                            : vm.allowedEffortsForBinding(binding),
+                        isProbingEndpoint: binding != null &&
+                            vm.isProbingProvider(binding.primaryProvider),
+                        probeResult: binding == null
+                            ? null
+                            : vm.probeResultFor(binding.primaryProvider),
+                        onEngineChanged: (InferenceEngineType eng) =>
+                            vm.updateWidgetEngine(widgetSpec.widgetId, eng),
+                        onProviderChanged: binding == null
+                            ? null
+                            : (String p) => vm.updateBindingProvider(binding, p),
+                        onModelChanged: binding == null
+                            ? null
+                            : (String m) => vm.updateBindingModel(binding, m),
+                        onEffortChanged: binding == null
+                            ? null
+                            : (ReasoningEffort eff) =>
+                                vm.updateBindingReasoningEffort(binding, eff),
+                        onProbeEndpoint: binding == null
+                            ? null
+                            : () => vm.probeBindingEndpoint(
+                                  binding.primaryProvider,
+                                  modelName: binding.modelName,
+                                ),
+                        onByokChanged: binding == null
+                            ? null
+                            : (bool v) => vm.toggleBindingVisitorByok(binding, v),
+                        onAddDecisionQuestion: binding == null
+                            ? null
+                            : (String qId, DecisionQuestionType type, String instr) =>
+                                vm.addDecisionQuestion(
+                                  binding: binding,
+                                  questionId: qId,
+                                  type: type,
+                                  instructions: instr,
+                                ),
+                      );
+                    }),
+                  ],
+                ),
               ),
             ),
           );
@@ -575,39 +686,114 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
       },
     );
   }
+
+  Widget _buildBottomApproveBar(
+    BuildContext context,
+    PlanDesignerViewModel vm,
+    SiteBlueprint bp,
+  ) {
+    final int enabledCount = bp.sections.where((SectionBlueprint s) => s.enabled).length;
+    return Card(
+      color: AdminColors.surfaceElevated,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Wrap(
+          spacing: 16,
+          runSpacing: 12,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '¿Aprobar Plan "${bp.siteTitle}" y publicar SiteSpec?',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                ),
+                Text(
+                  'Tema: ${bp.recommendedTheme.value} · Secciones activas: $enabledCount · Despliegue: ${bp.deploymentTarget.value}',
+                  style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+            FilledButton.icon(
+              key: const Key('approve_and_build_button'),
+              onPressed: vm.isBuilding
+                  ? null
+                  : () async {
+                      final BuildSiteResponse? resp = await vm.approveAndBuild();
+                      if (resp != null && mounted) {
+                        widget.onSiteBuilt(resp);
+                      }
+                    },
+              icon: vm.isBuilding
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.rocket_launch_outlined),
+              label: Text(
+                vm.isBuilding ? 'Publicando SiteSpec...' : 'Aprobar Plan y Publicar Web',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _WidgetBindingEditorCard extends StatelessWidget {
   const _WidgetBindingEditorCard({
     required this.widgetSpec,
     required this.binding,
+    required this.enabledGenerativeProviders,
+    required this.enabledDecisionProviders,
+    required this.modelCatalog,
+    required this.allowedEfforts,
+    required this.isProbingEndpoint,
+    required this.probeResult,
     required this.onEngineChanged,
     required this.onProviderChanged,
-    required this.onTierChanged,
+    required this.onModelChanged,
     required this.onEffortChanged,
-    required this.onVertexChanged,
+    required this.onProbeEndpoint,
     required this.onByokChanged,
     required this.onAddDecisionQuestion,
   });
 
   final WidgetBlueprint widgetSpec;
   final InferenceBinding? binding;
+  final List<String> enabledGenerativeProviders;
+  final List<String> enabledDecisionProviders;
+  final List<DiscoveredModelInfo> modelCatalog;
+  final List<ReasoningEffort> allowedEfforts;
+  final bool isProbingEndpoint;
+  final EndpointProbeResponse? probeResult;
   final ValueChanged<InferenceEngineType> onEngineChanged;
   final ValueChanged<String>? onProviderChanged;
-  final ValueChanged<ModelTier>? onTierChanged;
+  final ValueChanged<String>? onModelChanged;
   final ValueChanged<ReasoningEffort>? onEffortChanged;
-  final ValueChanged<bool>? onVertexChanged;
+  final VoidCallback? onProbeEndpoint;
   final ValueChanged<bool>? onByokChanged;
   final void Function(String qId, DecisionQuestionType type, String instructions)?
       onAddDecisionQuestion;
 
   @override
   Widget build(BuildContext context) {
+    final List<String> genOptions = enabledGenerativeProviders.isNotEmpty
+        ? enabledGenerativeProviders
+        : PrimaryProviderConstants.generativeProviders;
+    final List<String> decOptions = enabledDecisionProviders.isNotEmpty
+        ? enabledDecisionProviders
+        : PrimaryProviderConstants.decisionProviders;
+
     final List<String> providerOptions = switch (widgetSpec.engineType) {
       InferenceEngineType.databaseOnly => <String>[PrimaryProviderConstants.firestoreNative],
-      InferenceEngineType.decisionModel => PrimaryProviderConstants.decisionProviders,
-      InferenceEngineType.generativeRag => PrimaryProviderConstants.generativeProviders,
-      InferenceEngineType.scheduledExtractor => PrimaryProviderConstants.generativeProviders,
+      InferenceEngineType.decisionModel => decOptions,
+      InferenceEngineType.generativeRag => genOptions,
+      InferenceEngineType.scheduledExtractor => genOptions,
     };
 
     final InferenceBinding? activeBinding = binding;
@@ -616,12 +802,24 @@ class _WidgetBindingEditorCard extends StatelessWidget {
         ? activeBinding.primaryProvider
         : providerOptions.first;
 
-    final List<ReasoningEffort> allowedEfforts = activeBinding == null
-        ? allowedEffortsForModel()
-        : allowedEffortsForModel(
-            modelName: activeBinding.modelName,
-            modelTier: activeBinding.modelTier,
-          );
+    final List<String> modelOptions = <String>{
+      if (activeBinding != null && activeBinding.modelName.trim().isNotEmpty)
+        activeBinding.modelName.trim(),
+      ...modelCatalog.map((DiscoveredModelInfo m) => m.modelId),
+    }.toList();
+    final String? currentModel = modelOptions.isEmpty
+        ? null
+        : (activeBinding != null && modelOptions.contains(activeBinding.modelName.trim())
+            ? activeBinding.modelName.trim()
+            : modelOptions.first);
+
+    final List<ReasoningEffort> effortOptions = allowedEfforts.isNotEmpty
+        ? allowedEfforts
+        : const <ReasoningEffort>[ReasoningEffort.medium];
+    final ReasoningEffort currentEffort = activeBinding != null &&
+            effortOptions.contains(activeBinding.reasoningEffort)
+        ? activeBinding.reasoningEffort
+        : effortOptions.first;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -659,12 +857,13 @@ class _WidgetBindingEditorCard extends StatelessWidget {
           Wrap(
             spacing: 12,
             runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               SizedBox(
                 width: 240,
                 child: AdminLabeledDropdown<InferenceEngineType>(
                   key: Key('engine_selector_${widgetSpec.widgetId}'),
-                  labelText: 'Motor de Inferencia',
+                  labelText: 'Categoría de Motor',
                   value: widgetSpec.engineType,
                   items: <DropdownMenuItem<InferenceEngineType>>[
                     for (final InferenceEngineType eng in InferenceEngineType.values)
@@ -682,10 +881,10 @@ class _WidgetBindingEditorCard extends StatelessWidget {
               ),
               if (activeBinding != null)
                 SizedBox(
-                  width: 240,
+                  width: 250,
                   child: AdminLabeledDropdown<String>(
                     key: Key('provider_selector_${widgetSpec.widgetId}'),
-                    labelText: 'Proveedor Primario',
+                    labelText: 'Endpoint / Proveedor',
                     value: currentProvider,
                     items: <DropdownMenuItem<String>>[
                       for (final String p in providerOptions)
@@ -699,37 +898,38 @@ class _WidgetBindingEditorCard extends StatelessWidget {
                   ),
                 ),
               if (activeBinding != null &&
-                  (widgetSpec.engineType == InferenceEngineType.generativeRag ||
-                      widgetSpec.engineType ==
-                          InferenceEngineType.scheduledExtractor)) ...<Widget>[
+                  widgetSpec.engineType != InferenceEngineType.databaseOnly &&
+                  currentModel != null)
                 SizedBox(
-                  width: 170,
-                  child: AdminLabeledDropdown<ModelTier>(
-                    labelText: 'ModelTier',
-                    value: activeBinding.modelTier,
-                    items: <DropdownMenuItem<ModelTier>>[
-                      for (final ModelTier t in ModelTier.values)
-                        DropdownMenuItem<ModelTier>(value: t, child: Text(t.value)),
+                  width: 240,
+                  child: AdminLabeledDropdown<String>(
+                    key: Key('model_selector_${widgetSpec.widgetId}'),
+                    labelText: 'Modelo (según Endpoint)',
+                    value: currentModel,
+                    items: <DropdownMenuItem<String>>[
+                      for (final String m in modelOptions)
+                        DropdownMenuItem<String>(value: m, child: Text(m)),
                     ],
-                    onChanged: (ModelTier? t) {
-                      if (t != null) {
-                        onTierChanged?.call(t);
+                    onChanged: (String? m) {
+                      if (m != null) {
+                        onModelChanged?.call(m);
                       }
                     },
                   ),
                 ),
+              if (activeBinding != null &&
+                  widgetSpec.engineType != InferenceEngineType.databaseOnly)
                 SizedBox(
-                  width: 180,
+                  width: 185,
                   child: AdminLabeledDropdown<ReasoningEffort>(
-                    labelText: 'ReasoningEffort',
-                    value: allowedEfforts.contains(activeBinding.reasoningEffort)
-                        ? activeBinding.reasoningEffort
-                        : ReasoningEffort.high,
+                    key: Key('effort_selector_${widgetSpec.widgetId}'),
+                    labelText: 'Esfuerzo (según Modelo)',
+                    value: currentEffort,
                     items: <DropdownMenuItem<ReasoningEffort>>[
-                      for (final ReasoningEffort eff in allowedEfforts)
+                      for (final ReasoningEffort e in effortOptions)
                         DropdownMenuItem<ReasoningEffort>(
-                          value: eff,
-                          child: Text(eff.value),
+                          value: e,
+                          child: Text(e.value.toUpperCase()),
                         ),
                     ],
                     onChanged: (ReasoningEffort? eff) {
@@ -739,32 +939,39 @@ class _WidgetBindingEditorCard extends StatelessWidget {
                     },
                   ),
                 ),
-              ],
-            ],
-          ),
-          if (activeBinding != null &&
-              (widgetSpec.engineType == InferenceEngineType.generativeRag ||
-                  widgetSpec.engineType ==
-                      InferenceEngineType.scheduledExtractor)) ...<Widget>[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 16,
-              children: <Widget>[
-                FilterChip(
-                  label: Text(
-                    activeBinding.useVertexAi
-                        ? 'Vertex AI (Créditos GCP)'
-                        : 'Google AI Studio (Free Tier)',
-                  ),
-                  selected: activeBinding.useVertexAi,
-                  onSelected: (bool v) => onVertexChanged?.call(v),
+              if (activeBinding != null &&
+                  widgetSpec.engineType != InferenceEngineType.databaseOnly &&
+                  onProbeEndpoint != null)
+                OutlinedButton.icon(
+                  key: Key('probe_binding_${widgetSpec.widgetId}'),
+                  onPressed: isProbingEndpoint ? null : onProbeEndpoint,
+                  icon: isProbingEndpoint
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.radar_outlined, size: 16),
+                  label: const Text('Probar / Modelos'),
                 ),
+              if (activeBinding != null &&
+                  (widgetSpec.engineType == InferenceEngineType.generativeRag ||
+                      widgetSpec.engineType == InferenceEngineType.scheduledExtractor))
                 FilterChip(
                   label: const Text('Permitir BYOK del Visitante'),
                   selected: activeBinding.allowVisitorByok,
                   onSelected: (bool v) => onByokChanged?.call(v),
                 ),
-              ],
+            ],
+          ),
+          if (probeResult != null &&
+              widgetSpec.engineType != InferenceEngineType.databaseOnly) ...<Widget>[
+            const SizedBox(height: 8),
+            AdminTagChip(
+              label: probeResult!.reachable
+                  ? '${probeResult!.provider}: ${probeResult!.models.length} modelos (${probeResult!.latencyMs.toStringAsFixed(0)} ms)'
+                  : '${probeResult!.provider}: No accesible (${probeResult!.statusCode ?? 0})',
+              color: probeResult!.reachable ? AdminColors.accent : AdminColors.danger,
             ),
           ],
           if (activeBinding != null &&

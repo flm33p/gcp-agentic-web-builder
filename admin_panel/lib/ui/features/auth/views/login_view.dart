@@ -18,8 +18,9 @@ class LoginView extends StatefulWidget {
 }
 
 class _LoginViewState extends State<LoginView> {
-  final TextEditingController _urlController =
-      TextEditingController(text: 'http://localhost:8080');
+  late final TextEditingController _urlController = TextEditingController(
+    text: AuthService.detectDefaultBackendBaseUrl(),
+  );
   final TextEditingController _emailController =
       TextEditingController(text: 'admin@tudominio.com');
   final TextEditingController _tokenController =
@@ -164,18 +165,30 @@ class _LoginViewState extends State<LoginView> {
                         const SizedBox(height: 20),
                         FilledButton.icon(
                           key: const Key('login_submit_button'),
-                          onPressed: () {
-                            vm.submitSignIn(
-                              backendBaseUrl: _urlController.text,
-                              bearerToken: _tokenController.text,
-                              adminEmail: _emailController.text,
-                              oauthJwt: _jwtController.text,
-                            );
-                          },
-                          icon: const Icon(Icons.login),
-                          label: const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12),
-                            child: Text('Conectar al Control Plane'),
+                          onPressed: vm.isConnecting
+                              ? null
+                              : () {
+                                  vm.submitSignIn(
+                                    backendBaseUrl: _urlController.text,
+                                    bearerToken: _tokenController.text,
+                                    adminEmail: _emailController.text,
+                                    oauthJwt: _jwtController.text,
+                                  );
+                                },
+                          icon: vm.isConnecting
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.login),
+                          label: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Text(
+                              vm.isConnecting
+                                  ? 'Verificando conexión...'
+                                  : 'Conectar al Control Plane',
+                            ),
                           ),
                         ),
                         const SizedBox(height: 10),

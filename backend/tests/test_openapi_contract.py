@@ -53,9 +53,21 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "VisitorAIActionRequest",
         "VisitorAIActionResponse",
         "HealthResponse",
+        "SecretStorageTarget",
+        "SecretProviderKey",
+        "DeploymentTarget",
+        "PlannedSectionType",
+        "SecretStatusItem",
+        "UpsertSecretRequest",
+        "AdminSettingsPayload",
+        "AdminSettingsResponse",
+        "DiscoveredModelInfo",
+        "EndpointProbeRequest",
+        "EndpointProbeResponse",
     }
     missing_schemas = required_schemas - set(components.keys())
     assert not missing_schemas, f"Missing schemas in openapi.json: {missing_schemas}"
+    assert "ollama_local" in components["DecisionProvider"]["enum"]
 
     required_paths = {
         "/health",
@@ -68,6 +80,10 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "/api/v1/admin/sites/{site_id}/sync",
         "/api/v1/admin/media/signed-url",
         "/api/v1/admin/chaos/trigger-500",
+        "/api/v1/admin/settings",
+        "/api/v1/admin/settings/secrets",
+        "/api/v1/admin/settings/secrets/{secret_key}",
+        "/api/v1/admin/endpoints/probe",
         "/api/v1/sites/{site_id}/spec",
         "/api/v1/sites/{site_id}/export.zip",
         "/api/v1/sites/{site_id}/collections/{name}",

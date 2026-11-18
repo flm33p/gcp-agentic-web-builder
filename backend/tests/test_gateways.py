@@ -660,3 +660,200 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
         json={"reason": "test-alert", "notify_telegram": True},
     )
     assert chaos_resp.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_ollama_system1_decision_zero_output_tokens_and_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify DecisionProvider.OLLAMA_LOCAL evaluates JSON decisions with 0 billed output tokens."""
+    from app.schemas.inference import supported_efforts_for_model
+
+    assert supported_efforts_for_model(None, provider="ollama_local") == [
+        ReasoningEffort.MINIMAL,
+        ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH,
+    ]
+    assert supported_efforts_for_model("gpt-4o-mini", provider="byok_openai_compatible") == [
+        ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH,
+    ]
+    assert supported_efforts_for_model("gemini-decision-1", provider="gemini_decisions") == [
+        ReasoningEffort.MINIMAL,
+        ReasoningEffort.LOW,
+    ]
+
+    captured_payload: dict = {}
+
+    class _FakeOllamaResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "prompt_eval_count": 42,
+                "response": json.dumps(
+                    {
+                        "answers": {
+                            "is_ml_ready": {"noul": 0.91, "confidence": 0.91},
+                            "tier_choice": {
+                                "choice": "strong",
+                                "probabilities": {"weak": 0.05, "medium": 0.15, "strong": 0.80},
+                            },
+                            "gpu_rubric": {
+                                "score": 1.75,
+                                "probabilities": {"0": 0.05, "1": 0.15, "2": 0.80},
+                            },
+                        }
+                    }
+                ),
+            }
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            captured_payload["url"] = url
+            captured_payload["json"] = json
+            captured_payload["headers"] = headers
+            return _FakeOllamaResponse()
+
+    monkeypatch.setattr("app.gateways.decision_gateway.httpx.AsyncClient", _FakeAsyncClient)
+
+    gateway = DualInferenceGateway(Settings(ollama_base_url="http://localhost:11434"))
+    resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            input_text="RTX 4070, 32GB RAM, OLED",
+            questions=_sample_decision_questions(),
+            use_cache=False,
+        )
+    )
+    assert captured_payload["url"] == "http://localhost:11434/api/generate"
+    assert captured_payload["json"]["model"] == "qwen3:8b"
+    assert captured_payload["json"]["format"] == "json"
+    assert resp.provider_used == DecisionProvider.OLLAMA_LOCAL
+    assert resp.model_used == "qwen3:8b"
+    assert resp.output_tokens == 0
+    assert resp.input_tokens == 42
+    assert resp.answers["is_ml_ready"].winning_option == "true"
+    assert resp.answers["tier_choice"].winning_option == "strong"
+    assert resp.answers["gpu_rubric"].semaphore == SemaphoreLevel.STRONG
+
+    # Failure in Ollama automatically trips to calibrated_fallback
+    class _FailingAsyncClient(_FakeAsyncClient):
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr("app.gateways.decision_gateway.httpx.AsyncClient", _FailingAsyncClient)
+    fallback_resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            input_text="Workstation RTX 4070, 32GB RAM, OLED",
+            questions=_sample_decision_questions(),
+            fallback_providers=[DecisionProvider.CALIBRATED_FALLBACK],
+            use_cache=False,
+        )
+    )
+    assert fallback_resp.provider_used == DecisionProvider.CALIBRATED_FALLBACK
+    assert fallback_resp.fallback_triggered is True
+    assert fallback_resp.output_tokens == 0
+
+
+@pytest.mark.asyncio
+async def test_byok_and_ollama_reasoning_effort_forwarding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify BYOK passes reasoning_effort only on reasoning models and Ollama sets think."""
+    sent_requests: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict) -> None:
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._body
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            sent_requests.append({"url": url, "json": json})
+            if url.endswith("/api/generate"):
+                return _FakeResp(
+                    {"response": "ollama ok", "prompt_eval_count": 3, "eval_count": 2}
+                )
+            return _FakeResp(
+                {
+                    "choices": [{"message": {"content": "byok ok"}}],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+                }
+            )
+
+    monkeypatch.setattr("app.gateways.generative_gateway.httpx.AsyncClient", _FakeAsyncClient)
+
+    gw = DualInferenceGateway(
+        Settings(
+            ollama_base_url="http://localhost:11434",
+            byok_openai_base_url="https://api.openai.com/v1/chat/completions",
+            byok_api_key="sk-test",
+        )
+    )
+
+    await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            reasoning_effort=ReasoningEffort.MINIMAL,
+            use_cache=False,
+        )
+    )
+    await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="gpt-5-mini",
+            reasoning_effort=ReasoningEffort.HIGH,
+            use_cache=False,
+        )
+    )
+    await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="gpt-4o-mini",
+            reasoning_effort=ReasoningEffort.MEDIUM,
+            use_cache=False,
+        )
+    )
+
+    assert sent_requests[0]["json"]["think"] is False
+    assert sent_requests[1]["json"]["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in sent_requests[2]["json"]
+

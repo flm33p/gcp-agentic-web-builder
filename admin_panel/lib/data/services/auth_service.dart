@@ -55,10 +55,31 @@ class AuthService extends ChangeNotifier {
   bool get isAuthenticated => _session != null;
   String get backendBaseUrl => _session?.backendBaseUrl ?? _backendBaseUrl;
 
+  static String detectDefaultBackendBaseUrl() {
+    if (!kIsWeb) {
+      return 'http://localhost:8080';
+    }
+    try {
+      final Uri base = Uri.base;
+      final String current = base.toString();
+      final RegExpMatch? blobMatch =
+          RegExp(r'^blob:(https?://[^/]+)', caseSensitive: false).firstMatch(current);
+      if (blobMatch != null) {
+        return blobMatch.group(1)!;
+      }
+      if (base.scheme == 'https' && base.host.isNotEmpty) {
+        return '${base.scheme}://${base.host}${base.hasPort ? ':${base.port}' : ''}';
+      }
+    } catch (_) {
+      // Fallback safely when running inside sandboxed blob/opaque origins.
+    }
+    return 'http://localhost:8080';
+  }
+
   static String _normalizeBaseUrl(String raw) {
     final String trimmed = raw.trim();
     if (trimmed.isEmpty) {
-      return 'http://localhost:8080';
+      return detectDefaultBackendBaseUrl();
     }
     return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
   }
