@@ -1,0 +1,378 @@
+# ==============================================================================
+# Isolated VPC Network for Demo Admin Panel (Direct VPC Egress = $0/month)
+# ==============================================================================
+resource "google_compute_network" "demo_vpc" {
+  project                 = var.project_id
+  name                    = "${var.project_prefix}-demo-isolated-vpc"
+  auto_create_subnetworks = false
+  routing_mode            = "REGIONAL"
+}
+
+resource "google_compute_subnetwork" "demo_subnet" {
+  project                  = var.project_id
+  name                     = "${var.project_prefix}-demo-isolated-subnet"
+  ip_cidr_range            = "10.240.0.0/26"
+  region                   = var.region
+  network                  = google_compute_network.demo_vpc.id
+  private_ip_google_access = true
+
+  log_config {
+    aggregation_interval = "INTERVAL_15_MIN"
+    flow_sampling        = 0.5
+    metadata             = "INCLUDE_ALL_METADATA"
+  }
+}
+
+resource "google_compute_firewall" "demo_deny_egress" {
+  project            = var.project_id
+  name               = "${var.project_prefix}-demo-deny-egress"
+  network            = google_compute_network.demo_vpc.name
+  direction          = "EGRESS"
+  priority           = 1000
+  destination_ranges = ["0.0.0.0/0"]
+
+  deny {
+    protocol = "all"
+  }
+
+  log_config {
+    metadata = "INCLUDE_ALL_METADATA"
+  }
+}
+
+# ==============================================================================
+# 1. Backend API + FastMCP SSE (Cloud Run v2 — scales 0..2, 512Mi)
+# ==============================================================================
+resource "google_cloud_run_v2_service" "backend" {
+  project             = var.project_id
+  name                = "${var.project_prefix}-backend"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+  labels              = var.labels
+
+  template {
+    service_account                  = var.backend_sa_email
+    max_instance_request_concurrency = 80
+    timeout                          = "60s"
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 2
+    }
+
+    containers {
+      image = var.backend_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+
+      env {
+        name  = "ENVIRONMENT"
+        value = var.environment
+      }
+      env {
+        name  = "LOG_LEVEL"
+        value = "INFO"
+      }
+      env {
+        name  = "GCP_PROJECT_ID"
+        value = var.project_id
+      }
+      env {
+        name  = "GCP_REGION"
+        value = var.region
+      }
+      env {
+        name  = "FIRESTORE_DATABASE"
+        value = var.firestore_database_name
+      }
+      env {
+        name  = "GCS_MEDIA_BUCKET"
+        value = var.media_bucket_name
+      }
+      env {
+        name  = "GCS_SIGNING_SERVICE_ACCOUNT_EMAIL"
+        value = var.backend_sa_email
+      }
+      env {
+        name  = "GCP_USE_METADATA_AUTH"
+        value = "true"
+      }
+      env {
+        name  = "USE_VERTEX_AI"
+        value = tostring(var.use_vertex_ai)
+      }
+
+      dynamic "env" {
+        for_each = var.enable_secret_env_injection ? [1] : []
+        content {
+          name = "MCP_ADMIN_TOKEN"
+          value_source {
+            secret_key_ref {
+              secret  = var.mcp_admin_token_secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = var.enable_secret_env_injection ? [1] : []
+        content {
+          name = "SECRET_VAULT_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = var.secret_vault_key_secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/health"
+          port = 8080
+        }
+        initial_delay_seconds = 2
+        timeout_seconds       = 3
+        period_seconds        = 5
+        failure_threshold     = 5
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/health"
+          port = 8080
+        }
+        timeout_seconds   = 3
+        period_seconds    = 30
+        failure_threshold = 3
+      }
+    }
+  }
+}
+
+# ==============================================================================
+# 2. Public Astro + React Multisite Web Engine (scales 0..2, 512Mi)
+# ==============================================================================
+resource "google_cloud_run_v2_service" "web_engine" {
+  project             = var.project_id
+  name                = "${var.project_prefix}-web-engine"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+  labels              = var.labels
+
+  template {
+    service_account                  = var.web_engine_sa_email
+    max_instance_request_concurrency = 80
+    timeout                          = "30s"
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 2
+    }
+
+    containers {
+      image = var.web_engine_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+
+      env {
+        name  = "NODE_ENV"
+        value = "production"
+      }
+      env {
+        name  = "HOST"
+        value = "0.0.0.0"
+      }
+      env {
+        name  = "BACKEND_API_URL"
+        value = google_cloud_run_v2_service.backend.uri
+      }
+      env {
+        name  = "PUBLIC_API_BASE_URL"
+        value = google_cloud_run_v2_service.backend.uri
+      }
+
+      startup_probe {
+        http_get {
+          path = "/"
+          port = 8080
+        }
+        initial_delay_seconds = 2
+        timeout_seconds       = 3
+        period_seconds        = 5
+        failure_threshold     = 5
+      }
+    }
+  }
+}
+
+# ==============================================================================
+# 3. Private Admin Panel SPA (URL #1 — Protected by Bearer Auth + CF Access)
+# ==============================================================================
+resource "google_cloud_run_v2_service" "admin_panel" {
+  project             = var.project_id
+  name                = "${var.project_prefix}-admin-panel"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+  labels              = merge(var.labels, { panel_mode = "private" })
+
+  template {
+    service_account                  = var.admin_panel_sa_email
+    max_instance_request_concurrency = 40
+    timeout                          = "15s"
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 1
+    }
+
+    containers {
+      image = var.admin_panel_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "256Mi"
+        }
+        cpu_idle = true
+      }
+
+      env {
+        name  = "PANEL_MODE"
+        value = "private"
+      }
+      env {
+        name  = "BACKEND_API_URL"
+        value = google_cloud_run_v2_service.backend.uri
+      }
+
+      startup_probe {
+        http_get {
+          path = "/healthz"
+          port = 8080
+        }
+        timeout_seconds   = 3
+        period_seconds    = 5
+        failure_threshold = 4
+      }
+    }
+  }
+}
+
+# ==============================================================================
+# 4. Isolated Demo Admin Panel SPA (URL #2 — Zero Secrets + Isolated VPC)
+# ==============================================================================
+resource "google_cloud_run_v2_service" "demo_admin_panel" {
+  project             = var.project_id
+  name                = "${var.project_prefix}-demo-admin-panel"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+  labels              = merge(var.labels, { panel_mode = "demo_isolated" })
+
+  template {
+    service_account                  = var.demo_panel_sa_email
+    max_instance_request_concurrency = 40
+    timeout                          = "15s"
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 1
+    }
+
+    vpc_access {
+      network_interfaces {
+        network    = google_compute_network.demo_vpc.name
+        subnetwork = google_compute_subnetwork.demo_subnet.name
+      }
+      egress = "ALL_TRAFFIC"
+    }
+
+    containers {
+      image = var.demo_panel_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "256Mi"
+        }
+        cpu_idle = true
+      }
+
+      env {
+        name  = "PANEL_MODE"
+        value = "demo_isolated"
+      }
+
+      startup_probe {
+        http_get {
+          path = "/healthz"
+          port = 8080
+        }
+        timeout_seconds   = 3
+        period_seconds    = 5
+        failure_threshold = 4
+      }
+    }
+  }
+}
+
+# ==============================================================================
+# Invoker Bindings (Public Data Plane / Static SPAs + Scheduler OIDC Invoker)
+# ==============================================================================
+resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
+  for_each = {
+    backend          = google_cloud_run_v2_service.backend.name
+    web_engine       = google_cloud_run_v2_service.web_engine.name
+    admin_panel      = google_cloud_run_v2_service.admin_panel.name
+    demo_admin_panel = google_cloud_run_v2_service.demo_admin_panel.name
+  }
+  project  = var.project_id
+  location = var.region
+  name     = each.value
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${var.scheduler_sa_email}"
+}

@@ -1,0 +1,4 @@
+# Copy this file to `backend.hcl` (ignored by Git) and run:
+#   terraform init -backend-config=backend.hcl
+bucket = "your-gcp-project-id-tfstate"
+prefix = "gcp-agentic-web-builder/prod"

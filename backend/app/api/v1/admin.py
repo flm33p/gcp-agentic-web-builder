@@ -114,7 +114,7 @@ async def generate_signed_urls(
     media_service: Annotated[MediaService, Depends(get_media_service)],
 ) -> SignedUrlResponse:
     """Generate direct-to-GCS PUT Signed URLs avoiding Cloud Run 32 MB request limits."""
-    return media_service.generate_signed_urls(body)
+    return await media_service.generate_signed_urls_async(body)
 
 
 @router.get(

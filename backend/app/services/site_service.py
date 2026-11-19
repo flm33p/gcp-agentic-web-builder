@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 
 from app.core.config import Settings
-from app.core.exceptions import ResourceNotFoundError
+from app.core.exceptions import DomainError, ResourceNotFoundError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     BuildSiteRequest,
@@ -41,6 +41,7 @@ from app.schemas.site_spec import (
     SandboxIframeConfig,
     SiteSpec,
 )
+from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.telegram_service import TelegramNotifier
 
@@ -139,16 +140,22 @@ class FirestoreRepository:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        token_provider: GcpMetadataTokenProvider | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._token_provider = token_provider or GcpMetadataTokenProvider(settings)
 
     def _emulator_host(self) -> str | None:
         return self._settings.firestore_emulator_host or os.environ.get("FIRESTORE_EMULATOR_HOST")
 
     def is_remote_enabled(self) -> bool:
-        """Return True when Firestore emulator host or an HTTP client is configured."""
-        return bool(self._emulator_host() or self._http_client is not None)
+        """Return True when Firestore emulator, Metadata Server auth, or HTTP client is set."""
+        return bool(
+            self._emulator_host()
+            or self._http_client is not None
+            or self._token_provider.is_enabled()
+        )
 
     def _documents_base_url(self) -> tuple[str, dict[str, str]]:
         emulator_host = self._emulator_host()
@@ -166,19 +173,27 @@ class FirestoreRepository:
             headers,
         )
 
+    async def _documents_base_url_and_headers(self) -> tuple[str, dict[str, str]]:
+        base_url, headers = self._documents_base_url()
+        if not self._emulator_host() and self._token_provider.is_enabled():
+            token = await self._token_provider.get_access_token()
+            headers = {**headers, "Authorization": f"Bearer {token}"}
+        return base_url, headers
+
     async def upsert_document(self, doc_path: str, data: dict[str, Any]) -> bool:
         """Create or replace a Firestore document via REST v1 PATCH."""
         if not self.is_remote_enabled():
             return False
-        base_url, headers = self._documents_base_url()
-        url = f"{base_url}/{doc_path.lstrip('/')}"
         payload = {"fields": to_firestore_fields(data)}
         try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            url = f"{base_url}/{doc_path.lstrip('/')}"
             if self._http_client is not None:
                 resp = await self._http_client.patch(url, json=payload, headers=headers)
             else:
                 async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds
+                    timeout=self._settings.request_timeout_seconds,
+                    trust_env=False,
                 ) as client:
                     resp = await client.patch(url, json=payload, headers=headers)
             if resp.status_code >= 400:
@@ -189,7 +204,7 @@ class FirestoreRepository:
                 )
                 return False
             return True
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, DomainError) as exc:
             logger.warning("Firestore upsert failed for '%s': %s", doc_path, exc)
             return False
 
@@ -197,14 +212,15 @@ class FirestoreRepository:
         """Fetch a single Firestore document and decode its fields."""
         if not self.is_remote_enabled():
             return None
-        base_url, headers = self._documents_base_url()
-        url = f"{base_url}/{doc_path.lstrip('/')}"
         try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            url = f"{base_url}/{doc_path.lstrip('/')}"
             if self._http_client is not None:
                 resp = await self._http_client.get(url, headers=headers)
             else:
                 async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds
+                    timeout=self._settings.request_timeout_seconds,
+                    trust_env=False,
                 ) as client:
                     resp = await client.get(url, headers=headers)
             if resp.status_code == 404:
@@ -218,7 +234,7 @@ class FirestoreRepository:
                 return None
             payload = resp.json()
             return from_firestore_fields(payload.get("fields", {}))
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, DomainError) as exc:
             logger.warning("Firestore get failed for '%s': %s", doc_path, exc)
             return None
 
@@ -228,16 +244,17 @@ class FirestoreRepository:
         """List documents in a Firestore collection path."""
         if not self.is_remote_enabled():
             return []
-        base_url, headers = self._documents_base_url()
-        url = f"{base_url}/{collection_path.lstrip('/')}"
         try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            url = f"{base_url}/{collection_path.lstrip('/')}"
             if self._http_client is not None:
                 resp = await self._http_client.get(
                     url, params={"pageSize": page_size}, headers=headers
                 )
             else:
                 async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds
+                    timeout=self._settings.request_timeout_seconds,
+                    trust_env=False,
                 ) as client:
                     resp = await client.get(url, params={"pageSize": page_size}, headers=headers)
             if resp.status_code == 404:
@@ -253,7 +270,7 @@ class FirestoreRepository:
             return [
                 from_firestore_fields(doc.get("fields", {})) for doc in payload.get("documents", [])
             ]
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, DomainError) as exc:
             logger.warning("Firestore list failed for '%s': %s", collection_path, exc)
             return []
 

@@ -78,6 +78,10 @@ android/local.properties
 **/.terraform/*
 *.tfstate
 *.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
 crash.log
 override.tf
 override.tf.json
@@ -86,6 +90,12 @@ override.tf.json
 .terraformrc
 terraform.rc
 .terraform.lock.hcl.bk
+infra/terraform.tfvars
+infra/backend.hcl
+
+# Guías locales de Onboarding GCP (no subir al repositorio)
+docs/GCP_SECURE_ONBOARDING.md
+docs/GCP_SECURE_ONBOARDING_GUIDE.pdf
 
 # Chaos Engineering & Logs
 /chaos/reports/

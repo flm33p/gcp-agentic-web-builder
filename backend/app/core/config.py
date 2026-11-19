@@ -41,6 +41,9 @@ class Settings(BaseSettings):
         default="media-signer@local-dev-project.iam.gserviceaccount.com"
     )
     gcs_signing_private_key: str | None = Field(default=None, repr=False)
+    gcp_use_metadata_auth: bool = Field(default=False)
+    gcp_metadata_server_url: str = Field(default="http://metadata.google.internal")
+    iam_credentials_base_url: str = Field(default="https://iamcredentials.googleapis.com")
     use_vertex_ai: bool = Field(default=False)
 
     # Google AI Studio / Gemini API (effort tiers: low, mid, high)
