@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any
@@ -87,6 +88,8 @@ class DecisionGateway:
             )
         if provider == DecisionProvider.JEV_API:
             return bool(self._settings.jev_api_key and self._settings.jev_api_url)
+        if provider == DecisionProvider.OLLAMA_LOCAL:
+            return bool(self._settings.ollama_base_url)
         return provider == DecisionProvider.CALIBRATED_FALLBACK
 
     def default_model_for(self, provider: DecisionProvider) -> str:
@@ -97,6 +100,8 @@ class DecisionGateway:
             return self._settings.cf_clef_model
         if provider == DecisionProvider.JEV_API:
             return self._settings.jev_default_model
+        if provider == DecisionProvider.OLLAMA_LOCAL:
+            return self._settings.ollama_decision_model or self._settings.ollama_default_model
         return "calibrated-rubric-heuristic-v1"
 
     async def evaluate(
@@ -115,6 +120,8 @@ class DecisionGateway:
             return await self._evaluate_cloudflare_clef(request, model_name)
         if provider == DecisionProvider.JEV_API:
             return await self._evaluate_jev_api(request, model_name)
+        if provider == DecisionProvider.OLLAMA_LOCAL:
+            return await self._evaluate_ollama(request, model_name)
         return self._evaluate_calibrated_fallback(request), max(
             1, len(request.input_text) // 4
         )
@@ -333,6 +340,197 @@ class DecisionGateway:
             request.questions, data, DecisionProvider.JEV_API
         )
 
+    async def _evaluate_ollama(
+        self,
+        request: DecisionEvaluationRequest,
+        model_name: str,
+    ) -> tuple[dict[str, DecisionAnswerResult], int]:
+        if not self._settings.ollama_base_url:
+            raise ProviderExecutionError(
+                "OLLAMA_BASE_URL is not configured for local System 1 decisions.",
+                details={"provider": DecisionProvider.OLLAMA_LOCAL.value},
+            )
+
+        url = f"{self._settings.ollama_base_url.rstrip('/')}/api/generate"
+        questions_spec = [q.model_dump(mode="json") for q in request.questions]
+        prompt = (
+            "You are a System 1 calibrated decision evaluator. Analyze the input and return ONLY "
+            "valid JSON with key 'answers' mapping each question_id to its evaluation:\n"
+            "- For type='noul': {\"noul\": <float probability 0..1 for true>, \"confidence\": <float 0..1>}\n"
+            "- For type='choice': {\"choice\": \"<option_id>\", \"confidence\": <float 0..1>, "
+            "\"probabilities\": {\"<opt_id>\": <float prob summing to 1.0>}}\n"
+            "- For type='score': {\"score\": <float expected score 0..N-1>, \"confidence\": <float 0..1>, "
+            "\"probabilities\": {\"0\": <prob>, ...}}\n\n"
+            f"Questions:\n{json.dumps(questions_spec, ensure_ascii=False)}\n\n"
+            f"Input:\n{request.input_text}"
+        )
+        payload: dict[str, Any] = {
+            "model": model_name,
+            "prompt": prompt,
+            "format": "json",
+            "stream": False,
+            "options": {
+                "temperature": 0.0,
+                "num_predict": 512,
+            },
+        }
+        data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
+        answers = self._parse_ollama_decision_payload(request.questions, data)
+        input_tokens = int(data.get("prompt_eval_count", 0) or 0)
+        return answers, input_tokens
+
+    @staticmethod
+    def _parse_ollama_decision_payload(
+        questions: list[DecisionQuestionSpec],
+        payload: dict[str, Any],
+    ) -> dict[str, DecisionAnswerResult]:
+        if "answers" in payload and isinstance(payload["answers"], dict):
+            raw_answers = payload["answers"]
+        else:
+            raw_text = str(payload.get("response", "")).strip()
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text).strip()
+            try:
+                parsed = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                raise ProviderExecutionError(
+                    f"Ollama System 1 response was not valid JSON: {exc}",
+                    details={"provider": DecisionProvider.OLLAMA_LOCAL.value},
+                ) from exc
+            raw_answers = parsed.get("answers", parsed) if isinstance(parsed, dict) else {}
+
+        if not isinstance(raw_answers, dict):
+            raise ProviderExecutionError(
+                "Malformed Ollama System 1 answers object.",
+                details={"provider": DecisionProvider.OLLAMA_LOCAL.value},
+            )
+
+        answers: dict[str, DecisionAnswerResult] = {}
+        for q in questions:
+            item = raw_answers.get(q.question_id)
+            if not isinstance(item, dict):
+                raise ProviderExecutionError(
+                    f"Missing Ollama System 1 answer for '{q.question_id}'.",
+                    details={"provider": DecisionProvider.OLLAMA_LOCAL.value},
+                )
+            if q.type == DecisionQuestionType.NOUL:
+                prob_true = max(0.0, min(1.0, float(item.get("noul", 0.5))))
+                confidence = max(
+                    prob_true,
+                    1.0 - prob_true,
+                    float(item.get("confidence", 0.5)),
+                )
+                confidence = max(0.0, min(1.0, confidence))
+                answers[q.question_id] = DecisionAnswerResult(
+                    question_id=q.question_id,
+                    type=q.type,
+                    winning_option="true" if prob_true >= 0.5 else "false",
+                    noul_probability=round(prob_true, 4),
+                    normalized_score=round(prob_true, 4),
+                    confidence=round(confidence, 4),
+                    semaphore=score_to_semaphore(prob_true),
+                    probabilities=[
+                        DecisionOptionProbability(
+                            option_id="true",
+                            label=q.noul_true_description or "true",
+                            probability=round(prob_true, 4),
+                        ),
+                        DecisionOptionProbability(
+                            option_id="false",
+                            label=q.noul_false_description or "false",
+                            probability=round(1.0 - prob_true, 4),
+                        ),
+                    ],
+                )
+                continue
+
+            raw_probs = item.get("probabilities", {}) or {}
+            if q.type == DecisionQuestionType.CHOICE:
+                criteria = q.choice_criteria or {}
+                opt_keys = list(criteria.keys())
+                raw_weights = [
+                    max(0.0, float(raw_probs.get(k, 0.0))) for k in opt_keys
+                ]
+                total_w = sum(raw_weights)
+                if total_w > 0:
+                    norm_weights = [w / total_w for w in raw_weights]
+                else:
+                    chosen = str(item.get("choice", opt_keys[0] if opt_keys else ""))
+                    norm_weights = [
+                        0.85 if k == chosen else 0.15 / max(1, len(opt_keys) - 1)
+                        for k in opt_keys
+                    ]
+                best_idx = max(range(len(opt_keys)), key=lambda i: norm_weights[i]) if opt_keys else 0
+                choice_id = str(item.get("choice", opt_keys[best_idx] if opt_keys else ""))
+                if choice_id not in opt_keys and opt_keys:
+                    choice_id = opt_keys[best_idx]
+                denom = max(1, len(opt_keys) - 1)
+                norm = sum((i / denom) * p for i, p in enumerate(norm_weights))
+                confidence = max(
+                    0.0,
+                    min(1.0, float(item.get("confidence", norm_weights[best_idx] if opt_keys else 0.5))),
+                )
+                answers[q.question_id] = DecisionAnswerResult(
+                    question_id=q.question_id,
+                    type=q.type,
+                    winning_option=choice_id,
+                    normalized_score=round(max(0.0, min(1.0, norm)), 4),
+                    confidence=round(confidence, 4),
+                    semaphore=score_to_semaphore(norm),
+                    probabilities=[
+                        DecisionOptionProbability(
+                            option_id=k,
+                            label=criteria.get(k, k),
+                            probability=round(norm_weights[i], 4),
+                        )
+                        for i, k in enumerate(opt_keys)
+                    ],
+                )
+                continue
+
+            # SCORE
+            levels = q.score_criteria or ["0", "1"]
+            n_levels = len(levels)
+            max_level = max(1, n_levels - 1)
+            raw_weights = [
+                max(0.0, float(raw_probs.get(str(idx), 0.0))) for idx in range(n_levels)
+            ]
+            total_w = sum(raw_weights)
+            if total_w > 0:
+                norm_weights = [w / total_w for w in raw_weights]
+                expected_score = float(
+                    item.get("score", sum(i * p for i, p in enumerate(norm_weights)))
+                )
+            else:
+                expected_score = float(item.get("score", max_level / 2.0))
+                expected_score = max(0.0, min(float(max_level), expected_score))
+                logits = [-abs(i - expected_score) * 2.0 for i in range(n_levels)]
+                norm_weights = _softmax(logits)
+            norm = max(0.0, min(1.0, expected_score / max_level))
+            best_i = max(range(n_levels), key=lambda i: norm_weights[i])
+            confidence = max(
+                0.0,
+                min(1.0, float(item.get("confidence", norm_weights[best_i]))),
+            )
+            answers[q.question_id] = DecisionAnswerResult(
+                question_id=q.question_id,
+                type=q.type,
+                winning_option=str(best_i),
+                expected_score=round(expected_score, 4),
+                normalized_score=round(norm, 4),
+                confidence=round(confidence, 4),
+                semaphore=score_to_semaphore(norm),
+                probabilities=[
+                    DecisionOptionProbability(
+                        option_id=str(i),
+                        label=levels[i],
+                        probability=round(norm_weights[i], 4),
+                    )
+                    for i in range(n_levels)
+                ],
+            )
+        return answers
+
     async def _post_json(
         self,
         url: str,
@@ -349,10 +547,17 @@ class DecisionGateway:
                     timeout=self._settings.request_timeout_seconds,
                 )
             else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds
-                ) as client:
-                    resp = await client.post(url, headers=headers, json=payload)
+                try:
+                    async with httpx.AsyncClient(
+                        timeout=self._settings.request_timeout_seconds
+                    ) as client:
+                        resp = await client.post(url, headers=headers, json=payload)
+                except httpx.InvalidURL:
+                    async with httpx.AsyncClient(
+                        timeout=self._settings.request_timeout_seconds,
+                        trust_env=False,
+                    ) as client:
+                        resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:

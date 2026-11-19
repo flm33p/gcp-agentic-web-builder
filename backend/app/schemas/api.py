@@ -3,17 +3,21 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.blueprint import ContextSource, SiteBlueprint
 from app.schemas.common import (
     DecisionProvider,
+    DeploymentTarget,
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
     ModelTier,
+    PlannedSectionType,
     ReasoningEffort,
+    SecretProviderKey,
+    SecretStorageTarget,
     SiteStatus,
     StrictBaseModel,
     StyleTheme,
@@ -69,6 +73,7 @@ class SiteSummary(StrictBaseModel):
     site_title: str
     status: SiteStatus
     theme: StyleTheme
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
     last_synced_at: datetime | None = None
     published_version: int | None = None
     estimated_monthly_cost_usd: float = Field(default=0.0, ge=0.0)
@@ -94,11 +99,16 @@ class PlanSiteRequest(StrictBaseModel):
     site_title: str = Field(..., min_length=1, max_length=200)
     goal_prompt: str = Field(..., min_length=1, max_length=8000)
     preferred_theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
     supported_locales: list[LocaleCode] = Field(
         default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
         min_length=1,
     )
     sources: list[ContextSource] = Field(default_factory=list)
+    requested_sections: list[PlannedSectionType] = Field(
+        default_factory=list,
+        description="Optional pre-selected sections. Empty means AI auto-detects recommended sections.",
+    )
     planner_provider: GenerativeProvider | None = Field(default=None)
     planner_model_tier: ModelTier = Field(
         default=ModelTier.LOW,
@@ -121,7 +131,10 @@ class PlanSiteRequest(StrictBaseModel):
     def validate_planner_model_and_effort(self) -> "PlanSiteRequest":
         """Ensure planner_effort is valid for the chosen planner_model or tier."""
         validate_model_and_effort(
-            self.planner_model, self.planner_model_tier, self.planner_effort
+            self.planner_model,
+            self.planner_model_tier,
+            self.planner_effort,
+            provider=self.planner_provider.value if self.planner_provider else None,
         )
         return self
 
@@ -217,6 +230,147 @@ class ChaosTriggerResponse(StrictBaseModel):
     timestamp: datetime
 
 
+class SecretStatusItem(StrictBaseModel):
+    """Masked metadata of an encrypted API key stored in the Control Plane vault."""
+
+    secret_key: SecretProviderKey
+    label: str = Field(..., min_length=1, max_length=128)
+    configured: bool = Field(default=False)
+    masked_value: str = Field(default="")
+    fingerprint_sha256: str = Field(default="")
+    storage_target: SecretStorageTarget = Field(default=SecretStorageTarget.GCP)
+    updated_at: datetime | None = None
+    expires_at: datetime | None = None
+    expired: bool = Field(default=False)
+
+
+class UpsertSecretRequest(StrictBaseModel):
+    """Write-only payload to encrypt and persist an API key with optional auto-expiration."""
+
+    secret_key: SecretProviderKey
+    secret_value: str = Field(..., min_length=1, max_length=4096, repr=False)
+    storage_target: SecretStorageTarget = Field(default=SecretStorageTarget.GCP)
+    expires_at: datetime | None = None
+
+
+class DiscoveredModelInfo(StrictBaseModel):
+    """Model metadata and supported ReasoningEffort levels discovered from an endpoint."""
+
+    model_id: str = Field(..., min_length=1, max_length=256)
+    display_name: str = Field(..., min_length=1, max_length=256)
+    supports_generative: bool = Field(default=True)
+    supports_decision: bool = Field(default=False)
+    supported_efforts: list[ReasoningEffort] = Field(
+        default_factory=lambda: [
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+        ]
+    )
+    default_effort: ReasoningEffort = Field(default=ReasoningEffort.MEDIUM)
+    context_window: int | None = Field(default=None, ge=1)
+    parameter_size: str | None = Field(default=None, max_length=64)
+
+
+class EndpointProbeRequest(StrictBaseModel):
+    """Request to test an AI provider endpoint and discover available models + efforts."""
+
+    provider: str = Field(..., min_length=1, max_length=64)
+    endpoint_url: str | None = Field(default=None, max_length=512)
+    api_key_override: str | None = Field(default=None, max_length=4096, repr=False)
+    model_name: str | None = Field(default=None, max_length=256)
+    reasoning_effort: ReasoningEffort | None = Field(default=None)
+    test_prompt: str | None = Field(default=None, max_length=500)
+
+
+class EndpointProbeResponse(StrictBaseModel):
+    """Live connectivity result, smoke-test output, and discovered models from an endpoint."""
+
+    provider: str
+    endpoint_url: str
+    reachable: bool
+    configured: bool
+    status_code: int | None = None
+    latency_ms: float = Field(..., ge=0.0)
+    message: str
+    smoke_test_output: str | None = None
+    models: list[DiscoveredModelInfo] = Field(default_factory=list)
+
+
+class AdminSettingsPayload(StrictBaseModel):
+    """Pre-configured technical decisions and active providers managed in Configuration."""
+
+    default_secret_storage: SecretStorageTarget = Field(default=SecretStorageTarget.GCP)
+    default_deployment_target: DeploymentTarget = Field(
+        default=DeploymentTarget.GCP_PRIMARY
+    )
+    portfolio_deployment_target: DeploymentTarget = Field(
+        default=DeploymentTarget.HYBRID_LOAD_BALANCED
+    )
+    demo_panel_isolated_network: bool = Field(default=True)
+    use_vertex_ai: bool = Field(default=False)
+    default_generative_provider: GenerativeProvider = Field(
+        default=GenerativeProvider.GEMINI_AI_STUDIO
+    )
+    default_decision_provider: DecisionProvider = Field(
+        default=DecisionProvider.GEMINI_DECISIONS
+    )
+    default_model_tier: ModelTier = Field(default=ModelTier.LOW)
+    default_reasoning_effort: ReasoningEffort = Field(default=ReasoningEffort.HIGH)
+    enabled_generative_providers: list[GenerativeProvider] = Field(
+        default_factory=lambda: [
+            GenerativeProvider.GEMINI_AI_STUDIO,
+            GenerativeProvider.VERTEX_AI,
+            GenerativeProvider.OLLAMA_LOCAL,
+            GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        ]
+    )
+    enabled_decision_providers: list[DecisionProvider] = Field(
+        default_factory=lambda: [
+            DecisionProvider.GEMINI_DECISIONS,
+            DecisionProvider.CLOUDFLARE_CLEF,
+            DecisionProvider.JEV_API,
+            DecisionProvider.OLLAMA_LOCAL,
+            DecisionProvider.CALIBRATED_FALLBACK,
+        ]
+    )
+    enabled_themes: list[StyleTheme] = Field(
+        default_factory=lambda: [
+            StyleTheme.MINIMAL,
+            StyleTheme.TERMINAL,
+            StyleTheme.BENTO,
+            StyleTheme.BRUTALIST,
+        ]
+    )
+    data_plane_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
+    ollama_base_url: str = Field(default="http://localhost:11434", max_length=512)
+    ollama_default_model: str = Field(default="gemma3:4b", max_length=128)
+    byok_openai_base_url: str = Field(
+        default="https://api.openai.com/v1/chat/completions",
+        max_length=512,
+    )
+    byok_default_model: str = Field(default="gpt-6-luna", max_length=128)
+    jev_api_url: str = Field(
+        default="https://api.jev.ai/v1/decide",
+        max_length=512,
+    )
+
+    @field_validator("demo_panel_isolated_network", mode="before")
+    @classmethod
+    def _enforce_always_isolated_demo_network(cls, _value: Any) -> bool:
+        """Demo Control Plane isolation is mandatory (2 separate Phase 4 deployment URLs)."""
+        return True
+
+
+class AdminSettingsResponse(StrictBaseModel):
+    """Complete Control Plane configuration and masked secret vault state."""
+
+    settings: AdminSettingsPayload
+    secrets: list[SecretStatusItem]
+    purged_expired_keys: list[SecretProviderKey] = Field(default_factory=list)
+    updated_at: datetime
+
+
 class CollectionQueryResponse(StrictBaseModel):
     """Zero-token Firestore collection query payload served to Astro + React."""
 
@@ -253,3 +407,4 @@ class VisitorAIActionResponse(StrictBaseModel):
     decision_answers: dict[str, DecisionAnswerResult] | None = None
     generated_text: str | None = None
     records: list[dict[str, Any]] | None = None
+

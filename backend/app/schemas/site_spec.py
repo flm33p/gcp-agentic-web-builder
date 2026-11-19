@@ -7,6 +7,7 @@ from pydantic import Field
 
 from app.schemas.blueprint import FirestoreCollectionSchema, RagIndexConfig
 from app.schemas.common import (
+    DeploymentTarget,
     InferenceEngineType,
     LocaleCode,
     SiteStatus,
@@ -88,6 +89,7 @@ class ExportConfig(StrictBaseModel):
     zip_export_enabled: bool = Field(default=True)
     cloudflare_pages_ready: bool = Field(default=True)
     github_pages_ready: bool = Field(default=True)
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
 
 
 class SiteSpec(StrictBaseModel):
@@ -105,6 +107,7 @@ class SiteSpec(StrictBaseModel):
         pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
     )
     custom_domain: str | None = Field(default=None, max_length=255)
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
     supported_locales: list[LocaleCode] = Field(
         default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
         min_length=1,
@@ -119,3 +122,4 @@ class SiteSpec(StrictBaseModel):
     i18n_dictionary: dict[str, dict[str, str]] = Field(default_factory=dict)
     export_config: ExportConfig = Field(default_factory=ExportConfig)
     published_at: datetime
+

@@ -34,8 +34,11 @@ from app.schemas.inference import EmbeddingRequest
 from app.schemas.site_spec import (
     ComponentSpec,
     DesignTokens,
+    ExportConfig,
+    MediaAssetRef,
     PageSectionSpec,
     PageSpec,
+    SandboxIframeConfig,
     SiteSpec,
 )
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
@@ -413,6 +416,7 @@ class SiteService:
                         site_title=bp.site_title if bp else spec.subdomain,
                         status=spec.status,
                         theme=spec.design_tokens.theme,
+                        deployment_target=spec.deployment_target,
                         last_synced_at=self.registry.last_synced.get(sid),
                         published_version=spec.version,
                         estimated_monthly_cost_usd=0.0,
@@ -426,6 +430,7 @@ class SiteService:
                         site_title=bp.site_title,
                         status=SiteStatus.PLANNED,
                         theme=bp.recommended_theme,
+                        deployment_target=bp.deployment_target,
                         last_synced_at=self.registry.last_synced.get(sid),
                         published_version=None,
                         estimated_monthly_cost_usd=bp.estimated_monthly_cost_usd,
@@ -497,11 +502,51 @@ class SiteService:
                 )
         return indexed
 
+    @staticmethod
+    def _extract_media_catalogue(bp: SiteBlueprint) -> list[MediaAssetRef]:
+        """Convert uploaded MEDIA_ASSET ContextSources into SiteSpec MediaAssetRefs."""
+        assets: list[MediaAssetRef] = []
+        for src in bp.sources:
+            if src.source_type != SourceType.MEDIA_ASSET:
+                continue
+            mime = src.metadata.get("mime_type") or (
+                "video/mp4"
+                if src.uri_or_ref.lower().endswith((".mp4", ".webm", ".mov"))
+                else "image/webp"
+            )
+            raw_size = src.metadata.get("size_bytes", "0")
+            try:
+                size_bytes = max(0, int(raw_size))
+            except ValueError:
+                size_bytes = 0
+            gcs_path = (
+                src.metadata.get("gcs_object_path")
+                or f"sites/{bp.site_id}/media/{src.source_id}"
+            )
+            alt_es = src.metadata.get("alt_text_es") or src.title or src.source_id
+            alt_en = src.metadata.get("alt_text_en") or src.title or src.source_id
+            assets.append(
+                MediaAssetRef(
+                    asset_id=src.source_id,
+                    gcs_object_path=gcs_path,
+                    cdn_url=src.uri_or_ref,
+                    mime_type=mime,
+                    size_bytes=size_bytes,
+                    alt_text_es=alt_es,
+                    alt_text_en=alt_en,
+                )
+            )
+        return assets
+
     async def build_site(self, body: BuildSiteRequest) -> BuildSiteResponse:
         """Validate blueprint, provision Firestore collections, index RAG, and publish SiteSpec."""
         bp = body.blueprint
         if bp.site_id not in self.registry.specs and self.firestore.is_remote_enabled():
             await self._hydrate_site_from_firestore(bp.site_id)
+
+        active_sections = [sec for sec in bp.sections if sec.enabled]
+        if not active_sections:
+            active_sections = list(bp.sections)
 
         primary, accent, bg, surface = _THEME_PALETTES[bp.recommended_theme]
         pages = [
@@ -516,7 +561,7 @@ class SiteService:
                 sections=[
                     PageSectionSpec(
                         section_id=sec.section_id,
-                        order=sec.order,
+                        order=idx,
                         title_i18n={"es": sec.title_es, "en": sec.title_en},
                         layout_variant=sec.layout_variant,
                         components=[
@@ -531,15 +576,28 @@ class SiteService:
                                     "title_es": w.title_es,
                                     "title_en": w.title_en,
                                 },
+                                sandbox_iframe=(
+                                    SandboxIframeConfig(
+                                        enabled=True,
+                                        html_content=(
+                                            "<div style='padding:12px;font-family:sans-serif'>"
+                                            f"<strong>{html.escape(w.title_es)}</strong></div>"
+                                        ),
+                                    )
+                                    if sec.sandbox_html_allowed
+                                    and w.widget_type == "SandboxIframeBlock"
+                                    else None
+                                ),
                             )
                             for w in sec.widgets
                         ],
                     )
-                    for sec in bp.sections
+                    for idx, sec in enumerate(active_sections)
                 ],
             )
         ]
 
+        media_catalogue = self._extract_media_catalogue(bp)
         existing_spec = self.registry.specs.get(bp.site_id)
         next_version = (existing_spec.version + 1) if existing_spec else 1
         spec = SiteSpec(
@@ -550,6 +608,7 @@ class SiteService:
             status=(SiteStatus.PUBLISHED if body.publish_immediately else SiteStatus.DRAFT),
             subdomain=bp.subdomain,
             custom_domain=body.custom_domain,
+            deployment_target=bp.deployment_target,
             supported_locales=bp.supported_locales,
             default_locale=bp.default_locale,
             design_tokens=DesignTokens(
@@ -563,10 +622,12 @@ class SiteService:
             collections=bp.collections,
             rag_indexes=bp.rag_indexes,
             inference_bindings=bp.inference_bindings,
+            media_catalogue=media_catalogue,
             i18n_dictionary={
                 "es": {"site_title": bp.site_title, "cta_explore": "Explorar"},
                 "en": {"site_title": bp.site_title, "cta_explore": "Explore"},
             },
+            export_config=ExportConfig(deployment_target=bp.deployment_target),
             published_at=datetime.now(UTC),
         )
 

@@ -481,7 +481,7 @@ class GitHubRepoExtractor:
                 return await self._extract_with_client(
                     client, source, api_base, owner, repo, repo_url, effective_etag
                 )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("GitHub API extraction failed for '%s/%s': %s", owner, repo, exc)
             return self._offline_fallback(source)
 
@@ -811,7 +811,7 @@ class DocumentParser:
                     timeout=self._settings.request_timeout_seconds
                 ) as client:
                     resp = await client.get(url, headers=headers)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("Remote document fetch failed for '%s': %s", url, exc)
             return None
 
@@ -896,7 +896,7 @@ class MarkdownUrlExtractor:
                     timeout=self._settings.request_timeout_seconds
                 ) as client:
                     resp = await client.get(fetch_url, headers=headers)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("markdown.new fetch failed for '%s': %s", fetch_url, exc)
             return self._offline_fallback(source)
 

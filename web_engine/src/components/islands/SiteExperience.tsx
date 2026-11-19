@@ -81,6 +81,18 @@ export function SiteExperience({
       );
     }
 
+    if (comp.component_kind === "MediaGalleryIsland") {
+      return (
+        <MediaGalleryIsland
+          key={comp.component_id}
+          spec={spec}
+          assets={spec.media_catalogue}
+          locale={locale}
+          cdnBaseUrl={cdnBaseUrl}
+        />
+      );
+    }
+
     if (comp.engine_type === "DATABASE_ONLY" && comp.collection_name) {
       return (
         <FilterableCardGrid
@@ -129,6 +141,10 @@ export function SiteExperience({
       />
     );
   };
+
+  const hasDedicatedMediaSection = (activePage?.sections ?? []).some((s) =>
+    s.components.some((c) => c.component_kind === "MediaGalleryIsland"),
+  );
 
   return (
     <div
@@ -194,12 +210,14 @@ export function SiteExperience({
               </section>
             ))}
 
-          <MediaGalleryIsland
-            spec={spec}
-            assets={spec.media_catalogue}
-            locale={locale}
-            cdnBaseUrl={cdnBaseUrl}
-          />
+          {!hasDedicatedMediaSection && (
+            <MediaGalleryIsland
+              spec={spec}
+              assets={spec.media_catalogue}
+              locale={locale}
+              cdnBaseUrl={cdnBaseUrl}
+            />
+          )}
         </main>
       </div>
     </div>

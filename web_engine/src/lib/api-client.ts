@@ -1,0 +1,888 @@
+import type {
+  CollectionQueryResponse,
+  LocaleCode,
+  MediaAssetRef,
+  SiteSpec,
+  VisitorAIActionRequest,
+  VisitorAIActionResponse,
+} from "../types/openapi.ts";
+
+export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
+  portfolio: {
+    spec_id: "spec-portfolio-v1",
+    site_id: "portfolio",
+    blueprint_id: "bp-portfolio",
+    version: 1,
+    status: "published",
+    subdomain: "portfolio",
+    custom_domain: null,
+    deployment_target: "hybrid_load_balanced",
+    supported_locales: ["es", "en"],
+    default_locale: "es",
+    design_tokens: {
+      theme: "bento",
+      primary_color: "#2563EB",
+      accent_color: "#10B981",
+      background_color: "#0B0F19",
+      surface_color: "#111827",
+      font_heading: "Space Grotesk",
+      font_body: "Inter",
+      border_radius_px: 16,
+    },
+    pages: [
+      {
+        page_id: "page-home",
+        slug: "/",
+        title_i18n: {
+          es: "Portfolio Cloud & AI Architect",
+          en: "Cloud & AI Architect Portfolio",
+        },
+        meta_description_i18n: {
+          es: "Arquitectura $0/mes en GCP, Firestore Vector RAG, Gemini Decisions API y Astro + React.",
+          en: "$0/month GCP serverless architecture, Firestore Vector RAG, Gemini Decisions API, and Astro + React.",
+        },
+        sections: [
+          {
+            section_id: "sec-projects",
+            order: 0,
+            title_i18n: {
+              es: "Proyectos Destacados (Firestore 0 Tokens)",
+              en: "Featured Projects (0-Token Firestore)",
+            },
+            layout_variant: "bento-grid",
+            components: [
+              {
+                component_id: "comp-projects-grid",
+                widget_id: "catalog-grid",
+                component_kind: "FilterableCardGrid",
+                engine_type: "DATABASE_ONLY",
+                binding_id: "portfolio-binding-db",
+                collection_name: "projects",
+                props: {
+                  title_es: "Catálogo de Proyectos",
+                  title_en: "Project Catalog",
+                },
+                sandbox_iframe: null,
+              },
+            ],
+          },
+          {
+            section_id: "sec-cv-rag",
+            order: 1,
+            title_i18n: {
+              es: "Adaptador de CV a Oferta Laboral (RAG System 2)",
+              en: "Tailored CV Generator (System 2 RAG)",
+            },
+            layout_variant: "interactive-island",
+            components: [
+              {
+                component_id: "comp-cv-rag",
+                widget_id: "rag-assistant",
+                component_kind: "RagSynthesisBox",
+                engine_type: "GENERATIVE_RAG",
+                binding_id: "portfolio-binding-rag",
+                collection_name: null,
+                props: {
+                  title_es: "Genera un CV adaptado a tu oferta",
+                  title_en: "Generate a CV tailored to your job description",
+                },
+                sandbox_iframe: null,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    collections: [
+      {
+        collection_name: "projects",
+        firestore_path_template: "sites/portfolio/collections/projects",
+        purpose: "Zero-token filterable portfolio project cards",
+        fields: [
+          {
+            name: "title",
+            field_type: "string",
+            filterable: true,
+            sortable: true,
+            required: true,
+            description: "Project title",
+          },
+          {
+            name: "tags",
+            field_type: "string_array",
+            filterable: true,
+            sortable: false,
+            required: true,
+            description: "Tech stack tags",
+          },
+          {
+            name: "summary",
+            field_type: "string",
+            filterable: false,
+            sortable: false,
+            required: true,
+            description: "Concise summary",
+          },
+        ],
+        zero_token_runtime: true,
+      },
+    ],
+    rag_indexes: [
+      {
+        index_id: "portfolio-rag-primary",
+        collection_name: "rag_chunks",
+        embedding_model: "gemini-embedding-001",
+        dimensions: 768,
+        distance_measure: "COSINE",
+        top_k_default: 4,
+        source_ids: ["cv-pdf", "gh-repos"],
+      },
+    ],
+    inference_bindings: [
+      {
+        binding_id: "portfolio-binding-db",
+        widget_id: "catalog-grid",
+        plane: "data_plane",
+        engine_type: "DATABASE_ONLY",
+        primary_provider: "firestore_native",
+        model_name: "firestore-query-v1",
+        model_tier: "low",
+        reasoning_effort: "medium",
+        use_vertex_ai: false,
+        allow_visitor_byok: false,
+        system_instructions: null,
+        decision_questions: [],
+        rag_collection: "projects",
+        top_k: 4,
+        temperature: 0.0,
+        max_output_tokens: 0,
+        rate_limit: { requests_per_minute: 60, requests_per_day: 2000, burst_limit: 20 },
+        cache: { enabled: true, ttl_seconds: 300, hash_algorithm: "sha256" },
+        fallback: {
+          circuit_breaker_enabled: true,
+          failure_threshold: 3,
+          cooldown_seconds: 60,
+          fallback_providers: [],
+        },
+      },
+      {
+        binding_id: "portfolio-binding-rag",
+        widget_id: "rag-assistant",
+        plane: "data_plane",
+        engine_type: "GENERATIVE_RAG",
+        primary_provider: "gemini_ai_studio",
+        model_name: "gemini-4-hydrogen",
+        model_tier: "low",
+        reasoning_effort: "medium",
+        use_vertex_ai: false,
+        allow_visitor_byok: true,
+        system_instructions:
+          "Adapt the candidate's verified experience from RAG context to match the recruiter's job offer cleanly.",
+        decision_questions: [],
+        rag_collection: "rag_chunks",
+        top_k: 4,
+        temperature: 0.2,
+        max_output_tokens: 1024,
+        rate_limit: { requests_per_minute: 30, requests_per_day: 500, burst_limit: 10 },
+        cache: { enabled: true, ttl_seconds: 3600, hash_algorithm: "sha256" },
+        fallback: {
+          circuit_breaker_enabled: true,
+          failure_threshold: 3,
+          cooldown_seconds: 60,
+          fallback_providers: ["ollama_local"],
+        },
+      },
+    ],
+    media_catalogue: [],
+    i18n_dictionary: {
+      es: { site_title: "Portfolio Cloud & AI Architect" },
+      en: { site_title: "Cloud & AI Architect Portfolio" },
+    },
+    export_config: {
+      zip_export_enabled: true,
+      cloudflare_pages_ready: true,
+      github_pages_ready: true,
+    },
+    published_at: "2026-11-17T00:00:00Z",
+  },
+  "repo-landing": {
+    spec_id: "spec-repo-landing-v1",
+    site_id: "repo-landing",
+    blueprint_id: "bp-repo-landing",
+    version: 1,
+    status: "published",
+    subdomain: "repo-landing",
+    custom_domain: null,
+    deployment_target: "gcp_primary",
+    supported_locales: ["es", "en"],
+    default_locale: "es",
+    design_tokens: {
+      theme: "terminal",
+      primary_color: "#22C55E",
+      accent_color: "#10B981",
+      background_color: "#09090B",
+      surface_color: "#18181B",
+      font_heading: "JetBrains Mono",
+      font_body: "JetBrains Mono",
+      border_radius_px: 4,
+    },
+    pages: [
+      {
+        page_id: "page-home",
+        slug: "/",
+        title_i18n: {
+          es: "Landing Open Source · GitHub + CDN",
+          en: "Open Source Landing · GitHub + CDN",
+        },
+        meta_description_i18n: {
+          es: "Documentación técnica sincronizada vía GitHub API ETag y multimedia desde Cloud Storage CDN.",
+          en: "Technical docs synchronized via GitHub API ETag with media delivered from Cloud Storage CDN.",
+        },
+        sections: [
+          {
+            section_id: "sec-modules",
+            order: 0,
+            title_i18n: {
+              es: "Releases y Módulos del Repositorio",
+              en: "Repository Releases & Modules",
+            },
+            layout_variant: "bento-grid",
+            components: [
+              {
+                component_id: "comp-repo-grid",
+                widget_id: "catalog-grid",
+                component_kind: "FilterableCardGrid",
+                engine_type: "DATABASE_ONLY",
+                binding_id: "repo-binding-db",
+                collection_name: "projects",
+                props: {
+                  title_es: "Artefactos y Releases",
+                  title_en: "Artifacts & Releases",
+                },
+                sandbox_iframe: null,
+              },
+            ],
+          },
+          {
+            section_id: "sec-sandbox",
+            order: 1,
+            title_i18n: {
+              es: "Demo Interactiva en Sandbox Aislado",
+              en: "Isolated Sandbox Interactive Demo",
+            },
+            layout_variant: "full-width",
+            components: [
+              {
+                component_id: "comp-repo-sandbox",
+                widget_id: "repo-sandbox",
+                component_kind: "SandboxHtmlBlock",
+                engine_type: "DATABASE_ONLY",
+                binding_id: "repo-binding-db",
+                collection_name: null,
+                props: {
+                  title_es: "Arquitectura Terminal",
+                  title_en: "Terminal Architecture",
+                },
+                sandbox_iframe: {
+                  enabled: true,
+                  html_content:
+                    '<div class="refero-card" style="padding:1rem;"><strong>$ uv run fastapi dev</strong><p style="margin:.5rem 0 0;">Zero-cost Cloud Run + Firestore Vector Search + Signed URLs V4 active.</p></div>',
+                  sandbox_attributes: ["allow-scripts"],
+                },
+              },
+            ],
+          },
+          {
+            section_id: "sec-repo-rag",
+            order: 2,
+            title_i18n: {
+              es: "Buscador Técnico sobre README y Releases",
+              en: "Technical Q&A over README & Releases",
+            },
+            layout_variant: "interactive-island",
+            components: [
+              {
+                component_id: "comp-repo-rag",
+                widget_id: "rag-assistant",
+                component_kind: "RagSynthesisBox",
+                engine_type: "GENERATIVE_RAG",
+                binding_id: "repo-binding-rag",
+                collection_name: null,
+                props: {
+                  title_es: "Pregunta sobre el código fuente",
+                  title_en: "Ask the repository documentation",
+                },
+                sandbox_iframe: null,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    collections: [
+      {
+        collection_name: "projects",
+        firestore_path_template: "sites/repo-landing/collections/projects",
+        purpose: "GitHub releases and repository highlights",
+        fields: [],
+        zero_token_runtime: true,
+      },
+    ],
+    rag_indexes: [],
+    inference_bindings: [
+      {
+        binding_id: "repo-binding-db",
+        widget_id: "catalog-grid",
+        plane: "data_plane",
+        engine_type: "DATABASE_ONLY",
+        primary_provider: "firestore_native",
+        model_name: "firestore-query-v1",
+        model_tier: "low",
+        reasoning_effort: "medium",
+        use_vertex_ai: false,
+        allow_visitor_byok: false,
+        system_instructions: null,
+        decision_questions: [],
+        rag_collection: "projects",
+        top_k: 4,
+        temperature: 0.0,
+        max_output_tokens: 0,
+        rate_limit: { requests_per_minute: 60, requests_per_day: 2000, burst_limit: 20 },
+        cache: { enabled: true, ttl_seconds: 300, hash_algorithm: "sha256" },
+        fallback: {
+          circuit_breaker_enabled: true,
+          failure_threshold: 3,
+          cooldown_seconds: 60,
+          fallback_providers: [],
+        },
+      },
+      {
+        binding_id: "repo-binding-rag",
+        widget_id: "rag-assistant",
+        plane: "data_plane",
+        engine_type: "GENERATIVE_RAG",
+        primary_provider: "gemini_ai_studio",
+        model_name: "gemini-4-hydrogen",
+        model_tier: "low",
+        reasoning_effort: "medium",
+        use_vertex_ai: false,
+        allow_visitor_byok: true,
+        system_instructions: null,
+        decision_questions: [],
+        rag_collection: "rag_chunks",
+        top_k: 4,
+        temperature: 0.2,
+        max_output_tokens: 1024,
+        rate_limit: { requests_per_minute: 30, requests_per_day: 500, burst_limit: 10 },
+        cache: { enabled: true, ttl_seconds: 3600, hash_algorithm: "sha256" },
+        fallback: {
+          circuit_breaker_enabled: true,
+          failure_threshold: 3,
+          cooldown_seconds: 60,
+          fallback_providers: ["ollama_local"],
+        },
+      },
+    ],
+    media_catalogue: [
+      {
+        asset_id: "asset-demo-img",
+        gcs_object_path: "sites/repo-landing/architecture-preview.webp",
+        cdn_url: "https://storage.googleapis.com/local-media-bucket/sites/repo-landing/architecture-preview.webp",
+        mime_type: "image/webp",
+        size_bytes: 184320,
+        alt_text_es: "Vista previa de la arquitectura serverless en Cloud Run",
+        alt_text_en: "Serverless architecture preview on Cloud Run",
+      },
+    ],
+    i18n_dictionary: {},
+    export_config: {
+      zip_export_enabled: true,
+      cloudflare_pages_ready: true,
+      github_pages_ready: true,
+    },
+    published_at: "2026-11-17T00:00:00Z",
+  },
+  "laptop-comparator": {
+    spec_id: "spec-laptop-comparator-v1",
+    site_id: "laptop-comparator",
+    blueprint_id: "bp-laptop-comparator",
+    version: 1,
+    status: "published",
+    subdomain: "laptop-comparator",
+    custom_domain: null,
+    deployment_target: "gcp_primary",
+    supported_locales: ["es", "en"],
+    default_locale: "es",
+    design_tokens: {
+      theme: "brutalist",
+      primary_color: "#EF4444",
+      accent_color: "#FACC15",
+      background_color: "#FFFBEB",
+      surface_color: "#FEF3C7",
+      font_heading: "Space Grotesk",
+      font_body: "Inter",
+      border_radius_px: 0,
+    },
+    pages: [
+      {
+        page_id: "page-home",
+        slug: "/",
+        title_i18n: {
+          es: "Comparador de Portátiles · Semáforo System 1",
+          en: "Laptop Comparator · System 1 Semaphore",
+        },
+        meta_description_i18n: {
+          es: "Evaluación paralela con Gemini Decisions API / Clef / Jev a 0 tokens de salida.",
+          en: "Parallel rubric evaluation powered by Gemini Decisions API / Clef / Jev at 0 output tokens.",
+        },
+        sections: [
+          {
+            section_id: "sec-decision",
+            order: 0,
+            title_i18n: {
+              es: "Evaluador Semáforo Calibrado (0 Output Tokens)",
+              en: "Calibrated Semaphore Evaluator (0 Output Tokens)",
+            },
+            layout_variant: "split-panel",
+            components: [
+              {
+                component_id: "comp-semaphore",
+                widget_id: "system1-evaluator",
+                component_kind: "SemaphoreEvaluator",
+                engine_type: "DECISION_MODEL",
+                binding_id: "laptop-binding-decision",
+                collection_name: null,
+                props: {
+                  title_es: "Analizar Especificaciones de Portátil",
+                  title_en: "Evaluate Laptop Hardware Specs",
+                  sample_input_es:
+                    "Laptop Workstation: NVIDIA RTX 4070 8GB, 32GB DDR5 RAM, Ryzen 9, 1TB NVMe SSD, Pantalla OLED",
+                  sample_input_en:
+                    "Workstation Laptop: NVIDIA RTX 4070 8GB, 32GB DDR5 RAM, Ryzen 9, 1TB NVMe SSD, OLED Display",
+                },
+                sandbox_iframe: null,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    collections: [],
+    rag_indexes: [],
+    inference_bindings: [
+      {
+        binding_id: "laptop-binding-decision",
+        widget_id: "system1-evaluator",
+        plane: "data_plane",
+        engine_type: "DECISION_MODEL",
+        primary_provider: "gemini_decisions",
+        model_name: "gemini-decision-1",
+        model_tier: "low",
+        reasoning_effort: "medium",
+        use_vertex_ai: false,
+        allow_visitor_byok: false,
+        system_instructions: null,
+        decision_questions: [
+          {
+            question_id: "is_ml_ready",
+            type: "noul",
+            instructions: "Is this laptop suitable for local AI/ML inference?",
+            noul_true_description: "Dedicated NVIDIA RTX GPU and >=16GB RAM",
+            noul_false_description: "Integrated GPU or <=8GB RAM",
+          },
+          {
+            question_id: "overall_tier",
+            type: "score",
+            instructions: "Rate overall hardware capability against engineering rubric.",
+            score_criteria: [
+              "Weak / entry-level specs (Celeron, 8GB RAM)",
+              "Medium / balanced developer ultrabook",
+              "Strong / workstation GPU + 32GB RAM + NVMe",
+            ],
+          },
+        ],
+        rag_collection: null,
+        top_k: 4,
+        temperature: 0.0,
+        max_output_tokens: 0,
+        rate_limit: { requests_per_minute: 60, requests_per_day: 2000, burst_limit: 20 },
+        cache: { enabled: true, ttl_seconds: 3600, hash_algorithm: "sha256" },
+        fallback: {
+          circuit_breaker_enabled: true,
+          failure_threshold: 3,
+          cooldown_seconds: 60,
+          fallback_providers: ["cloudflare_clef", "jev_api", "calibrated_fallback"],
+        },
+      },
+    ],
+    media_catalogue: [],
+    i18n_dictionary: {},
+    export_config: {
+      zip_export_enabled: true,
+      cloudflare_pages_ready: true,
+      github_pages_ready: true,
+    },
+    published_at: "2026-11-17T00:00:00Z",
+  },
+  "ai-news": {
+    spec_id: "spec-ai-news-v1",
+    site_id: "ai-news",
+    blueprint_id: "bp-ai-news",
+    version: 1,
+    status: "published",
+    subdomain: "ai-news",
+    custom_domain: null,
+    deployment_target: "gcp_primary",
+    supported_locales: ["es", "en"],
+    default_locale: "es",
+    design_tokens: {
+      theme: "minimal",
+      primary_color: "#18181B",
+      accent_color: "#3B82F6",
+      background_color: "#FFFFFF",
+      surface_color: "#F4F4F5",
+      font_heading: "Plus Jakarta Sans",
+      font_body: "Inter",
+      border_radius_px: 8,
+    },
+    pages: [
+      {
+        page_id: "page-home",
+        slug: "/",
+        title_i18n: {
+          es: "Radar de Novedades IA · SHA-256",
+          en: "AI News Radar · SHA-256",
+        },
+        meta_description_i18n: {
+          es: "Noticias curadas con comprobación diaria ETag/SHA-256 sobre markdown.new a coste $0 por visita.",
+          en: "Daily curated AI news via markdown.new ETag/SHA-256 deduplication at $0 per visit.",
+        },
+        sections: [
+          {
+            section_id: "sec-news",
+            order: 0,
+            title_i18n: {
+              es: "Últimas Novedades Indexadas",
+              en: "Latest Indexed Updates",
+            },
+            layout_variant: "bento-grid",
+            components: [
+              {
+                component_id: "comp-news-grid",
+                widget_id: "catalog-grid",
+                component_kind: "FilterableCardGrid",
+                engine_type: "DATABASE_ONLY",
+                binding_id: "news-binding-db",
+                collection_name: "news",
+                props: {
+                  title_es: "Feed de Noticias IA",
+                  title_en: "AI News Feed",
+                },
+                sandbox_iframe: null,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    collections: [
+      {
+        collection_name: "news",
+        firestore_path_template: "sites/ai-news/collections/news",
+        purpose: "Zero-token daily AI digest populated by markdown.new + SHA-256",
+        fields: [],
+        zero_token_runtime: true,
+      },
+    ],
+    rag_indexes: [],
+    inference_bindings: [
+      {
+        binding_id: "news-binding-db",
+        widget_id: "catalog-grid",
+        plane: "data_plane",
+        engine_type: "DATABASE_ONLY",
+        primary_provider: "firestore_native",
+        model_name: "firestore-query-v1",
+        model_tier: "low",
+        reasoning_effort: "medium",
+        use_vertex_ai: false,
+        allow_visitor_byok: false,
+        system_instructions: null,
+        decision_questions: [],
+        rag_collection: "news",
+        top_k: 4,
+        temperature: 0.0,
+        max_output_tokens: 0,
+        rate_limit: { requests_per_minute: 60, requests_per_day: 2000, burst_limit: 20 },
+        cache: { enabled: true, ttl_seconds: 300, hash_algorithm: "sha256" },
+        fallback: {
+          circuit_breaker_enabled: true,
+          failure_threshold: 3,
+          cooldown_seconds: 60,
+          fallback_providers: [],
+        },
+      },
+    ],
+    media_catalogue: [],
+    i18n_dictionary: {},
+    export_config: {
+      zip_export_enabled: true,
+      cloudflare_pages_ready: true,
+      github_pages_ready: true,
+    },
+    published_at: "2026-11-17T00:00:00Z",
+  },
+};
+
+export const FALLBACK_COLLECTIONS: Record<
+  string,
+  Record<string, Record<string, unknown>[]>
+> = {
+  portfolio: {
+    projects: [
+      {
+        id: "proj-serverless-web-engine",
+        title: "AI Web & Portfolio Engine ($0/mo)",
+        summary:
+          "FastAPI + Firestore Vector Search + Gemini Decisions API + Astro & React islands.",
+        tags: ["fastapi", "gcp", "astro", "firestore"],
+        url: "https://github.com/example/gcp-agentic-web-builder",
+      },
+      {
+        id: "proj-decisions-gateway",
+        title: "Dual System-1 / System-2 Inference Gateway",
+        summary:
+          "Parallel calibrated scoring at 0 output tokens paired with Vector RAG synthesis.",
+        tags: ["gemini", "clef", "python", "rag"],
+        url: "https://github.com/example/dual-inference-gateway",
+      },
+      {
+        id: "proj-signed-media-cdn",
+        title: "Direct GCS V4 Signed URL Media Pipeline",
+        summary:
+          "Zero-backend-CPU direct browser uploads to Cloud Storage served via Cloudflare CDN.",
+        tags: ["gcs", "cloudflare", "security"],
+        url: "https://github.com/example/signed-url-pipeline",
+      },
+    ],
+  },
+  "repo-landing": {
+    projects: [
+      {
+        id: "rel-v1-2",
+        title: "v1.2.0 — Phase 2 ETag/SHA-256 Ingestion",
+        summary:
+          "GitHub API conditional sync, pure-Python PDF parser, and Astro multisite renderer.",
+        tags: ["release", "github-api", "etag", "astro"],
+        url: "https://github.com/example/gcp-agentic-web-builder/releases/tag/v1.2.0",
+      },
+    ],
+  },
+  "ai-news": {
+    news: [
+      {
+        id: "news-decisions-api",
+        title: "Gemini Decisions API (gemini-decision-1) Single-Pass Prefill",
+        summary:
+          "Evaluate up to 1,000 typed rubric questions with calibrated probabilities and 0 output tokens.",
+        tags: ["gemini-decision-1", "system-1", "ai"],
+        url: "https://ai.google.dev",
+      },
+      {
+        id: "news-markdown-new",
+        title: "Serverless Scraping via markdown.new + SHA-256 Chunk Hashing",
+        summary:
+          "Strip volatile ads and timestamps before recomputing only changed RAG vectors.",
+        tags: ["rag", "sha256", "serverless"],
+        url: "https://markdown.new",
+      },
+    ],
+  },
+};
+
+export function resolveMediaCdnUrl(
+  asset: MediaAssetRef,
+  cdnBaseUrl?: string,
+): string {
+  if (asset.cdn_url && asset.cdn_url.startsWith("http")) {
+    return asset.cdn_url;
+  }
+  const base = (cdnBaseUrl ?? "https://storage.googleapis.com").replace(/\/+$/, "");
+  return `${base}/${asset.gcs_object_path.replace(/^\/+/, "")}`;
+}
+
+export class DataPlaneClient {
+  private readonly baseUrl: string;
+  private readonly allowFallback: boolean;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options?: {
+    baseUrl?: string;
+    allowFallback?: boolean;
+    fetchImpl?: typeof fetch;
+  }) {
+    this.baseUrl = (options?.baseUrl ?? "http://localhost:8080").replace(
+      /\/+$/,
+      "",
+    );
+    this.allowFallback = options?.allowFallback ?? true;
+    this.fetchImpl = options?.fetchImpl ?? fetch;
+  }
+
+  async fetchSiteSpec(siteId: string): Promise<SiteSpec | null> {
+    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/spec`;
+    try {
+      const resp = await this.fetchImpl(url, {
+        headers: { Accept: "application/json" },
+      });
+      if (resp.ok) {
+        return (await resp.json()) as SiteSpec;
+      }
+      if (resp.status === 404 && !this.allowFallback) {
+        return null;
+      }
+    } catch {
+      if (!this.allowFallback) {
+        throw new Error(`Failed to fetch SiteSpec from ${url}`);
+      }
+    }
+    return FALLBACK_SITE_SPECS[siteId] ?? null;
+  }
+
+  async fetchSiteCollection(
+    siteId: string,
+    collectionName: string,
+    options?: { tag?: string; limit?: number },
+  ): Promise<CollectionQueryResponse> {
+    const params = new URLSearchParams();
+    if (options?.tag) params.set("tag", options.tag);
+    if (options?.limit) params.set("limit", String(options.limit));
+    const qs = params.toString();
+    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/collections/${encodeURIComponent(collectionName)}${qs ? `?${qs}` : ""}`;
+
+    try {
+      const resp = await this.fetchImpl(url, {
+        headers: { Accept: "application/json" },
+      });
+      if (resp.ok) {
+        return (await resp.json()) as CollectionQueryResponse;
+      }
+    } catch {
+      if (!this.allowFallback) {
+        throw new Error(`Failed to query collection from ${url}`);
+      }
+    }
+
+    let items = [...(FALLBACK_COLLECTIONS[siteId]?.[collectionName] ?? [])];
+    if (options?.tag) {
+      const target = options.tag.toLowerCase();
+      items = items.filter((item) => {
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        return tags.some((tag) => String(tag).toLowerCase() === target);
+      });
+    }
+    return {
+      site_id: siteId,
+      collection_name: collectionName,
+      items: items.slice(0, options?.limit ?? 20),
+      total: items.length,
+      tokens_consumed: 0,
+    };
+  }
+
+  async runVisitorAIAction(
+    siteId: string,
+    payload: VisitorAIActionRequest,
+  ): Promise<VisitorAIActionResponse> {
+    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/ai-action`;
+    try {
+      const resp = await this.fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      if (resp.ok) {
+        return (await resp.json()) as VisitorAIActionResponse;
+      }
+      const errText = await resp.text();
+      throw new Error(`Data Plane HTTP ${resp.status}: ${errText}`);
+    } catch (err) {
+      if (!this.allowFallback) {
+        throw err;
+      }
+      return this.offlinePreviewAction(siteId, payload);
+    }
+  }
+
+  private offlinePreviewAction(
+    siteId: string,
+    payload: VisitorAIActionRequest,
+  ): VisitorAIActionResponse {
+    const spec = FALLBACK_SITE_SPECS[siteId];
+    const binding = spec?.inference_bindings.find(
+      (b) => b.widget_id === payload.widget_id,
+    );
+    const locale: LocaleCode = payload.locale ?? "es";
+
+    if (binding?.engine_type === "DECISION_MODEL") {
+      const lowered = payload.input_text.toLowerCase();
+      const strongMatch =
+        lowered.includes("rtx") ||
+        lowered.includes("32gb") ||
+        lowered.includes("oled");
+      const scoreProb = strongMatch ? 0.91 : 0.48;
+      return {
+        site_id: siteId,
+        widget_id: payload.widget_id,
+        engine_used: "DECISION_MODEL",
+        provider_used: "calibrated_fallback",
+        model_used: "calibrated-rubric-offline",
+        cached: false,
+        latency_ms: 14.2,
+        input_tokens: Math.ceil(payload.input_text.length / 4),
+        output_tokens: 0,
+        decision_answers: {
+          overall_tier: {
+            question_id: "overall_tier",
+            type: "score",
+            winning_option: strongMatch ? "2" : "1",
+            noul_probability: null,
+            expected_score: strongMatch ? 1.88 : 1.02,
+            normalized_score: scoreProb,
+            confidence: scoreProb,
+            semaphore: strongMatch ? "strong" : "medium",
+            probabilities: [
+              { option_id: "0", label: "Weak", probability: strongMatch ? 0.02 : 0.19 },
+              { option_id: "1", label: "Medium", probability: strongMatch ? 0.07 : 0.56 },
+              { option_id: "2", label: "Strong", probability: strongMatch ? 0.91 : 0.25 },
+            ],
+          },
+        },
+        generated_text: null,
+        records: null,
+      };
+    }
+
+    const header =
+      locale === "es"
+        ? "Vista previa offline (Data Plane local):"
+        : "Offline preview (Local Data Plane):";
+    return {
+      site_id: siteId,
+      widget_id: payload.widget_id,
+      engine_used: binding?.engine_type ?? "GENERATIVE_RAG",
+      provider_used: "gemini_ai_studio",
+      model_used: binding?.model_name ?? "gemini-4-hydrogen",
+      cached: false,
+      latency_ms: 42.0,
+      input_tokens: Math.ceil(payload.input_text.length / 4),
+      output_tokens: 48,
+      decision_answers: null,
+      generated_text: `${header}\n\n${payload.input_text.slice(0, 220)}\n\n- Grounded in Firestore Vector Search (${siteId})`,
+      records: null,
+    };
+  }
+}

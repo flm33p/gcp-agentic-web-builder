@@ -12,6 +12,7 @@ from app.mcp.server import create_mcp_asgi_app, create_mcp_server
 from app.services.ingestion_service import IngestionService
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
+from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import (
     FirestoreRepository,
     InMemorySiteRegistry,
@@ -42,6 +43,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     site_registry = InMemorySiteRegistry()
     telegram_notifier = TelegramNotifier(resolved_settings)
     firestore_repository = FirestoreRepository(resolved_settings)
+    secret_vault_service = SecretVaultService(
+        settings=resolved_settings,
+        firestore=firestore_repository,
+    )
     ingestion_service = IngestionService(resolved_settings)
     site_service = SiteService(
         settings=resolved_settings,
@@ -71,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.site_registry = site_registry
     application.state.telegram_notifier = telegram_notifier
     application.state.firestore_repository = firestore_repository
+    application.state.secret_vault_service = secret_vault_service
     application.state.ingestion_service = ingestion_service
     application.state.site_service = site_service
     application.state.rag_service = rag_service

@@ -6,9 +6,11 @@ from fastapi import Request
 
 from app.core.config import Settings, get_settings
 from app.gateways.dual_gateway import DualInferenceGateway
+from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.ingestion_service import IngestionService
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
+from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import (
     FirestoreRepository,
     InMemorySiteRegistry,
@@ -22,11 +24,13 @@ __all__ = [
     "InMemorySiteRegistry",
     "get_app_settings",
     "get_dual_gateway",
+    "get_endpoint_catalog_service",
     "get_firestore_repository",
     "get_ingestion_service",
     "get_media_service",
     "get_planner_service",
     "get_rag_service",
+    "get_secret_vault_service",
     "get_site_registry",
     "get_site_service",
     "get_sync_service",
@@ -77,6 +81,18 @@ def get_firestore_repository(request: Request) -> FirestoreRepository:
         repo = FirestoreRepository(get_app_settings(request))
         request.app.state.firestore_repository = repo
     return repo
+
+
+def get_secret_vault_service(request: Request) -> SecretVaultService:
+    """Retrieve shared SecretVaultService singleton from app.state."""
+    service = getattr(request.app.state, "secret_vault_service", None)
+    if service is None:
+        service = SecretVaultService(
+            settings=get_app_settings(request),
+            firestore=get_firestore_repository(request),
+        )
+        request.app.state.secret_vault_service = service
+    return service
 
 
 def get_ingestion_service(request: Request) -> IngestionService:
@@ -142,3 +158,13 @@ def get_media_service(request: Request) -> MediaService:
         service = MediaService(get_app_settings(request))
         request.app.state.media_service = service
     return service
+
+
+def get_endpoint_catalog_service(request: Request) -> EndpointCatalogService:
+    """Retrieve shared EndpointCatalogService singleton from app.state."""
+    service = getattr(request.app.state, "endpoint_catalog_service", None)
+    if service is None:
+        service = EndpointCatalogService(get_app_settings(request))
+        request.app.state.endpoint_catalog_service = service
+    return service
+

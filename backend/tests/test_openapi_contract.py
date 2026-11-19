@@ -1,12 +1,17 @@
-"""Contract tests ensuring openapi.json stays frozen and synchronized with FastAPI."""
+"""Contract tests ensuring openapi.json stays frozen and synchronized with FastAPI and Dart."""
 
 import json
+import sys
 from pathlib import Path
 
 from app.main import app
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_DIR.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from scripts.generate_dart_models import generate_dart_source  # noqa: E402
 
 
 def test_exported_openapi_files_match_app_schema() -> None:
@@ -48,9 +53,21 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "VisitorAIActionRequest",
         "VisitorAIActionResponse",
         "HealthResponse",
+        "SecretStorageTarget",
+        "SecretProviderKey",
+        "DeploymentTarget",
+        "PlannedSectionType",
+        "SecretStatusItem",
+        "UpsertSecretRequest",
+        "AdminSettingsPayload",
+        "AdminSettingsResponse",
+        "DiscoveredModelInfo",
+        "EndpointProbeRequest",
+        "EndpointProbeResponse",
     }
     missing_schemas = required_schemas - set(components.keys())
     assert not missing_schemas, f"Missing schemas in openapi.json: {missing_schemas}"
+    assert "ollama_local" in components["DecisionProvider"]["enum"]
 
     required_paths = {
         "/health",
@@ -63,6 +80,10 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "/api/v1/admin/sites/{site_id}/sync",
         "/api/v1/admin/media/signed-url",
         "/api/v1/admin/chaos/trigger-500",
+        "/api/v1/admin/settings",
+        "/api/v1/admin/settings/secrets",
+        "/api/v1/admin/settings/secrets/{secret_key}",
+        "/api/v1/admin/endpoints/probe",
         "/api/v1/sites/{site_id}/spec",
         "/api/v1/sites/{site_id}/export.zip",
         "/api/v1/sites/{site_id}/collections/{name}",
@@ -70,3 +91,37 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
     }
     missing_paths = required_paths - set(paths.keys())
     assert not missing_paths, f"Missing endpoints in openapi.json: {missing_paths}"
+
+
+def test_dart_openapi_models_match_backend_openapi_schema() -> None:
+    """Verify Flutter Dart models stay deterministically synced 1:1 with backend/openapi.json."""
+    openapi_schema = json.loads(
+        (BACKEND_DIR / "openapi.json").read_text(encoding="utf-8")
+    )
+    dart_models_path = (
+        REPO_ROOT / "admin_panel" / "lib" / "data" / "models" / "openapi_models.dart"
+    )
+    assert dart_models_path.exists(), f"Missing Dart models: {dart_models_path}"
+
+    actual_dart = dart_models_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    expected_dart = generate_dart_source(openapi_schema)
+    assert actual_dart == expected_dart, (
+        "admin_panel/lib/data/models/openapi_models.dart is out of date. "
+        "Re-run backend/scripts/generate_dart_models.py."
+    )
+
+    schemas = openapi_schema["components"]["schemas"]
+    for schema_name, schema_def in schemas.items():
+        if "enum" in schema_def:
+            assert f"enum {schema_name} {{" in actual_dart
+            for enum_val in schema_def["enum"]:
+                assert f"'{enum_val}'" in actual_dart
+        else:
+            assert f"class {schema_name} {{" in actual_dart
+            for prop_key in schema_def.get("properties", {}):
+                assert f"'{prop_key}'" in actual_dart
+
+    assert "enum CollectionFieldType {" in actual_dart
+    assert "enum RagDistanceMeasure {" in actual_dart
+    assert "void validateModelAndEffort(" in actual_dart
+    assert "abstract final class PrimaryProviderConstants {" in actual_dart
