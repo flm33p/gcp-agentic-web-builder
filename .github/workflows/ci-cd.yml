@@ -146,7 +146,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Trivy IaC Scan (Terraform /infra)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: "config"
           scan-ref: "infra/"
@@ -156,7 +156,7 @@ jobs:
           trivyignores: ".trivyignore"
 
       - name: Trivy Config Scan (Dockerfiles)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: "config"
           scan-ref: "."
@@ -169,7 +169,7 @@ jobs:
         run: docker build -t awb-backend:ci ./backend
 
       - name: Trivy Image Vulnerability Scan (backend/Dockerfile)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: "image"
           image-ref: "awb-backend:ci"

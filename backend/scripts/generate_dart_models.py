@@ -639,9 +639,14 @@ def _render_class(
         lines.append(f"    return {name}(")
         for f in fields:
             if f.nullable:
+                cast_expr = (
+                    f.dart_name
+                    if f.dart_type == "Object?"
+                    else f"{f.dart_name} as {f.dart_type}"
+                )
                 lines.append(
                     f"      {f.dart_name}: identical({f.dart_name}, _unset) "
-                    f"? this.{f.dart_name} : {f.dart_name} as {f.dart_type},"
+                    f"? this.{f.dart_name} : {cast_expr},"
                 )
             else:
                 lines.append(
