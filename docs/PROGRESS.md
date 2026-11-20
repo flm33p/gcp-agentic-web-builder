@@ -9,7 +9,7 @@
 
 * **Fase Actual**: **Fase 4 — Bloque 4A completado** (Infraestructura modular Terraform `/infra` $0/mes con 7 módulos, soporte backend 100% Keyless vía `GcpMetadataTokenProvider` + IAM `signBlob`, Dockerfiles no-root para `/web_engine` y `/admin_panel`, aislamiento VPC del Panel Demo y Cloudflare Worker Load Balancer híbrido para `portfolio`). Siguiente paso: **Bloque 4B** (Pipeline CI/CD DevSecOps), **Bloque 4C** (Chaos Testing en `/chaos`) y **Bloque 4D** (Dogfooding de los 4 sitios reales).
 * **Rama Activa**: `feature/phase-4-infra-cicd-chaos` (creada desde `develop`).
-* **Última Actualización**: 19/11/2026.
+* **Última Actualización**: 20/11/2026.
 * **Coste Proyectado**: $0.00 / mes (100% Free Tier en GCP y Cloudflare).
 
 ---
@@ -96,8 +96,9 @@
 
 ### Fase 4: Terraform, CI/CD DevSecOps, Chaos Testing y Dogfooding de los 4 Sitios
 - [ ] **Onboarding Seguro y Pre-requisitos IAM GCP**:
-  - [x] Documentar la guía de onboarding *keyless* en `docs/GCP_SECURE_ONBOARDING_GUIDE.pdf` (modelo 2 cuentas *Break-Glass* / *Dev*, mínimo privilegio IAM para `terraform-deployer` y *Service Account Impersonation* sin claves JSON) y enlazarla desde `infra/README.md`.
-  - [ ] Completar Paso D (ADC con impersonation y bucket privado remoto `tfstate` en `us-central1`) y ejecutar `terraform apply` en cuenta GCP personal.
+  - [x] Documentar la guía de onboarding *keyless* en local (`docs/GCP_SECURE_ONBOARDING.md` y `docs/GCP_SECURE_ONBOARDING_GUIDE.pdf` ignorados en Git, modelo 2 cuentas *Break-Glass* / *Dev*, mínimo privilegio IAM para `terraform-deployer` y *Service Account Impersonation* sin claves JSON).
+  - [x] Completar Paso D (2 cuentas GCP + `Impersonation`, ADC, bucket privado remoto `tfstate` en `us-central1`, `terraform init` y `terraform plan` limpio con 58 recursos GCP tras ajuste en `infra/providers.tf`).
+  - [ ] Ejecutar `terraform apply` (versiones Secret Manager + despliegue GCP y activación de `enable_cloudflare = true`).
 - [x] **Infraestructura como Código (Terraform — Bloque 4A)**:
   - [x] 7 módulos en `/infra/modules` (`gcp_iam_oidc`, `gcp_storage`, `gcp_firestore`, `gcp_secrets_registry`, `gcp_cloud_run`, `gcp_ops`, `cloudflare_edge`) para Cloud Run v2 (4 servicios con `min_instance_count = 0` y `cpu_idle = true`), Firestore Native + índice vectorial, GCS endurecido (`UBLA` + `public_access_prevention = "enforced"` + CORS + Lifecycle), Secret Manager + Artifact Registry, Cloud Scheduler + Monitoring + Billing Budget condicional, Workload Identity Federation (OIDC) para GitHub Actions, **2 URLs separadas** (Admin Privado + Demo en VPC aislado con *Direct VPC Egress* $0/mes) y Load Balancer híbrido $0/mes vía Cloudflare Worker (`hybrid_lb.js`) + Pages + Zero Trust Access.
   - [x] Soporte 100% Keyless en backend (`backend/app/services/gcp_auth.py`, `MediaService.generate_signed_urls_async` vía IAM `signBlob`, `FirestoreRepository` vía Metadata Server OAuth2) y Dockerfiles endurecidos no-root en `web_engine/Dockerfile` y `admin_panel/Dockerfile` + `nginx.conf`.
