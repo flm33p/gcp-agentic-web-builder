@@ -104,6 +104,7 @@
   - [x] Soporte 100% Keyless en backend (`backend/app/services/gcp_auth.py`, `MediaService.generate_signed_urls_async` vía IAM `signBlob`, `FirestoreRepository` vía Metadata Server OAuth2) y Dockerfiles endurecidos no-root en `web_engine/Dockerfile` y `admin_panel/Dockerfile` + `nginx.conf`.
 - [x] **Pipeline CI/CD en GitHub Actions**:
   - [x] Gitleaks + Bandit + Ruff + pip-audit + Trivy (Docker y Terraform) + Despliegue OIDC (`.github/workflows/ci-cd.yml` + `.trivyignore` + `backend/tests/test_cicd_block_4b.py`).
+  - [x] Verificado en vivo el despliegue **Keyless OIDC** hacia los 4 servicios Cloud Run (`backend`, `web-engine`, `admin-panel`, `demo-admin-panel`), revertido el disparador temporal de rama en `deploy-cloud-run` y restringido `on.push.branches` a `main`/`develop` para evitar ejecuciones duplicadas en PRs.
 - [x] **Chaos Engineering (`/chaos`)**:
   - [x] Scripts en Locust para pruebas de carga masiva, caída de IA local y disparo de alertas a Telegram (`chaos/requirements.txt`, `chaos/locustfile.py`, `chaos/run_experiments.py`, `chaos/README.md` y `backend/tests/test_chaos_block_4c.py`).
 - [x] **Endurecimiento Login SPA & Edge Worker (Pre-4D)**:
