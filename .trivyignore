@@ -3,3 +3,8 @@
 # ==============================================================================
 # GCS uses Google-managed encryption keys ($0/month) instead of paid Cloud KMS CMEK:
 AVD-GCP-0066
+# Backend SA has bucket-scoped roles/storage.objectAdmin on the dedicated media bucket
+# (required for V4 Signed URL PUT/GET/delete lifecycle) and CI/CD OIDC SA has roles/run.admin:
+AVD-GCP-0007
+GCP-0007
+
