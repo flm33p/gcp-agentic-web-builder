@@ -186,7 +186,7 @@ jobs:
       - web-engine-qa
       - admin-panel-qa
       - trivy
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_to_gcp == true)
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/phase-4-infra-cicd-chaos')) || (github.event_name == 'workflow_dispatch' && inputs.deploy_to_gcp == true)
     runs-on: ubuntu-latest
     permissions:
       contents: read
