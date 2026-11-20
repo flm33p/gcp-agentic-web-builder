@@ -106,6 +106,9 @@
   - [x] Gitleaks + Bandit + Ruff + pip-audit + Trivy (Docker y Terraform) + Despliegue OIDC (`.github/workflows/ci-cd.yml` + `.trivyignore` + `backend/tests/test_cicd_block_4b.py`).
 - [x] **Chaos Engineering (`/chaos`)**:
   - [x] Scripts en Locust para pruebas de carga masiva, caída de IA local y disparo de alertas a Telegram (`chaos/requirements.txt`, `chaos/locustfile.py`, `chaos/run_experiments.py`, `chaos/README.md` y `backend/tests/test_chaos_block_4c.py`).
+- [x] **Endurecimiento Login SPA & Edge Worker (Pre-4D)**:
+  - [x] Pre-relleno automático de `BACKEND_API_URL` mediante `--dart-define` en `AuthService`, campo `MCP_ADMIN_TOKEN` vacío por defecto, eliminación del selector OAuth redundante en `LoginView` y separación estricta de vistas de acceso (`demo_isolated` con botón único de Demo vs. `private` sin botón Demo).
+  - [x] Resiliencia en `infra/modules/cloudflare_edge/worker/hybrid_lb.js` frente a *cold starts* (timeouts ampliados a 15s/8s/12s, limpieza de cabecera `Host` al origen y respuestas JSON estructuradas `502`/`504` sin excepciones no controladas `1101`).
 - [ ] **Generación de los 4 Sitios Reales (Dogfooding)**:
   - [ ] 1. Portfolio personal con adaptador de CV a ofertas en PDF (Load Balancer GCP + Cloudflare).
   - [ ] 2. Landing page de un repositorio de GitHub con imágenes y vídeos.

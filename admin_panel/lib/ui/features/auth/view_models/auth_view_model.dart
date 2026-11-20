@@ -14,7 +14,7 @@ class AuthViewModel extends ChangeNotifier {
   final AuthService _authService;
   final AdminApiClient? _apiClient;
 
-  AdminAuthProvider _selectedProvider = AdminAuthProvider.firebaseGoogleOAuth;
+  AdminAuthProvider _selectedProvider = AdminAuthProvider.bearerToken;
   String? _errorMessage;
   bool _isConnecting = false;
 
@@ -46,8 +46,21 @@ class AuthViewModel extends ChangeNotifier {
           : (trimmedUrl.endsWith('/')
               ? trimmedUrl.substring(0, trimmedUrl.length - 1)
               : trimmedUrl);
+      final Uri? parsedUri = Uri.tryParse(cleanUrl);
+      if (parsedUri == null ||
+          !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
+          parsedUri.host.isEmpty) {
+        throw ArgumentError(
+          'La URL del backend debe comenzar por http:// o https://',
+        );
+      }
       final String cleanToken = bearerToken.trim();
-      if (_apiClient != null && cleanToken.isNotEmpty) {
+      if (cleanToken.isEmpty) {
+        throw ArgumentError(
+          'Debes indicar el MCP_ADMIN_TOKEN / Bearer Token.',
+        );
+      }
+      if (_apiClient != null) {
         await _apiClient.fetchHealth(cleanUrl);
         await _apiClient.getAdminSettings(
           baseUrl: cleanUrl,
@@ -63,9 +76,12 @@ class AuthViewModel extends ChangeNotifier {
         oauthJwt: oauthJwt,
       );
       return true;
+    } on ArgumentError catch (err) {
+      _errorMessage = err.message?.toString() ?? err.toString();
+      return false;
     } catch (err) {
       _errorMessage =
-          'No se pudo conectar con FastAPI: $err. En este entorno Preview aislado usa "Entrar en Modo Demo Offline".';
+          'No se pudo conectar con FastAPI: $err. Verifica la URL del backend y el MCP_ADMIN_TOKEN.';
       return false;
     } finally {
       _isConnecting = false;

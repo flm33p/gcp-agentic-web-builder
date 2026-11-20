@@ -16,6 +16,7 @@ void main() {
 
     await tester.pumpWidget(
       AdminPanelApp(
+        demoIsolatedOverride: true,
         pickFilesOverride: () async => <PickedLocalFile>[
           PickedLocalFile(
             name: 'demo-architecture.mp4',
@@ -36,8 +37,13 @@ void main() {
       ),
     );
 
-    // 1. Login screen renders and allows entering Demo Mode
+    // 1. Isolated Demo login renders ONLY the Demo button (no backend/token/OAuth fields)
     expect(find.text('AI Web & Portfolio Engine'), findsOneWidget);
+    expect(find.byKey(const Key('login_demo_button')), findsOneWidget);
+    expect(find.byKey(const Key('login_backend_url')), findsNothing);
+    expect(find.byKey(const Key('login_bearer_token')), findsNothing);
+    expect(find.byKey(const Key('login_submit_button')), findsNothing);
+    expect(find.byKey(const Key('login_oauth_jwt')), findsNothing);
     await tester.tap(find.byKey(const Key('login_demo_button')));
     await tester.pumpAndSettle();
 
@@ -127,5 +133,29 @@ void main() {
 
     expect(find.text('Dashboard Operativo, Cuotas y Exportación'), findsOneWidget);
     expect(find.byKey(const Key('chaos_trigger_button')), findsOneWidget);
+  });
+
+  testWidgets(
+      'Private AdminPanelApp login shows empty Bearer Token field without OAuth selector or Demo button',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      const AdminPanelApp(demoIsolatedOverride: false),
+    );
+
+    expect(find.byKey(const Key('login_backend_url')), findsOneWidget);
+    expect(find.byKey(const Key('login_bearer_token')), findsOneWidget);
+    expect(find.byKey(const Key('login_submit_button')), findsOneWidget);
+    expect(find.byKey(const Key('login_demo_button')), findsNothing);
+    expect(find.byKey(const Key('login_oauth_jwt')), findsNothing);
+    expect(find.text('OAuth JWT / Firebase'), findsNothing);
+
+    final TextField tokenField = tester.widget<TextField>(
+      find.byKey(const Key('login_bearer_token')),
+    );
+    expect(tokenField.controller?.text, isEmpty);
   });
 }
