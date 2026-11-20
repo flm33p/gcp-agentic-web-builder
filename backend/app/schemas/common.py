@@ -144,11 +144,11 @@ class SecretProviderKey(StrEnum):
 
     GEMINI_API_KEY = "gemini_api_key"
     CLOUDFLARE_ACCOUNT_ID = "cloudflare_account_id"
-    CLOUDFLARE_API_TOKEN = "cloudflare_api_token"
+    CLOUDFLARE_API_TOKEN = "cloudflare_api_token"  # nosec B105
     JEV_API_KEY = "jev_api_key"
     BYOK_API_KEY = "byok_api_key"
-    GITHUB_TOKEN = "github_token"
-    TELEGRAM_BOT_TOKEN = "telegram_bot_token"
+    GITHUB_TOKEN = "github_token"  # nosec B105
+    TELEGRAM_BOT_TOKEN = "telegram_bot_token"  # nosec B105
     TELEGRAM_CHAT_ID = "telegram_chat_id"
 
 
