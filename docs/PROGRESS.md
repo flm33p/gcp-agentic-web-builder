@@ -95,10 +95,10 @@
 ---
 
 ### Fase 4: Terraform, CI/CD DevSecOps, Chaos Testing y Dogfooding de los 4 Sitios
-- [ ] **Onboarding Seguro y Pre-requisitos IAM GCP**:
+- [x] **Onboarding Seguro y Pre-requisitos IAM GCP**:
   - [x] Documentar la guía de onboarding *keyless* en local (`docs/GCP_SECURE_ONBOARDING.md` y `docs/GCP_SECURE_ONBOARDING_GUIDE.pdf` ignorados en Git, modelo 2 cuentas *Break-Glass* / *Dev*, mínimo privilegio IAM para `terraform-deployer` y *Service Account Impersonation* sin claves JSON).
   - [x] Completar Paso D (2 cuentas GCP + `Impersonation`, ADC, bucket privado remoto `tfstate` en `us-central1`, `terraform init` y `terraform plan` limpio con 58 recursos GCP tras ajuste en `infra/providers.tf`).
-  - [ ] Ejecutar `terraform apply` (versiones Secret Manager + despliegue GCP y activación de `enable_cloudflare = true`).
+  - [x] Ejecutar `terraform apply` completo (versiones Secret Manager + 58 recursos GCP + `enable_cloudflare = true` con portfolio en raíz `@`/`www`, `api_edge_url` en GCP Cloud Run y Worker proxy para subdominios).
 - [x] **Infraestructura como Código (Terraform — Bloque 4A)**:
   - [x] 7 módulos en `/infra/modules` (`gcp_iam_oidc`, `gcp_storage`, `gcp_firestore`, `gcp_secrets_registry`, `gcp_cloud_run`, `gcp_ops`, `cloudflare_edge`) para Cloud Run v2 (4 servicios con `min_instance_count = 0` y `cpu_idle = true`), Firestore Native + índice vectorial, GCS endurecido (`UBLA` + `public_access_prevention = "enforced"` + CORS + Lifecycle), Secret Manager + Artifact Registry, Cloud Scheduler + Monitoring + Billing Budget condicional, Workload Identity Federation (OIDC) para GitHub Actions, **2 URLs separadas** (Admin Privado + Demo en VPC aislado con *Direct VPC Egress* $0/mes) y Load Balancer híbrido $0/mes vía Cloudflare Worker (`hybrid_lb.js`) + Pages + Zero Trust Access.
   - [x] Soporte 100% Keyless en backend (`backend/app/services/gcp_auth.py`, `MediaService.generate_signed_urls_async` vía IAM `signBlob`, `FirestoreRepository` vía Metadata Server OAuth2) y Dockerfiles endurecidos no-root en `web_engine/Dockerfile` y `admin_panel/Dockerfile` + `nginx.conf`.

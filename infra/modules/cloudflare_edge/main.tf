@@ -5,10 +5,10 @@ locals {
   demo_panel_host  = replace(var.demo_panel_url, "https://", "")
 
   dns_cnames = {
-    api        = local.backend_host
+    "@"        = cloudflare_pages_project.portfolio_edge.subdomain
+    www        = cloudflare_pages_project.portfolio_edge.subdomain
     admin      = local.admin_panel_host
     demo-admin = local.demo_panel_host
-    portfolio  = cloudflare_pages_project.portfolio_edge.subdomain
     repo       = local.web_engine_host
     comparador = local.web_engine_host
     noticias   = local.web_engine_host
@@ -39,6 +39,16 @@ resource "cloudflare_workers_script" "portfolio_lb" {
   }
 
   plain_text_binding {
+    name = "ADMIN_PANEL_ORIGIN"
+    text = var.admin_panel_url
+  }
+
+  plain_text_binding {
+    name = "DEMO_PANEL_ORIGIN"
+    text = var.demo_panel_url
+  }
+
+  plain_text_binding {
     name = "CLOUDFLARE_PAGES_ORIGIN"
     text = "https://${cloudflare_pages_project.portfolio_edge.subdomain}"
   }
@@ -51,7 +61,20 @@ resource "cloudflare_workers_script" "portfolio_lb" {
 
 resource "cloudflare_workers_route" "portfolio_route" {
   zone_id     = var.cloudflare_zone_id
-  pattern     = "portfolio.${var.cloudflare_domain}/*"
+  pattern     = "${var.cloudflare_domain}/*"
+  script_name = cloudflare_workers_script.portfolio_lb.name
+}
+
+resource "cloudflare_workers_route" "portfolio_www_route" {
+  zone_id     = var.cloudflare_zone_id
+  pattern     = "www.${var.cloudflare_domain}/*"
+  script_name = cloudflare_workers_script.portfolio_lb.name
+}
+
+resource "cloudflare_workers_route" "subdomain_routes" {
+  for_each    = toset(["admin", "demo-admin", "repo", "comparador", "noticias"])
+  zone_id     = var.cloudflare_zone_id
+  pattern     = "${each.value}.${var.cloudflare_domain}/*"
   script_name = cloudflare_workers_script.portfolio_lb.name
 }
 

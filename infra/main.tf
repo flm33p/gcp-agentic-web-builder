@@ -30,9 +30,10 @@ locals {
   cors_origins_effective = distinct(concat(
     var.allowed_cors_origins,
     var.enable_cloudflare && var.cloudflare_domain != "" ? [
+      "https://${var.cloudflare_domain}",
+      "https://www.${var.cloudflare_domain}",
       "https://admin.${var.cloudflare_domain}",
       "https://demo-admin.${var.cloudflare_domain}",
-      "https://portfolio.${var.cloudflare_domain}",
     ] : []
   ))
 }
