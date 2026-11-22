@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     gcp_use_metadata_auth: bool = Field(default=False)
     gcp_metadata_server_url: str = Field(default="http://metadata.google.internal")
     iam_credentials_base_url: str = Field(default="https://iamcredentials.googleapis.com")
+    scheduler_service_account_email: str | None = Field(default=None)
+    scheduler_oidc_audience: str | None = Field(default=None)
+    google_oidc_certs_url: str = Field(
+        default="https://www.googleapis.com/oauth2/v3/certs"
+    )
     use_vertex_ai: bool = Field(default=False)
 
     # Google AI Studio / Gemini API (effort tiers: low, mid, high)

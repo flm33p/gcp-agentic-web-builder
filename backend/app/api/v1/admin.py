@@ -16,7 +16,7 @@ from app.api.v1.dependencies import (
     get_sync_service,
     get_telegram_notifier,
 )
-from app.core.security import verify_admin_bearer_token
+from app.core.security import verify_admin_bearer_token, verify_admin_or_scheduler_token
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
@@ -47,6 +47,12 @@ router = APIRouter(
     prefix="/admin",
     tags=["Control Plane (Admin)"],
     dependencies=[Depends(verify_admin_bearer_token)],
+)
+
+sync_router = APIRouter(
+    prefix="/admin",
+    tags=["Control Plane (Admin)"],
+    dependencies=[Depends(verify_admin_or_scheduler_token)],
 )
 
 
@@ -88,7 +94,7 @@ async def build_site(
     return await site_service.build_site(body)
 
 
-@router.post(
+@sync_router.post(
     "/sites/{site_id}/sync",
     response_model=SyncSiteResponse,
     summary="Trigger ETag/SHA-256 Sync",
