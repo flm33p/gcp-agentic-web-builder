@@ -46,6 +46,6 @@ resource "google_storage_bucket" "media" {
 
 resource "google_storage_bucket_iam_member" "backend_media_admin" {
   bucket = google_storage_bucket.media.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectUser"
   member = "serviceAccount:${var.backend_sa_email}"
 }

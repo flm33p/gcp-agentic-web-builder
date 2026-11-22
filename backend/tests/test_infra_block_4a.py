@@ -104,11 +104,17 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "uniform_bucket_level_access = true" in storage_tf
     assert 'public_access_prevention    = "enforced"' in storage_tf
     assert "lifecycle_rule" in storage_tf
+    assert "roles/storage.objectUser" in storage_tf
+    assert "roles/storage.objectAdmin" not in storage_tf
 
     iam_tf = (INFRA_DIR / "modules" / "gcp_iam_oidc" / "main.tf").read_text(encoding="utf-8")
     assert "google_iam_workload_identity_pool" in iam_tf
     assert "https://token.actions.githubusercontent.com" in iam_tf
     assert "roles/iam.serviceAccountTokenCreator" in iam_tf
+    assert "roles/run.developer" in iam_tf
+    assert "roles/run.admin" not in iam_tf
+    assert "refs/heads/main" in iam_tf
+    assert "refs/heads/develop" in iam_tf
 
     cf_tf = (INFRA_DIR / "modules" / "cloudflare_edge" / "main.tf").read_text(encoding="utf-8")
     assert "cloudflare_pages_project" in cf_tf

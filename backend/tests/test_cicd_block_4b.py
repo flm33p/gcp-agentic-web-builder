@@ -44,6 +44,7 @@ def test_cicd_workflow_and_trivyignore_exist_with_all_six_jobs() -> None:
     assert TRIVYIGNORE_PATH.is_file(), f"Missing Trivy ignore file: {TRIVYIGNORE_PATH}"
     trivyignore_content = TRIVYIGNORE_PATH.read_text(encoding="utf-8")
     assert "AVD-GCP-0066" in trivyignore_content
+    assert "AVD-GCP-0007" not in trivyignore_content
 
     _, workflow = _load_workflow()
     # PyYAML parses unquoted 'on:' key as boolean True under YAML 1.1
@@ -134,6 +135,7 @@ def test_deploy_cloud_run_uses_keyless_oidc_and_updates_all_four_services() -> N
         "trivy",
     }
     assert deploy_job["permissions"]["id-token"] == "write"
+    assert deploy_job["concurrency"]["cancel-in-progress"] is False
     assert "refs/heads/main" in deploy_job["if"]
     assert "workflow_dispatch" in deploy_job["if"]
 

@@ -66,10 +66,10 @@ resource "google_service_account_iam_member" "backend_self_sign_blob" {
   member             = "serviceAccount:${google_service_account.backend.email}"
 }
 
-# GitHub CD least-privilege deployment permissions (Cloud Run Admin + actAs runtime SAs)
+# GitHub CD least-privilege deployment permissions (Cloud Run Developer + actAs runtime SAs)
 resource "google_project_iam_member" "github_cd_run_admin" {
   project = var.project_id
-  role    = "roles/run.admin"
+  role    = "roles/run.developer"
   member  = "serviceAccount:${google_service_account.github_cd.email}"
 }
 
@@ -98,7 +98,7 @@ resource "google_iam_workload_identity_pool_provider" "github_oidc" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
   workload_identity_pool_provider_id = "github-oidc"
   display_name                       = "GitHub Actions OIDC Provider"
-  attribute_condition                = "assertion.repository == '${var.github_repository}'"
+  attribute_condition                = "assertion.repository == '${var.github_repository}' && (assertion.ref == 'refs/heads/main' || assertion.ref == 'refs/heads/develop')"
 
   attribute_mapping = {
     "google.subject"       = "assertion.sub"

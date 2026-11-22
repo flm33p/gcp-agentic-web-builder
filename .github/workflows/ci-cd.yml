@@ -185,6 +185,9 @@ jobs:
       - admin-panel-qa
       - trivy
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_to_gcp == true)
+    concurrency:
+      group: deploy-cloud-run-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
