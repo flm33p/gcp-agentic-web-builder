@@ -69,7 +69,7 @@ class AdminRepository {
       publishedVersion: 1,
       estimatedMonthlyCostUsd: 0.0,
     ),
-    SiteSummary(
+    const SiteSummary(
       siteId: 'ai-news',
       subdomain: 'ai-news',
       siteTitle: 'Radar de Novedades IA · SHA-256',
@@ -117,7 +117,7 @@ class AdminRepository {
       <String, EndpointProbeResponse>{};
 
   int _demoControlRequests = 14;
-  int _demoDataRequests = 312;
+  final int _demoDataRequests = 312;
 
   AdminSettingsPayload get cachedSettings => _demoSettings;
 

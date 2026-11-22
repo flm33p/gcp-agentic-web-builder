@@ -99,6 +99,7 @@ class SecretVaultService:
         self._aes_key = self._derive_aes256_key(settings)
         self._entries: dict[SecretProviderKey, _EncryptedSecretEntry] = {}
         self._cloudflare_kv_mirror: dict[SecretProviderKey, dict[str, Any]] = {}
+        self._hydrated_from_firestore: bool = False
         self._admin_payload = AdminSettingsPayload(
             use_vertex_ai=settings.use_vertex_ai,
             default_generative_provider=settings.generative_default_provider,
@@ -185,10 +186,105 @@ class SecretVaultService:
         self.settings.byok_openai_model = payload.byok_default_model
         self.settings.jev_api_url = payload.jev_api_url
 
+    async def ensure_hydrated(self) -> None:
+        """Hydrate persisted admin settings and encrypted vault secrets from Firestore on cold start."""
+        if self._hydrated_from_firestore or not self.firestore.is_remote_enabled():
+            return
+        self._hydrated_from_firestore = True
+
+        cfg_doc = await self.firestore.get_document(_FIRESTORE_CONFIG_DOC)
+        if isinstance(cfg_doc, dict) and isinstance(cfg_doc.get("settings"), dict):
+            try:
+                loaded_payload = AdminSettingsPayload.model_validate(
+                    cfg_doc["settings"]
+                ).model_copy(update={"demo_panel_isolated_network": True})
+                self._admin_payload = loaded_payload
+                self._apply_payload_to_runtime_settings(loaded_payload)
+            except Exception as exc:
+                logger.warning("Failed to hydrate admin settings from Firestore: %s", exc)
+
+        now = datetime.now(UTC)
+        vault_docs = await self.firestore.list_documents(_FIRESTORE_VAULT_COLLECTION)
+        for doc in vault_docs:
+            if not isinstance(doc, dict):
+                continue
+            raw_key = str(doc.get("secret_key") or "").strip()
+            try:
+                key = SecretProviderKey(raw_key)
+            except ValueError:
+                continue
+
+            if doc.get("deleted"):
+                self._entries.pop(key, None)
+                self._cloudflare_kv_mirror.pop(key, None)
+                self._apply_secret_to_runtime_settings(key, None)
+                continue
+
+            expires_at: datetime | None = None
+            raw_exp = doc.get("expires_at")
+            if isinstance(raw_exp, str) and raw_exp.strip():
+                try:
+                    parsed_exp = datetime.fromisoformat(raw_exp)
+                    expires_at = (
+                        parsed_exp
+                        if parsed_exp.tzinfo is not None
+                        else parsed_exp.replace(tzinfo=UTC)
+                    )
+                except ValueError:
+                    expires_at = None
+
+            if expires_at is not None and expires_at <= now:
+                continue
+
+            ciphertext_b64 = str(doc.get("ciphertext_b64") or "").strip()
+            nonce_b64 = str(doc.get("nonce_b64") or "").strip()
+            if not ciphertext_b64 or not nonce_b64:
+                continue
+            try:
+                plaintext = self._decrypt(ciphertext_b64, nonce_b64, key.value)
+            except Exception as exc:
+                logger.warning("Failed to decrypt vaulted secret '%s': %s", key.value, exc)
+                continue
+
+            try:
+                storage_target = SecretStorageTarget(
+                    str(doc.get("storage_target") or SecretStorageTarget.GCP.value)
+                )
+            except ValueError:
+                storage_target = SecretStorageTarget.GCP
+
+            updated_at = now
+            raw_updated = doc.get("updated_at")
+            if isinstance(raw_updated, str) and raw_updated.strip():
+                try:
+                    parsed_upd = datetime.fromisoformat(raw_updated)
+                    updated_at = (
+                        parsed_upd
+                        if parsed_upd.tzinfo is not None
+                        else parsed_upd.replace(tzinfo=UTC)
+                    )
+                except ValueError:
+                    updated_at = now
+
+            self._entries[key] = _EncryptedSecretEntry(
+                secret_key=key,
+                ciphertext_b64=ciphertext_b64,
+                nonce_b64=nonce_b64,
+                masked_value=str(doc.get("masked_value") or mask_secret_value(plaintext)),
+                fingerprint_sha256=str(
+                    doc.get("fingerprint_sha256") or secret_fingerprint(plaintext)
+                ),
+                storage_target=storage_target,
+                updated_at=updated_at,
+                expires_at=expires_at,
+            )
+            self._apply_secret_to_runtime_settings(key, plaintext)
+
     async def purge_expired_secrets(
         self, *, now: datetime | None = None
     ) -> list[SecretProviderKey]:
         """Automatically purge any API key whose `expires_at` timestamp has passed."""
+        await self.ensure_hydrated()
         current = now or datetime.now(UTC)
         purged: list[SecretProviderKey] = []
         for key, entry in list(self._entries.items()):
@@ -269,6 +365,7 @@ class SecretVaultService:
 
     async def delete_secret(self, secret_key: SecretProviderKey) -> AdminSettingsResponse:
         """Delete an API key from runtime memory, GCP Firestore vault, and Cloudflare mirror."""
+        await self.ensure_hydrated()
         self._entries.pop(secret_key, None)
         self._cloudflare_kv_mirror.pop(secret_key, None)
         self._apply_secret_to_runtime_settings(secret_key, None)
@@ -347,6 +444,7 @@ class SecretVaultService:
         self, *, already_purged: list[SecretProviderKey] | None = None
     ) -> AdminSettingsResponse:
         """Return current technical settings and masked status of all managed secrets."""
+        await self.ensure_hydrated()
         purged = list(already_purged or [])
         newly_purged = await self.purge_expired_secrets()
         for key in newly_purged:

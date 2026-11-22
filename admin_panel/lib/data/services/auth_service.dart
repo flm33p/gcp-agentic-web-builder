@@ -44,9 +44,38 @@ class AdminSession {
 
 /// Manages Admin OAuth JWT / Firebase Auth + Control Plane Bearer credentials.
 class AuthService extends ChangeNotifier {
+  /// Compile-time `--dart-define=BACKEND_API_URL=...` injected during Docker/CI builds.
+  static const String configuredBackendApiUrl =
+      String.fromEnvironment('BACKEND_API_URL');
+
+  /// Compile-time `--dart-define=PANEL_MODE=private|demo_isolated` injected during builds.
+  static const String configuredPanelMode =
+      String.fromEnvironment('PANEL_MODE', defaultValue: 'private');
+
+  /// Returns `true` when running as the isolated Demo Admin Panel build or host.
+  static bool get isDemoIsolatedBuild {
+    if (configuredPanelMode.trim().toLowerCase() == 'demo_isolated') {
+      return true;
+    }
+    if (kIsWeb) {
+      try {
+        final String host = Uri.base.host.toLowerCase();
+        if (host.startsWith('demo-admin.') ||
+            host.contains('demo-admin-panel')) {
+          return true;
+        }
+      } catch (_) {
+        // Ignore opaque/sandboxed origins.
+      }
+    }
+    return false;
+  }
+
   AuthService({
-    String initialBaseUrl = 'http://localhost:8080',
-  }) : _backendBaseUrl = _normalizeBaseUrl(initialBaseUrl);
+    String? initialBaseUrl,
+  }) : _backendBaseUrl = _normalizeBaseUrl(
+          initialBaseUrl ?? detectDefaultBackendBaseUrl(),
+        );
 
   AdminSession? _session;
   String _backendBaseUrl;
@@ -55,25 +84,26 @@ class AuthService extends ChangeNotifier {
   bool get isAuthenticated => _session != null;
   String get backendBaseUrl => _session?.backendBaseUrl ?? _backendBaseUrl;
 
-  static String detectDefaultBackendBaseUrl() {
+  static String detectDefaultBackendBaseUrl({String? configuredUrlOverride}) {
+    final String configured =
+        (configuredUrlOverride ?? configuredBackendApiUrl).trim();
+    if (configured.isNotEmpty) {
+      return configured.endsWith('/')
+          ? configured.substring(0, configured.length - 1)
+          : configured;
+    }
     if (!kIsWeb) {
       return 'http://localhost:8080';
     }
     try {
-      final Uri base = Uri.base;
-      final String current = base.toString();
-      final RegExpMatch? blobMatch =
-          RegExp(r'^blob:(https?://[^/]+)', caseSensitive: false).firstMatch(current);
-      if (blobMatch != null) {
-        return blobMatch.group(1)!;
-      }
-      if (base.scheme == 'https' && base.host.isNotEmpty) {
-        return '${base.scheme}://${base.host}${base.hasPort ? ':${base.port}' : ''}';
+      final String host = Uri.base.host.toLowerCase();
+      if (host == 'localhost' || host == '127.0.0.1' || host.isEmpty) {
+        return 'http://localhost:8080';
       }
     } catch (_) {
-      // Fallback safely when running inside sandboxed blob/opaque origins.
+      return 'http://localhost:8080';
     }
-    return 'http://localhost:8080';
+    return '';
   }
 
   static String _normalizeBaseUrl(String raw) {
@@ -160,7 +190,7 @@ class AuthService extends ChangeNotifier {
     signIn(
       backendBaseUrl: backendBaseUrl,
       bearerToken: 'dev-mcp-admin-token',
-      provider: AdminAuthProvider.firebaseGoogleOAuth,
+      provider: AdminAuthProvider.bearerToken,
       adminEmail: 'architect@gcp-web-engine.dev',
       demoMode: true,
     );

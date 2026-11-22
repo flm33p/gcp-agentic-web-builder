@@ -628,9 +628,12 @@ List<String> _renderClass(
     lines.add('    return $name(');
     for (final _FieldInfo f in fields) {
       if (f.nullable) {
+        final String castExpr = f.dartType == 'Object?'
+            ? f.dartName
+            : '${f.dartName} as ${f.dartType}';
         lines.add(
           '      ${f.dartName}: identical(${f.dartName}, _unset) '
-          '? this.${f.dartName} : ${f.dartName} as ${f.dartType},',
+          '? this.${f.dartName} : $castExpr,',
         );
       } else {
         lines.add('      ${f.dartName}: ${f.dartName} ?? this.${f.dartName},');

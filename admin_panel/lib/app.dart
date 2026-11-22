@@ -24,11 +24,13 @@ class AdminPanelApp extends StatefulWidget {
     this.apiClient,
     this.authService,
     this.pickFilesOverride,
+    this.demoIsolatedOverride,
   });
 
   final AdminApiClient? apiClient;
   final AuthService? authService;
   final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
+  final bool? demoIsolatedOverride;
 
   @override
   State<AdminPanelApp> createState() => _AdminPanelAppState();
@@ -45,6 +47,9 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
   late final ConfigurationViewModel _configurationViewModel;
 
   int _selectedIndex = 0;
+
+  bool get _isDemoIsolated =>
+      widget.demoIsolatedOverride ?? AuthService.isDemoIsolatedBuild;
 
   @override
   void initState() {
@@ -93,7 +98,10 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
         builder: (BuildContext context, _) {
           final AdminSession? session = _authService.session;
           if (session == null) {
-            return LoginView(viewModel: _authViewModel);
+            return LoginView(
+              viewModel: _authViewModel,
+              isDemoIsolated: _isDemoIsolated,
+            );
           }
 
           return LayoutBuilder(

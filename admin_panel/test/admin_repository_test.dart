@@ -268,5 +268,19 @@ void main() {
         contains(DecisionProvider.ollamaLocal),
       );
     });
+
+    test('detectDefaultBackendBaseUrl prefers configured BACKEND_API_URL override',
+        () {
+      expect(
+        AuthService.detectDefaultBackendBaseUrl(
+          configuredUrlOverride: 'https://awb-backend-test.run.app/',
+        ),
+        equals('https://awb-backend-test.run.app'),
+      );
+      expect(
+        AuthService.detectDefaultBackendBaseUrl(configuredUrlOverride: ''),
+        equals('http://localhost:8080'),
+      );
+    });
   });
 }

@@ -125,17 +125,17 @@ class ThemePreviewCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
+            const Row(
               children: <Widget>[
-                const Icon(Icons.palette_outlined, color: AdminColors.accent, size: 20),
-                const SizedBox(width: 8),
-                const Expanded(
+                Icon(Icons.palette_outlined, color: AdminColors.accent, size: 20),
+                SizedBox(width: 8),
+                Expanded(
                   child: Text(
                     'Previsualización Interactiva de Temas (Styles Refero)',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),
-                const AdminTagChip(
+                AdminTagChip(
                   label: 'Extensible para futuros temas',
                   color: AdminColors.primary,
                   icon: Icons.auto_awesome_mosaic_outlined,

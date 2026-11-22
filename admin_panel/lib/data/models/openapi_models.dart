@@ -4027,7 +4027,7 @@ class ValidationError {
   }) {
     return ValidationError(
       ctx: identical(ctx, _unset) ? this.ctx : ctx as Map<String, dynamic>?,
-      input: identical(input, _unset) ? this.input : input as Object?,
+      input: identical(input, _unset) ? this.input : input,
       loc: loc ?? this.loc,
       msg: msg ?? this.msg,
       type: type ?? this.type,

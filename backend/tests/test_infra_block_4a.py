@@ -1,0 +1,157 @@
+"""Static guardrail tests for Block 4A Terraform (/infra), Dockerfiles, and Hybrid Worker LB."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+INFRA_DIR = REPO_ROOT / "infra"
+
+
+def _strip_hcl_comments_and_strings(text: str) -> str:
+    """Return text stripped of comments and double-quoted literals for brace balance checks."""
+    out: list[str] = []
+    i = 0
+    in_string = False
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if not in_string and ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if not in_string and text[i : i + 2] == "//":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if not in_string and text[i : i + 2] == "/*":
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if ch == '"' and (i == 0 or text[i - 1] != "\\"):
+            in_string = not in_string
+            i += 1
+            continue
+        if not in_string:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def test_infra_modules_and_balanced_hcl_syntax() -> None:
+    """Verify all Terraform root files and 7 modules exist with balanced braces and no secrets."""
+    expected_root_files = [
+        "versions.tf",
+        "providers.tf",
+        "variables.tf",
+        "main.tf",
+        "outputs.tf",
+        "terraform.tfvars.example",
+        "backend.hcl.example",
+        "README.md",
+    ]
+    for name in expected_root_files:
+        assert (INFRA_DIR / name).is_file(), f"Missing infra file: {name}"
+
+    expected_modules = [
+        "gcp_iam_oidc",
+        "gcp_storage",
+        "gcp_firestore",
+        "gcp_secrets_registry",
+        "gcp_cloud_run",
+        "gcp_ops",
+        "cloudflare_edge",
+    ]
+    for mod in expected_modules:
+        mod_dir = INFRA_DIR / "modules" / mod
+        for tf_name in ("main.tf", "variables.tf", "outputs.tf"):
+            assert (mod_dir / tf_name).is_file(), f"Missing {mod}/{tf_name}"
+
+    tf_files = list(INFRA_DIR.rglob("*.tf"))
+    assert len(tf_files) >= 26
+
+    forbidden_resources = [
+        "google_sql_database_instance",
+        "google_service_account_key",
+        "google_vpc_access_connector",
+        "google_compute_global_forwarding_rule",
+    ]
+
+    for tf_file in tf_files:
+        content = tf_file.read_text(encoding="utf-8")
+        cleaned = _strip_hcl_comments_and_strings(content)
+        assert cleaned.count("{") == cleaned.count("}"), f"Unbalanced braces in {tf_file}"
+        for forbidden in forbidden_resources:
+            assert forbidden not in content, f"Forbidden resource '{forbidden}' found in {tf_file}"
+
+
+def test_infra_free_tier_security_and_isolation_guardrails() -> None:
+    """Verify $0/month scaling, keyless IAM/OIDC, VPC demo isolation, and GCS hardening."""
+    cloud_run_tf = (INFRA_DIR / "modules" / "gcp_cloud_run" / "main.tf").read_text(encoding="utf-8")
+    for svc in ('"backend"', '"web_engine"', '"admin_panel"', '"demo_admin_panel"'):
+        assert f'resource "google_cloud_run_v2_service" {svc}' in cloud_run_tf
+    assert cloud_run_tf.count("min_instance_count = 0") == 4
+    assert cloud_run_tf.count("cpu_idle") >= 4
+    assert cloud_run_tf.count("template[0].containers[0].image") == 4
+    assert 'name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
+    assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' in cloud_run_tf
+    assert 'name  = "GCP_USE_METADATA_AUTH"' in cloud_run_tf
+    assert "demo_vpc" in cloud_run_tf
+    assert "demo_deny_egress" in cloud_run_tf
+    assert "vpc_access" in cloud_run_tf
+
+    storage_tf = (INFRA_DIR / "modules" / "gcp_storage" / "main.tf").read_text(encoding="utf-8")
+    assert "uniform_bucket_level_access = true" in storage_tf
+    assert 'public_access_prevention    = "enforced"' in storage_tf
+    assert "lifecycle_rule" in storage_tf
+    assert "roles/storage.objectUser" in storage_tf
+    assert "roles/storage.objectAdmin" not in storage_tf
+
+    iam_tf = (INFRA_DIR / "modules" / "gcp_iam_oidc" / "main.tf").read_text(encoding="utf-8")
+    assert "google_iam_workload_identity_pool" in iam_tf
+    assert "https://token.actions.githubusercontent.com" in iam_tf
+    assert "roles/iam.serviceAccountTokenCreator" in iam_tf
+    assert "roles/run.developer" in iam_tf
+    assert "roles/run.admin" not in iam_tf
+    assert "refs/heads/main" in iam_tf
+    assert "refs/heads/develop" in iam_tf
+
+    cf_tf = (INFRA_DIR / "modules" / "cloudflare_edge" / "main.tf").read_text(encoding="utf-8")
+    assert "cloudflare_pages_project" in cf_tf
+    assert "cloudflare_workers_script" in cf_tf
+    assert "cloudflare_zero_trust_access_application" in cf_tf
+
+    worker_js = (INFRA_DIR / "modules" / "cloudflare_edge" / "worker" / "hybrid_lb.js").read_text(
+        encoding="utf-8"
+    )
+    assert "X-Served-By" in worker_js
+    assert "X-Failover-Triggered" in worker_js
+    assert "GCP_ORIGIN" in worker_js
+    assert "CLOUDFLARE_PAGES_ORIGIN" in worker_js
+    assert "primaryResp.status === 404" in worker_js
+    assert 'request.method === "GET" || request.method === "HEAD"' in worker_js
+    # Error JSON returned to visitors must not leak upstream detail strings
+    error_resp_section = worker_js.split("buildErrorResponse")[1].split("proxyDirect")[0]
+    assert "JSON.stringify" in error_resp_section
+    assert "detail:" not in error_resp_section.split("JSON.stringify")[1]
+
+
+def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
+    """Verify web_engine and admin_panel Dockerfiles follow non-root Cloud Run conventions."""
+    web_df = (REPO_ROOT / "web_engine" / "Dockerfile").read_text(encoding="utf-8")
+    assert "USER node" in web_df
+    assert "EXPOSE 8080" in web_df
+    assert "HEALTHCHECK" in web_df
+    assert "./dist/server/entry.mjs" in web_df
+
+    admin_df = (REPO_ROOT / "admin_panel" / "Dockerfile").read_text(encoding="utf-8")
+    assert "nginxinc/nginx-unprivileged" in admin_df
+    assert "USER 101" in admin_df
+    assert "EXPOSE 8080" in admin_df
+    assert "--no-web-resources-cdn" in admin_df
+    assert "HEALTHCHECK" in admin_df
+
+    nginx_conf = (REPO_ROOT / "admin_panel" / "nginx.conf").read_text(encoding="utf-8")
+    assert "listen 8080;" in nginx_conf
+    assert "location = /healthz" in nginx_conf
+    assert "try_files $uri $uri/ /index.html;" in nginx_conf

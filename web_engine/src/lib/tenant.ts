@@ -26,7 +26,12 @@ function normalizeLocale(raw: string | null | undefined): LocaleCode | null {
 function extractSubdomainFromHost(hostHeader: string | null): string | null {
   if (!hostHeader) return null;
   const hostname = hostHeader.split(":")[0]?.trim().toLowerCase() ?? "";
-  if (!hostname || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) {
+  if (
+    !hostname ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) ||
+    hostname.endsWith(".run.app") ||
+    hostname.endsWith(".pages.dev")
+  ) {
     return null;
   }
 

@@ -1,0 +1,5 @@
+# ==============================================================================
+# Trivy Ignore Rules — $0/month Free Tier Architectural Exceptions (AGENTS.md)
+# ==============================================================================
+# GCS uses Google-managed encryption keys ($0/month) instead of paid Cloud KMS CMEK:
+AVD-GCP-0066

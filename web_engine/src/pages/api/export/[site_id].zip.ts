@@ -10,9 +10,14 @@ export const GET: APIRoute = async ({ params }) => {
     return new Response("Missing site_id", { status: 400 });
   }
 
+  const runtimeEnv = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process?.env;
   const backendBaseUrl =
-    import.meta.env.BACKEND_API_URL ??
-    import.meta.env.PUBLIC_API_BASE_URL ??
+    runtimeEnv?.BACKEND_API_URL ||
+    runtimeEnv?.PUBLIC_API_BASE_URL ||
+    import.meta.env.BACKEND_API_URL ||
+    import.meta.env.PUBLIC_API_BASE_URL ||
     "http://localhost:8080";
 
   const client = new DataPlaneClient({
