@@ -29,7 +29,13 @@ from app.schemas.api import (
     SyncSiteResponse,
 )
 from app.schemas.blueprint import ContextSource, SiteBlueprint
-from app.schemas.common import InferencePlane, SiteStatus, SourceType, StyleTheme
+from app.schemas.common import (
+    DeploymentTarget,
+    InferencePlane,
+    SiteStatus,
+    SourceType,
+    StyleTheme,
+)
 from app.schemas.inference import EmbeddingRequest
 from app.schemas.site_spec import (
     ComponentSpec,
@@ -41,6 +47,7 @@ from app.schemas.site_spec import (
     SandboxIframeConfig,
     SiteSpec,
 )
+from app.services.cloudflare_pages_service import CloudflarePagesDeployer
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.telegram_service import TelegramNotifier
@@ -329,6 +336,7 @@ class SiteService:
         telegram: TelegramNotifier,
         firestore: FirestoreRepository | None = None,
         ingestion_service: IngestionService | None = None,
+        cloudflare_deployer: CloudflarePagesDeployer | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
@@ -336,6 +344,7 @@ class SiteService:
         self.telegram = telegram
         self.firestore = firestore or FirestoreRepository(settings)
         self.ingestion_service = ingestion_service or IngestionService(settings)
+        self.cloudflare_deployer = cloudflare_deployer or CloudflarePagesDeployer(settings)
 
     def _ingest_site_document(self, doc: dict[str, Any]) -> str | None:
         site_id = doc.get("site_id")
@@ -710,6 +719,30 @@ class SiteService:
                     col.model_dump(mode="json"),
                 )
 
+        if (
+            body.publish_immediately
+            and spec.deployment_target
+            in {DeploymentTarget.HYBRID_LOAD_BALANCED, DeploymentTarget.CLOUDFLARE_EDGE}
+            and self.cloudflare_deployer.is_configured()
+        ):
+            site_cols = self.registry.collections.get(bp.site_id, {})
+            collections_data = {
+                col.collection_name: list(site_cols.get(col.collection_name, [])[:100])
+                for col in spec.collections
+            }
+            static_files = self._build_static_site_files(spec, collections_data)
+            try:
+                await self.cloudflare_deployer.deploy_static_files(
+                    project_name=self.settings.cloudflare_pages_project,
+                    files=static_files,
+                )
+            except (DomainError, httpx.HTTPError) as exc:
+                logger.warning(
+                    "Cloudflare Pages deploy skipped/failed for '%s': %s",
+                    bp.site_id,
+                    exc,
+                )
+
         telegram_notified = await self.telegram.notify_site_built(spec)
         return BuildSiteResponse(
             site_spec=spec,
@@ -1015,17 +1048,12 @@ class SiteService:
             await self.telegram.notify_site_synced(sync_result)
         return sync_result
 
-    async def export_site_zip(self, site_id: str) -> bytes:
-        """Package a published SiteSpec, collections, and Styles Refero assets as a portable .zip."""
-        spec = await self.get_published_spec(site_id)
-        collections_data: dict[str, list[dict[str, Any]]] = {}
-        for col in spec.collections:
-            try:
-                res = await self.query_collection(site_id, col.collection_name, limit=100)
-                collections_data[col.collection_name] = res.items
-            except ResourceNotFoundError:
-                collections_data[col.collection_name] = []
-
+    def _build_static_site_files(
+        self,
+        spec: SiteSpec,
+        collections_data: dict[str, list[dict[str, Any]]],
+    ) -> dict[str, tuple[bytes, str]]:
+        """Render portable HTML/CSS/JSON static assets for ZIP export & Cloudflare Pages."""
         tokens = spec.design_tokens
         refero_css = (
             ":root {\n"
@@ -1037,8 +1065,12 @@ class SiteService:
             f"  --refero-font-heading: '{tokens.font_heading}', system-ui, sans-serif;\n"
             f"  --refero-font-body: '{tokens.font_body}', system-ui, sans-serif;\n"
             "}\n"
-            "body { margin: 0; background: var(--refero-bg); color: #f8fafc; font-family: var(--refero-font-body); }\n"
+            "body { margin: 0; padding: 2rem; background: var(--refero-bg); color: #f8fafc; font-family: var(--refero-font-body); line-height: 1.6; }\n"
+            "main { max-width: 1080px; margin: 0 auto; }\n"
+            ".grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }\n"
             ".refero-card { background: var(--refero-surface); border-radius: var(--refero-radius); padding: 1.25rem; border: 1px solid rgba(148,163,184,0.2); }\n"
+            ".refero-tag { display: inline-block; padding: 0.15rem 0.5rem; margin-right: 0.35rem; font-size: 0.75rem; border-radius: 999px; background: rgba(37,99,235,0.18); color: var(--refero-accent); }\n"
+            "img, video { max-width: 100%; border-radius: var(--refero-radius); margin-top: 0.5rem; }\n"
         )
 
         def _render_locale_html(locale_str: str) -> str:
@@ -1057,14 +1089,49 @@ class SiteService:
             if page:
                 for sec in sorted(page.sections, key=lambda s: s.order):
                     sec_title = html.escape(sec.title_i18n.get(locale_str) or sec.section_id)
-                    comp_html = []
+                    comp_html: list[str] = []
                     for comp in sec.components:
                         c_title = html.escape(
                             str(comp.props.get(f"title_{locale_str}") or comp.component_kind)
                         )
+                        extra_items = ""
+                        if comp.collection_name and comp.collection_name in collections_data:
+                            cards: list[str] = []
+                            for item in collections_data[comp.collection_name][:12]:
+                                i_title = html.escape(
+                                    str(item.get("title") or item.get("name") or item.get("id") or "")
+                                )
+                                i_desc = html.escape(
+                                    str(item.get("summary") or item.get("description") or "")
+                                )
+                                raw_tags = item.get("tags") or []
+                                tags_html = "".join(
+                                    f'<span class="refero-tag">{html.escape(str(tag))}</span>'
+                                    for tag in raw_tags[:5]
+                                )
+                                cards.append(
+                                    f'<div class="refero-card"><h4>{i_title}</h4>'
+                                    f"<p>{i_desc}</p>{tags_html}</div>"
+                                )
+                            if cards:
+                                extra_items = f'<div class="grid">{"".join(cards)}</div>'
+                        elif comp.component_kind == "MediaGalleryIsland" and spec.media_catalogue:
+                            media_cards: list[str] = []
+                            for asset in spec.media_catalogue[:12]:
+                                alt = html.escape(
+                                    asset.alt_text_es if locale_str == "es" else asset.alt_text_en
+                                )
+                                safe_url = html.escape(asset.cdn_url, quote=True)
+                                if asset.mime_type.startswith("video/"):
+                                    media_tag = f'<video controls src="{safe_url}"></video>'
+                                else:
+                                    media_tag = f'<img src="{safe_url}" alt="{alt}" loading="lazy" />'
+                                media_cards.append(f'<div class="refero-card">{media_tag}</div>')
+                            extra_items = f'<div class="grid">{"".join(media_cards)}</div>'
                         comp_html.append(
                             f'<article class="refero-card"><h3>{c_title}</h3>'
-                            f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p></article>"
+                            f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p>"
+                            f"{extra_items}</article>"
                         )
                     sec_blocks.append(
                         f"<section><h2>{sec_title}</h2>"
@@ -1078,13 +1145,51 @@ class SiteService:
                 '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
                 f"  <title>{html.escape(page_title)}</title>\n"
                 f'  <meta name="description" content="{html.escape(page_desc)}" />\n'
-                '  <link rel="stylesheet" href="styles/refero-theme.css" />\n'
+                '  <link rel="stylesheet" href="/styles/refero-theme.css" />\n'
                 "</head>\n"
                 "<body>\n"
                 f"  <main><h1>{html.escape(page_title)}</h1>{''.join(sec_blocks)}</main>\n"
                 "</body>\n"
                 "</html>\n"
             )
+
+        files: dict[str, tuple[bytes, str]] = {
+            "styles/refero-theme.css": (refero_css.encode("utf-8"), "text/css; charset=utf-8"),
+            "data/site-spec.json": (
+                spec.model_dump_json(indent=2).encode("utf-8"),
+                "application/json",
+            ),
+        }
+        for col_name, items in collections_data.items():
+            files[f"data/collections/{col_name}.json"] = (
+                json.dumps(items, indent=2, ensure_ascii=False).encode("utf-8"),
+                "application/json",
+            )
+        default_loc = spec.default_locale.value
+        files["index.html"] = (
+            _render_locale_html(default_loc).encode("utf-8"),
+            "text/html; charset=utf-8",
+        )
+        for loc in spec.supported_locales:
+            files[f"{loc.value}/index.html"] = (
+                _render_locale_html(loc.value).encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+        return files
+
+    async def export_site_zip(self, site_id: str) -> bytes:
+        """Package a published SiteSpec, collections, and Styles Refero assets as a portable .zip."""
+        spec = await self.get_published_spec(site_id)
+        collections_data: dict[str, list[dict[str, Any]]] = {}
+        for col in spec.collections:
+            try:
+                res = await self.query_collection(site_id, col.collection_name, limit=100)
+                collections_data[col.collection_name] = res.items
+            except ResourceNotFoundError:
+                collections_data[col.collection_name] = []
+
+        tokens = spec.design_tokens
+        static_files = self._build_static_site_files(spec, collections_data)
 
         pkg_json = json.dumps(
             {
@@ -1111,24 +1216,15 @@ class SiteService:
         fixed_dt = (2026, 11, 17, 0, 0, 0)
         with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
 
-            def _add(path: str, content: str) -> None:
+            def _add(path: str, content: bytes) -> None:
                 info = zipfile.ZipInfo(path, date_time=fixed_dt)
-                zf.writestr(info, content.encode("utf-8"))
+                zf.writestr(info, content)
 
-            _add("README.md", readme_md)
-            _add("package.json", pkg_json)
-            _add("wrangler.toml", wrangler_toml)
-            _add("styles/refero-theme.css", refero_css)
-            _add("data/site-spec.json", spec.model_dump_json(indent=2))
-            for col_name, items in collections_data.items():
-                _add(
-                    f"data/collections/{col_name}.json",
-                    json.dumps(items, indent=2, ensure_ascii=False),
-                )
-            default_loc = spec.default_locale.value
-            _add("index.html", _render_locale_html(default_loc))
-            for loc in spec.supported_locales:
-                _add(f"{loc.value}/index.html", _render_locale_html(loc.value))
+            _add("README.md", readme_md.encode("utf-8"))
+            _add("package.json", pkg_json.encode("utf-8"))
+            _add("wrangler.toml", wrangler_toml.encode("utf-8"))
+            for path, (raw_bytes, _ctype) in static_files.items():
+                _add(path, raw_bytes)
 
         return buf.getvalue()
 

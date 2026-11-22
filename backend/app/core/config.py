@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # Cloudflare
     cloudflare_account_id: str | None = Field(default=None)
     cloudflare_api_token: str | None = Field(default=None, repr=False)
+    cloudflare_pages_project: str = Field(default="awb-portfolio-edge")
+    cloudflare_api_base_url: str = Field(default="https://api.cloudflare.com/client/v4")
 
     # Local AI (Ollama via Cloudflare Tunnel)
     ollama_base_url: str = Field(default="http://localhost:11434")
