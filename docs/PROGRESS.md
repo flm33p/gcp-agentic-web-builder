@@ -115,6 +115,9 @@
   - [x] Verificación RS256 de Google OIDC ID Tokens de Cloud Scheduler en `GoogleOidcTokenVerifier` (`backend/app/services/gcp_auth.py`) restringida únicamente a `POST /api/v1/admin/sites/{site_id}/sync` (`sync_router`).
   - [x] Publicación directa desde la app a Cloudflare Pages (`CloudflarePagesDeployer` con BLAKE3 puro Python) al construir sitios `hybrid_load_balanced`/`cloudflare_edge`, hidratación en frío de `SecretVaultService` desde Firestore (`ensure_hydrated`), failover seguro `GET`/`HEAD` ante `404`/`5xx` en `hybrid_lb.js` sin filtrar detalles internos, y soporte de `X-Forwarded-Host`/`.run.app`/`.pages.dev`/`process.env` en `web_engine`.
   - [x] Validación *fail-closed* de secretos en producción (`validate_production_secrets` en `Settings`), pinning OIDC WIF a `main`/`develop`, degradación de permisos a `roles/run.developer` y `roles/storage.objectUser`, eliminación de `AVD-GCP-0007` de `.trivyignore` y `concurrency` en `deploy-cloud-run` (`backend/tests/test_phase_4_review_fixes.py`).
+- [x] **Fixes Edge Cache & Drift Cloud Run v2 (Post-Merge Fase 4)**:
+  - [x] `admin_panel/nginx.conf`: añadida regla prioritaria `Cache-Control: no-cache, must-revalidate, max-age=0` para entrypoints sin hash de Flutter Web (`index.html`, `flutter_bootstrap.js`, `flutter.js`, `flutter_service_worker.js`, `main.dart.*`, `version.json`, `manifest.json`) evitando que Cloudflare Edge CDN sirva bundles antiguos durante 7 días (`immutable`).
+  - [x] `infra/modules/gcp_cloud_run/main.tf`: añadido `scaling` a `lifecycle.ignore_changes` en los 4 `google_cloud_run_v2_service` para suprimir el drift perpetuo a nivel de servicio reportado por la API Cloud Run v2 / proveedor `google` v6.50.
 - [ ] **Generación de los 4 Sitios Reales (Dogfooding)**:
   - [ ] 1. Portfolio personal con adaptador de CV a ofertas en PDF (Load Balancer GCP + Cloudflare).
   - [ ] 2. Landing page de un repositorio de GitHub con imágenes y vídeos.
