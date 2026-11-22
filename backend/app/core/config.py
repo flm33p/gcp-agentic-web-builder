@@ -1,8 +1,9 @@
 """Application settings loaded from environment variables via pydantic-settings."""
 
+import os
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.schemas.common import (
@@ -10,6 +11,13 @@ from app.schemas.common import (
     GenerativeProvider,
     ModelTier,
     ReasoningEffort,
+)
+
+_FORBIDDEN_PROD_SECRETS: frozenset[str] = frozenset(
+    {
+        "dev-mcp-admin-token",  # nosec B105
+        "dev-secret-vault-master-key",  # nosec B105
+    }
 )
 
 
@@ -104,6 +112,34 @@ class Settings(BaseSettings):
     markdown_new_base_url: str = Field(default="https://markdown.new")
 
     request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Fail closed when running in production/Cloud Run with default or weak secrets."""
+        is_prod = self.environment.strip().lower() in {
+            "prod",
+            "production",
+            "staging",
+        } or bool(os.environ.get("K_SERVICE"))
+        if not is_prod:
+            return self
+
+        for field_name, value in (
+            ("MCP_ADMIN_TOKEN", self.mcp_admin_token),
+            ("SECRET_VAULT_KEY", self.secret_vault_key),
+        ):
+            cleaned = (value or "").strip()
+            lowered = cleaned.lower()
+            if (
+                len(cleaned) < 16
+                or lowered in _FORBIDDEN_PROD_SECRETS
+                or lowered.startswith(("replace-with-", "changeme"))
+            ):
+                raise ValueError(
+                    f"{field_name} must be configured with a non-default secret "
+                    "(>=16 chars) when running in production or Cloud Run."
+                )
+        return self
 
     def resolve_gemini_model(
         self, tier: ModelTier = ModelTier.LOW

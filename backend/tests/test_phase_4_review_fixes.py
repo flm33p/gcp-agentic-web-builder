@@ -11,6 +11,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.gateways.dual_gateway import DualInferenceGateway
@@ -496,3 +497,40 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
         assert from_firestore_fields(docs["_admin_vault/cloudflare_api_token"]["fields"])[
             "ciphertext_b64"
         ] != "cf-live-secret-9999"
+
+
+def test_production_settings_fail_closed_on_default_or_weak_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Production and Cloud Run environments must reject default or short secrets."""
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    dev_settings = Settings(environment="development")
+    assert dev_settings.mcp_admin_token == "dev-mcp-admin-token"
+
+    valid_token = "unit-test-token-" + ("a" * 16)
+    valid_vault = "unit-test-vault-" + ("b" * 16)
+
+    with pytest.raises(ValidationError):
+        Settings(environment="prod")
+
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="production",
+            mcp_admin_token=valid_token,
+            secret_vault_key="replace-with-placeholder-key",
+        )
+
+    monkeypatch.setenv("K_SERVICE", "awb-backend")
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="development",
+            mcp_admin_token="short",
+            secret_vault_key=valid_vault,
+        )
+
+    valid_prod = Settings(
+        environment="prod",
+        mcp_admin_token=valid_token,
+        secret_vault_key=valid_vault,
+    )
+    assert valid_prod.environment == "prod"
