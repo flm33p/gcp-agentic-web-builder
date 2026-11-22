@@ -1,0 +1,1103 @@
+"""Serverless RAG ingestion connectors (GitHub API, PDF/TXT/MD, markdown.new) with ETag + SHA-256 delta detection."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import html
+import importlib
+import logging
+import re
+import zlib
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from pydantic import Field
+
+from app.core.config import Settings
+from app.schemas.blueprint import ContextSource
+from app.schemas.common import SourceType, StrictBaseModel
+
+logger = logging.getLogger(__name__)
+
+_SCRIPT_STYLE_RE = re.compile(
+    r"<(script|style|noscript)\b[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HTML_LINK_RE = re.compile(
+    r"""<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
+    re.IGNORECASE | re.DOTALL,
+)
+_HTML_HEADING_RE = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
+_HTML_LI_RE = re.compile(r"<li\b[^>]*>(.*?)</li>", re.IGNORECASE | re.DOTALL)
+_HTML_BLOCK_BREAK_RE = re.compile(
+    r"</?(?:p|div|section|article|header|footer|br|hr|tr|blockquote|pre)\b[^>]*>",
+    re.IGNORECASE,
+)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+_DYNAMIC_NOISE_LINE_RES = [
+    re.compile(
+        r"^(?:generated(?:\s+at|\s+on)?|last\s+updated|updated(?:\s+on|\s+at)?|"
+        r"fetched\s+at|scraped\s+at|build\s+time|request\s+id|session\s+id|"
+        r"pageviews?|views?|visitors?)\s*[:\-].*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:advertisement|sponsored(?:\s+content)?|cookie\s+(?:policy|settings|consent)|"
+        r"accept\s+(?:all\s+)?cookies|manage\s+preferences)\b.*$",
+        re.IGNORECASE,
+    ),
+]
+
+_CV_SECTION_HEADING_RE = re.compile(
+    r"^(summary|profile|about|experience|work\s+experience|experiencia|"
+    r"education|educaci[oó]n|skills|habilidades|projects|proyectos|"
+    r"certifications|certificaciones|languages|idiomas)\s*:?$",
+    re.IGNORECASE,
+)
+
+_MARKDOWN_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_PDF_STREAM_RE = re.compile(rb"stream\r?\n(.*?)\r?\n?endstream", re.DOTALL)
+_PDF_TEXT_BLOCK_RE = re.compile(r"BT\b(.*?)\bET", re.DOTALL)
+_PDF_STRING_OR_ARRAY_RE = re.compile(
+    r"(\[(?:[^\[\]]|\((?:\\.|[^\\()])*\)|<[0-9A-Fa-f\s]*>)*\]\s*TJ|"
+    r"\((?:\\.|[^\\()])*\)\s*(?:Tj|'|\"|)|"
+    r"<[0-9A-Fa-f\s]+>\s*Tj|"
+    r"-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+T[dD]|"
+    r"T\*)"
+)
+_PDF_TOKEN_RE = re.compile(
+    r"\((?:\\.|[^\\()])*\)|<[0-9A-Fa-f\s]+>|-?\d+(?:\.\d+)?"
+)
+
+
+class IngestionChunk(StrictBaseModel):
+    """Normalized Markdown chunk with deterministic SHA-256 fingerprint."""
+
+    chunk_id: str
+    source_id: str
+    section_title: str = "Overview"
+    text: str
+    content_sha256: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExtractedSourceResult(StrictBaseModel):
+    """Result produced by an ingestion connector before RAG/collection persistence."""
+
+    source_id: str
+    source_type: SourceType
+    not_modified: bool = False
+    from_live_source: bool = False
+    etag: str | None = None
+    last_modified: str | None = None
+    content_sha256: str = ""
+    cleaned_markdown: str = ""
+    chunks: list[IngestionChunk] = Field(default_factory=list)
+    structured_items: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: dict[str, str] = Field(default_factory=dict)
+
+
+def compute_sha256(text: str) -> str:
+    """Compute hex SHA-256 digest of UTF-8 text."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _html_to_markdown(raw_html: str) -> str:
+    """Convert raw HTML fragments to readable Markdown without heavy DOM dependencies."""
+    cleaned = _SCRIPT_STYLE_RE.sub("", raw_html)
+    cleaned = _HTML_COMMENT_RE.sub("", cleaned)
+
+    def _replace_heading(match: re.Match[str]) -> str:
+        level = min(3, int(match.group(1)))
+        inner = _HTML_TAG_RE.sub("", match.group(2)).strip()
+        return f"\n{'#' * level} {inner}\n" if inner else "\n"
+
+    def _replace_link(match: re.Match[str]) -> str:
+        href = match.group(1).strip()
+        label = _HTML_TAG_RE.sub("", match.group(2)).strip()
+        return f"[{label}]({href})" if label else href
+
+    def _replace_li(match: re.Match[str]) -> str:
+        inner = _HTML_TAG_RE.sub("", match.group(1)).strip()
+        return f"\n- {inner}" if inner else ""
+
+    cleaned = _HTML_HEADING_RE.sub(_replace_heading, cleaned)
+    cleaned = _HTML_LINK_RE.sub(_replace_link, cleaned)
+    cleaned = _HTML_LI_RE.sub(_replace_li, cleaned)
+    cleaned = _HTML_BLOCK_BREAK_RE.sub("\n", cleaned)
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+    return html.unescape(cleaned)
+
+
+def clean_dynamic_noise(raw_text: str) -> str:
+    """Strip HTML boilerplate, volatile timestamps, ad lines, and normalize whitespace."""
+    if not raw_text:
+        return ""
+
+    working = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    if re.search(r"<(?:html|body|main|article|div|p|h[1-6]|script|style)\b", working, re.IGNORECASE):
+        working = _html_to_markdown(working)
+    else:
+        working = _HTML_COMMENT_RE.sub("", working)
+
+    kept_lines: list[str] = []
+    for line in working.split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            kept_lines.append("")
+            continue
+        if any(pattern.match(stripped) for pattern in _DYNAMIC_NOISE_LINE_RES):
+            continue
+        normalized_line = re.sub(r"[ \t]+", " ", stripped)
+        kept_lines.append(normalized_line)
+
+    collapsed = "\n".join(kept_lines)
+    collapsed = re.sub(r"\n{3,}", "\n\n", collapsed)
+    return collapsed.strip()
+
+
+def _split_long_section(text: str, max_chars: int) -> list[str]:
+    """Split a long section along paragraph or character boundaries."""
+    if len(text) <= max_chars:
+        return [text]
+
+    parts: list[str] = []
+    current = ""
+    for paragraph in text.split("\n\n"):
+        candidate = f"{current}\n\n{paragraph}".strip() if current else paragraph
+        if len(candidate) <= max_chars:
+            current = candidate
+            continue
+        if current:
+            parts.append(current)
+            current = ""
+        if len(paragraph) <= max_chars:
+            current = paragraph
+        else:
+            for idx in range(0, len(paragraph), max_chars):
+                piece = paragraph[idx : idx + max_chars].strip()
+                if piece:
+                    parts.append(piece)
+    if current:
+        parts.append(current)
+    return parts
+
+
+def chunk_markdown_by_sections(
+    source_id: str,
+    markdown_text: str,
+    *,
+    max_chars: int = 1200,
+) -> list[IngestionChunk]:
+    """Split cleaned Markdown into section-aligned chunks with per-chunk SHA-256 hashes."""
+    cleaned = markdown_text.strip()
+    if not cleaned:
+        return []
+
+    sections: list[tuple[str, str]] = []
+    current_title = "Overview"
+    buffer: list[str] = []
+
+    for line in cleaned.split("\n"):
+        heading_match = _MARKDOWN_HEADING_RE.match(line)
+        if heading_match:
+            if buffer:
+                body = "\n".join(buffer).strip()
+                if body:
+                    sections.append((current_title, body))
+                buffer = []
+            current_title = heading_match.group(2).strip()
+            buffer.append(line)
+        else:
+            buffer.append(line)
+
+    if buffer:
+        body = "\n".join(buffer).strip()
+        if body:
+            sections.append((current_title, body))
+
+    raw_chunks: list[tuple[str, str]] = []
+    for title, body in sections:
+        for piece in _split_long_section(body, max_chars):
+            raw_chunks.append((title, piece))
+
+    chunks: list[IngestionChunk] = []
+    for index, (title, piece) in enumerate(raw_chunks):
+        # Preserve src-{source_id} for the primary chunk for full Phase 1B compatibility.
+        chunk_id = f"src-{source_id}" if index == 0 else f"src-{source_id}-sec-{index}"
+        chunks.append(
+            IngestionChunk(
+                chunk_id=chunk_id,
+                source_id=source_id,
+                section_title=title,
+                text=piece,
+                content_sha256=compute_sha256(piece),
+                metadata={"chunk_index": index, "section_title": title},
+            )
+        )
+    return chunks
+
+
+def _fallback_source_text(source: ContextSource) -> str:
+    meta_str = ", ".join(f"{k}={v}" for k, v in sorted(source.metadata.items()))
+    title_part = f" ({source.title})" if source.title else ""
+    meta_part = f" | metadata: {meta_str}" if meta_str else ""
+    return (
+        f"[{source.source_type.value}] {source.source_id}{title_part}: "
+        f"{source.uri_or_ref}{meta_part}"
+    )
+
+
+def _decode_pdf_literal(token: str) -> str:
+    """Decode a PDF literal string `(...)` or hex string `<...>`."""
+    if token.startswith("<") and token.endswith(">"):
+        hex_data = re.sub(r"\s+", "", token[1:-1])
+        if len(hex_data) % 2 == 1:
+            hex_data += "0"
+        try:
+            raw = bytes.fromhex(hex_data)
+        except ValueError:
+            return ""
+        if raw.startswith(b"\xfe\xff"):
+            return raw[2:].decode("utf-16-be", errors="ignore")
+        return raw.decode("latin-1", errors="ignore")
+
+    if not (token.startswith("(") and token.endswith(")")):
+        return ""
+
+    inner = token[1:-1]
+    out: list[str] = []
+    idx = 0
+    length = len(inner)
+    while idx < length:
+        ch = inner[idx]
+        if ch != "\\":
+            out.append(ch)
+            idx += 1
+            continue
+        idx += 1
+        if idx >= length:
+            break
+        esc = inner[idx]
+        escape_map = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
+        if esc in escape_map:
+            out.append(escape_map[esc])
+            idx += 1
+        elif esc in {"(", ")", "\\"}:
+            out.append(esc)
+            idx += 1
+        elif esc in {"\n", "\r"}:
+            idx += 1
+        elif "0" <= esc <= "7":
+            oct_digits = esc
+            idx += 1
+            for _ in range(2):
+                if idx < length and "0" <= inner[idx] <= "7":
+                    oct_digits += inner[idx]
+                    idx += 1
+                else:
+                    break
+            out.append(chr(int(oct_digits, 8)))
+        else:
+            out.append(esc)
+            idx += 1
+    return "".join(out)
+
+
+def _extract_pdf_text_pure_python(pdf_bytes: bytes) -> str:
+    """Extract readable text from PDF streams (including /FlateDecode) using stdlib zlib."""
+    extracted_parts: list[str] = []
+
+    streams = _PDF_STREAM_RE.findall(pdf_bytes)
+    candidate_buffers: list[bytes] = list(streams) if streams else [pdf_bytes]
+
+    for stream in candidate_buffers:
+        decoded_bytes = stream
+        for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
+            try:
+                decoded_bytes = zlib.decompress(stream, wbits)
+                break
+            except zlib.error:
+                continue
+
+        decoded_text = decoded_bytes.decode("latin-1", errors="ignore")
+        blocks = _PDF_TEXT_BLOCK_RE.findall(decoded_text)
+        targets = blocks if blocks else [decoded_text]
+        for block in targets:
+            line_parts: list[str] = []
+            for op_match in _PDF_STRING_OR_ARRAY_RE.finditer(block):
+                op = op_match.group(0).strip()
+                if op in {"T*"} or op.endswith(("Td", "TD")):
+                    if line_parts:
+                        extracted_parts.append("".join(line_parts))
+                        line_parts = []
+                    continue
+                if op.startswith("["):
+                    for tok in _PDF_TOKEN_RE.findall(op):
+                        if tok.startswith(("(", "<")):
+                            line_parts.append(_decode_pdf_literal(tok))
+                        else:
+                            try:
+                                if float(tok) < -120:
+                                    line_parts.append(" ")
+                            except ValueError:
+                                continue
+                else:
+                    for tok in _PDF_TOKEN_RE.findall(op):
+                        if tok.startswith(("(", "<")):
+                            line_parts.append(_decode_pdf_literal(tok))
+                    if op.endswith(("'", '"')):
+                        extracted_parts.append("".join(line_parts))
+                        line_parts = []
+            if line_parts:
+                extracted_parts.append("".join(line_parts))
+
+    joined = "\n".join(part.strip() for part in extracted_parts if part.strip())
+    if joined:
+        return joined
+
+    # Ultimate fallback for uncompressed text PDFs without standard BT/ET markers
+    fallback_strings = [
+        _decode_pdf_literal(tok)
+        for tok in re.findall(r"\((?:\\.|[^\\()]){3,}\)", pdf_bytes.decode("latin-1", errors="ignore"))
+    ]
+    return "\n".join(s for s in fallback_strings if s.strip())
+
+
+def extract_text_from_pdf_bytes(pdf_bytes: bytes) -> str:
+    """Extract text from PDF binary bytes, using pypdf if present or pure-Python Flate parser."""
+    try:
+        pypdf_mod = importlib.import_module("pypdf")
+        from io import BytesIO
+
+        reader = pypdf_mod.PdfReader(BytesIO(pdf_bytes))
+        pages = [page.extract_text() or "" for page in reader.pages]
+        text = "\n\n".join(p.strip() for p in pages if p.strip())
+        if text:
+            return text
+    except Exception as exc:
+        logger.debug("Optional pypdf unavailable or skipped (%s); using pure-Python parser.", exc)
+    return _extract_pdf_text_pure_python(pdf_bytes)
+
+
+def _promote_cv_headings(text: str) -> str:
+    """Promote common CV/LinkedIn section headers to Markdown H2 headings."""
+    out: list[str] = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and _CV_SECTION_HEADING_RE.match(stripped):
+            out.append(f"## {stripped.rstrip(':')}")
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+class GitHubRepoExtractor:
+    """Official GitHub REST API v3 connector with ETag conditional fetching."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._settings = settings
+        self._http_client = http_client
+
+    @staticmethod
+    def parse_owner_repo(uri_or_ref: str) -> tuple[str, str] | None:
+        """Parse `owner/repo` from a GitHub URL or shorthand reference."""
+        raw = uri_or_ref.strip()
+        if not raw:
+            return None
+        if raw.startswith(("http://", "https://")):
+            parsed = urlparse(raw)
+            if "github.com" not in parsed.netloc.lower():
+                return None
+            parts = [p for p in parsed.path.strip("/").split("/") if p]
+        else:
+            parts = [p for p in raw.strip("/").split("/") if p]
+
+        if len(parts) < 2:
+            return None
+        owner = parts[0]
+        repo = parts[1].removesuffix(".git")
+        if not owner or not repo:
+            return None
+        return owner, repo
+
+    def _headers(self, etag: str | None = None) -> dict[str, str]:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "gcp-agentic-web-builder/0.1",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if self._settings.github_token:
+            headers["Authorization"] = f"Bearer {self._settings.github_token}"
+        if etag:
+            headers["If-None-Match"] = etag
+        return headers
+
+    async def _get(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        return await client.get(url, headers=headers)
+
+    async def extract(
+        self,
+        source: ContextSource,
+        *,
+        stored_etag: str | None = None,
+        force: bool = False,
+    ) -> ExtractedSourceResult:
+        """Fetch GitHub repo metadata, README, file tree, and releases using ETag caching."""
+        parsed = self.parse_owner_repo(source.uri_or_ref)
+        if parsed is None:
+            return self._offline_fallback(source)
+
+        owner, repo = parsed
+        api_base = self._settings.github_api_base_url.rstrip("/")
+        repo_url = f"{api_base}/repos/{owner}/{repo}"
+        effective_etag = None if force else (stored_etag or source.etag)
+
+        try:
+            if self._http_client is not None:
+                return await self._extract_with_client(
+                    self._http_client, source, api_base, owner, repo, repo_url, effective_etag
+                )
+            async with httpx.AsyncClient(
+                timeout=self._settings.request_timeout_seconds
+            ) as client:
+                return await self._extract_with_client(
+                    client, source, api_base, owner, repo, repo_url, effective_etag
+                )
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            logger.warning("GitHub API extraction failed for '%s/%s': %s", owner, repo, exc)
+            return self._offline_fallback(source)
+
+    async def _extract_with_client(
+        self,
+        client: httpx.AsyncClient,
+        source: ContextSource,
+        api_base: str,
+        owner: str,
+        repo: str,
+        repo_url: str,
+        effective_etag: str | None,
+    ) -> ExtractedSourceResult:
+        repo_resp = await self._get(client, repo_url, self._headers(effective_etag))
+        if repo_resp.status_code == 304:
+            return ExtractedSourceResult(
+                source_id=source.source_id,
+                source_type=source.source_type,
+                not_modified=True,
+                from_live_source=True,
+                etag=repo_resp.headers.get("ETag") or effective_etag,
+                last_modified=repo_resp.headers.get("Last-Modified"),
+                content_sha256=source.content_sha256 or "",
+                metadata=dict(source.metadata),
+            )
+        if repo_resp.status_code >= 400:
+            logger.warning(
+                "GitHub repo endpoint %s returned %s", repo_url, repo_resp.status_code
+            )
+            return self._offline_fallback(source)
+
+        repo_data = repo_resp.json()
+        etag = repo_resp.headers.get("ETag") or effective_etag or source.etag
+        last_modified = repo_resp.headers.get("Last-Modified")
+        default_branch = str(repo_data.get("default_branch") or "main")
+        full_name = str(repo_data.get("full_name") or f"{owner}/{repo}")
+        description = str(repo_data.get("description") or "")
+        stars = int(repo_data.get("stargazers_count") or 0)
+        language = str(repo_data.get("language") or "")
+        topics = [str(t) for t in (repo_data.get("topics") or []) if t]
+        html_url = str(repo_data.get("html_url") or f"https://github.com/{owner}/{repo}")
+
+        # Fetch README
+        readme_text = ""
+        readme_resp = await self._get(
+            client, f"{api_base}/repos/{owner}/{repo}/readme", self._headers()
+        )
+        if readme_resp.status_code == 200:
+            readme_payload = readme_resp.json()
+            raw_content = str(readme_payload.get("content") or "")
+            if readme_payload.get("encoding") == "base64" and raw_content:
+                try:
+                    readme_text = base64.b64decode(raw_content.encode("utf-8")).decode(
+                        "utf-8", errors="replace"
+                    )
+                except (ValueError, binascii.Error):
+                    readme_text = ""
+            else:
+                readme_text = raw_content
+
+        # Fetch repository file tree
+        tree_paths: list[str] = []
+        tree_resp = await self._get(
+            client,
+            f"{api_base}/repos/{owner}/{repo}/git/trees/{default_branch}?recursive=1",
+            self._headers(),
+        )
+        if tree_resp.status_code == 200:
+            tree_items = tree_resp.json().get("tree", [])
+            tree_paths = [
+                str(entry.get("path"))
+                for entry in tree_items[:40]
+                if isinstance(entry, dict) and entry.get("path")
+            ]
+
+        # Fetch recent releases
+        releases: list[dict[str, str]] = []
+        rel_resp = await self._get(
+            client,
+            f"{api_base}/repos/{owner}/{repo}/releases?per_page=5",
+            self._headers(),
+        )
+        if rel_resp.status_code == 200 and isinstance(rel_resp.json(), list):
+            for rel in rel_resp.json()[:5]:
+                if isinstance(rel, dict):
+                    releases.append(
+                        {
+                            "tag": str(rel.get("tag_name") or ""),
+                            "name": str(rel.get("name") or rel.get("tag_name") or ""),
+                            "published_at": str(rel.get("published_at") or ""),
+                            "body": str(rel.get("body") or "")[:400],
+                        }
+                    )
+
+        md_sections = [
+            f"# {full_name}",
+            description or (source.title or ""),
+            (
+                f"- Repository: {html_url}\n"
+                f"- Language: {language or 'Multi-language'}\n"
+                f"- Stars: {stars}\n"
+                f"- Default Branch: {default_branch}\n"
+                f"- Topics: {', '.join(topics) if topics else 'none'}"
+            ),
+        ]
+        if tree_paths:
+            tree_lines = "\n".join(f"- `{p}`" for p in tree_paths)
+            md_sections.append(f"## File Structure\n{tree_lines}")
+        if releases:
+            rel_lines = "\n".join(
+                f"- **{r['tag']}** ({r['published_at']}): {r['name']} — {r['body']}".strip()
+                for r in releases
+            )
+            md_sections.append(f"## Releases\n{rel_lines}")
+        if readme_text:
+            md_sections.append(f"## README\n{readme_text}")
+
+        cleaned = clean_dynamic_noise("\n\n".join(s for s in md_sections if s.strip()))
+        chunks = chunk_markdown_by_sections(source.source_id, cleaned)
+        content_sha = compute_sha256(cleaned)
+
+        tags = list(dict.fromkeys([t.lower() for t in ([language] + topics) if t]))
+        structured_item = {
+            "id": f"proj-{source.source_id}",
+            "source_id": source.source_id,
+            "title": str(repo_data.get("name") or source.title or repo),
+            "summary": description or f"GitHub repository {full_name}",
+            "tags": tags or ["github"],
+            "url": html_url,
+            "stars": stars,
+            "latest_release": releases[0]["tag"] if releases else None,
+            "content_sha256": content_sha,
+        }
+
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=True,
+            etag=etag,
+            last_modified=last_modified,
+            content_sha256=content_sha,
+            cleaned_markdown=cleaned,
+            chunks=chunks,
+            structured_items=[structured_item],
+            metadata={
+                **source.metadata,
+                "github_full_name": full_name,
+                "stars": str(stars),
+                "language": language,
+            },
+        )
+
+    @staticmethod
+    def _offline_fallback(source: ContextSource) -> ExtractedSourceResult:
+        text = _fallback_source_text(source)
+        sha = source.content_sha256 or compute_sha256(text)
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=False,
+            etag=source.etag,
+            content_sha256=sha,
+            cleaned_markdown=text,
+            chunks=[
+                IngestionChunk(
+                    chunk_id=f"src-{source.source_id}",
+                    source_id=source.source_id,
+                    section_title=source.title or "Overview",
+                    text=text,
+                    content_sha256=sha,
+                )
+            ],
+            metadata=dict(source.metadata),
+        )
+
+
+class DocumentParser:
+    """Parser for PDF documents (CV/LinkedIn), Markdown, and plain text sources."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._settings = settings
+        self._http_client = http_client
+
+    async def extract(
+        self,
+        source: ContextSource,
+        *,
+        stored_etag: str | None = None,
+        force: bool = False,
+    ) -> ExtractedSourceResult:
+        """Parse PDF bytes/base64/files or TXT/MD content into clean SHA-256 chunks."""
+        raw_markdown = ""
+        etag = source.etag
+        last_modified: str | None = None
+        from_live = False
+
+        b64_payload = (
+            source.metadata.get("pdf_base64")
+            or source.metadata.get("content_base64")
+            or ""
+        )
+        inline_content = source.metadata.get("content") or ""
+        uri = source.uri_or_ref.strip()
+
+        if b64_payload:
+            pdf_bytes = self._decode_base64(b64_payload)
+            raw_markdown = extract_text_from_pdf_bytes(pdf_bytes)
+            from_live = True
+        elif uri.startswith("data:application/pdf;base64,"):
+            pdf_bytes = self._decode_base64(uri.split(",", 1)[1])
+            raw_markdown = extract_text_from_pdf_bytes(pdf_bytes)
+            from_live = True
+        elif uri.startswith("base64:"):
+            pdf_bytes = self._decode_base64(uri[len("base64:") :])
+            raw_markdown = extract_text_from_pdf_bytes(pdf_bytes)
+            from_live = True
+        elif inline_content:
+            raw_markdown = inline_content
+            from_live = True
+        elif uri.startswith(("http://", "https://")):
+            fetched = await self._fetch_remote_document(
+                source, uri, stored_etag=None if force else (stored_etag or source.etag)
+            )
+            if fetched is not None:
+                if fetched.not_modified:
+                    return fetched
+                raw_markdown = fetched.cleaned_markdown
+                etag = fetched.etag
+                last_modified = fetched.last_modified
+                from_live = True
+        elif await asyncio.to_thread(self._is_readable_local_doc, uri):
+            raw_markdown = await asyncio.to_thread(self._read_local_doc, uri)
+            from_live = True
+        elif source.source_type == SourceType.RAW_TEXT:
+            raw_markdown = uri
+            from_live = True
+
+        if not raw_markdown.strip():
+            text = _fallback_source_text(source)
+            sha = source.content_sha256 or compute_sha256(text)
+            return ExtractedSourceResult(
+                source_id=source.source_id,
+                source_type=source.source_type,
+                etag=etag,
+                content_sha256=sha,
+                cleaned_markdown=text,
+                chunks=[
+                    IngestionChunk(
+                        chunk_id=f"src-{source.source_id}",
+                        source_id=source.source_id,
+                        section_title=source.title or "Document",
+                        text=text,
+                        content_sha256=sha,
+                    )
+                ],
+                metadata=dict(source.metadata),
+            )
+
+        if source.source_type == SourceType.PDF_DOCUMENT:
+            raw_markdown = _promote_cv_headings(raw_markdown)
+
+        if source.title and not raw_markdown.lstrip().startswith("#"):
+            raw_markdown = f"# {source.title}\n\n{raw_markdown}"
+
+        cleaned = clean_dynamic_noise(raw_markdown)
+        chunks = chunk_markdown_by_sections(source.source_id, cleaned)
+        content_sha = source.content_sha256 or compute_sha256(cleaned)
+
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=from_live,
+            etag=etag,
+            last_modified=last_modified,
+            content_sha256=content_sha,
+            cleaned_markdown=cleaned,
+            chunks=chunks,
+            metadata=dict(source.metadata),
+        )
+
+    @staticmethod
+    def _decode_base64(payload: str) -> bytes:
+        try:
+            return base64.b64decode(payload.strip().encode("utf-8"))
+        except (ValueError, binascii.Error):
+            return b""
+
+    @staticmethod
+    def _is_readable_local_doc(uri: str) -> bool:
+        if "\n" in uri or len(uri) > 512:
+            return False
+        candidate = Path(uri)
+        return (
+            candidate.suffix.lower() in {".pdf", ".txt", ".md", ".markdown"}
+            and candidate.is_file()
+        )
+
+    @staticmethod
+    def _read_local_doc(uri: str) -> str:
+        path = Path(uri)
+        if path.suffix.lower() == ".pdf":
+            return extract_text_from_pdf_bytes(path.read_bytes())
+        return path.read_text(encoding="utf-8", errors="replace")
+
+    async def _fetch_remote_document(
+        self,
+        source: ContextSource,
+        url: str,
+        *,
+        stored_etag: str | None,
+    ) -> ExtractedSourceResult | None:
+        headers: dict[str, str] = {"User-Agent": "gcp-agentic-web-builder/0.1"}
+        if stored_etag:
+            headers["If-None-Match"] = stored_etag
+        try:
+            if self._http_client is not None:
+                resp = await self._http_client.get(url, headers=headers)
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.request_timeout_seconds
+                ) as client:
+                    resp = await client.get(url, headers=headers)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            logger.warning("Remote document fetch failed for '%s': %s", url, exc)
+            return None
+
+        if resp.status_code == 304:
+            return ExtractedSourceResult(
+                source_id=source.source_id,
+                source_type=source.source_type,
+                not_modified=True,
+                from_live_source=True,
+                etag=resp.headers.get("ETag") or stored_etag,
+                last_modified=resp.headers.get("Last-Modified"),
+                content_sha256=source.content_sha256 or "",
+                metadata=dict(source.metadata),
+            )
+        if resp.status_code >= 400:
+            return None
+
+        content_type = resp.headers.get("Content-Type", "").lower()
+        if "pdf" in content_type or url.lower().endswith(".pdf") or resp.content.startswith(b"%PDF"):
+            extracted = extract_text_from_pdf_bytes(resp.content)
+        else:
+            extracted = resp.text
+
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=True,
+            etag=resp.headers.get("ETag") or stored_etag,
+            last_modified=resp.headers.get("Last-Modified"),
+            cleaned_markdown=extracted,
+            content_sha256=compute_sha256(extracted),
+            metadata=dict(source.metadata),
+        )
+
+
+class MarkdownUrlExtractor:
+    """Lightweight web extractor via markdown.new with ETag + SHA-256 noise filtering."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._settings = settings
+        self._http_client = http_client
+
+    def build_markdown_new_url(self, target_url: str) -> str:
+        """Resolve URL through configured markdown.new proxy unless already normalized."""
+        cleaned = target_url.strip()
+        base = self._settings.markdown_new_base_url.rstrip("/")
+        if cleaned.startswith(base):
+            return cleaned
+        return f"{base}/{cleaned.lstrip('/')}"
+
+    async def extract(
+        self,
+        source: ContextSource,
+        *,
+        stored_etag: str | None = None,
+        stored_last_modified: str | None = None,
+        force: bool = False,
+    ) -> ExtractedSourceResult:
+        """Run two-stage ETag + SHA-256 extraction for web pages and AI news feeds."""
+        fetch_url = self.build_markdown_new_url(source.uri_or_ref)
+        effective_etag = None if force else (stored_etag or source.etag)
+
+        headers: dict[str, str] = {
+            "Accept": "text/markdown, text/plain;q=0.9, text/html;q=0.8",
+            "User-Agent": "gcp-agentic-web-builder/0.1",
+        }
+        if effective_etag:
+            headers["If-None-Match"] = effective_etag
+        if not force and stored_last_modified:
+            headers["If-Modified-Since"] = stored_last_modified
+
+        try:
+            if self._http_client is not None:
+                resp = await self._http_client.get(fetch_url, headers=headers)
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.request_timeout_seconds
+                ) as client:
+                    resp = await client.get(fetch_url, headers=headers)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            logger.warning("markdown.new fetch failed for '%s': %s", fetch_url, exc)
+            return self._offline_fallback(source)
+
+        if resp.status_code == 304:
+            return ExtractedSourceResult(
+                source_id=source.source_id,
+                source_type=source.source_type,
+                not_modified=True,
+                from_live_source=True,
+                etag=resp.headers.get("ETag") or effective_etag,
+                last_modified=resp.headers.get("Last-Modified") or stored_last_modified,
+                content_sha256=source.content_sha256 or "",
+                metadata=dict(source.metadata),
+            )
+
+        if resp.status_code >= 400:
+            logger.warning(
+                "markdown.new endpoint %s returned %s", fetch_url, resp.status_code
+            )
+            return self._offline_fallback(source)
+
+        cleaned = clean_dynamic_noise(resp.text)
+        if not cleaned:
+            cleaned = _fallback_source_text(source)
+
+        chunks = chunk_markdown_by_sections(source.source_id, cleaned)
+        content_sha = compute_sha256(cleaned)
+        new_etag = resp.headers.get("ETag") or effective_etag
+        new_last_mod = resp.headers.get("Last-Modified") or stored_last_modified
+        news_items = self._extract_news_items(source, cleaned, content_sha)
+
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=True,
+            etag=new_etag,
+            last_modified=new_last_mod,
+            content_sha256=content_sha,
+            cleaned_markdown=cleaned,
+            chunks=chunks,
+            structured_items=news_items,
+            metadata={
+                **source.metadata,
+                "markdown_new_url": fetch_url,
+            },
+        )
+
+    @staticmethod
+    def _extract_news_items(
+        source: ContextSource,
+        cleaned_markdown: str,
+        page_sha256: str,
+    ) -> list[dict[str, Any]]:
+        """Derive structured `news` collection cards from Markdown headings/links."""
+        items: list[dict[str, Any]] = []
+        current_title: str | None = None
+        current_body: list[str] = []
+
+        def _flush() -> None:
+            if not current_title:
+                return
+            summary = " ".join(
+                line.lstrip("-* ").strip()
+                for line in current_body
+                if line.strip()
+            )[:280]
+            link_match = _MARKDOWN_LINK_RE.search(
+                f"{current_title}\n" + "\n".join(current_body)
+            )
+            item_url = link_match.group(2) if link_match else source.uri_or_ref
+            clean_title = _MARKDOWN_LINK_RE.sub(r"\1", current_title).strip()
+            items.append(
+                {
+                    "id": f"news-{source.source_id}-{len(items) + 1}",
+                    "source_id": source.source_id,
+                    "title": clean_title,
+                    "summary": summary or clean_title,
+                    "tags": ["ai", "news"],
+                    "url": item_url,
+                    "content_sha256": compute_sha256(f"{clean_title}\n{summary}"),
+                }
+            )
+
+        for line in cleaned_markdown.split("\n"):
+            heading = _MARKDOWN_HEADING_RE.match(line)
+            if heading and len(heading.group(1)) >= 2:
+                _flush()
+                current_title = heading.group(2).strip()
+                current_body = []
+            elif current_title is not None:
+                current_body.append(line)
+
+        _flush()
+        if not items:
+            first_line = next(
+                (ln.lstrip("# ").strip() for ln in cleaned_markdown.split("\n") if ln.strip()),
+                source.title or source.source_id,
+            )
+            items.append(
+                {
+                    "id": f"news-{source.source_id}-1",
+                    "source_id": source.source_id,
+                    "title": source.title or first_line[:120],
+                    "summary": cleaned_markdown[:280],
+                    "tags": ["ai", "news"],
+                    "url": source.uri_or_ref,
+                    "content_sha256": page_sha256,
+                }
+            )
+        return items[:20]
+
+    @staticmethod
+    def _offline_fallback(source: ContextSource) -> ExtractedSourceResult:
+        text = _fallback_source_text(source)
+        sha = source.content_sha256 or compute_sha256(text)
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=False,
+            etag=source.etag,
+            content_sha256=sha,
+            cleaned_markdown=text,
+            chunks=[
+                IngestionChunk(
+                    chunk_id=f"src-{source.source_id}",
+                    source_id=source.source_id,
+                    section_title=source.title or "Overview",
+                    text=text,
+                    content_sha256=sha,
+                )
+            ],
+            metadata=dict(source.metadata),
+        )
+
+
+class IngestionService:
+    """Unified ingestion orchestrator routing sources to GitHub, PDF/MD, or markdown.new connectors."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        github_http_client: httpx.AsyncClient | None = None,
+        web_http_client: httpx.AsyncClient | None = None,
+        doc_http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.settings = settings
+        self.github_extractor = GitHubRepoExtractor(
+            settings, http_client=github_http_client
+        )
+        self.document_parser = DocumentParser(settings, http_client=doc_http_client)
+        self.markdown_extractor = MarkdownUrlExtractor(
+            settings, http_client=web_http_client
+        )
+
+    async def extract_source(
+        self,
+        source: ContextSource,
+        *,
+        stored_etag: str | None = None,
+        stored_last_modified: str | None = None,
+        force: bool = False,
+    ) -> ExtractedSourceResult:
+        """Dispatch a ContextSource to the matching extractor with conditional ETag support."""
+        if source.source_type == SourceType.GITHUB_REPO:
+            return await self.github_extractor.extract(
+                source, stored_etag=stored_etag, force=force
+            )
+        if source.source_type in {SourceType.PDF_DOCUMENT, SourceType.RAW_TEXT}:
+            return await self.document_parser.extract(
+                source, stored_etag=stored_etag, force=force
+            )
+        if source.source_type == SourceType.MARKDOWN_URL:
+            return await self.markdown_extractor.extract(
+                source,
+                stored_etag=stored_etag,
+                stored_last_modified=stored_last_modified,
+                force=force,
+            )
+
+        # MEDIA_ASSET or unknown types: lightweight deterministic metadata chunk
+        text = _fallback_source_text(source)
+        sha = source.content_sha256 or compute_sha256(text)
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=False,
+            etag=source.etag,
+            content_sha256=sha,
+            cleaned_markdown=text,
+            chunks=[
+                IngestionChunk(
+                    chunk_id=f"src-{source.source_id}",
+                    source_id=source.source_id,
+                    section_title=source.title or "Media Asset",
+                    text=text,
+                    content_sha256=sha,
+                )
+            ],
+            metadata=dict(source.metadata),
+        )

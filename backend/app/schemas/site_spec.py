@@ -1,0 +1,125 @@
+"""SiteSpec contracts representing a validated, published website ready for Astro + React."""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import Field
+
+from app.schemas.blueprint import FirestoreCollectionSchema, RagIndexConfig
+from app.schemas.common import (
+    DeploymentTarget,
+    InferenceEngineType,
+    LocaleCode,
+    SiteStatus,
+    StrictBaseModel,
+    StyleTheme,
+)
+from app.schemas.inference import InferenceBinding
+
+
+class DesignTokens(StrictBaseModel):
+    """Styles Refero visual token configuration shared with Astro + Tailwind."""
+
+    theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
+    background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
+    surface_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
+    font_heading: str = Field(default="Inter", max_length=128)
+    font_body: str = Field(default="Inter", max_length=128)
+    border_radius_px: int = Field(default=12, ge=0, le=32)
+
+
+class MediaAssetRef(StrictBaseModel):
+    """Reference to an image or video uploaded directly to GCS via Signed URL."""
+
+    asset_id: str = Field(..., min_length=1, max_length=128)
+    gcs_object_path: str = Field(..., min_length=1, max_length=512)
+    cdn_url: str = Field(..., min_length=1, max_length=2048)
+    mime_type: str = Field(..., min_length=3, max_length=128)
+    size_bytes: int = Field(..., ge=0)
+    alt_text_es: str = Field(default="", max_length=512)
+    alt_text_en: str = Field(default="", max_length=512)
+
+
+class SandboxIframeConfig(StrictBaseModel):
+    """Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks."""
+
+    enabled: bool = Field(default=False)
+    html_content: str = Field(default="")
+    sandbox_attributes: list[str] = Field(default_factory=lambda: ["allow-scripts"])
+
+
+class ComponentSpec(StrictBaseModel):
+    """Validated React island or static Astro component specification."""
+
+    component_id: str = Field(..., min_length=1, max_length=128)
+    widget_id: str = Field(..., min_length=1, max_length=128)
+    component_kind: str = Field(..., min_length=1, max_length=64)
+    engine_type: InferenceEngineType
+    binding_id: str = Field(..., min_length=1, max_length=128)
+    collection_name: str | None = Field(default=None, max_length=64)
+    props: dict[str, Any] = Field(default_factory=dict)
+    sandbox_iframe: SandboxIframeConfig | None = None
+
+
+class PageSectionSpec(StrictBaseModel):
+    """Rendered page section with localized titles and validated components."""
+
+    section_id: str = Field(..., min_length=1, max_length=128)
+    order: int = Field(..., ge=0)
+    title_i18n: dict[str, str]
+    layout_variant: str = Field(default="grid", max_length=64)
+    components: list[ComponentSpec] = Field(default_factory=list)
+
+
+class PageSpec(StrictBaseModel):
+    """Routeable page within a published site."""
+
+    page_id: str = Field(..., min_length=1, max_length=128)
+    slug: str = Field(..., min_length=1, max_length=256)
+    title_i18n: dict[str, str]
+    meta_description_i18n: dict[str, str]
+    sections: list[PageSectionSpec] = Field(default_factory=list)
+
+
+class ExportConfig(StrictBaseModel):
+    """Static export and deployment target flags."""
+
+    zip_export_enabled: bool = Field(default=True)
+    cloudflare_pages_ready: bool = Field(default=True)
+    github_pages_ready: bool = Field(default=True)
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
+
+
+class SiteSpec(StrictBaseModel):
+    """Published, immutable site specification consumed by Astro + React and ZIP exporter."""
+
+    spec_id: str = Field(..., min_length=1, max_length=128)
+    site_id: str = Field(..., min_length=1, max_length=128)
+    blueprint_id: str = Field(..., min_length=1, max_length=128)
+    version: int = Field(default=1, ge=1)
+    status: SiteStatus = Field(default=SiteStatus.PUBLISHED)
+    subdomain: str = Field(
+        ...,
+        min_length=1,
+        max_length=63,
+        pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+    )
+    custom_domain: str | None = Field(default=None, max_length=255)
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
+    supported_locales: list[LocaleCode] = Field(
+        default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
+        min_length=1,
+    )
+    default_locale: LocaleCode = Field(default=LocaleCode.ES)
+    design_tokens: DesignTokens = Field(default_factory=DesignTokens)
+    pages: list[PageSpec] = Field(default_factory=list)
+    collections: list[FirestoreCollectionSchema] = Field(default_factory=list)
+    rag_indexes: list[RagIndexConfig] = Field(default_factory=list)
+    inference_bindings: list[InferenceBinding] = Field(default_factory=list)
+    media_catalogue: list[MediaAssetRef] = Field(default_factory=list)
+    i18n_dictionary: dict[str, dict[str, str]] = Field(default_factory=dict)
+    export_config: ExportConfig = Field(default_factory=ExportConfig)
+    published_at: datetime
+

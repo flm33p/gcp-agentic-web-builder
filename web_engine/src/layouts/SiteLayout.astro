@@ -1,0 +1,31 @@
+---
+import "../styles/refero-themes.css";
+import type { DesignTokens, LocaleCode } from "../types/openapi.ts";
+import { designTokensToCssVars } from "../lib/styles-refero.ts";
+
+export interface Props {
+  title: string;
+  description?: string;
+  locale: LocaleCode;
+  tokens: DesignTokens;
+}
+
+const { title, description = "", locale, tokens } = Astro.props;
+const cssVars = designTokensToCssVars(tokens);
+const inlineVarStyle = Object.entries(cssVars)
+  .map(([k, v]) => `${k}: ${v}`)
+  .join("; ");
+---
+
+<!doctype html>
+<html lang={locale} data-refero-theme={tokens.theme} style={inlineVarStyle}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    {description && <meta name="description" content={description} />}
+  </head>
+  <body class="min-h-screen antialiased">
+    <slot />
+  </body>
+</html>

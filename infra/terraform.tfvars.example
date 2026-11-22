@@ -1,0 +1,39 @@
+# Copy this file to `terraform.tfvars` (ignored by Git) and fill in your values.
+project_id                  = "your-gcp-project-id"
+region                      = "us-central1"
+environment                 = "prod"
+project_prefix              = "awb"
+impersonate_service_account = "terraform-deployer@your-gcp-project-id.iam.gserviceaccount.com"
+github_repository           = "flm33p/gcp-agentic-web-builder"
+
+# $0/month default: AI Studio Free Tier (set true to test Vertex AI with Free Trial credits)
+use_vertex_ai               = false
+enable_secret_env_injection = true
+
+# Bootstrap placeholder works on day 1; CI/CD OIDC updates these to Artifact Registry images
+backend_image     = "us-docker.pkg.dev/cloudrun/container/hello"
+web_engine_image  = "us-docker.pkg.dev/cloudrun/container/hello"
+admin_panel_image = "us-docker.pkg.dev/cloudrun/container/hello"
+demo_panel_image  = "us-docker.pkg.dev/cloudrun/container/hello"
+
+allowed_cors_origins = [
+  "http://localhost:8080",
+  "http://127.0.0.1:8080",
+]
+
+# Up to 3 free Cloud Scheduler jobs/month
+scheduler_sync_site_ids = ["ai-news"]
+scheduler_cron          = "0 6 * * *"
+
+# Leave false if Billing Budget is managed by your Break-Glass Owner account in GCP Console
+enable_billing_budget     = false
+billing_account_id        = ""
+monthly_budget_amount_usd = 5
+
+# Phase 1: false (GCP *.run.app only). Phase 2: true (Cloudflare Worker LB + Pages + Access)
+enable_cloudflare               = false
+cloudflare_account_id           = ""
+cloudflare_zone_id              = ""
+cloudflare_domain               = ""
+cloudflare_admin_allowed_emails = ["your-admin@gmail.com"]
+portfolio_gcp_weight            = 50

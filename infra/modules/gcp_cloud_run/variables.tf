@@ -1,0 +1,79 @@
+variable "project_id" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "project_prefix" {
+  type = string
+}
+
+variable "environment" {
+  type = string
+}
+
+variable "labels" {
+  type = map(string)
+}
+
+variable "use_vertex_ai" {
+  type = bool
+}
+
+variable "enable_secret_env_injection" {
+  type = bool
+}
+
+variable "media_bucket_name" {
+  type = string
+}
+
+variable "firestore_database_name" {
+  type = string
+}
+
+variable "mcp_admin_token_secret_id" {
+  type = string
+}
+
+variable "secret_vault_key_secret_id" {
+  type = string
+}
+
+variable "backend_sa_email" {
+  type = string
+}
+
+variable "web_engine_sa_email" {
+  type = string
+}
+
+variable "admin_panel_sa_email" {
+  type = string
+}
+
+variable "demo_panel_sa_email" {
+  type = string
+}
+
+variable "scheduler_sa_email" {
+  type = string
+}
+
+variable "backend_image" {
+  type = string
+}
+
+variable "web_engine_image" {
+  type = string
+}
+
+variable "admin_panel_image" {
+  type = string
+}
+
+variable "demo_panel_image" {
+  type = string
+}

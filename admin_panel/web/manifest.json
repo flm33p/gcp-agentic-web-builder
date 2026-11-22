@@ -1,0 +1,10 @@
+{
+  "name": "AI Web Engine Control Plane",
+  "short_name": "WebEngine Admin",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0B0F19",
+  "theme_color": "#2563EB",
+  "description": "Private Flutter Web SPA for /plan architecture design, GCS Signed URLs, and dual-plane monitoring.",
+  "orientation": "any"
+}

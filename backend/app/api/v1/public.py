@@ -1,0 +1,217 @@
+"""Data Plane public endpoints serving Astro + React websites with strict quota isolation."""
+
+from __future__ import annotations
+
+import time
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+
+from app.api.v1.dependencies import (
+    get_dual_gateway,
+    get_rag_service,
+    get_site_service,
+)
+from app.core.exceptions import ResourceNotFoundError
+from app.core.security import extract_client_ip
+from app.gateways.dual_gateway import DualInferenceGateway
+from app.schemas.api import (
+    CollectionQueryResponse,
+    VisitorAIActionRequest,
+    VisitorAIActionResponse,
+)
+from app.schemas.common import (
+    DecisionProvider,
+    GenerativeProvider,
+    InferenceEngineType,
+    InferencePlane,
+)
+from app.schemas.inference import (
+    DecisionEvaluationRequest,
+    GenerativeSynthesisRequest,
+)
+from app.schemas.site_spec import SiteSpec
+from app.services.site_service import RAGService, SiteService
+
+router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
+
+
+@router.get("/{site_id}/spec", response_model=SiteSpec, summary="Get Published SiteSpec")
+async def get_published_site_spec(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> SiteSpec:
+    """Return immutable published SiteSpec consumed by Astro + React multisite engine."""
+    return await site_service.get_published_spec(site_id)
+
+
+@router.get(
+    "/{site_id}/export.zip",
+    summary="Export Published Site as Portable ZIP",
+    responses={200: {"content": {"application/zip": {}}}},
+    response_class=Response,
+)
+async def export_published_site_zip(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> Response:
+    """Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip."""
+    zip_bytes = await site_service.export_site_zip(site_id)
+    safe_name = "".join(ch for ch in site_id if ch.isalnum() or ch in {"-", "_"}) or "site"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-site.zip"'},
+    )
+
+
+@router.get(
+    "/{site_id}/collections/{name}",
+    response_model=CollectionQueryResponse,
+    summary="Query Firestore Collection (0 Tokens)",
+)
+async def query_site_collection(
+    site_id: str,
+    name: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    tag: Annotated[str | None, Query(max_length=64)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> CollectionQueryResponse:
+    """Query structured collection entries directly at zero AI token cost."""
+    return await site_service.query_collection(
+        site_id,
+        name,
+        tag=tag,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/{site_id}/ai-action",
+    response_model=VisitorAIActionResponse,
+    summary="Execute Public Visitor Widget Action (Data Plane)",
+)
+async def execute_visitor_ai_action(
+    site_id: str,
+    body: VisitorAIActionRequest,
+    http_request: Request,
+    gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    rag_service: Annotated[RAGService, Depends(get_rag_service)],
+) -> VisitorAIActionResponse:
+    """Route visitor interaction strictly on Data Plane based on widget InferenceBinding."""
+    spec = await site_service.get_published_spec(site_id)
+
+    binding = next(
+        (b for b in spec.inference_bindings if b.widget_id == body.widget_id),
+        None,
+    )
+    if binding is None:
+        raise ResourceNotFoundError(
+            f"InferenceBinding for widget '{body.widget_id}' not found in site '{site_id}'."
+        )
+
+    client_ip = extract_client_ip(http_request)
+
+    if binding.engine_type == InferenceEngineType.DATABASE_ONLY:
+        started = time.perf_counter()
+        collection_name = binding.rag_collection or (
+            spec.collections[0].collection_name if spec.collections else "projects"
+        )
+        col_result = await site_service.query_collection(
+            site_id,
+            collection_name,
+            filters=body.filters,
+            limit=100,
+        )
+        return VisitorAIActionResponse(
+            site_id=site_id,
+            widget_id=body.widget_id,
+            engine_used=InferenceEngineType.DATABASE_ONLY,
+            provider_used="firestore_native",
+            model_used=binding.model_name,
+            cached=False,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            input_tokens=0,
+            output_tokens=0,
+            records=col_result.items,
+        )
+
+    if binding.engine_type == InferenceEngineType.DECISION_MODEL:
+        questions = body.decision_questions or binding.decision_questions
+        provider = (
+            DecisionProvider(binding.primary_provider)
+            if binding.primary_provider in {p.value for p in DecisionProvider}
+            else DecisionProvider.GEMINI_DECISIONS
+        )
+        dec_resp = await gateway.evaluate_decision(
+            DecisionEvaluationRequest(
+                site_id=site_id,
+                widget_id=body.widget_id,
+                plane=InferencePlane.DATA_PLANE,
+                provider=provider,
+                model_name=binding.model_name,
+                input_text=body.input_text,
+                questions=questions,
+                use_cache=binding.cache.enabled,
+                client_ip=client_ip,
+            )
+        )
+        return VisitorAIActionResponse(
+            site_id=site_id,
+            widget_id=body.widget_id,
+            engine_used=InferenceEngineType.DECISION_MODEL,
+            provider_used=dec_resp.provider_used.value,
+            model_used=dec_resp.model_used,
+            cached=dec_resp.cached,
+            latency_ms=dec_resp.latency_ms,
+            input_tokens=dec_resp.input_tokens,
+            output_tokens=0,
+            decision_answers=dec_resp.answers,
+        )
+
+    # GENERATIVE_RAG / SCHEDULED_EXTRACTOR
+    gen_provider = (
+        GenerativeProvider(binding.primary_provider)
+        if binding.primary_provider in {p.value for p in GenerativeProvider}
+        else None
+    )
+    byok_key = body.byok_api_key if binding.allow_visitor_byok else None
+    rag_context = (
+        await rag_service.query(site_id, body.input_text, top_k=binding.top_k)
+        if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
+        else []
+    )
+    gen_resp = await gateway.synthesize(
+        GenerativeSynthesisRequest(
+            site_id=site_id,
+            widget_id=body.widget_id,
+            plane=InferencePlane.DATA_PLANE,
+            provider=gen_provider,
+            model_name=binding.model_name,
+            model_tier=binding.model_tier,
+            reasoning_effort=binding.reasoning_effort,
+            use_vertex_ai=binding.use_vertex_ai,
+            system_instruction=binding.system_instructions,
+            prompt=body.input_text,
+            rag_context=rag_context,
+            response_locale=body.locale,
+            temperature=binding.temperature,
+            max_output_tokens=binding.max_output_tokens,
+            byok_api_key=byok_key,
+            use_cache=binding.cache.enabled,
+            client_ip=client_ip,
+        )
+    )
+    return VisitorAIActionResponse(
+        site_id=site_id,
+        widget_id=body.widget_id,
+        engine_used=binding.engine_type,
+        provider_used=gen_resp.provider_used.value,
+        model_used=gen_resp.model_used,
+        cached=gen_resp.cached,
+        latency_ms=gen_resp.latency_ms,
+        input_tokens=gen_resp.input_tokens,
+        output_tokens=gen_resp.output_tokens,
+        generated_text=gen_resp.output_text,
+    )
