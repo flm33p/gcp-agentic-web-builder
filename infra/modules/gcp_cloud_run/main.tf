@@ -176,6 +176,7 @@ resource "google_cloud_run_v2_service" "backend" {
       template[0].containers[0].image,
       client,
       client_version,
+      scaling,
     ]
   }
 }
@@ -252,6 +253,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
       template[0].containers[0].image,
       client,
       client_version,
+      scaling,
     ]
   }
 }
@@ -318,6 +320,7 @@ resource "google_cloud_run_v2_service" "admin_panel" {
       template[0].containers[0].image,
       client,
       client_version,
+      scaling,
     ]
   }
 }
@@ -388,6 +391,7 @@ resource "google_cloud_run_v2_service" "demo_admin_panel" {
       template[0].containers[0].image,
       client,
       client_version,
+      scaling,
     ]
   }
 }
