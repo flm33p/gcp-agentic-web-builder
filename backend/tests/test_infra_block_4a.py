@@ -93,6 +93,7 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert cloud_run_tf.count("min_instance_count = 0") == 4
     assert cloud_run_tf.count("cpu_idle") >= 4
     assert cloud_run_tf.count("template[0].containers[0].image") == 4
+    assert cloud_run_tf.replace("\r\n", "\n").count("client_version,\n      scaling,") == 4
     assert 'name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
     assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' in cloud_run_tf
     assert 'name  = "GCP_USE_METADATA_AUTH"' in cloud_run_tf
@@ -155,3 +156,7 @@ def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
     assert "listen 8080;" in nginx_conf
     assert "location = /healthz" in nginx_conf
     assert "try_files $uri $uri/ /index.html;" in nginx_conf
+    assert "no-cache, must-revalidate, max-age=0" in nginx_conf
+    assert "flutter_bootstrap" in nginx_conf
+    assert r"main\.dart" in nginx_conf
+    assert nginx_conf.index("no-cache, must-revalidate, max-age=0") < nginx_conf.index("immutable")
