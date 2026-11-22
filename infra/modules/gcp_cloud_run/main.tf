@@ -113,6 +113,14 @@ resource "google_cloud_run_v2_service" "backend" {
         name  = "USE_VERTEX_AI"
         value = tostring(var.use_vertex_ai)
       }
+      env {
+        name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"
+        value = var.scheduler_sa_email
+      }
+      env {
+        name  = "CLOUDFLARE_PAGES_PROJECT"
+        value = "${var.project_prefix}-portfolio-edge"
+      }
 
       dynamic "env" {
         for_each = var.enable_secret_env_injection ? [1] : []
@@ -161,6 +169,14 @@ resource "google_cloud_run_v2_service" "backend" {
         failure_threshold = 3
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      client,
+      client_version,
+    ]
   }
 }
 
@@ -230,6 +246,14 @@ resource "google_cloud_run_v2_service" "web_engine" {
       }
     }
   }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      client,
+      client_version,
+    ]
+  }
 }
 
 # ==============================================================================
@@ -287,6 +311,14 @@ resource "google_cloud_run_v2_service" "admin_panel" {
         failure_threshold = 4
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      client,
+      client_version,
+    ]
   }
 }
 
@@ -349,6 +381,14 @@ resource "google_cloud_run_v2_service" "demo_admin_panel" {
         failure_threshold = 4
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      client,
+      client_version,
+    ]
   }
 }
 

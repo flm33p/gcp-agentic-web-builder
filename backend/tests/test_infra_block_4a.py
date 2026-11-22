@@ -92,6 +92,9 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
         assert f'resource "google_cloud_run_v2_service" {svc}' in cloud_run_tf
     assert cloud_run_tf.count("min_instance_count = 0") == 4
     assert cloud_run_tf.count("cpu_idle") >= 4
+    assert cloud_run_tf.count("template[0].containers[0].image") == 4
+    assert 'name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
+    assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' in cloud_run_tf
     assert 'name  = "GCP_USE_METADATA_AUTH"' in cloud_run_tf
     assert "demo_vpc" in cloud_run_tf
     assert "demo_deny_egress" in cloud_run_tf
