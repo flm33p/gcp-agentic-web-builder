@@ -74,6 +74,12 @@ export default {
     };
 
     const buildErrorResponse = (err, servedBy, strategy, failoverTriggered) => {
+      console.error("Origin proxy failure", {
+        servedBy,
+        strategy,
+        failoverTriggered,
+        detail: err instanceof Error ? err.message : String(err),
+      });
       const isTimeout = err && err.name === "AbortError";
       const status = isTimeout ? 504 : 502;
       const body = JSON.stringify({
@@ -81,7 +87,6 @@ export default {
         served_by: servedBy,
         strategy,
         failover_triggered: failoverTriggered,
-        detail: err instanceof Error ? err.message : String(err),
       });
       return new Response(body, {
         status,
@@ -155,6 +160,8 @@ export default {
     const primaryOrigin = preferGcp ? "gcp-cloud-run" : "cloudflare-pages";
     const secondaryOrigin = preferGcp ? "cloudflare-pages" : "gcp-cloud-run";
 
+    const canFailover = request.method === "GET" || request.method === "HEAD";
+
     const tryPortfolioOrigin = (originKind, timeoutMs) =>
       originKind === "gcp-cloud-run"
         ? forwardToOrigin(env.GCP_ORIGIN, originKind, "portfolio", timeoutMs)
@@ -165,10 +172,16 @@ export default {
         primaryOrigin,
         PORTFOLIO_PRIMARY_TIMEOUT_MS,
       );
-      if (primaryResp.status < 500) {
+      const pagesEmpty404 =
+        primaryOrigin === "cloudflare-pages" && primaryResp.status === 404;
+      if ((primaryResp.status < 500 && !pagesEmpty404) || !canFailover) {
         return decorateResponse(primaryResp, primaryOrigin, strategy, false);
       }
-    } catch {
+      await primaryResp.body?.cancel?.();
+    } catch (err) {
+      if (!canFailover) {
+        return buildErrorResponse(err, primaryOrigin, strategy, false);
+      }
       // Fall through to secondary origin failover
     }
 

@@ -148,6 +148,22 @@ Deno.test("Multisite tenant resolution handles subdomains, paths, queries, and i
   );
   assert.equal(hub.siteId, null);
   assert.equal(hub.source, "hub");
+
+  const cloudRunHost = resolveTenantFromRequest(
+    "awb-web-engine-abc123-uc.a.run.app",
+    "/",
+    new URLSearchParams(),
+  );
+  assert.equal(cloudRunHost.siteId, null);
+  assert.equal(cloudRunHost.source, "hub");
+
+  const pagesDevHost = resolveTenantFromRequest(
+    "awb-portfolio-edge.pages.dev",
+    "/",
+    new URLSearchParams(),
+  );
+  assert.equal(pagesDevHost.siteId, null);
+  assert.equal(pagesDevHost.source, "hub");
 });
 
 Deno.test("Styles Refero design tokens and CSS custom property generation", () => {

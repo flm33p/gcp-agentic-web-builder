@@ -122,6 +122,12 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "X-Failover-Triggered" in worker_js
     assert "GCP_ORIGIN" in worker_js
     assert "CLOUDFLARE_PAGES_ORIGIN" in worker_js
+    assert "primaryResp.status === 404" in worker_js
+    assert 'request.method === "GET" || request.method === "HEAD"' in worker_js
+    # Error JSON returned to visitors must not leak upstream detail strings
+    error_resp_section = worker_js.split("buildErrorResponse")[1].split("proxyDirect")[0]
+    assert "JSON.stringify" in error_resp_section
+    assert "detail:" not in error_resp_section.split("JSON.stringify")[1]
 
 
 def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:

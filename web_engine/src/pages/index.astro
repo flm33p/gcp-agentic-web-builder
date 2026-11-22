@@ -9,14 +9,21 @@ import { pickLocalizedText, t } from "../lib/i18n.ts";
 import { STYLES_REFERO_PRESETS } from "../lib/styles-refero.ts";
 import { resolveTenantFromRequest } from "../lib/tenant.ts";
 
+const runtimeEnv = (
+  globalThis as { process?: { env?: Record<string, string | undefined> } }
+).process?.env;
 const backendBaseUrl =
-  import.meta.env.BACKEND_API_URL ??
-  import.meta.env.PUBLIC_API_BASE_URL ??
+  runtimeEnv?.BACKEND_API_URL ||
+  runtimeEnv?.PUBLIC_API_BASE_URL ||
+  import.meta.env.BACKEND_API_URL ||
+  import.meta.env.PUBLIC_API_BASE_URL ||
   "http://localhost:8080";
-const cdnBaseUrl = import.meta.env.PUBLIC_CDN_BASE_URL;
+const cdnBaseUrl =
+  runtimeEnv?.PUBLIC_CDN_BASE_URL || import.meta.env.PUBLIC_CDN_BASE_URL;
 
 const tenant = resolveTenantFromRequest(
-  Astro.request.headers.get("host"),
+  Astro.request.headers.get("x-forwarded-host") ??
+    Astro.request.headers.get("host"),
   Astro.url.pathname,
   Astro.url.searchParams,
   Astro.request.headers.get("accept-language"),
