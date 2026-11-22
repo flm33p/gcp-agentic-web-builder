@@ -89,8 +89,7 @@ class _ConfigurationViewState extends State<ConfigurationView> {
 
   String _storageLabel(SecretStorageTarget target) {
     return switch (target) {
-      SecretStorageTarget.firestoreAes256Gcm =>
-        'Firestore Cifrado (AES-256-GCM + GCP Secret Manager)',
+      SecretStorageTarget.firestoreAes256Gcm => 'Firestore AES-256-GCM',
     };
   }
 
