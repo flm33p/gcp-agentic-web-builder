@@ -83,7 +83,7 @@ class AdminRepository {
   ];
 
   AdminSettingsPayload _demoSettings = const AdminSettingsPayload(
-    defaultSecretStorage: SecretStorageTarget.backendLocal,
+    defaultSecretStorage: SecretStorageTarget.firestoreAes256Gcm,
     enabledGenerativeProviders: <GenerativeProvider>[
       GenerativeProvider.geminiAiStudio,
       GenerativeProvider.vertexAi,
@@ -97,11 +97,15 @@ class AdminRepository {
       DecisionProvider.ollamaLocal,
       DecisionProvider.calibratedFallback,
     ],
-    defaultModelTier: ModelTier.mid,
-    defaultReasoningEffort: ReasoningEffort.medium,
+    defaultCreationProvider: GenerativeProvider.geminiAiStudio,
+    defaultCreationModel: 'gemini-4-argon',
+    defaultCreationEffort: ReasoningEffort.medium,
+    defaultRagProvider: GenerativeProvider.geminiAiStudio,
+    defaultRagModel: 'gemini-4-hydrogen',
+    defaultRagEffort: ReasoningEffort.low,
+    defaultDecisionProvider: DecisionProvider.geminiDecisions,
+    defaultDecisionModel: 'gemini-decision-1',
     useVertexAi: false,
-    defaultDeploymentTarget: DeploymentTarget.gcpPrimary,
-    portfolioDeploymentTarget: DeploymentTarget.hybridLoadBalanced,
     demoPanelIsolatedNetwork: true,
     dataPlaneRateLimitPerMin: 20,
     ollamaBaseUrl: 'http://localhost:11434',
@@ -589,7 +593,7 @@ class AdminRepository {
       _cachedBlueprints[request.siteId] = demo.blueprint;
       _upsertDemoSummary(
         siteId: request.siteId,
-        subdomain: request.subdomain,
+        subdomain: request.subdomain ?? request.siteId,
         siteTitle: request.siteTitle,
         status: SiteStatus.planned,
         theme: request.preferredTheme,
@@ -816,6 +820,8 @@ class AdminRepository {
     return _apiClient.downloadSiteZip(
       baseUrl: session.backendBaseUrl,
       siteId: siteId,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
     );
   }
 
@@ -1134,7 +1140,7 @@ class AdminRepository {
     final SiteBlueprint blueprint = SiteBlueprint(
       blueprintId: 'bp-${request.siteId}-demo',
       siteId: request.siteId,
-      subdomain: request.subdomain,
+      subdomain: request.subdomain ?? request.siteId,
       siteTitle: request.siteTitle,
       siteDescription: request.goalPrompt,
       recommendedTheme: request.preferredTheme,
@@ -1214,7 +1220,6 @@ class AdminRepository {
           modelName: genModel,
           modelTier: request.plannerModelTier,
           reasoningEffort: request.plannerEffort,
-          allowVisitorByok: true,
           ragCollection: 'rag_chunks',
         ),
       ],

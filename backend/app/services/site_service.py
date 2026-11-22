@@ -9,34 +9,54 @@ import json
 import logging
 import math
 import os
+import re
+import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.core.exceptions import DomainError, ResourceNotFoundError
+from app.core.exceptions import DomainError, ProviderExecutionError, ResourceNotFoundError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     BuildSiteRequest,
     BuildSiteResponse,
     CollectionQueryResponse,
+    DeleteResourceResponse,
+    DuplicatePlanRequest,
+    ListPlansResponse,
     ListSitesResponse,
+    PlanSummary,
+    ResolveSiteResponse,
+    SiteStateUpdateResponse,
     SiteSummary,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteStateRequest,
 )
 from app.schemas.blueprint import ContextSource, SiteBlueprint
 from app.schemas.common import (
     DeploymentTarget,
+    InferenceEngineType,
     InferencePlane,
+    ModelTier,
+    PlannedSectionType,
+    ReasoningEffort,
     SiteStatus,
     SourceType,
     StyleTheme,
 )
-from app.schemas.inference import EmbeddingRequest
+from app.schemas.inference import (
+    DecisionQuestionSpec,
+    EmbeddingRequest,
+    GenerativeSynthesisRequest,
+    InferenceBinding,
+    supported_efforts_for_model,
+)
 from app.schemas.site_spec import (
     ComponentSpec,
     DesignTokens,
@@ -50,9 +70,22 @@ from app.schemas.site_spec import (
 from app.services.cloudflare_pages_service import CloudflarePagesDeployer
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
+from app.services.json_utils import extract_json_object
+from app.services.readiness import check_generative_provider_ready
 from app.services.telegram_service import TelegramNotifier
 
 logger = logging.getLogger(__name__)
+
+_ADMIN_PLANS_COLLECTION = "_admin_plans"
+
+_EXTERNAL_SCRIPT_SRC_RE = re.compile(
+    r"<script\b[^>]*\bsrc\s*=[^>]*>.*?</script>",
+    re.IGNORECASE | re.DOTALL,
+)
+_BASE_OR_META_REFRESH_RE = re.compile(
+    r"<(?:base|meta\b[^>]*http-equiv)\b[^>]*>",
+    re.IGNORECASE,
+)
 
 _THEME_PALETTES: dict[StyleTheme, tuple[str, str, str, str]] = {
     StyleTheme.MINIMAL: ("#18181B", "#3B82F6", "#FFFFFF", "#F4F4F5"),
@@ -66,6 +99,7 @@ _THEME_PALETTES: dict[StyleTheme, tuple[str, str, str, str]] = {
 class InMemorySiteRegistry:
     """In-process cache and offline store backed by Firestore persistence."""
 
+    plans: dict[str, SiteBlueprint] = field(default_factory=dict)
     blueprints: dict[str, SiteBlueprint] = field(default_factory=dict)
     specs: dict[str, SiteSpec] = field(default_factory=dict)
     collections: dict[str, dict[str, list[dict[str, Any]]]] = field(default_factory=dict)
@@ -281,6 +315,35 @@ class FirestoreRepository:
             logger.warning("Firestore list failed for '%s': %s", collection_path, exc)
             return []
 
+    async def delete_document(self, doc_path: str) -> bool:
+        """Delete a Firestore document via REST v1 DELETE (treating 404 as idempotent)."""
+        if not self.is_remote_enabled():
+            return False
+        try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            url = f"{base_url}/{doc_path.lstrip('/')}"
+            if self._http_client is not None:
+                resp = await self._http_client.delete(url, headers=headers)
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.request_timeout_seconds,
+                    trust_env=False,
+                ) as client:
+                    resp = await client.delete(url, headers=headers)
+            if resp.status_code == 404:
+                return True
+            if resp.status_code >= 400:
+                logger.warning(
+                    "Firestore DELETE %s returned status %s",
+                    doc_path,
+                    resp.status_code,
+                )
+                return False
+            return True
+        except (httpx.HTTPError, DomainError) as exc:
+            logger.warning("Firestore delete failed for '%s': %s", doc_path, exc)
+            return False
+
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     if not vec_a or not vec_b or len(vec_a) != len(vec_b):
@@ -355,13 +418,14 @@ class SiteService:
         if isinstance(raw_bp, dict):
             bp = SiteBlueprint.model_validate(raw_bp)
             self.registry.blueprints[site_id] = bp
+            self.registry.plans[bp.blueprint_id] = bp
             self.registry.ensure_site_collections(
                 site_id, [c.collection_name for c in bp.collections]
             )
 
         raw_spec = doc.get("site_spec")
         if isinstance(raw_spec, dict):
-            spec = SiteSpec.model_validate(raw_spec)
+            spec = self._with_computed_live_urls(SiteSpec.model_validate(raw_spec))
             self.registry.specs[site_id] = spec
             self.registry.ensure_site_collections(
                 site_id, [c.collection_name for c in spec.collections]
@@ -386,6 +450,79 @@ class SiteService:
             }
         return site_id
 
+    def compute_live_urls(
+        self,
+        *,
+        site_id: str,
+        subdomain: str,
+        deployment_target: DeploymentTarget,
+        is_root_portfolio: bool,
+        custom_domain: str | None = None,
+    ) -> list[str]:
+        """Compute clickable public URLs based on topology, root assignment, and configured domains."""
+        base_domain = (
+            (self.settings.public_base_domain or "")
+            .strip()
+            .lower()
+            .removeprefix("https://")
+            .removeprefix("http://")
+            .strip("/")
+        )
+        web_engine_url = (self.settings.web_engine_public_url or "").strip().rstrip("/")
+        clean_custom = (
+            (custom_domain or "")
+            .strip()
+            .lower()
+            .removeprefix("https://")
+            .removeprefix("http://")
+            .strip("/")
+        )
+
+        urls: list[str] = []
+        if is_root_portfolio:
+            if base_domain:
+                urls.append(f"https://{base_domain}")
+                urls.append(f"https://www.{base_domain}")
+            if clean_custom:
+                urls.append(f"https://{clean_custom}")
+            if web_engine_url:
+                urls.append(f"{web_engine_url}/sites/{site_id}")
+        elif deployment_target in {
+            DeploymentTarget.CLOUDFLARE_EDGE,
+            DeploymentTarget.HYBRID_LOAD_BALANCED,
+        }:
+            if base_domain:
+                urls.append(f"https://{subdomain}.{base_domain}")
+            if clean_custom:
+                urls.append(f"https://{clean_custom}")
+            if deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED and web_engine_url:
+                urls.append(f"{web_engine_url}/sites/{site_id}")
+            elif deployment_target == DeploymentTarget.CLOUDFLARE_EDGE and not base_domain:
+                pages_proj = (self.settings.cloudflare_pages_project or "").strip()
+                if pages_proj:
+                    urls.append(f"https://{pages_proj}.pages.dev")
+        else:
+            if web_engine_url:
+                urls.append(f"{web_engine_url}/sites/{site_id}")
+            elif base_domain:
+                urls.append(f"https://{subdomain}.{base_domain}")
+            if clean_custom:
+                urls.append(f"https://{clean_custom}")
+
+        return list(dict.fromkeys(urls))
+
+    def _with_computed_live_urls(self, spec: SiteSpec) -> SiteSpec:
+        computed = self.compute_live_urls(
+            site_id=spec.site_id,
+            subdomain=spec.subdomain,
+            deployment_target=spec.deployment_target,
+            is_root_portfolio=spec.is_root_portfolio,
+            custom_domain=spec.custom_domain,
+        )
+        if computed != spec.live_urls:
+            return spec.model_copy(update={"live_urls": computed})
+        return spec
+
     async def _hydrate_site_from_firestore(self, site_id: str) -> bool:
         if not self.firestore.is_remote_enabled():
             return False
@@ -393,6 +530,37 @@ class SiteService:
         if not doc:
             return False
         return self._ingest_site_document(doc) is not None
+
+    async def _hydrate_all_sites_from_firestore(self) -> None:
+        if not self.firestore.is_remote_enabled():
+            return
+        docs = await self.firestore.list_documents("sites")
+        for doc in docs:
+            self._ingest_site_document(doc)
+
+    async def _hydrate_plans_from_firestore(self) -> None:
+        if not self.firestore.is_remote_enabled():
+            return
+        plan_docs = await self.firestore.list_documents(_ADMIN_PLANS_COLLECTION)
+        for doc in plan_docs:
+            if not isinstance(doc, dict) or not doc.get("blueprint_id"):
+                continue
+            try:
+                bp = SiteBlueprint.model_validate(doc)
+                self.registry.plans[bp.blueprint_id] = bp
+            except ValidationError as exc:
+                logger.warning("Skipping invalid plan document in Firestore: %s", exc)
+
+        # Also index any blueprints nested in sites/ not yet present in plans
+        site_docs = await self.firestore.list_documents("sites")
+        for doc in site_docs:
+            raw_bp = doc.get("blueprint") if isinstance(doc, dict) else None
+            if isinstance(raw_bp, dict):
+                try:
+                    bp = SiteBlueprint.model_validate(raw_bp)
+                    self.registry.plans.setdefault(bp.blueprint_id, bp)
+                except ValidationError:
+                    continue
 
     async def _persist_site_state(self, site_id: str) -> bool:
         if not self.firestore.is_remote_enabled():
@@ -411,6 +579,8 @@ class SiteService:
                 if spec
                 else (bp.recommended_theme.value if bp else StyleTheme.BENTO.value)
             ),
+            "is_root_portfolio": spec.is_root_portfolio if spec else False,
+            "maintenance_mode": spec.maintenance_mode if spec else False,
             "published_version": spec.version if spec else None,
             "estimated_monthly_cost_usd": (bp.estimated_monthly_cost_usd if bp else 0.0),
             "last_synced_at": synced.isoformat() if synced else None,
@@ -422,46 +592,64 @@ class SiteService:
         }
         return await self.firestore.upsert_document(f"sites/{site_id}", payload)
 
-    async def list_sites(self) -> ListSitesResponse:
+    def _build_site_summary(self, sid: str) -> SiteSummary | None:
+        spec = self.registry.specs.get(sid)
+        bp = self.registry.blueprints.get(sid)
+        if spec is not None:
+            resolved_spec = self._with_computed_live_urls(spec)
+            self.registry.specs[sid] = resolved_spec
+            site_title = (
+                resolved_spec.i18n_dictionary.get(
+                    resolved_spec.default_locale.value, {}
+                ).get("site_title")
+                or (bp.site_title if bp else resolved_spec.subdomain)
+            )
+            return SiteSummary(
+                site_id=sid,
+                blueprint_id=resolved_spec.blueprint_id,
+                subdomain=resolved_spec.subdomain,
+                site_title=site_title,
+                status=resolved_spec.status,
+                theme=resolved_spec.design_tokens.theme,
+                deployment_target=resolved_spec.deployment_target,
+                is_root_portfolio=resolved_spec.is_root_portfolio,
+                maintenance_mode=resolved_spec.maintenance_mode,
+                live_urls=resolved_spec.live_urls,
+                last_synced_at=self.registry.last_synced.get(sid),
+                published_version=resolved_spec.version,
+                estimated_monthly_cost_usd=0.0,
+            )
+        if bp is not None:
+            return SiteSummary(
+                site_id=sid,
+                blueprint_id=bp.blueprint_id,
+                subdomain=bp.subdomain,
+                site_title=bp.site_title,
+                status=SiteStatus.PLANNED,
+                theme=bp.recommended_theme,
+                deployment_target=bp.deployment_target,
+                is_root_portfolio=False,
+                maintenance_mode=False,
+                live_urls=[],
+                last_synced_at=self.registry.last_synced.get(sid),
+                published_version=None,
+                estimated_monthly_cost_usd=bp.estimated_monthly_cost_usd,
+            )
+        return None
+
+    async def list_sites(self, *, published_only: bool = False) -> ListSitesResponse:
         """List planned and published sites hydrated with Firestore state."""
-        if self.firestore.is_remote_enabled():
-            docs = await self.firestore.list_documents("sites")
-            for doc in docs:
-                self._ingest_site_document(doc)
+        await self._hydrate_all_sites_from_firestore()
 
         site_ids = sorted(set(self.registry.blueprints.keys()) | set(self.registry.specs.keys()))
         summaries: list[SiteSummary] = []
         for sid in site_ids:
             spec = self.registry.specs.get(sid)
-            bp = self.registry.blueprints.get(sid)
-            if spec is not None:
-                summaries.append(
-                    SiteSummary(
-                        site_id=sid,
-                        subdomain=spec.subdomain,
-                        site_title=bp.site_title if bp else spec.subdomain,
-                        status=spec.status,
-                        theme=spec.design_tokens.theme,
-                        deployment_target=spec.deployment_target,
-                        last_synced_at=self.registry.last_synced.get(sid),
-                        published_version=spec.version,
-                        estimated_monthly_cost_usd=0.0,
-                    )
-                )
-            elif bp is not None:
-                summaries.append(
-                    SiteSummary(
-                        site_id=sid,
-                        subdomain=bp.subdomain,
-                        site_title=bp.site_title,
-                        status=SiteStatus.PLANNED,
-                        theme=bp.recommended_theme,
-                        deployment_target=bp.deployment_target,
-                        last_synced_at=self.registry.last_synced.get(sid),
-                        published_version=None,
-                        estimated_monthly_cost_usd=bp.estimated_monthly_cost_usd,
-                    )
-                )
+            if published_only and (spec is None or spec.status != SiteStatus.PUBLISHED):
+                continue
+            summary = self._build_site_summary(sid)
+            if summary is not None:
+                summaries.append(summary)
         return ListSitesResponse(sites=summaries, total=len(summaries))
 
     async def get_blueprint(self, site_id: str) -> SiteBlueprint:
@@ -479,14 +667,190 @@ class SiteService:
         if blueprint.site_id not in self.registry.specs and self.firestore.is_remote_enabled():
             await self._hydrate_site_from_firestore(blueprint.site_id)
 
+        self.registry.plans[blueprint.blueprint_id] = blueprint
         self.registry.blueprints[blueprint.site_id] = blueprint
         if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}",
+                blueprint.model_dump(mode="json"),
+            )
             await self._persist_site_state(blueprint.site_id)
             await self.firestore.upsert_document(
                 f"sites/{blueprint.site_id}/blueprints/{blueprint.blueprint_id}",
                 blueprint.model_dump(mode="json"),
             )
         return blueprint
+
+    async def list_plans(self) -> ListPlansResponse:
+        """List all persisted SiteBlueprints ordered by updated_at descending."""
+        await self._hydrate_plans_from_firestore()
+        ordered = sorted(
+            self.registry.plans.values(),
+            key=lambda bp: bp.updated_at,
+            reverse=True,
+        )
+        summaries = [
+            PlanSummary(
+                blueprint_id=bp.blueprint_id,
+                site_id=bp.site_id,
+                subdomain=bp.subdomain,
+                site_title=bp.site_title,
+                recommended_theme=bp.recommended_theme,
+                deployment_target=bp.deployment_target,
+                sections_count=len(bp.sections),
+                sources_count=len(bp.sources),
+                has_published_site=bp.site_id in self.registry.specs,
+                created_at=bp.created_at,
+                updated_at=bp.updated_at,
+            )
+            for bp in ordered
+        ]
+        return ListPlansResponse(plans=summaries, total=len(summaries))
+
+    async def get_plan(self, blueprint_id: str) -> SiteBlueprint:
+        """Fetch a persisted SiteBlueprint by blueprint_id."""
+        bp = self.registry.plans.get(blueprint_id)
+        if bp is None and self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{blueprint_id}"
+            )
+            if isinstance(doc, dict) and doc.get("blueprint_id"):
+                bp = SiteBlueprint.model_validate(doc)
+                self.registry.plans[bp.blueprint_id] = bp
+            else:
+                await self._hydrate_plans_from_firestore()
+                bp = self.registry.plans.get(blueprint_id)
+        if bp is None:
+            raise ResourceNotFoundError(f"Plan '{blueprint_id}' not found.")
+        return bp
+
+    async def update_plan(
+        self, blueprint_id: str, updated: SiteBlueprint
+    ) -> SiteBlueprint:
+        """Update an existing persisted SiteBlueprint by blueprint_id."""
+        existing = await self.get_plan(blueprint_id)
+        normalized = updated.model_copy(
+            update={
+                "blueprint_id": blueprint_id,
+                "created_at": existing.created_at,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        return await self.save_blueprint(normalized)
+
+    async def duplicate_plan(
+        self, blueprint_id: str, body: DuplicatePlanRequest | None = None
+    ) -> SiteBlueprint:
+        """Clone an existing SiteBlueprint with a fresh blueprint_id and remapped IDs."""
+        src = await self.get_plan(blueprint_id)
+        req = body or DuplicatePlanRequest()
+        now = datetime.now(UTC)
+        new_bp_id = f"bp-{uuid.uuid4().hex[:12]}"
+        new_site_id = req.new_site_id or f"{src.site_id}-copy-{uuid.uuid4().hex[:4]}"
+        derived_sub = re.sub(r"[^a-z0-9-]+", "-", new_site_id.lower()).strip("-")[:63].strip("-")
+        new_subdomain = req.new_subdomain or derived_sub or "site-copy"
+        new_title = req.new_site_title or f"{src.site_title} (Copia)"
+
+        binding_id_map: dict[str, str] = {}
+        new_bindings: list[InferenceBinding] = []
+        for binding in src.inference_bindings:
+            new_b_id = (
+                binding.binding_id.replace(src.site_id, new_site_id, 1)
+                if src.site_id in binding.binding_id
+                else f"{new_site_id}-{binding.binding_id}"
+            )[:128]
+            binding_id_map[binding.binding_id] = new_b_id
+            new_bindings.append(binding.model_copy(update={"binding_id": new_b_id}))
+
+        rag_id_map: dict[str, str] = {}
+        new_rag_indexes = []
+        for rag_idx in src.rag_indexes:
+            new_r_id = (
+                rag_idx.index_id.replace(src.site_id, new_site_id, 1)
+                if src.site_id in rag_idx.index_id
+                else f"{new_site_id}-{rag_idx.index_id}"
+            )[:128]
+            rag_id_map[rag_idx.index_id] = new_r_id
+            new_rag_indexes.append(rag_idx.model_copy(update={"index_id": new_r_id}))
+
+        new_collections = [
+            col.model_copy(
+                update={
+                    "firestore_path_template": f"sites/{new_site_id}/collections/{col.collection_name}"
+                }
+            )
+            for col in src.collections
+        ]
+        new_sections = [
+            sec.model_copy(
+                update={
+                    "widgets": [
+                        w.model_copy(
+                            update={
+                                "binding_id": binding_id_map.get(w.binding_id, w.binding_id),
+                                "rag_index_id": (
+                                    rag_id_map.get(w.rag_index_id, w.rag_index_id)
+                                    if w.rag_index_id
+                                    else None
+                                ),
+                            }
+                        )
+                        for w in sec.widgets
+                    ]
+                }
+            )
+            for sec in src.sections
+        ]
+
+        cloned = src.model_copy(
+            update={
+                "blueprint_id": new_bp_id,
+                "site_id": new_site_id,
+                "subdomain": new_subdomain,
+                "site_title": new_title,
+                "collections": new_collections,
+                "rag_indexes": new_rag_indexes,
+                "sections": new_sections,
+                "inference_bindings": new_bindings,
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+        return await self.save_blueprint(cloned)
+
+    async def delete_plan(self, blueprint_id: str) -> DeleteResourceResponse:
+        """Delete a persisted SiteBlueprint from memory and Firestore."""
+        bp = await self.get_plan(blueprint_id)
+        self.registry.plans.pop(blueprint_id, None)
+
+        current_site_bp = self.registry.blueprints.get(bp.site_id)
+        if current_site_bp and current_site_bp.blueprint_id == blueprint_id:
+            remaining = sorted(
+                (p for p in self.registry.plans.values() if p.site_id == bp.site_id),
+                key=lambda p: p.updated_at,
+                reverse=True,
+            )
+            if remaining:
+                self.registry.blueprints[bp.site_id] = remaining[0]
+            else:
+                self.registry.blueprints.pop(bp.site_id, None)
+
+        if self.firestore.is_remote_enabled():
+            await self.firestore.delete_document(f"{_ADMIN_PLANS_COLLECTION}/{blueprint_id}")
+            await self.firestore.delete_document(
+                f"sites/{bp.site_id}/blueprints/{blueprint_id}"
+            )
+            if bp.site_id in self.registry.specs or bp.site_id in self.registry.blueprints:
+                await self._persist_site_state(bp.site_id)
+            else:
+                await self.firestore.delete_document(f"sites/{bp.site_id}")
+
+        return DeleteResourceResponse(
+            deleted=True,
+            resource_id=blueprint_id,
+            resource_type="plan",
+            message=f"Plan '{blueprint_id}' deleted.",
+        )
 
     async def get_published_spec(self, site_id: str) -> SiteSpec:
         """Return a site's published SiteSpec from cache or Firestore."""
@@ -496,7 +860,263 @@ class SiteService:
             spec = self.registry.specs.get(site_id)
         if spec is None:
             raise ResourceNotFoundError(f"Published SiteSpec not found for site '{site_id}'.")
-        return spec
+        resolved = self._with_computed_live_urls(spec)
+        self.registry.specs[site_id] = resolved
+        return resolved
+
+    async def resolve_public_site(
+        self,
+        *,
+        subdomain: str | None = None,
+        root: bool = False,
+        site_id: str | None = None,
+    ) -> ResolveSiteResponse:
+        """Resolve a published site for public rendering by root flag, subdomain, or site_id."""
+        if not root and not (subdomain or "").strip() and not (site_id or "").strip():
+            raise DomainError(
+                "Provide 'root=true', 'subdomain', or 'site_id' to resolve a public site.",
+                status_code=422,
+                error_code="invalid_resolve_query",
+            )
+
+        await self._hydrate_all_sites_from_firestore()
+        published_specs = [
+            s for s in self.registry.specs.values() if s.status == SiteStatus.PUBLISHED
+        ]
+
+        match: SiteSpec | None = None
+        if root:
+            match = next((s for s in published_specs if s.is_root_portfolio), None)
+            if match is None:
+                return ResolveSiteResponse(
+                    found=False,
+                    maintenance_mode=True,
+                    is_root_portfolio=False,
+                    reason="root_unassigned",
+                    site_spec=None,
+                )
+        elif subdomain and subdomain.strip():
+            needle = subdomain.strip().lower()
+            match = next((s for s in published_specs if s.subdomain.lower() == needle), None)
+            if match is None:
+                return ResolveSiteResponse(
+                    found=False,
+                    maintenance_mode=True,
+                    is_root_portfolio=False,
+                    reason="not_found",
+                    subdomain=needle,
+                    site_spec=None,
+                )
+        elif site_id and site_id.strip():
+            needle = site_id.strip().lower()
+            match = next((s for s in published_specs if s.site_id.lower() == needle), None)
+            if match is None:
+                return ResolveSiteResponse(
+                    found=False,
+                    maintenance_mode=True,
+                    is_root_portfolio=False,
+                    reason="not_found",
+                    site_id=needle,
+                    site_spec=None,
+                )
+
+        if match is None:
+            return ResolveSiteResponse(
+                found=False,
+                maintenance_mode=True,
+                is_root_portfolio=False,
+                reason="not_found",
+                site_spec=None,
+            )
+        resolved_spec = self._with_computed_live_urls(match)
+        self.registry.specs[resolved_spec.site_id] = resolved_spec
+        bp = self.registry.blueprints.get(resolved_spec.site_id)
+        title = (
+            resolved_spec.i18n_dictionary.get(
+                resolved_spec.default_locale.value, {}
+            ).get("site_title")
+            or (bp.site_title if bp else resolved_spec.subdomain)
+        )
+        if resolved_spec.maintenance_mode:
+            return ResolveSiteResponse(
+                found=True,
+                maintenance_mode=True,
+                is_root_portfolio=resolved_spec.is_root_portfolio,
+                reason="maintenance",
+                site_id=resolved_spec.site_id,
+                subdomain=resolved_spec.subdomain,
+                site_title=title,
+                site_spec=None,
+            )
+
+        return ResolveSiteResponse(
+            found=True,
+            maintenance_mode=False,
+            is_root_portfolio=resolved_spec.is_root_portfolio,
+            reason="ok",
+            site_id=resolved_spec.site_id,
+            subdomain=resolved_spec.subdomain,
+            site_title=title,
+            site_spec=resolved_spec,
+        )
+
+    async def update_site_state(
+        self, site_id: str, body: UpdateSiteStateRequest
+    ) -> SiteStateUpdateResponse:
+        """Toggle maintenance mode or atomically assign the single root portfolio tick."""
+        await self._hydrate_all_sites_from_firestore()
+        spec = await self.get_published_spec(site_id)
+
+        previous_root_site_id: str | None = None
+        new_maintenance = (
+            spec.maintenance_mode
+            if body.maintenance_mode is None
+            else body.maintenance_mode
+        )
+        new_is_root = (
+            spec.is_root_portfolio
+            if body.is_root_portfolio is None
+            else body.is_root_portfolio
+        )
+        new_target = spec.deployment_target
+
+        if body.is_root_portfolio is True:
+            for other_id, other_spec in list(self.registry.specs.items()):
+                if other_id != site_id and other_spec.is_root_portfolio:
+                    previous_root_site_id = other_id
+                    demoted = self._with_computed_live_urls(
+                        other_spec.model_copy(update={"is_root_portfolio": False})
+                    )
+                    self.registry.specs[other_id] = demoted
+                    if self.firestore.is_remote_enabled():
+                        await self._persist_site_state(other_id)
+                        await self.firestore.upsert_document(
+                            f"sites/{other_id}/specs/{demoted.spec_id}",
+                            demoted.model_dump(mode="json"),
+                        )
+            new_target = DeploymentTarget.HYBRID_LOAD_BALANCED
+            if site_id in self.registry.blueprints:
+                bp = self.registry.blueprints[site_id]
+                if bp.deployment_target != DeploymentTarget.HYBRID_LOAD_BALANCED:
+                    updated_bp = bp.model_copy(
+                        update={"deployment_target": DeploymentTarget.HYBRID_LOAD_BALANCED}
+                    )
+                    self.registry.blueprints[site_id] = updated_bp
+                    if updated_bp.blueprint_id in self.registry.plans:
+                        self.registry.plans[updated_bp.blueprint_id] = updated_bp
+
+        updated_spec = self._with_computed_live_urls(
+            spec.model_copy(
+                update={
+                    "is_root_portfolio": new_is_root,
+                    "maintenance_mode": new_maintenance,
+                    "deployment_target": new_target,
+                    "export_config": spec.export_config.model_copy(
+                        update={"deployment_target": new_target}
+                    ),
+                }
+            )
+        )
+        self.registry.specs[site_id] = updated_spec
+        if self.firestore.is_remote_enabled():
+            await self._persist_site_state(site_id)
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/specs/{updated_spec.spec_id}",
+                updated_spec.model_dump(mode="json"),
+            )
+
+        cloudflare_republished = False
+        if self.cloudflare_deployer.is_configured() and (
+            updated_spec.is_root_portfolio
+            or updated_spec.deployment_target
+            in {DeploymentTarget.HYBRID_LOAD_BALANCED, DeploymentTarget.CLOUDFLARE_EDGE}
+        ):
+            if updated_spec.maintenance_mode:
+                static_files = self._build_maintenance_static_files(updated_spec)
+            else:
+                site_cols = self.registry.collections.get(site_id, {})
+                collections_data = {
+                    col.collection_name: list(site_cols.get(col.collection_name, [])[:100])
+                    for col in updated_spec.collections
+                }
+                static_files = self._build_static_site_files(updated_spec, collections_data)
+            try:
+                await self.cloudflare_deployer.deploy_static_files(
+                    project_name=self.settings.cloudflare_pages_project,
+                    files=static_files,
+                )
+                cloudflare_republished = True
+            except (DomainError, httpx.HTTPError) as exc:
+                logger.warning(
+                    "Cloudflare Pages republish failed for '%s': %s",
+                    site_id,
+                    exc,
+                )
+
+        summary = self._build_site_summary(site_id)
+        if summary is None:
+            raise ResourceNotFoundError(f"Site '{site_id}' not found.")
+        return SiteStateUpdateResponse(
+            site_spec=updated_spec,
+            summary=summary,
+            previous_root_site_id=previous_root_site_id,
+            cloudflare_republished=cloudflare_republished,
+        )
+
+    async def delete_site(self, site_id: str) -> DeleteResourceResponse:
+        """Delete a managed website from memory and Firestore."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+        ):
+            raise ResourceNotFoundError(f"Site '{site_id}' not found.")
+
+        self.registry.specs.pop(site_id, None)
+        self.registry.blueprints.pop(site_id, None)
+        self.registry.collections.pop(site_id, None)
+        self.registry.rag_chunks.pop(site_id, None)
+        self.registry.last_synced.pop(site_id, None)
+        self.registry.source_fingerprints.pop(site_id, None)
+        self.registry.source_last_modified.pop(site_id, None)
+        self.registry.source_spec_signatures.pop(site_id, None)
+
+        if self.firestore.is_remote_enabled():
+            await self.firestore.delete_document(f"sites/{site_id}")
+
+        return DeleteResourceResponse(
+            deleted=True,
+            resource_id=site_id,
+            resource_type="site",
+            message=f"Site '{site_id}' deleted.",
+        )
+
+    @staticmethod
+    def _build_maintenance_static_files(spec: SiteSpec) -> dict[str, tuple[bytes, str]]:
+        """Render lightweight static maintenance page when publishing maintenance state to Pages."""
+        title = html.escape(
+            spec.i18n_dictionary.get(spec.default_locale.value, {}).get("site_title")
+            or spec.subdomain
+        )
+        page = (
+            "<!doctype html>\n"
+            '<html lang="es">\n<head><meta charset="utf-8" />'
+            f"<title>{title} · En mantenimiento</title>"
+            "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
+            "background:#090d16;color:#f8fafc;font-family:system-ui,sans-serif;text-align:center;"
+            "padding:2rem}main{max-width:520px;padding:2rem;border:1px solid rgba(148,163,184,.25);"
+            "border-radius:16px;background:#111827}</style></head>\n"
+            f"<body><main><h1>{title}</h1>"
+            "<p>Sitio temporalmente en mantenimiento. Volveremos enseguida.</p>"
+            "</main></body></html>\n"
+        )
+        return {"index.html": (page.encode("utf-8"), "text/html; charset=utf-8")}
 
     async def _index_site_rag_chunks(
         self,
@@ -564,8 +1184,281 @@ class SiteService:
             )
         return assets
 
+    @staticmethod
+    def _sanitize_sandbox_html(raw_html: str) -> str:
+        """Strip unsafe external script/base tags from LLM-generated sandbox HTML."""
+        cleaned = _EXTERNAL_SCRIPT_SRC_RE.sub("", raw_html or "")
+        cleaned = _BASE_OR_META_REFRESH_RE.sub("", cleaned)
+        return cleaned.strip()
+
+    async def _try_creation_llm_json(
+        self,
+        *,
+        site_id: str,
+        widget_id: str,
+        system_instruction: str,
+        prompt: str,
+        max_output_tokens: int = 2048,
+    ) -> dict[str, Any] | None:
+        """Invoke the configured Creation LLM returning a parsed JSON object, or None if unavailable."""
+        provider = self.settings.creation_default_provider
+        ready, _ = check_generative_provider_ready(self.settings, provider)
+        if not ready:
+            return None
+
+        model_name = self.settings.creation_default_model
+        effort = self.settings.creation_default_effort
+        allowed = supported_efforts_for_model(
+            model_name, ModelTier.LOW, provider=provider.value
+        )
+        if effort not in allowed:
+            effort = (
+                ReasoningEffort.MEDIUM
+                if ReasoningEffort.MEDIUM in allowed
+                else allowed[0]
+            )
+        try:
+            synth = await self.gateway.synthesize(
+                GenerativeSynthesisRequest(
+                    site_id=site_id,
+                    widget_id=widget_id,
+                    plane=InferencePlane.CONTROL_PLANE,
+                    provider=provider,
+                    model_name=model_name,
+                    model_tier=ModelTier.LOW,
+                    reasoning_effort=effort,
+                    system_instruction=system_instruction,
+                    prompt=prompt,
+                    temperature=0.2,
+                    max_output_tokens=max_output_tokens,
+                    fallback_providers=[],
+                    use_cache=False,
+                )
+            )
+            return extract_json_object(synth.output_text)
+        except (ProviderExecutionError, ValueError) as exc:
+            logger.warning(
+                "Creation LLM helper skipped for site='%s' widget='%s': %s",
+                site_id,
+                widget_id,
+                exc,
+            )
+            return None
+
+    async def _generate_bilingual_copy(
+        self,
+        bp: SiteBlueprint,
+        active_sections: list[Any],
+        corpus_excerpt: str,
+    ) -> dict[str, Any] | None:
+        sections_brief = [
+            {
+                "section_id": s.section_id,
+                "section_type": s.section_type.value,
+                "title_es": s.title_es,
+                "title_en": s.title_en,
+                "purpose": s.purpose_instructions,
+            }
+            for s in active_sections
+        ]
+        prompt = (
+            "Generate bilingual ES/EN marketing copy and localized section titles for this website. "
+            "Return ONLY valid JSON:\n"
+            "{\n"
+            '  "i18n": {\n'
+            '    "es": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "...", "cta_explore": "..."},\n'
+            '    "en": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "...", "cta_explore": "..."}\n'
+            "  },\n"
+            '  "sections": {\n'
+            '    "<section_id>": {"title_es": "...", "title_en": "...", "subtitle_es": "...", "subtitle_en": "..."}\n'
+            "  }\n"
+            "}\n\n"
+            f"Site title: {bp.site_title}\n"
+            f"Description: {bp.site_description}\n"
+            f"Sections: {json.dumps(sections_brief, ensure_ascii=False)}\n"
+            f"Context excerpt:\n{corpus_excerpt[:3000]}"
+        )
+        return await self._try_creation_llm_json(
+            site_id=bp.site_id,
+            widget_id="build-bilingual-copy",
+            system_instruction="You are a bilingual ES/EN UX copywriter. Output strict JSON only.",
+            prompt=prompt,
+            max_output_tokens=1500,
+        )
+
+    async def _structure_catalog_items_with_ai(
+        self,
+        bp: SiteBlueprint,
+        target_col_schema: Any,
+        extracted_docs: list[tuple[ContextSource, ExtractedSourceResult]],
+    ) -> list[dict[str, Any]]:
+        doc_snippets = "\n\n".join(
+            f"--- Source {src.source_id} ({src.source_type.value}) ---\n{res.cleaned_markdown[:2500]}"
+            for src, res in extracted_docs
+            if res.cleaned_markdown.strip()
+        )
+        if not doc_snippets.strip():
+            return []
+        fields_spec = [
+            {
+                "name": f.name,
+                "type": f.field_type,
+                "description": f.description,
+            }
+            for f in target_col_schema.fields
+        ]
+        prompt = (
+            f"Extract structured catalog items for Firestore collection '{target_col_schema.collection_name}'. "
+            "Return ONLY valid JSON: "
+            '{"items": [{"id": "slug-1", "title": "...", "summary": "...", "tags": ["tag1"]}]}\n'
+            f"Collection purpose: {target_col_schema.purpose}\n"
+            f"Fields: {json.dumps(fields_spec, ensure_ascii=False)}\n"
+            f"Source content:\n{doc_snippets[:5000]}"
+        )
+        data = await self._try_creation_llm_json(
+            site_id=bp.site_id,
+            widget_id="build-structure-items",
+            system_instruction="Extract accurate structured records from provided sources. Output strict JSON only.",
+            prompt=prompt,
+            max_output_tokens=2048,
+        )
+        raw_items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(raw_items, list):
+            return []
+
+        structured: list[dict[str, Any]] = []
+        for idx, entry in enumerate(raw_items[:25]):
+            if not isinstance(entry, dict):
+                continue
+            title = str(entry.get("title") or entry.get("name") or "").strip()
+            if not title:
+                continue
+            item_id = re.sub(
+                r"[^a-zA-Z0-9_-]+",
+                "-",
+                str(entry.get("id") or f"item-{idx + 1}").strip().lower(),
+            ).strip("-")[:80] or f"item-{idx + 1}"
+            tags_raw = entry.get("tags")
+            tags = (
+                [str(t).strip() for t in tags_raw if str(t).strip()][:10]
+                if isinstance(tags_raw, list)
+                else []
+            )
+            normalized_item: dict[str, Any] = {
+                **entry,
+                "id": item_id,
+                "title": title[:200],
+                "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
+                "tags": tags,
+            }
+            structured.append(normalized_item)
+        return structured
+
+    async def _synthesize_evaluator_criteria(
+        self,
+        bp: SiteBlueprint,
+        purpose_text: str,
+        reference_docs_text: str,
+    ) -> list[DecisionQuestionSpec]:
+        prompt = (
+            "Synthesize structured Decision Model (System 1) evaluation criteria from the user's "
+            "purpose instructions and reference documents. Use typed questions: 'noul' (boolean), "
+            "'choice' (single-select with >=2 options in choice_criteria dict), and 'score' "
+            "(ordered rubric list of 2..5 levels in score_criteria). Return ONLY valid JSON:\n"
+            "{\n"
+            '  "decision_questions": [\n'
+            "    {\n"
+            '      "question_id": "snake_case_id",\n'
+            '      "type": "noul|choice|score",\n'
+            '      "instructions": "...",\n'
+            '      "noul_true_description": null,\n'
+            '      "noul_false_description": null,\n'
+            '      "choice_criteria": null,\n'
+            '      "score_criteria": ["Weak", "Medium", "Strong"]\n'
+            "    }\n"
+            "  ]\n"
+            "}\n\n"
+            f"Site: {bp.site_title}\n"
+            f"Purpose instructions: {purpose_text}\n"
+            f"Reference materials:\n{reference_docs_text[:6000]}"
+        )
+        data = await self._try_creation_llm_json(
+            site_id=bp.site_id,
+            widget_id="build-synthesize-evaluator",
+            system_instruction="You design calibrated System 1 decision rubrics. Output strict JSON only.",
+            prompt=prompt,
+            max_output_tokens=2048,
+        )
+        raw_questions = data.get("decision_questions") if isinstance(data, dict) else None
+        if not isinstance(raw_questions, list):
+            return []
+
+        synthesized: list[DecisionQuestionSpec] = []
+        seen_ids: set[str] = set()
+        for idx, item in enumerate(raw_questions[:12]):
+            if not isinstance(item, dict):
+                continue
+            raw_qid = str(item.get("question_id") or f"eval_{idx + 1}")
+            qid = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_qid).strip("_-")[:64]
+            if not qid or qid in seen_ids:
+                qid = f"eval_{idx + 1}"
+            seen_ids.add(qid)
+            candidate = {
+                "question_id": qid,
+                "type": str(item.get("type") or "score").strip().lower(),
+                "instructions": str(item.get("instructions") or purpose_text).strip()[:4000],
+                "noul_true_description": item.get("noul_true_description"),
+                "noul_false_description": item.get("noul_false_description"),
+                "choice_criteria": item.get("choice_criteria"),
+                "score_criteria": item.get("score_criteria"),
+            }
+            try:
+                synthesized.append(DecisionQuestionSpec.model_validate(candidate))
+            except ValidationError:
+                continue
+        return synthesized
+
+    async def _generate_sandbox_html(
+        self,
+        bp: SiteBlueprint,
+        *,
+        title_es: str,
+        purpose_text: str,
+        palette: tuple[str, str, str, str],
+    ) -> str:
+        primary, accent, bg, surface = palette
+        fallback_html = (
+            f"<div style='padding:16px;font-family:system-ui,sans-serif;"
+            f"background:{surface};color:#f8fafc;border-radius:12px;"
+            f"border:1px solid {primary}'>"
+            f"<h4 style='margin:0 0 8px 0;color:{accent}'>{html.escape(title_es)}</h4>"
+            f"<p style='margin:0;opacity:0.85'>{html.escape(purpose_text or bp.site_description)}</p>"
+            "</div>"
+        )
+        prompt = (
+            "Generate a self-contained interactive HTML5/CSS/inline-JS snippet for a CSP sandboxed iframe "
+            "(allow-scripts only, NO external script/link URLs, NO <base>). "
+            "Return ONLY valid JSON: {\"html_content\": \"<div ...>...</div>\"}\n"
+            f"Site: {bp.site_title}\n"
+            f"Widget title: {title_es}\n"
+            f"Purpose: {purpose_text or bp.site_description}\n"
+            f"Theme palette: theme={bp.recommended_theme.value}, primary={primary}, accent={accent}, bg={bg}, surface={surface}"
+        )
+        data = await self._try_creation_llm_json(
+            site_id=bp.site_id,
+            widget_id="build-sandbox-html",
+            system_instruction="Generate self-contained safe HTML/CSS/JS widgets. Output strict JSON only.",
+            prompt=prompt,
+            max_output_tokens=2048,
+        )
+        if isinstance(data, dict) and isinstance(data.get("html_content"), str):
+            sanitized = self._sanitize_sandbox_html(data["html_content"])
+            if sanitized:
+                return sanitized
+        return fallback_html
+
     async def build_site(self, body: BuildSiteRequest) -> BuildSiteResponse:
-        """Validate blueprint, provision Firestore collections, index RAG, and publish SiteSpec."""
+        """Validate blueprint, run AI enrichment, provision collections, index RAG, and publish SiteSpec."""
         bp = body.blueprint
         if bp.site_id not in self.registry.specs and self.firestore.is_remote_enabled():
             await self._hydrate_site_from_firestore(bp.site_id)
@@ -574,95 +1467,10 @@ class SiteService:
         if not active_sections:
             active_sections = list(bp.sections)
 
-        primary, accent, bg, surface = _THEME_PALETTES[bp.recommended_theme]
-        pages = [
-            PageSpec(
-                page_id="page-home",
-                slug="/",
-                title_i18n={"es": bp.site_title, "en": bp.site_title},
-                meta_description_i18n={
-                    "es": bp.site_description[:160],
-                    "en": bp.site_description[:160],
-                },
-                sections=[
-                    PageSectionSpec(
-                        section_id=sec.section_id,
-                        order=idx,
-                        title_i18n={"es": sec.title_es, "en": sec.title_en},
-                        layout_variant=sec.layout_variant,
-                        components=[
-                            ComponentSpec(
-                                component_id=f"comp-{w.widget_id}",
-                                widget_id=w.widget_id,
-                                component_kind=w.widget_type,
-                                engine_type=w.engine_type,
-                                binding_id=w.binding_id,
-                                collection_name=w.collection_name,
-                                props={
-                                    "title_es": w.title_es,
-                                    "title_en": w.title_en,
-                                },
-                                sandbox_iframe=(
-                                    SandboxIframeConfig(
-                                        enabled=True,
-                                        html_content=(
-                                            "<div style='padding:12px;font-family:sans-serif'>"
-                                            f"<strong>{html.escape(w.title_es)}</strong></div>"
-                                        ),
-                                    )
-                                    if sec.sandbox_html_allowed
-                                    and w.widget_type == "SandboxIframeBlock"
-                                    else None
-                                ),
-                            )
-                            for w in sec.widgets
-                        ],
-                    )
-                    for idx, sec in enumerate(active_sections)
-                ],
-            )
-        ]
-
-        media_catalogue = self._extract_media_catalogue(bp)
-        existing_spec = self.registry.specs.get(bp.site_id)
-        next_version = (existing_spec.version + 1) if existing_spec else 1
-        spec = SiteSpec(
-            spec_id=f"spec-{bp.site_id}-v{next_version}",
-            site_id=bp.site_id,
-            blueprint_id=bp.blueprint_id,
-            version=next_version,
-            status=(SiteStatus.PUBLISHED if body.publish_immediately else SiteStatus.DRAFT),
-            subdomain=bp.subdomain,
-            custom_domain=body.custom_domain,
-            deployment_target=bp.deployment_target,
-            supported_locales=bp.supported_locales,
-            default_locale=bp.default_locale,
-            design_tokens=DesignTokens(
-                theme=bp.recommended_theme,
-                primary_color=primary,
-                accent_color=accent,
-                background_color=bg,
-                surface_color=surface,
-            ),
-            pages=pages,
-            collections=bp.collections,
-            rag_indexes=bp.rag_indexes,
-            inference_bindings=bp.inference_bindings,
-            media_catalogue=media_catalogue,
-            i18n_dictionary={
-                "es": {"site_title": bp.site_title, "cta_explore": "Explorar"},
-                "en": {"site_title": bp.site_title, "cta_explore": "Explore"},
-            },
-            export_config=ExportConfig(deployment_target=bp.deployment_target),
-            published_at=datetime.now(UTC),
-        )
-
-        self.registry.blueprints[bp.site_id] = bp
-        self.registry.specs[bp.site_id] = spec
         collection_names = [c.collection_name for c in bp.collections]
         self.registry.ensure_site_collections(bp.site_id, collection_names)
 
-        # Build RAG chunks and baseline source ETag + SHA-256 fingerprints via IngestionService
+        # 1. Extract context sources upfront for RAG, collections, and AI enrichment
         overview_text = (
             f"{bp.site_title} ({bp.subdomain}): {bp.site_description}. {bp.planner_rationale}"
         )
@@ -679,6 +1487,9 @@ class SiteService:
         fp_map = self.registry.source_fingerprints.setdefault(bp.site_id, {})
         last_mod_map = self.registry.source_last_modified.setdefault(bp.site_id, {})
         spec_sig_map = self.registry.source_spec_signatures.setdefault(bp.site_id, {})
+
+        extracted_non_media: list[tuple[ContextSource, ExtractedSourceResult]] = []
+        structured_items_populated = False
 
         for src in bp.sources:
             extracted = await self.ingestion_service.extract_source(src)
@@ -700,14 +1511,258 @@ class SiteService:
                         "content_sha256": chunk.content_sha256,
                     }
                 )
+            if extracted.from_live_source and extracted.structured_items and collection_names:
+                structured_items_populated = True
             await self._populate_extracted_collections(
                 bp.site_id, collection_names, src, extracted
             )
+            if src.source_type != SourceType.MEDIA_ASSET:
+                extracted_non_media.append((src, extracted))
+
+        # 2. Creation LLM Phase A: Structure catalog items when sources had no pre-structured records
+        if (
+            bp.collections
+            and extracted_non_media
+            and not structured_items_populated
+        ):
+            target_col_schema = bp.collections[0]
+            ai_items = await self._structure_catalog_items_with_ai(
+                bp, target_col_schema, extracted_non_media
+            )
+            if ai_items:
+                site_cols = self.registry.collections.setdefault(bp.site_id, {})
+                existing_items = site_cols.setdefault(target_col_schema.collection_name, [])
+                by_id = {
+                    str(it.get("id") or it.get("title") or ""): it
+                    for it in existing_items
+                    if it.get("id") or it.get("title")
+                }
+                for item in ai_items:
+                    item_id = str(item["id"])
+                    by_id[item_id] = item
+                    if self.firestore.is_remote_enabled():
+                        await self.firestore.upsert_document(
+                            f"sites/{bp.site_id}/collections/{target_col_schema.collection_name}/{item_id}",
+                            item,
+                        )
+                site_cols[target_col_schema.collection_name] = list(by_id.values())
+
+        # 3. Creation LLM Phase B: Synthesize Decision Evaluator criteria from purpose + reference files
+        bindings_by_id = {b.binding_id: b for b in bp.inference_bindings}
+        for sec in active_sections:
+            for w in sec.widgets:
+                if (
+                    sec.section_type == PlannedSectionType.DECISION_EVALUATOR
+                    or w.engine_type == InferenceEngineType.DECISION_MODEL
+                ):
+                    binding = bindings_by_id.get(w.binding_id)
+                    if binding is None:
+                        continue
+                    ref_sources = [*sec.reference_sources, *w.reference_sources]
+                    purpose_text = (
+                        w.purpose_instructions
+                        or sec.purpose_instructions
+                        or binding.system_instructions
+                        or bp.site_description
+                    ).strip()
+                    if not (purpose_text or ref_sources):
+                        continue
+
+                    ref_texts: list[str] = []
+                    for r_src in ref_sources:
+                        r_ext = await self.ingestion_service.extract_source(r_src)
+                        if r_ext.cleaned_markdown.strip():
+                            ref_texts.append(
+                                f"### {r_src.title or r_src.source_id}\n{r_ext.cleaned_markdown}"
+                            )
+                    synthesized_qs = await self._synthesize_evaluator_criteria(
+                        bp,
+                        purpose_text=purpose_text,
+                        reference_docs_text="\n\n".join(ref_texts),
+                    )
+                    if synthesized_qs:
+                        bindings_by_id[binding.binding_id] = binding.model_copy(
+                            update={
+                                "decision_questions": synthesized_qs,
+                                "system_instructions": purpose_text[:4000] or binding.system_instructions,
+                            }
+                        )
+
+        updated_bindings = [
+            bindings_by_id.get(b.binding_id, b) for b in bp.inference_bindings
+        ]
+
+        # 4. Creation LLM Phase C: Generate bilingual ES/EN copy & localized section titles
+        corpus_excerpt = "\n".join(str(c["text"]) for c in chunks_to_index[:6])
+        bilingual_copy = await self._generate_bilingual_copy(
+            bp, active_sections, corpus_excerpt
+        )
+        raw_i18n = (
+            bilingual_copy.get("i18n")
+            if isinstance(bilingual_copy, dict)
+            and isinstance(bilingual_copy.get("i18n"), dict)
+            else {}
+        )
+        raw_sec_copy = (
+            bilingual_copy.get("sections")
+            if isinstance(bilingual_copy, dict)
+            and isinstance(bilingual_copy.get("sections"), dict)
+            else {}
+        )
+
+        es_dict = {
+            "site_title": bp.site_title,
+            "cta_explore": "Explorar",
+            "meta_description": bp.site_description[:160],
+        }
+        en_dict = {
+            "site_title": bp.site_title,
+            "cta_explore": "Explore",
+            "meta_description": bp.site_description[:160],
+        }
+        if isinstance(raw_i18n.get("es"), dict):
+            for k, v in raw_i18n["es"].items():
+                if isinstance(v, str) and v.strip():
+                    es_dict[str(k)] = v.strip()
+        if isinstance(raw_i18n.get("en"), dict):
+            for k, v in raw_i18n["en"].items():
+                if isinstance(v, str) and v.strip():
+                    en_dict[str(k)] = v.strip()
+        i18n_dictionary = {"es": es_dict, "en": en_dict}
+
+        # 5. Creation LLM Phase D: Build page sections & generate Sandbox HTML when active
+        palette = _THEME_PALETTES[bp.recommended_theme]
+        primary, accent, bg, surface = palette
+        page_sections: list[PageSectionSpec] = []
+        for idx, sec in enumerate(active_sections):
+            sec_override = (
+                raw_sec_copy.get(sec.section_id)
+                if isinstance(raw_sec_copy.get(sec.section_id), dict)
+                else {}
+            )
+            sec_title_es = str(sec_override.get("title_es") or sec.title_es).strip()
+            sec_title_en = str(sec_override.get("title_en") or sec.title_en).strip()
+
+            comp_specs: list[ComponentSpec] = []
+            for w in sec.widgets:
+                sandbox_cfg: SandboxIframeConfig | None = None
+                if w.widget_type in {"SandboxIframeBlock", "sandbox_iframe"}:
+                    sandbox_html = await self._generate_sandbox_html(
+                        bp,
+                        title_es=w.title_es,
+                        purpose_text=w.purpose_instructions or sec.purpose_instructions,
+                        palette=palette,
+                    )
+                    sandbox_cfg = SandboxIframeConfig(
+                        enabled=True,
+                        html_content=sandbox_html,
+                        sandbox_attributes=["allow-scripts"],
+                    )
+                props: dict[str, Any] = {
+                    "title_es": w.title_es,
+                    "title_en": w.title_en,
+                }
+                if sec_override.get("subtitle_es"):
+                    props["subtitle_es"] = str(sec_override["subtitle_es"])
+                if sec_override.get("subtitle_en"):
+                    props["subtitle_en"] = str(sec_override["subtitle_en"])
+                if w.purpose_instructions or sec.purpose_instructions:
+                    props["purpose_instructions"] = (
+                        w.purpose_instructions or sec.purpose_instructions
+                    )
+
+                comp_specs.append(
+                    ComponentSpec(
+                        component_id=f"comp-{w.widget_id}",
+                        widget_id=w.widget_id,
+                        component_kind=w.widget_type,
+                        engine_type=w.engine_type,
+                        binding_id=w.binding_id,
+                        collection_name=w.collection_name,
+                        props=props,
+                        sandbox_iframe=sandbox_cfg,
+                    )
+                )
+
+            page_sections.append(
+                PageSectionSpec(
+                    section_id=sec.section_id,
+                    order=idx,
+                    title_i18n={"es": sec_title_es, "en": sec_title_en},
+                    layout_variant=sec.layout_variant,
+                    components=comp_specs,
+                )
+            )
+
+        pages = [
+            PageSpec(
+                page_id="page-home",
+                slug="/",
+                title_i18n={"es": es_dict["site_title"], "en": en_dict["site_title"]},
+                meta_description_i18n={
+                    "es": es_dict.get("meta_description", bp.site_description)[:160],
+                    "en": en_dict.get("meta_description", bp.site_description)[:160],
+                },
+                sections=page_sections,
+            )
+        ]
+
+        media_catalogue = self._extract_media_catalogue(bp)
+        existing_spec = self.registry.specs.get(bp.site_id)
+        next_version = (existing_spec.version + 1) if existing_spec else 1
+        preserved_is_root = existing_spec.is_root_portfolio if existing_spec else False
+        preserved_maintenance = existing_spec.maintenance_mode if existing_spec else False
+        effective_target = (
+            DeploymentTarget.HYBRID_LOAD_BALANCED
+            if preserved_is_root
+            else bp.deployment_target
+        )
+
+        spec = self._with_computed_live_urls(
+            SiteSpec(
+                spec_id=f"spec-{bp.site_id}-v{next_version}",
+                site_id=bp.site_id,
+                blueprint_id=bp.blueprint_id,
+                version=next_version,
+                status=(SiteStatus.PUBLISHED if body.publish_immediately else SiteStatus.DRAFT),
+                subdomain=bp.subdomain,
+                custom_domain=body.custom_domain,
+                deployment_target=effective_target,
+                is_root_portfolio=preserved_is_root,
+                maintenance_mode=preserved_maintenance,
+                supported_locales=bp.supported_locales,
+                default_locale=bp.default_locale,
+                design_tokens=DesignTokens(
+                    theme=bp.recommended_theme,
+                    primary_color=primary,
+                    accent_color=accent,
+                    background_color=bg,
+                    surface_color=surface,
+                ),
+                pages=pages,
+                collections=bp.collections,
+                rag_indexes=bp.rag_indexes,
+                inference_bindings=updated_bindings,
+                media_catalogue=media_catalogue,
+                i18n_dictionary=i18n_dictionary,
+                export_config=ExportConfig(deployment_target=effective_target),
+                published_at=datetime.now(UTC),
+            )
+        )
+
+        updated_bp = bp.model_copy(update={"inference_bindings": updated_bindings})
+        self.registry.plans[updated_bp.blueprint_id] = updated_bp
+        self.registry.blueprints[updated_bp.site_id] = updated_bp
+        self.registry.specs[updated_bp.site_id] = spec
 
         indexed_chunks = await self._index_site_rag_chunks(bp.site_id, chunks_to_index)
         self.registry.rag_chunks[bp.site_id] = indexed_chunks
 
         if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
+                updated_bp.model_dump(mode="json"),
+            )
             await self._persist_site_state(bp.site_id)
             await self.firestore.upsert_document(
                 f"sites/{bp.site_id}/specs/{spec.spec_id}",
@@ -721,16 +1776,22 @@ class SiteService:
 
         if (
             body.publish_immediately
-            and spec.deployment_target
-            in {DeploymentTarget.HYBRID_LOAD_BALANCED, DeploymentTarget.CLOUDFLARE_EDGE}
+            and (
+                spec.is_root_portfolio
+                or spec.deployment_target
+                in {DeploymentTarget.HYBRID_LOAD_BALANCED, DeploymentTarget.CLOUDFLARE_EDGE}
+            )
             and self.cloudflare_deployer.is_configured()
         ):
-            site_cols = self.registry.collections.get(bp.site_id, {})
-            collections_data = {
-                col.collection_name: list(site_cols.get(col.collection_name, [])[:100])
-                for col in spec.collections
-            }
-            static_files = self._build_static_site_files(spec, collections_data)
+            if spec.maintenance_mode:
+                static_files = self._build_maintenance_static_files(spec)
+            else:
+                site_cols = self.registry.collections.get(bp.site_id, {})
+                collections_data = {
+                    col.collection_name: list(site_cols.get(col.collection_name, [])[:100])
+                    for col in spec.collections
+                }
+                static_files = self._build_static_site_files(spec, collections_data)
             try:
                 await self.cloudflare_deployer.deploy_static_files(
                     project_name=self.settings.cloudflare_pages_project,
@@ -1128,6 +2189,17 @@ class SiteService:
                                     media_tag = f'<img src="{safe_url}" alt="{alt}" loading="lazy" />'
                                 media_cards.append(f'<div class="refero-card">{media_tag}</div>')
                             extra_items = f'<div class="grid">{"".join(media_cards)}</div>'
+                        elif (
+                            comp.sandbox_iframe
+                            and comp.sandbox_iframe.enabled
+                            and comp.sandbox_iframe.html_content
+                        ):
+                            safe_srcdoc = html.escape(comp.sandbox_iframe.html_content, quote=True)
+                            extra_items = (
+                                '<iframe sandbox="allow-scripts" '
+                                f'srcdoc="{safe_srcdoc}" '
+                                'style="width:100%;min-height:240px;border:0;border-radius:var(--refero-radius)"></iframe>'
+                            )
                         comp_html.append(
                             f'<article class="refero-card"><h3>{c_title}</h3>'
                             f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p>"

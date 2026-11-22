@@ -108,6 +108,18 @@ class SiteSpec(StrictBaseModel):
     )
     custom_domain: str | None = Field(default=None, max_length=255)
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
+    is_root_portfolio: bool = Field(
+        default=False,
+        description="Single active root portfolio served at apex domain.",
+    )
+    maintenance_mode: bool = Field(
+        default=False,
+        description="When true, public visitors receive HTTP 503 maintenance page.",
+    )
+    live_urls: list[str] = Field(
+        default_factory=list,
+        description="Computed public clickable URLs based on topology and configured domain.",
+    )
     supported_locales: list[LocaleCode] = Field(
         default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
         min_length=1,

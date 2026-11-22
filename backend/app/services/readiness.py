@@ -1,0 +1,98 @@
+"""Shared provider and capability readiness validation helpers."""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+from urllib.parse import urlparse
+
+from app.core.config import Settings
+from app.schemas.common import DecisionProvider, GenerativeProvider
+
+
+def is_valid_http_url(url: str | None) -> bool:
+    """Return True when url is an http/https URL with a valid network location."""
+    if not url:
+        return False
+    parsed = urlparse(url.strip())
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def is_valid_ollama_url(url: str | None) -> bool:
+    """Validate Ollama URL, rejecting loopback hosts when running in Cloud Run."""
+    if not is_valid_http_url(url):
+        return False
+    if os.environ.get("K_SERVICE"):
+        host = (urlparse((url or "").strip()).hostname or "").lower().strip("[]")
+        if host == "localhost":
+            return False
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = None
+        if addr is not None and (addr.is_loopback or addr.is_unspecified):
+            return False
+    return True
+
+
+def check_generative_provider_ready(
+    settings: Settings,
+    provider: GenerativeProvider,
+) -> tuple[bool, list[str]]:
+    """Return (ready, missing_keys) for a Creation or RAG generative provider."""
+    missing: list[str] = []
+    if provider == GenerativeProvider.GEMINI_AI_STUDIO:
+        if not (settings.gemini_api_key or "").strip():
+            missing.append("GEMINI_API_KEY")
+    elif provider == GenerativeProvider.VERTEX_AI:
+        if not settings.use_vertex_ai:
+            missing.append("USE_VERTEX_AI")
+        project_id = (settings.gcp_project_id or "").strip()
+        if not project_id or project_id == "local-dev-project":
+            missing.append("GCP_PROJECT_ID")
+    elif provider == GenerativeProvider.OLLAMA_LOCAL:
+        if not is_valid_ollama_url(settings.ollama_base_url):
+            missing.append("OLLAMA_BASE_URL")
+    elif provider == GenerativeProvider.BYOK_OPENAI_COMPATIBLE:
+        if not (settings.byok_api_key or "").strip():
+            missing.append("BYOK_API_KEY")
+        if not is_valid_http_url(settings.byok_openai_base_url):
+            missing.append("BYOK_OPENAI_BASE_URL")
+    return len(missing) == 0, missing
+
+
+def check_decision_provider_ready(
+    settings: Settings,
+    provider: DecisionProvider,
+) -> tuple[bool, list[str]]:
+    """Return (ready, missing_keys) for a Decision Evaluator (System 1) provider."""
+    missing: list[str] = []
+    if provider == DecisionProvider.GEMINI_DECISIONS:
+        if not (settings.gemini_api_key or "").strip():
+            missing.append("GEMINI_API_KEY")
+    elif provider == DecisionProvider.CLOUDFLARE_CLEF:
+        if not (settings.cloudflare_account_id or "").strip():
+            missing.append("CLOUDFLARE_ACCOUNT_ID")
+        if not (settings.cloudflare_api_token or "").strip():
+            missing.append("CLOUDFLARE_API_TOKEN")
+    elif provider == DecisionProvider.JEV_API:
+        if not (settings.jev_api_key or "").strip():
+            missing.append("JEV_API_KEY")
+        if not is_valid_http_url(settings.jev_api_url):
+            missing.append("JEV_API_URL")
+    elif provider == DecisionProvider.OLLAMA_LOCAL and not is_valid_ollama_url(
+        settings.ollama_base_url
+    ):
+        missing.append("OLLAMA_BASE_URL")
+    # CALIBRATED_FALLBACK requires zero external credentials
+    return len(missing) == 0, missing
+
+
+def check_cloudflare_ready(settings: Settings) -> tuple[bool, list[str]]:
+    """Return (ready, missing_keys) for Cloudflare Pages/Worker deployment."""
+    missing: list[str] = []
+    if not (settings.cloudflare_account_id or "").strip():
+        missing.append("CLOUDFLARE_ACCOUNT_ID")
+    if not (settings.cloudflare_api_token or "").strip():
+        missing.append("CLOUDFLARE_API_TOKEN")
+    return len(missing) == 0, missing

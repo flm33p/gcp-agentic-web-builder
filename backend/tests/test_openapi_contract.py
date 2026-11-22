@@ -64,10 +64,19 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "DiscoveredModelInfo",
         "EndpointProbeRequest",
         "EndpointProbeResponse",
+        "CapabilityReadiness",
+        "PlanSummary",
+        "ListPlansResponse",
+        "DuplicatePlanRequest",
+        "UpdateSiteStateRequest",
+        "SiteStateUpdateResponse",
+        "DeleteResourceResponse",
+        "ResolveSiteResponse",
     }
     missing_schemas = required_schemas - set(components.keys())
     assert not missing_schemas, f"Missing schemas in openapi.json: {missing_schemas}"
     assert "ollama_local" in components["DecisionProvider"]["enum"]
+    assert components["SecretStorageTarget"]["enum"] == ["firestore_aes256_gcm"]
 
     required_paths = {
         "/health",
@@ -77,20 +86,27 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "/api/v1/admin/sites",
         "/api/v1/admin/sites/plan",
         "/api/v1/admin/sites/build",
+        "/api/v1/admin/sites/{site_id}",
+        "/api/v1/admin/sites/{site_id}/state",
         "/api/v1/admin/sites/{site_id}/sync",
+        "/api/v1/admin/sites/{site_id}/export.zip",
+        "/api/v1/admin/plans",
+        "/api/v1/admin/plans/{blueprint_id}",
+        "/api/v1/admin/plans/{blueprint_id}/duplicate",
         "/api/v1/admin/media/signed-url",
         "/api/v1/admin/chaos/trigger-500",
         "/api/v1/admin/settings",
         "/api/v1/admin/settings/secrets",
         "/api/v1/admin/settings/secrets/{secret_key}",
         "/api/v1/admin/endpoints/probe",
+        "/api/v1/sites/resolve",
         "/api/v1/sites/{site_id}/spec",
-        "/api/v1/sites/{site_id}/export.zip",
         "/api/v1/sites/{site_id}/collections/{name}",
         "/api/v1/sites/{site_id}/ai-action",
     }
     missing_paths = required_paths - set(paths.keys())
     assert not missing_paths, f"Missing endpoints in openapi.json: {missing_paths}"
+    assert "/api/v1/sites/{site_id}/export.zip" not in paths
 
 
 def test_dart_openapi_models_match_backend_openapi_schema() -> None:

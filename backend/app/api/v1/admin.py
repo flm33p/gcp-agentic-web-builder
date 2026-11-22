@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.v1.dependencies import (
     get_endpoint_catalog_service,
@@ -24,17 +24,23 @@ from app.schemas.api import (
     BuildSiteResponse,
     ChaosTriggerRequest,
     ChaosTriggerResponse,
+    DeleteResourceResponse,
+    DuplicatePlanRequest,
     EndpointProbeRequest,
     EndpointProbeResponse,
+    ListPlansResponse,
     ListSitesResponse,
     PlanSiteRequest,
     PlanSiteResponse,
     SignedUrlRequest,
     SignedUrlResponse,
+    SiteStateUpdateResponse,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteStateRequest,
     UpsertSecretRequest,
 )
+from app.schemas.blueprint import SiteBlueprint
 from app.schemas.common import SecretProviderKey
 from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.media_service import MediaService
@@ -59,9 +65,72 @@ sync_router = APIRouter(
 @router.get("/sites", response_model=ListSitesResponse, summary="List Managed Websites")
 async def list_sites(
     site_service: Annotated[SiteService, Depends(get_site_service)],
+    published_only: Annotated[bool, Query()] = False,
 ) -> ListSitesResponse:
-    """List planned and published sites with status and last synchronization timestamp."""
-    return await site_service.list_sites()
+    """List planned and published sites with status, URLs, and last synchronization timestamp."""
+    return await site_service.list_sites(published_only=published_only)
+
+
+@router.get("/plans", response_model=ListPlansResponse, summary="List Persisted SiteBlueprints")
+async def list_plans(
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> ListPlansResponse:
+    """List all persisted SiteBlueprints available in Revisar Planes."""
+    return await site_service.list_plans()
+
+
+@router.get(
+    "/plans/{blueprint_id}",
+    response_model=SiteBlueprint,
+    summary="Get Persisted SiteBlueprint",
+)
+async def get_plan(
+    blueprint_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> SiteBlueprint:
+    """Return a persisted SiteBlueprint by blueprint_id."""
+    return await site_service.get_plan(blueprint_id)
+
+
+@router.put(
+    "/plans/{blueprint_id}",
+    response_model=SiteBlueprint,
+    summary="Update Persisted SiteBlueprint",
+)
+async def update_plan(
+    blueprint_id: str,
+    body: SiteBlueprint,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> SiteBlueprint:
+    """Update and persist an existing SiteBlueprint."""
+    return await site_service.update_plan(blueprint_id, body)
+
+
+@router.delete(
+    "/plans/{blueprint_id}",
+    response_model=DeleteResourceResponse,
+    summary="Delete Persisted SiteBlueprint",
+)
+async def delete_plan(
+    blueprint_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> DeleteResourceResponse:
+    """Delete a persisted SiteBlueprint from Firestore."""
+    return await site_service.delete_plan(blueprint_id)
+
+
+@router.post(
+    "/plans/{blueprint_id}/duplicate",
+    response_model=SiteBlueprint,
+    summary="Duplicate Persisted SiteBlueprint",
+)
+async def duplicate_plan(
+    blueprint_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    body: DuplicatePlanRequest | None = None,
+) -> SiteBlueprint:
+    """Clone an existing persisted SiteBlueprint with fresh identifiers."""
+    return await site_service.duplicate_plan(blueprint_id, body)
 
 
 @router.post(
@@ -92,6 +161,55 @@ async def build_site(
     """Validate an approved SiteBlueprint, initialize collections, index RAG, and publish SiteSpec."""
     await vault_service.purge_expired_secrets()
     return await site_service.build_site(body)
+
+
+@router.patch(
+    "/sites/{site_id}/state",
+    response_model=SiteStateUpdateResponse,
+    summary="Update Site Maintenance Mode or Root Portfolio",
+)
+async def update_site_state(
+    site_id: str,
+    body: UpdateSiteStateRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> SiteStateUpdateResponse:
+    """Toggle maintenance mode or atomically assign the single root portfolio tick."""
+    await vault_service.purge_expired_secrets()
+    return await site_service.update_site_state(site_id, body)
+
+
+@router.delete(
+    "/sites/{site_id}",
+    response_model=DeleteResourceResponse,
+    summary="Delete Published Website",
+)
+async def delete_site(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> DeleteResourceResponse:
+    """Delete a managed website from runtime and Firestore."""
+    return await site_service.delete_site(site_id)
+
+
+@router.get(
+    "/sites/{site_id}/export.zip",
+    summary="Export Published Site as Portable ZIP (Admin Only)",
+    responses={200: {"content": {"application/zip": {}}}},
+    response_class=Response,
+)
+async def export_site_zip_admin(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> Response:
+    """Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip."""
+    zip_bytes = await site_service.export_site_zip(site_id)
+    safe_name = "".join(ch for ch in site_id if ch.isalnum() or ch in {"-", "_"}) or "site"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-site.zip"'},
+    )
 
 
 @sync_router.post(

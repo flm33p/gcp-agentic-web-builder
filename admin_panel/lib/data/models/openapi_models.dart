@@ -294,12 +294,9 @@ enum SecretProviderKey {
   }
 }
 
-/// Selectable encrypted storage backend for Control Plane API keys and secrets.
+/// Single encrypted storage backend: Firestore AES-256-GCM with GCP Secret Manager master key.
 enum SecretStorageTarget {
-  backendLocal('backend_local'),
-  gcp('gcp'),
-  cloudflare('cloudflare'),
-  hybridSync('hybrid_sync');
+  firestoreAes256Gcm('firestore_aes256_gcm');
 
   const SecretStorageTarget(this.value);
   final String value;
@@ -563,18 +560,21 @@ void validateModelAndEffort({
   }
 }
 
-/// Pre-configured technical decisions and active providers managed in Configuration.
+/// Pre-configured technical decisions and active 3-engine defaults managed in Configuration.
 class AdminSettingsPayload {
   const AdminSettingsPayload({
     this.byokDefaultModel = 'gpt-6-luna',
     this.byokOpenaiBaseUrl = 'https://api.openai.com/v1/chat/completions',
     this.dataPlaneRateLimitPerMin = 30,
+    this.defaultCreationEffort = ReasoningEffort.high,
+    this.defaultCreationModel = 'gemini-4-hydrogen',
+    this.defaultCreationProvider = GenerativeProvider.geminiAiStudio,
+    this.defaultDecisionModel = 'gemini-decision-1',
     this.defaultDecisionProvider = DecisionProvider.geminiDecisions,
-    this.defaultDeploymentTarget = DeploymentTarget.gcpPrimary,
-    this.defaultGenerativeProvider = GenerativeProvider.geminiAiStudio,
-    this.defaultModelTier = ModelTier.low,
-    this.defaultReasoningEffort = ReasoningEffort.high,
-    this.defaultSecretStorage = SecretStorageTarget.gcp,
+    this.defaultRagEffort = ReasoningEffort.medium,
+    this.defaultRagModel = 'gemini-4-hydrogen',
+    this.defaultRagProvider = GenerativeProvider.geminiAiStudio,
+    this.defaultSecretStorage = SecretStorageTarget.firestoreAes256Gcm,
     this.demoPanelIsolatedNetwork = true,
     this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
     this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
@@ -582,18 +582,20 @@ class AdminSettingsPayload {
     this.jevApiUrl = 'https://api.jev.ai/v1/decide',
     this.ollamaBaseUrl = 'http://localhost:11434',
     this.ollamaDefaultModel = 'gemma3:4b',
-    this.portfolioDeploymentTarget = DeploymentTarget.hybridLoadBalanced,
     this.useVertexAi = false,
   });
 
   final String byokDefaultModel;
   final String byokOpenaiBaseUrl;
   final int dataPlaneRateLimitPerMin;
+  final ReasoningEffort defaultCreationEffort;
+  final String defaultCreationModel;
+  final GenerativeProvider defaultCreationProvider;
+  final String defaultDecisionModel;
   final DecisionProvider defaultDecisionProvider;
-  final DeploymentTarget defaultDeploymentTarget;
-  final GenerativeProvider defaultGenerativeProvider;
-  final ModelTier defaultModelTier;
-  final ReasoningEffort defaultReasoningEffort;
+  final ReasoningEffort defaultRagEffort;
+  final String defaultRagModel;
+  final GenerativeProvider defaultRagProvider;
   final SecretStorageTarget defaultSecretStorage;
   final bool demoPanelIsolatedNetwork;
   final List<DecisionProvider> enabledDecisionProviders;
@@ -602,7 +604,6 @@ class AdminSettingsPayload {
   final String jevApiUrl;
   final String ollamaBaseUrl;
   final String ollamaDefaultModel;
-  final DeploymentTarget portfolioDeploymentTarget;
   final bool useVertexAi;
 
   factory AdminSettingsPayload.fromJson(Map<String, dynamic> json) {
@@ -610,12 +611,15 @@ class AdminSettingsPayload {
       byokDefaultModel: json['byok_default_model'] as String? ?? 'gpt-6-luna',
       byokOpenaiBaseUrl: json['byok_openai_base_url'] as String? ?? 'https://api.openai.com/v1/chat/completions',
       dataPlaneRateLimitPerMin: (json['data_plane_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      defaultCreationEffort: json['default_creation_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['default_creation_effort'] as String),
+      defaultCreationModel: json['default_creation_model'] as String? ?? 'gemini-4-hydrogen',
+      defaultCreationProvider: json['default_creation_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['default_creation_provider'] as String),
+      defaultDecisionModel: json['default_decision_model'] as String? ?? 'gemini-decision-1',
       defaultDecisionProvider: json['default_decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['default_decision_provider'] as String),
-      defaultDeploymentTarget: json['default_deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['default_deployment_target'] as String),
-      defaultGenerativeProvider: json['default_generative_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['default_generative_provider'] as String),
-      defaultModelTier: json['default_model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['default_model_tier'] as String),
-      defaultReasoningEffort: json['default_reasoning_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['default_reasoning_effort'] as String),
-      defaultSecretStorage: json['default_secret_storage'] == null ? SecretStorageTarget.gcp : SecretStorageTarget.fromJson(json['default_secret_storage'] as String),
+      defaultRagEffort: json['default_rag_effort'] == null ? ReasoningEffort.medium : ReasoningEffort.fromJson(json['default_rag_effort'] as String),
+      defaultRagModel: json['default_rag_model'] as String? ?? 'gemini-4-hydrogen',
+      defaultRagProvider: json['default_rag_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['default_rag_provider'] as String),
+      defaultSecretStorage: json['default_secret_storage'] == null ? SecretStorageTarget.firestoreAes256Gcm : SecretStorageTarget.fromJson(json['default_secret_storage'] as String),
       demoPanelIsolatedNetwork: json['demo_panel_isolated_network'] as bool? ?? true,
       enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
@@ -623,7 +627,6 @@ class AdminSettingsPayload {
       jevApiUrl: json['jev_api_url'] as String? ?? 'https://api.jev.ai/v1/decide',
       ollamaBaseUrl: json['ollama_base_url'] as String? ?? 'http://localhost:11434',
       ollamaDefaultModel: json['ollama_default_model'] as String? ?? 'gemma3:4b',
-      portfolioDeploymentTarget: json['portfolio_deployment_target'] == null ? DeploymentTarget.hybridLoadBalanced : DeploymentTarget.fromJson(json['portfolio_deployment_target'] as String),
       useVertexAi: json['use_vertex_ai'] as bool? ?? false,
     );
   }
@@ -633,11 +636,14 @@ class AdminSettingsPayload {
       'byok_default_model': byokDefaultModel,
       'byok_openai_base_url': byokOpenaiBaseUrl,
       'data_plane_rate_limit_per_min': dataPlaneRateLimitPerMin,
+      'default_creation_effort': defaultCreationEffort.toJson(),
+      'default_creation_model': defaultCreationModel,
+      'default_creation_provider': defaultCreationProvider.toJson(),
+      'default_decision_model': defaultDecisionModel,
       'default_decision_provider': defaultDecisionProvider.toJson(),
-      'default_deployment_target': defaultDeploymentTarget.toJson(),
-      'default_generative_provider': defaultGenerativeProvider.toJson(),
-      'default_model_tier': defaultModelTier.toJson(),
-      'default_reasoning_effort': defaultReasoningEffort.toJson(),
+      'default_rag_effort': defaultRagEffort.toJson(),
+      'default_rag_model': defaultRagModel,
+      'default_rag_provider': defaultRagProvider.toJson(),
       'default_secret_storage': defaultSecretStorage.toJson(),
       'demo_panel_isolated_network': demoPanelIsolatedNetwork,
       'enabled_decision_providers': enabledDecisionProviders.map((DecisionProvider e) => e.toJson()).toList(),
@@ -646,7 +652,6 @@ class AdminSettingsPayload {
       'jev_api_url': jevApiUrl,
       'ollama_base_url': ollamaBaseUrl,
       'ollama_default_model': ollamaDefaultModel,
-      'portfolio_deployment_target': portfolioDeploymentTarget.toJson(),
       'use_vertex_ai': useVertexAi,
     };
   }
@@ -655,11 +660,14 @@ class AdminSettingsPayload {
     String? byokDefaultModel,
     String? byokOpenaiBaseUrl,
     int? dataPlaneRateLimitPerMin,
+    ReasoningEffort? defaultCreationEffort,
+    String? defaultCreationModel,
+    GenerativeProvider? defaultCreationProvider,
+    String? defaultDecisionModel,
     DecisionProvider? defaultDecisionProvider,
-    DeploymentTarget? defaultDeploymentTarget,
-    GenerativeProvider? defaultGenerativeProvider,
-    ModelTier? defaultModelTier,
-    ReasoningEffort? defaultReasoningEffort,
+    ReasoningEffort? defaultRagEffort,
+    String? defaultRagModel,
+    GenerativeProvider? defaultRagProvider,
     SecretStorageTarget? defaultSecretStorage,
     bool? demoPanelIsolatedNetwork,
     List<DecisionProvider>? enabledDecisionProviders,
@@ -668,18 +676,20 @@ class AdminSettingsPayload {
     String? jevApiUrl,
     String? ollamaBaseUrl,
     String? ollamaDefaultModel,
-    DeploymentTarget? portfolioDeploymentTarget,
     bool? useVertexAi,
   }) {
     return AdminSettingsPayload(
       byokDefaultModel: byokDefaultModel ?? this.byokDefaultModel,
       byokOpenaiBaseUrl: byokOpenaiBaseUrl ?? this.byokOpenaiBaseUrl,
       dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin ?? this.dataPlaneRateLimitPerMin,
+      defaultCreationEffort: defaultCreationEffort ?? this.defaultCreationEffort,
+      defaultCreationModel: defaultCreationModel ?? this.defaultCreationModel,
+      defaultCreationProvider: defaultCreationProvider ?? this.defaultCreationProvider,
+      defaultDecisionModel: defaultDecisionModel ?? this.defaultDecisionModel,
       defaultDecisionProvider: defaultDecisionProvider ?? this.defaultDecisionProvider,
-      defaultDeploymentTarget: defaultDeploymentTarget ?? this.defaultDeploymentTarget,
-      defaultGenerativeProvider: defaultGenerativeProvider ?? this.defaultGenerativeProvider,
-      defaultModelTier: defaultModelTier ?? this.defaultModelTier,
-      defaultReasoningEffort: defaultReasoningEffort ?? this.defaultReasoningEffort,
+      defaultRagEffort: defaultRagEffort ?? this.defaultRagEffort,
+      defaultRagModel: defaultRagModel ?? this.defaultRagModel,
+      defaultRagProvider: defaultRagProvider ?? this.defaultRagProvider,
       defaultSecretStorage: defaultSecretStorage ?? this.defaultSecretStorage,
       demoPanelIsolatedNetwork: demoPanelIsolatedNetwork ?? this.demoPanelIsolatedNetwork,
       enabledDecisionProviders: enabledDecisionProviders ?? this.enabledDecisionProviders,
@@ -688,22 +698,23 @@ class AdminSettingsPayload {
       jevApiUrl: jevApiUrl ?? this.jevApiUrl,
       ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
       ollamaDefaultModel: ollamaDefaultModel ?? this.ollamaDefaultModel,
-      portfolioDeploymentTarget: portfolioDeploymentTarget ?? this.portfolioDeploymentTarget,
       useVertexAi: useVertexAi ?? this.useVertexAi,
     );
   }
 }
 
-/// Complete Control Plane configuration and masked secret vault state.
+/// Complete Control Plane configuration, masked secret vault state, and capability readiness.
 class AdminSettingsResponse {
   const AdminSettingsResponse({
     this.purgedExpiredKeys = const <SecretProviderKey>[],
+    this.readiness = const CapabilityReadiness(),
     required this.secrets,
     required this.settings,
     required this.updatedAt,
   });
 
   final List<SecretProviderKey> purgedExpiredKeys;
+  final CapabilityReadiness readiness;
   final List<SecretStatusItem> secrets;
   final AdminSettingsPayload settings;
   final DateTime updatedAt;
@@ -711,6 +722,7 @@ class AdminSettingsResponse {
   factory AdminSettingsResponse.fromJson(Map<String, dynamic> json) {
     return AdminSettingsResponse(
       purgedExpiredKeys: json['purged_expired_keys'] == null ? const <SecretProviderKey>[] : (json['purged_expired_keys'] as List<dynamic>).map<SecretProviderKey>((dynamic e) => SecretProviderKey.fromJson(e as String)).toList(),
+      readiness: json['readiness'] == null ? const CapabilityReadiness() : CapabilityReadiness.fromJson(Map<String, dynamic>.from(json['readiness'] as Map<dynamic, dynamic>)),
       secrets: (json['secrets'] as List<dynamic>).map<SecretStatusItem>((dynamic e) => SecretStatusItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       settings: AdminSettingsPayload.fromJson(Map<String, dynamic>.from(json['settings'] as Map<dynamic, dynamic>)),
       updatedAt: DateTime.parse(json['updated_at'] as String),
@@ -720,6 +732,7 @@ class AdminSettingsResponse {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'purged_expired_keys': purgedExpiredKeys.map((SecretProviderKey e) => e.toJson()).toList(),
+      'readiness': readiness.toJson(),
       'secrets': secrets.map((SecretStatusItem e) => e.toJson()).toList(),
       'settings': settings.toJson(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
@@ -728,12 +741,14 @@ class AdminSettingsResponse {
 
   AdminSettingsResponse copyWith({
     List<SecretProviderKey>? purgedExpiredKeys,
+    CapabilityReadiness? readiness,
     List<SecretStatusItem>? secrets,
     AdminSettingsPayload? settings,
     DateTime? updatedAt,
   }) {
     return AdminSettingsResponse(
       purgedExpiredKeys: purgedExpiredKeys ?? this.purgedExpiredKeys,
+      readiness: readiness ?? this.readiness,
       secrets: secrets ?? this.secrets,
       settings: settings ?? this.settings,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -866,6 +881,137 @@ class CachePolicy {
       enabled: enabled ?? this.enabled,
       hashAlgorithm: hashAlgorithm ?? this.hashAlgorithm,
       ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+    );
+  }
+}
+
+/// Real-time readiness summary for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram.
+class CapabilityReadiness {
+  const CapabilityReadiness({
+    this.cloudflareMissing = const <String>[],
+    this.cloudflareReady = false,
+    this.creationMissing = const <String>[],
+    this.creationModel = 'gemini-4-hydrogen',
+    this.creationProvider = GenerativeProvider.geminiAiStudio,
+    this.creationReady = false,
+    this.decisionMissing = const <String>[],
+    this.decisionModel = 'gemini-decision-1',
+    this.decisionProvider = DecisionProvider.geminiDecisions,
+    this.decisionReady = false,
+    this.githubReady = false,
+    this.publicBaseDomain,
+    this.ragMissing = const <String>[],
+    this.ragModel = 'gemini-4-hydrogen',
+    this.ragProvider = GenerativeProvider.geminiAiStudio,
+    this.ragReady = false,
+    this.telegramReady = false,
+    this.webEnginePublicUrl,
+  });
+
+  final List<String> cloudflareMissing;
+  final bool cloudflareReady;
+  final List<String> creationMissing;
+  final String creationModel;
+  final GenerativeProvider creationProvider;
+  final bool creationReady;
+  final List<String> decisionMissing;
+  final String decisionModel;
+  final DecisionProvider decisionProvider;
+  final bool decisionReady;
+  final bool githubReady;
+  final String? publicBaseDomain;
+  final List<String> ragMissing;
+  final String ragModel;
+  final GenerativeProvider ragProvider;
+  final bool ragReady;
+  final bool telegramReady;
+  final String? webEnginePublicUrl;
+
+  factory CapabilityReadiness.fromJson(Map<String, dynamic> json) {
+    return CapabilityReadiness(
+      cloudflareMissing: json['cloudflare_missing'] == null ? const <String>[] : (json['cloudflare_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      cloudflareReady: json['cloudflare_ready'] as bool? ?? false,
+      creationMissing: json['creation_missing'] == null ? const <String>[] : (json['creation_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      creationModel: json['creation_model'] as String? ?? 'gemini-4-hydrogen',
+      creationProvider: json['creation_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['creation_provider'] as String),
+      creationReady: json['creation_ready'] as bool? ?? false,
+      decisionMissing: json['decision_missing'] == null ? const <String>[] : (json['decision_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      decisionModel: json['decision_model'] as String? ?? 'gemini-decision-1',
+      decisionProvider: json['decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['decision_provider'] as String),
+      decisionReady: json['decision_ready'] as bool? ?? false,
+      githubReady: json['github_ready'] as bool? ?? false,
+      publicBaseDomain: json['public_base_domain'] as String?,
+      ragMissing: json['rag_missing'] == null ? const <String>[] : (json['rag_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      ragModel: json['rag_model'] as String? ?? 'gemini-4-hydrogen',
+      ragProvider: json['rag_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['rag_provider'] as String),
+      ragReady: json['rag_ready'] as bool? ?? false,
+      telegramReady: json['telegram_ready'] as bool? ?? false,
+      webEnginePublicUrl: json['web_engine_public_url'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'cloudflare_missing': cloudflareMissing,
+      'cloudflare_ready': cloudflareReady,
+      'creation_missing': creationMissing,
+      'creation_model': creationModel,
+      'creation_provider': creationProvider.toJson(),
+      'creation_ready': creationReady,
+      'decision_missing': decisionMissing,
+      'decision_model': decisionModel,
+      'decision_provider': decisionProvider.toJson(),
+      'decision_ready': decisionReady,
+      'github_ready': githubReady,
+      if (publicBaseDomain case final v?) 'public_base_domain': v,
+      'rag_missing': ragMissing,
+      'rag_model': ragModel,
+      'rag_provider': ragProvider.toJson(),
+      'rag_ready': ragReady,
+      'telegram_ready': telegramReady,
+      if (webEnginePublicUrl case final v?) 'web_engine_public_url': v,
+    };
+  }
+
+  CapabilityReadiness copyWith({
+    List<String>? cloudflareMissing,
+    bool? cloudflareReady,
+    List<String>? creationMissing,
+    String? creationModel,
+    GenerativeProvider? creationProvider,
+    bool? creationReady,
+    List<String>? decisionMissing,
+    String? decisionModel,
+    DecisionProvider? decisionProvider,
+    bool? decisionReady,
+    bool? githubReady,
+    Object? publicBaseDomain = _unset,
+    List<String>? ragMissing,
+    String? ragModel,
+    GenerativeProvider? ragProvider,
+    bool? ragReady,
+    bool? telegramReady,
+    Object? webEnginePublicUrl = _unset,
+  }) {
+    return CapabilityReadiness(
+      cloudflareMissing: cloudflareMissing ?? this.cloudflareMissing,
+      cloudflareReady: cloudflareReady ?? this.cloudflareReady,
+      creationMissing: creationMissing ?? this.creationMissing,
+      creationModel: creationModel ?? this.creationModel,
+      creationProvider: creationProvider ?? this.creationProvider,
+      creationReady: creationReady ?? this.creationReady,
+      decisionMissing: decisionMissing ?? this.decisionMissing,
+      decisionModel: decisionModel ?? this.decisionModel,
+      decisionProvider: decisionProvider ?? this.decisionProvider,
+      decisionReady: decisionReady ?? this.decisionReady,
+      githubReady: githubReady ?? this.githubReady,
+      publicBaseDomain: identical(publicBaseDomain, _unset) ? this.publicBaseDomain : publicBaseDomain as String?,
+      ragMissing: ragMissing ?? this.ragMissing,
+      ragModel: ragModel ?? this.ragModel,
+      ragProvider: ragProvider ?? this.ragProvider,
+      ragReady: ragReady ?? this.ragReady,
+      telegramReady: telegramReady ?? this.telegramReady,
+      webEnginePublicUrl: identical(webEnginePublicUrl, _unset) ? this.webEnginePublicUrl : webEnginePublicUrl as String?,
     );
   }
 }
@@ -1549,6 +1695,53 @@ class DecisionQuestionSpec {
   }
 }
 
+/// Confirmation payload after deleting a persisted plan or published site.
+class DeleteResourceResponse {
+  const DeleteResourceResponse({
+    this.deleted = true,
+    this.message = 'Resource deleted successfully.',
+    required this.resourceId,
+    required this.resourceType,
+  });
+
+  final bool deleted;
+  final String message;
+  final String resourceId;
+  final String resourceType;
+
+  factory DeleteResourceResponse.fromJson(Map<String, dynamic> json) {
+    return DeleteResourceResponse(
+      deleted: json['deleted'] as bool? ?? true,
+      message: json['message'] as String? ?? 'Resource deleted successfully.',
+      resourceId: json['resource_id'] as String,
+      resourceType: json['resource_type'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'deleted': deleted,
+      'message': message,
+      'resource_id': resourceId,
+      'resource_type': resourceType,
+    };
+  }
+
+  DeleteResourceResponse copyWith({
+    bool? deleted,
+    String? message,
+    String? resourceId,
+    String? resourceType,
+  }) {
+    return DeleteResourceResponse(
+      deleted: deleted ?? this.deleted,
+      message: message ?? this.message,
+      resourceId: resourceId ?? this.resourceId,
+      resourceType: resourceType ?? this.resourceType,
+    );
+  }
+}
+
 /// Styles Refero visual token configuration shared with Astro + Tailwind.
 class DesignTokens {
   const DesignTokens({
@@ -1687,6 +1880,47 @@ class DiscoveredModelInfo {
       supportedEfforts: supportedEfforts ?? this.supportedEfforts,
       supportsDecision: supportsDecision ?? this.supportsDecision,
       supportsGenerative: supportsGenerative ?? this.supportsGenerative,
+    );
+  }
+}
+
+/// Optional overrides when duplicating a persisted SiteBlueprint.
+class DuplicatePlanRequest {
+  const DuplicatePlanRequest({
+    this.newSiteId,
+    this.newSiteTitle,
+    this.newSubdomain,
+  });
+
+  final String? newSiteId;
+  final String? newSiteTitle;
+  final String? newSubdomain;
+
+  factory DuplicatePlanRequest.fromJson(Map<String, dynamic> json) {
+    return DuplicatePlanRequest(
+      newSiteId: json['new_site_id'] as String?,
+      newSiteTitle: json['new_site_title'] as String?,
+      newSubdomain: json['new_subdomain'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (newSiteId case final v?) 'new_site_id': v,
+      if (newSiteTitle case final v?) 'new_site_title': v,
+      if (newSubdomain case final v?) 'new_subdomain': v,
+    };
+  }
+
+  DuplicatePlanRequest copyWith({
+    Object? newSiteId = _unset,
+    Object? newSiteTitle = _unset,
+    Object? newSubdomain = _unset,
+  }) {
+    return DuplicatePlanRequest(
+      newSiteId: identical(newSiteId, _unset) ? this.newSiteId : newSiteId as String?,
+      newSiteTitle: identical(newSiteTitle, _unset) ? this.newSiteTitle : newSiteTitle as String?,
+      newSubdomain: identical(newSubdomain, _unset) ? this.newSubdomain : newSubdomain as String?,
     );
   }
 }
@@ -2414,7 +2648,6 @@ class HealthResponse {
 /// Per-widget inference routing, quota, fallback, and cache specification.
 class InferenceBinding {
   const InferenceBinding({
-    this.allowVisitorByok = false,
     required this.bindingId,
     this.cache = const CachePolicy(),
     this.decisionQuestions = const <DecisionQuestionSpec>[],
@@ -2435,7 +2668,6 @@ class InferenceBinding {
     required this.widgetId,
   });
 
-  final bool allowVisitorByok;
   final String bindingId;
   final CachePolicy cache;
   final List<DecisionQuestionSpec> decisionQuestions;
@@ -2457,7 +2689,6 @@ class InferenceBinding {
 
   factory InferenceBinding.fromJson(Map<String, dynamic> json) {
     return InferenceBinding(
-      allowVisitorByok: json['allow_visitor_byok'] as bool? ?? false,
       bindingId: json['binding_id'] as String,
       cache: json['cache'] == null ? const CachePolicy() : CachePolicy.fromJson(Map<String, dynamic>.from(json['cache'] as Map<dynamic, dynamic>)),
       decisionQuestions: json['decision_questions'] == null ? const <DecisionQuestionSpec>[] : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -2481,7 +2712,6 @@ class InferenceBinding {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'allow_visitor_byok': allowVisitorByok,
       'binding_id': bindingId,
       'cache': cache.toJson(),
       'decision_questions': decisionQuestions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
@@ -2504,7 +2734,6 @@ class InferenceBinding {
   }
 
   InferenceBinding copyWith({
-    bool? allowVisitorByok,
     String? bindingId,
     CachePolicy? cache,
     List<DecisionQuestionSpec>? decisionQuestions,
@@ -2525,7 +2754,6 @@ class InferenceBinding {
     String? widgetId,
   }) {
     return InferenceBinding(
-      allowVisitorByok: allowVisitorByok ?? this.allowVisitorByok,
       bindingId: bindingId ?? this.bindingId,
       cache: cache ?? this.cache,
       decisionQuestions: decisionQuestions ?? this.decisionQuestions,
@@ -2544,6 +2772,41 @@ class InferenceBinding {
       topK: topK ?? this.topK,
       useVertexAi: useVertexAi ?? this.useVertexAi,
       widgetId: widgetId ?? this.widgetId,
+    );
+  }
+}
+
+/// Persisted SiteBlueprint catalog stored in Firestore.
+class ListPlansResponse {
+  const ListPlansResponse({
+    required this.plans,
+    required this.total,
+  });
+
+  final List<PlanSummary> plans;
+  final int total;
+
+  factory ListPlansResponse.fromJson(Map<String, dynamic> json) {
+    return ListPlansResponse(
+      plans: (json['plans'] as List<dynamic>).map<PlanSummary>((dynamic e) => PlanSummary.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'plans': plans.map((PlanSummary e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  ListPlansResponse copyWith({
+    List<PlanSummary>? plans,
+    int? total,
+  }) {
+    return ListPlansResponse(
+      plans: plans ?? this.plans,
+      total: total ?? this.total,
     );
   }
 }
@@ -2757,6 +3020,7 @@ class PageSpec {
 /// Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan.
 class PlanSiteRequest {
   const PlanSiteRequest({
+    this.decisionModel,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     required this.goalPrompt,
     this.plannerEffort = ReasoningEffort.high,
@@ -2765,14 +3029,18 @@ class PlanSiteRequest {
     this.plannerProvider,
     this.preferredDecisionProvider = DecisionProvider.geminiDecisions,
     this.preferredTheme = StyleTheme.bento,
+    this.ragEffort,
+    this.ragModel,
+    this.ragProvider,
     this.requestedSections = const <PlannedSectionType>[],
     required this.siteId,
     required this.siteTitle,
     this.sources = const <ContextSource>[],
-    required this.subdomain,
+    this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
   });
 
+  final String? decisionModel;
   final DeploymentTarget deploymentTarget;
   final String goalPrompt;
   final ReasoningEffort plannerEffort;
@@ -2781,15 +3049,19 @@ class PlanSiteRequest {
   final GenerativeProvider? plannerProvider;
   final DecisionProvider preferredDecisionProvider;
   final StyleTheme preferredTheme;
+  final ReasoningEffort? ragEffort;
+  final String? ragModel;
+  final GenerativeProvider? ragProvider;
   final List<PlannedSectionType> requestedSections;
   final String siteId;
   final String siteTitle;
   final List<ContextSource> sources;
-  final String subdomain;
+  final String? subdomain;
   final List<LocaleCode> supportedLocales;
 
   factory PlanSiteRequest.fromJson(Map<String, dynamic> json) {
     return PlanSiteRequest(
+      decisionModel: json['decision_model'] as String?,
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       goalPrompt: json['goal_prompt'] as String,
       plannerEffort: json['planner_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['planner_effort'] as String),
@@ -2798,17 +3070,21 @@ class PlanSiteRequest {
       plannerProvider: json['planner_provider'] == null ? null : GenerativeProvider.fromJson(json['planner_provider'] as String),
       preferredDecisionProvider: json['preferred_decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['preferred_decision_provider'] as String),
       preferredTheme: json['preferred_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['preferred_theme'] as String),
+      ragEffort: json['rag_effort'] == null ? null : ReasoningEffort.fromJson(json['rag_effort'] as String),
+      ragModel: json['rag_model'] as String?,
+      ragProvider: json['rag_provider'] == null ? null : GenerativeProvider.fromJson(json['rag_provider'] as String),
       requestedSections: json['requested_sections'] == null ? const <PlannedSectionType>[] : (json['requested_sections'] as List<dynamic>).map<PlannedSectionType>((dynamic e) => PlannedSectionType.fromJson(e as String)).toList(),
       siteId: json['site_id'] as String,
       siteTitle: json['site_title'] as String,
       sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
-      subdomain: json['subdomain'] as String,
+      subdomain: json['subdomain'] as String?,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (decisionModel case final v?) 'decision_model': v,
       'deployment_target': deploymentTarget.toJson(),
       'goal_prompt': goalPrompt,
       'planner_effort': plannerEffort.toJson(),
@@ -2817,16 +3093,20 @@ class PlanSiteRequest {
       if (plannerProvider case final v?) 'planner_provider': v.toJson(),
       'preferred_decision_provider': preferredDecisionProvider.toJson(),
       'preferred_theme': preferredTheme.toJson(),
+      if (ragEffort case final v?) 'rag_effort': v.toJson(),
+      if (ragModel case final v?) 'rag_model': v,
+      if (ragProvider case final v?) 'rag_provider': v.toJson(),
       'requested_sections': requestedSections.map((PlannedSectionType e) => e.toJson()).toList(),
       'site_id': siteId,
       'site_title': siteTitle,
       'sources': sources.map((ContextSource e) => e.toJson()).toList(),
-      'subdomain': subdomain,
+      if (subdomain case final v?) 'subdomain': v,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
     };
   }
 
   PlanSiteRequest copyWith({
+    Object? decisionModel = _unset,
     DeploymentTarget? deploymentTarget,
     String? goalPrompt,
     ReasoningEffort? plannerEffort,
@@ -2835,14 +3115,18 @@ class PlanSiteRequest {
     Object? plannerProvider = _unset,
     DecisionProvider? preferredDecisionProvider,
     StyleTheme? preferredTheme,
+    Object? ragEffort = _unset,
+    Object? ragModel = _unset,
+    Object? ragProvider = _unset,
     List<PlannedSectionType>? requestedSections,
     String? siteId,
     String? siteTitle,
     List<ContextSource>? sources,
-    String? subdomain,
+    Object? subdomain = _unset,
     List<LocaleCode>? supportedLocales,
   }) {
     return PlanSiteRequest(
+      decisionModel: identical(decisionModel, _unset) ? this.decisionModel : decisionModel as String?,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       goalPrompt: goalPrompt ?? this.goalPrompt,
       plannerEffort: plannerEffort ?? this.plannerEffort,
@@ -2851,11 +3135,14 @@ class PlanSiteRequest {
       plannerProvider: identical(plannerProvider, _unset) ? this.plannerProvider : plannerProvider as GenerativeProvider?,
       preferredDecisionProvider: preferredDecisionProvider ?? this.preferredDecisionProvider,
       preferredTheme: preferredTheme ?? this.preferredTheme,
+      ragEffort: identical(ragEffort, _unset) ? this.ragEffort : ragEffort as ReasoningEffort?,
+      ragModel: identical(ragModel, _unset) ? this.ragModel : ragModel as String?,
+      ragProvider: identical(ragProvider, _unset) ? this.ragProvider : ragProvider as GenerativeProvider?,
       requestedSections: requestedSections ?? this.requestedSections,
       siteId: siteId ?? this.siteId,
       siteTitle: siteTitle ?? this.siteTitle,
       sources: sources ?? this.sources,
-      subdomain: subdomain ?? this.subdomain,
+      subdomain: identical(subdomain, _unset) ? this.subdomain : subdomain as String?,
       supportedLocales: supportedLocales ?? this.supportedLocales,
     );
   }
@@ -2898,6 +3185,95 @@ class PlanSiteResponse {
       blueprint: blueprint ?? this.blueprint,
       latencyMs: latencyMs ?? this.latencyMs,
       plannerProviderUsed: plannerProviderUsed ?? this.plannerProviderUsed,
+    );
+  }
+}
+
+/// Compact persisted SiteBlueprint descriptor for Revisar Planes listing.
+class PlanSummary {
+  const PlanSummary({
+    required this.blueprintId,
+    required this.createdAt,
+    this.deploymentTarget = DeploymentTarget.gcpPrimary,
+    this.hasPublishedSite = false,
+    required this.recommendedTheme,
+    this.sectionsCount = 0,
+    required this.siteId,
+    required this.siteTitle,
+    this.sourcesCount = 0,
+    required this.subdomain,
+    required this.updatedAt,
+  });
+
+  final String blueprintId;
+  final DateTime createdAt;
+  final DeploymentTarget deploymentTarget;
+  final bool hasPublishedSite;
+  final StyleTheme recommendedTheme;
+  final int sectionsCount;
+  final String siteId;
+  final String siteTitle;
+  final int sourcesCount;
+  final String subdomain;
+  final DateTime updatedAt;
+
+  factory PlanSummary.fromJson(Map<String, dynamic> json) {
+    return PlanSummary(
+      blueprintId: json['blueprint_id'] as String,
+      createdAt: DateTime.parse(json['created_at'] as String),
+      deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
+      hasPublishedSite: json['has_published_site'] as bool? ?? false,
+      recommendedTheme: StyleTheme.fromJson(json['recommended_theme'] as String),
+      sectionsCount: (json['sections_count'] as num?)?.toInt() ?? 0,
+      siteId: json['site_id'] as String,
+      siteTitle: json['site_title'] as String,
+      sourcesCount: (json['sources_count'] as num?)?.toInt() ?? 0,
+      subdomain: json['subdomain'] as String,
+      updatedAt: DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint_id': blueprintId,
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'deployment_target': deploymentTarget.toJson(),
+      'has_published_site': hasPublishedSite,
+      'recommended_theme': recommendedTheme.toJson(),
+      'sections_count': sectionsCount,
+      'site_id': siteId,
+      'site_title': siteTitle,
+      'sources_count': sourcesCount,
+      'subdomain': subdomain,
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
+  PlanSummary copyWith({
+    String? blueprintId,
+    DateTime? createdAt,
+    DeploymentTarget? deploymentTarget,
+    bool? hasPublishedSite,
+    StyleTheme? recommendedTheme,
+    int? sectionsCount,
+    String? siteId,
+    String? siteTitle,
+    int? sourcesCount,
+    String? subdomain,
+    DateTime? updatedAt,
+  }) {
+    return PlanSummary(
+      blueprintId: blueprintId ?? this.blueprintId,
+      createdAt: createdAt ?? this.createdAt,
+      deploymentTarget: deploymentTarget ?? this.deploymentTarget,
+      hasPublishedSite: hasPublishedSite ?? this.hasPublishedSite,
+      recommendedTheme: recommendedTheme ?? this.recommendedTheme,
+      sectionsCount: sectionsCount ?? this.sectionsCount,
+      siteId: siteId ?? this.siteId,
+      siteTitle: siteTitle ?? this.siteTitle,
+      sourcesCount: sourcesCount ?? this.sourcesCount,
+      subdomain: subdomain ?? this.subdomain,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }
@@ -3120,6 +3496,77 @@ class RateLimitPolicy {
   }
 }
 
+/// Public tenant resolution payload for Astro web_engine (root or subdomain).
+class ResolveSiteResponse {
+  const ResolveSiteResponse({
+    this.found = false,
+    this.isRootPortfolio = false,
+    this.maintenanceMode = false,
+    this.reason = 'ok',
+    this.siteId,
+    this.siteSpec,
+    this.siteTitle,
+    this.subdomain,
+  });
+
+  final bool found;
+  final bool isRootPortfolio;
+  final bool maintenanceMode;
+  final String reason;
+  final String? siteId;
+  final SiteSpec? siteSpec;
+  final String? siteTitle;
+  final String? subdomain;
+
+  factory ResolveSiteResponse.fromJson(Map<String, dynamic> json) {
+    return ResolveSiteResponse(
+      found: json['found'] as bool? ?? false,
+      isRootPortfolio: json['is_root_portfolio'] as bool? ?? false,
+      maintenanceMode: json['maintenance_mode'] as bool? ?? false,
+      reason: json['reason'] as String? ?? 'ok',
+      siteId: json['site_id'] as String?,
+      siteSpec: json['site_spec'] == null ? null : SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+      siteTitle: json['site_title'] as String?,
+      subdomain: json['subdomain'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'found': found,
+      'is_root_portfolio': isRootPortfolio,
+      'maintenance_mode': maintenanceMode,
+      'reason': reason,
+      if (siteId case final v?) 'site_id': v,
+      if (siteSpec case final v?) 'site_spec': v.toJson(),
+      if (siteTitle case final v?) 'site_title': v,
+      if (subdomain case final v?) 'subdomain': v,
+    };
+  }
+
+  ResolveSiteResponse copyWith({
+    bool? found,
+    bool? isRootPortfolio,
+    bool? maintenanceMode,
+    String? reason,
+    Object? siteId = _unset,
+    Object? siteSpec = _unset,
+    Object? siteTitle = _unset,
+    Object? subdomain = _unset,
+  }) {
+    return ResolveSiteResponse(
+      found: found ?? this.found,
+      isRootPortfolio: isRootPortfolio ?? this.isRootPortfolio,
+      maintenanceMode: maintenanceMode ?? this.maintenanceMode,
+      reason: reason ?? this.reason,
+      siteId: identical(siteId, _unset) ? this.siteId : siteId as String?,
+      siteSpec: identical(siteSpec, _unset) ? this.siteSpec : siteSpec as SiteSpec?,
+      siteTitle: identical(siteTitle, _unset) ? this.siteTitle : siteTitle as String?,
+      subdomain: identical(subdomain, _unset) ? this.subdomain : subdomain as String?,
+    );
+  }
+}
+
 /// Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.
 class SandboxIframeConfig {
   const SandboxIframeConfig({
@@ -3171,7 +3618,7 @@ class SecretStatusItem {
     required this.label,
     this.maskedValue = '',
     required this.secretKey,
-    this.storageTarget = SecretStorageTarget.gcp,
+    this.storageTarget = SecretStorageTarget.firestoreAes256Gcm,
     this.updatedAt,
   });
 
@@ -3194,7 +3641,7 @@ class SecretStatusItem {
       label: json['label'] as String,
       maskedValue: json['masked_value'] as String? ?? '',
       secretKey: SecretProviderKey.fromJson(json['secret_key'] as String),
-      storageTarget: json['storage_target'] == null ? SecretStorageTarget.gcp : SecretStorageTarget.fromJson(json['storage_target'] as String),
+      storageTarget: json['storage_target'] == null ? SecretStorageTarget.firestoreAes256Gcm : SecretStorageTarget.fromJson(json['storage_target'] as String),
       updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
     );
   }
@@ -3244,8 +3691,9 @@ class SectionBlueprint {
     this.enabled = true,
     this.layoutVariant = 'grid',
     required this.order,
+    this.purposeInstructions = '',
     this.recommendedByAi = true,
-    this.sandboxHtmlAllowed = false,
+    this.referenceSources = const <ContextSource>[],
     required this.sectionId,
     this.sectionType = PlannedSectionType.catalogDb,
     required this.storageStrategy,
@@ -3257,8 +3705,9 @@ class SectionBlueprint {
   final bool enabled;
   final String layoutVariant;
   final int order;
+  final String purposeInstructions;
   final bool recommendedByAi;
-  final bool sandboxHtmlAllowed;
+  final List<ContextSource> referenceSources;
   final String sectionId;
   final PlannedSectionType sectionType;
   final StorageStrategy storageStrategy;
@@ -3271,8 +3720,9 @@ class SectionBlueprint {
       enabled: json['enabled'] as bool? ?? true,
       layoutVariant: json['layout_variant'] as String? ?? 'grid',
       order: (json['order'] as num).toInt(),
+      purposeInstructions: json['purpose_instructions'] as String? ?? '',
       recommendedByAi: json['recommended_by_ai'] as bool? ?? true,
-      sandboxHtmlAllowed: json['sandbox_html_allowed'] as bool? ?? false,
+      referenceSources: json['reference_sources'] == null ? const <ContextSource>[] : (json['reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       sectionId: json['section_id'] as String,
       sectionType: json['section_type'] == null ? PlannedSectionType.catalogDb : PlannedSectionType.fromJson(json['section_type'] as String),
       storageStrategy: StorageStrategy.fromJson(json['storage_strategy'] as String),
@@ -3287,8 +3737,9 @@ class SectionBlueprint {
       'enabled': enabled,
       'layout_variant': layoutVariant,
       'order': order,
+      'purpose_instructions': purposeInstructions,
       'recommended_by_ai': recommendedByAi,
-      'sandbox_html_allowed': sandboxHtmlAllowed,
+      'reference_sources': referenceSources.map((ContextSource e) => e.toJson()).toList(),
       'section_id': sectionId,
       'section_type': sectionType.toJson(),
       'storage_strategy': storageStrategy.toJson(),
@@ -3302,8 +3753,9 @@ class SectionBlueprint {
     bool? enabled,
     String? layoutVariant,
     int? order,
+    String? purposeInstructions,
     bool? recommendedByAi,
-    bool? sandboxHtmlAllowed,
+    List<ContextSource>? referenceSources,
     String? sectionId,
     PlannedSectionType? sectionType,
     StorageStrategy? storageStrategy,
@@ -3315,8 +3767,9 @@ class SectionBlueprint {
       enabled: enabled ?? this.enabled,
       layoutVariant: layoutVariant ?? this.layoutVariant,
       order: order ?? this.order,
+      purposeInstructions: purposeInstructions ?? this.purposeInstructions,
       recommendedByAi: recommendedByAi ?? this.recommendedByAi,
-      sandboxHtmlAllowed: sandboxHtmlAllowed ?? this.sandboxHtmlAllowed,
+      referenceSources: referenceSources ?? this.referenceSources,
       sectionId: sectionId ?? this.sectionId,
       sectionType: sectionType ?? this.sectionType,
       storageStrategy: storageStrategy ?? this.storageStrategy,
@@ -3640,6 +4093,9 @@ class SiteSpec {
     this.exportConfig = const ExportConfig(),
     this.i18nDictionary = const <String, Map<String, String>>{},
     this.inferenceBindings = const <InferenceBinding>[],
+    this.isRootPortfolio = false,
+    this.liveUrls = const <String>[],
+    this.maintenanceMode = false,
     this.mediaCatalogue = const <MediaAssetRef>[],
     this.pages = const <PageSpec>[],
     required this.publishedAt,
@@ -3661,6 +4117,9 @@ class SiteSpec {
   final ExportConfig exportConfig;
   final Map<String, Map<String, String>> i18nDictionary;
   final List<InferenceBinding> inferenceBindings;
+  final bool isRootPortfolio;
+  final List<String> liveUrls;
+  final bool maintenanceMode;
   final List<MediaAssetRef> mediaCatalogue;
   final List<PageSpec> pages;
   final DateTime publishedAt;
@@ -3683,6 +4142,9 @@ class SiteSpec {
       exportConfig: json['export_config'] == null ? const ExportConfig() : ExportConfig.fromJson(Map<String, dynamic>.from(json['export_config'] as Map<dynamic, dynamic>)),
       i18nDictionary: json['i18n_dictionary'] == null ? const <String, Map<String, String>>{} : (json['i18n_dictionary'] as Map<dynamic, dynamic>).map<String, Map<String, String>>((dynamic k, dynamic v) => MapEntry<String, Map<String, String>>(k as String, (v as Map<dynamic, dynamic>).map<String, String>((dynamic ik, dynamic iv) => MapEntry<String, String>(ik as String, iv as String)))),
       inferenceBindings: json['inference_bindings'] == null ? const <InferenceBinding>[] : (json['inference_bindings'] as List<dynamic>).map<InferenceBinding>((dynamic e) => InferenceBinding.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      isRootPortfolio: json['is_root_portfolio'] as bool? ?? false,
+      liveUrls: json['live_urls'] == null ? const <String>[] : (json['live_urls'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      maintenanceMode: json['maintenance_mode'] as bool? ?? false,
       mediaCatalogue: json['media_catalogue'] == null ? const <MediaAssetRef>[] : (json['media_catalogue'] as List<dynamic>).map<MediaAssetRef>((dynamic e) => MediaAssetRef.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       pages: json['pages'] == null ? const <PageSpec>[] : (json['pages'] as List<dynamic>).map<PageSpec>((dynamic e) => PageSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       publishedAt: DateTime.parse(json['published_at'] as String),
@@ -3707,6 +4169,9 @@ class SiteSpec {
       'export_config': exportConfig.toJson(),
       'i18n_dictionary': i18nDictionary,
       'inference_bindings': inferenceBindings.map((InferenceBinding e) => e.toJson()).toList(),
+      'is_root_portfolio': isRootPortfolio,
+      'live_urls': liveUrls,
+      'maintenance_mode': maintenanceMode,
       'media_catalogue': mediaCatalogue.map((MediaAssetRef e) => e.toJson()).toList(),
       'pages': pages.map((PageSpec e) => e.toJson()).toList(),
       'published_at': publishedAt.toUtc().toIso8601String(),
@@ -3730,6 +4195,9 @@ class SiteSpec {
     ExportConfig? exportConfig,
     Map<String, Map<String, String>>? i18nDictionary,
     List<InferenceBinding>? inferenceBindings,
+    bool? isRootPortfolio,
+    List<String>? liveUrls,
+    bool? maintenanceMode,
     List<MediaAssetRef>? mediaCatalogue,
     List<PageSpec>? pages,
     DateTime? publishedAt,
@@ -3751,6 +4219,9 @@ class SiteSpec {
       exportConfig: exportConfig ?? this.exportConfig,
       i18nDictionary: i18nDictionary ?? this.i18nDictionary,
       inferenceBindings: inferenceBindings ?? this.inferenceBindings,
+      isRootPortfolio: isRootPortfolio ?? this.isRootPortfolio,
+      liveUrls: liveUrls ?? this.liveUrls,
+      maintenanceMode: maintenanceMode ?? this.maintenanceMode,
       mediaCatalogue: mediaCatalogue ?? this.mediaCatalogue,
       pages: pages ?? this.pages,
       publishedAt: publishedAt ?? this.publishedAt,
@@ -3765,12 +4236,63 @@ class SiteSpec {
   }
 }
 
+/// Result after updating site maintenance or root portfolio assignment.
+class SiteStateUpdateResponse {
+  const SiteStateUpdateResponse({
+    this.cloudflareRepublished = false,
+    this.previousRootSiteId,
+    required this.siteSpec,
+    required this.summary,
+  });
+
+  final bool cloudflareRepublished;
+  final String? previousRootSiteId;
+  final SiteSpec siteSpec;
+  final SiteSummary summary;
+
+  factory SiteStateUpdateResponse.fromJson(Map<String, dynamic> json) {
+    return SiteStateUpdateResponse(
+      cloudflareRepublished: json['cloudflare_republished'] as bool? ?? false,
+      previousRootSiteId: json['previous_root_site_id'] as String?,
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+      summary: SiteSummary.fromJson(Map<String, dynamic>.from(json['summary'] as Map<dynamic, dynamic>)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'cloudflare_republished': cloudflareRepublished,
+      if (previousRootSiteId case final v?) 'previous_root_site_id': v,
+      'site_spec': siteSpec.toJson(),
+      'summary': summary.toJson(),
+    };
+  }
+
+  SiteStateUpdateResponse copyWith({
+    bool? cloudflareRepublished,
+    Object? previousRootSiteId = _unset,
+    SiteSpec? siteSpec,
+    SiteSummary? summary,
+  }) {
+    return SiteStateUpdateResponse(
+      cloudflareRepublished: cloudflareRepublished ?? this.cloudflareRepublished,
+      previousRootSiteId: identical(previousRootSiteId, _unset) ? this.previousRootSiteId : previousRootSiteId as String?,
+      siteSpec: siteSpec ?? this.siteSpec,
+      summary: summary ?? this.summary,
+    );
+  }
+}
+
 /// Compact site descriptor for Admin listings and MCP status queries.
 class SiteSummary {
   const SiteSummary({
+    this.blueprintId,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.estimatedMonthlyCostUsd = 0.0,
+    this.isRootPortfolio = false,
     this.lastSyncedAt,
+    this.liveUrls = const <String>[],
+    this.maintenanceMode = false,
     this.publishedVersion,
     required this.siteId,
     required this.siteTitle,
@@ -3779,9 +4301,13 @@ class SiteSummary {
     required this.theme,
   });
 
+  final String? blueprintId;
   final DeploymentTarget deploymentTarget;
   final double estimatedMonthlyCostUsd;
+  final bool isRootPortfolio;
   final DateTime? lastSyncedAt;
+  final List<String> liveUrls;
+  final bool maintenanceMode;
   final int? publishedVersion;
   final String siteId;
   final String siteTitle;
@@ -3791,9 +4317,13 @@ class SiteSummary {
 
   factory SiteSummary.fromJson(Map<String, dynamic> json) {
     return SiteSummary(
+      blueprintId: json['blueprint_id'] as String?,
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       estimatedMonthlyCostUsd: (json['estimated_monthly_cost_usd'] as num?)?.toDouble() ?? 0.0,
+      isRootPortfolio: json['is_root_portfolio'] as bool? ?? false,
       lastSyncedAt: json['last_synced_at'] == null ? null : DateTime.parse(json['last_synced_at'] as String),
+      liveUrls: json['live_urls'] == null ? const <String>[] : (json['live_urls'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      maintenanceMode: json['maintenance_mode'] as bool? ?? false,
       publishedVersion: (json['published_version'] as num?)?.toInt(),
       siteId: json['site_id'] as String,
       siteTitle: json['site_title'] as String,
@@ -3805,9 +4335,13 @@ class SiteSummary {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (blueprintId case final v?) 'blueprint_id': v,
       'deployment_target': deploymentTarget.toJson(),
       'estimated_monthly_cost_usd': estimatedMonthlyCostUsd,
+      'is_root_portfolio': isRootPortfolio,
       if (lastSyncedAt case final v?) 'last_synced_at': v.toUtc().toIso8601String(),
+      'live_urls': liveUrls,
+      'maintenance_mode': maintenanceMode,
       if (publishedVersion case final v?) 'published_version': v,
       'site_id': siteId,
       'site_title': siteTitle,
@@ -3818,9 +4352,13 @@ class SiteSummary {
   }
 
   SiteSummary copyWith({
+    Object? blueprintId = _unset,
     DeploymentTarget? deploymentTarget,
     double? estimatedMonthlyCostUsd,
+    bool? isRootPortfolio,
     Object? lastSyncedAt = _unset,
+    List<String>? liveUrls,
+    bool? maintenanceMode,
     Object? publishedVersion = _unset,
     String? siteId,
     String? siteTitle,
@@ -3829,9 +4367,13 @@ class SiteSummary {
     StyleTheme? theme,
   }) {
     return SiteSummary(
+      blueprintId: identical(blueprintId, _unset) ? this.blueprintId : blueprintId as String?,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       estimatedMonthlyCostUsd: estimatedMonthlyCostUsd ?? this.estimatedMonthlyCostUsd,
+      isRootPortfolio: isRootPortfolio ?? this.isRootPortfolio,
       lastSyncedAt: identical(lastSyncedAt, _unset) ? this.lastSyncedAt : lastSyncedAt as DateTime?,
+      liveUrls: liveUrls ?? this.liveUrls,
+      maintenanceMode: maintenanceMode ?? this.maintenanceMode,
       publishedVersion: identical(publishedVersion, _unset) ? this.publishedVersion : publishedVersion as int?,
       siteId: siteId ?? this.siteId,
       siteTitle: siteTitle ?? this.siteTitle,
@@ -3936,13 +4478,48 @@ class SyncSiteResponse {
   }
 }
 
+/// Toggle maintenance mode or assign the single root portfolio flag.
+class UpdateSiteStateRequest {
+  const UpdateSiteStateRequest({
+    this.isRootPortfolio,
+    this.maintenanceMode,
+  });
+
+  final bool? isRootPortfolio;
+  final bool? maintenanceMode;
+
+  factory UpdateSiteStateRequest.fromJson(Map<String, dynamic> json) {
+    return UpdateSiteStateRequest(
+      isRootPortfolio: json['is_root_portfolio'] as bool?,
+      maintenanceMode: json['maintenance_mode'] as bool?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (isRootPortfolio case final v?) 'is_root_portfolio': v,
+      if (maintenanceMode case final v?) 'maintenance_mode': v,
+    };
+  }
+
+  UpdateSiteStateRequest copyWith({
+    Object? isRootPortfolio = _unset,
+    Object? maintenanceMode = _unset,
+  }) {
+    return UpdateSiteStateRequest(
+      isRootPortfolio: identical(isRootPortfolio, _unset) ? this.isRootPortfolio : isRootPortfolio as bool?,
+      maintenanceMode: identical(maintenanceMode, _unset) ? this.maintenanceMode : maintenanceMode as bool?,
+    );
+  }
+}
+
 /// Write-only payload to encrypt and persist an API key with optional auto-expiration.
 class UpsertSecretRequest {
   const UpsertSecretRequest({
     this.expiresAt,
     required this.secretKey,
     required this.secretValue,
-    this.storageTarget = SecretStorageTarget.gcp,
+    this.storageTarget = SecretStorageTarget.firestoreAes256Gcm,
   });
 
   final DateTime? expiresAt;
@@ -3955,7 +4532,7 @@ class UpsertSecretRequest {
       expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
       secretKey: SecretProviderKey.fromJson(json['secret_key'] as String),
       secretValue: json['secret_value'] as String,
-      storageTarget: json['storage_target'] == null ? SecretStorageTarget.gcp : SecretStorageTarget.fromJson(json['storage_target'] as String),
+      storageTarget: json['storage_target'] == null ? SecretStorageTarget.firestoreAes256Gcm : SecretStorageTarget.fromJson(json['storage_target'] as String),
     );
   }
 
@@ -4038,7 +4615,6 @@ class ValidationError {
 /// Unified runtime request from Astro React islands routed via Data Plane.
 class VisitorAIActionRequest {
   const VisitorAIActionRequest({
-    this.byokApiKey,
     this.decisionQuestions,
     this.filters = const <String, String>{},
     required this.inputText,
@@ -4046,7 +4622,6 @@ class VisitorAIActionRequest {
     required this.widgetId,
   });
 
-  final String? byokApiKey;
   final List<DecisionQuestionSpec>? decisionQuestions;
   final Map<String, String> filters;
   final String inputText;
@@ -4055,7 +4630,6 @@ class VisitorAIActionRequest {
 
   factory VisitorAIActionRequest.fromJson(Map<String, dynamic> json) {
     return VisitorAIActionRequest(
-      byokApiKey: json['byok_api_key'] as String?,
       decisionQuestions: json['decision_questions'] == null ? null : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       filters: json['filters'] == null ? const <String, String>{} : (json['filters'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       inputText: json['input_text'] as String,
@@ -4066,7 +4640,6 @@ class VisitorAIActionRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      if (byokApiKey case final v?) 'byok_api_key': v,
       if (decisionQuestions case final v?) 'decision_questions': v.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'filters': filters,
       'input_text': inputText,
@@ -4076,7 +4649,6 @@ class VisitorAIActionRequest {
   }
 
   VisitorAIActionRequest copyWith({
-    Object? byokApiKey = _unset,
     Object? decisionQuestions = _unset,
     Map<String, String>? filters,
     String? inputText,
@@ -4084,7 +4656,6 @@ class VisitorAIActionRequest {
     String? widgetId,
   }) {
     return VisitorAIActionRequest(
-      byokApiKey: identical(byokApiKey, _unset) ? this.byokApiKey : byokApiKey as String?,
       decisionQuestions: identical(decisionQuestions, _unset) ? this.decisionQuestions : decisionQuestions as List<DecisionQuestionSpec>?,
       filters: filters ?? this.filters,
       inputText: inputText ?? this.inputText,
@@ -4195,8 +4766,10 @@ class WidgetBlueprint {
     required this.bindingId,
     this.collectionName,
     required this.engineType,
+    this.purposeInstructions = '',
     this.ragIndexId,
     required this.rationale,
+    this.referenceSources = const <ContextSource>[],
     required this.storageStrategy,
     required this.titleEn,
     required this.titleEs,
@@ -4207,8 +4780,10 @@ class WidgetBlueprint {
   final String bindingId;
   final String? collectionName;
   final InferenceEngineType engineType;
+  final String purposeInstructions;
   final String? ragIndexId;
   final String rationale;
+  final List<ContextSource> referenceSources;
   final StorageStrategy storageStrategy;
   final String titleEn;
   final String titleEs;
@@ -4220,8 +4795,10 @@ class WidgetBlueprint {
       bindingId: json['binding_id'] as String,
       collectionName: json['collection_name'] as String?,
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
+      purposeInstructions: json['purpose_instructions'] as String? ?? '',
       ragIndexId: json['rag_index_id'] as String?,
       rationale: json['rationale'] as String,
+      referenceSources: json['reference_sources'] == null ? const <ContextSource>[] : (json['reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       storageStrategy: StorageStrategy.fromJson(json['storage_strategy'] as String),
       titleEn: json['title_en'] as String,
       titleEs: json['title_es'] as String,
@@ -4235,8 +4812,10 @@ class WidgetBlueprint {
       'binding_id': bindingId,
       if (collectionName case final v?) 'collection_name': v,
       'engine_type': engineType.toJson(),
+      'purpose_instructions': purposeInstructions,
       if (ragIndexId case final v?) 'rag_index_id': v,
       'rationale': rationale,
+      'reference_sources': referenceSources.map((ContextSource e) => e.toJson()).toList(),
       'storage_strategy': storageStrategy.toJson(),
       'title_en': titleEn,
       'title_es': titleEs,
@@ -4249,8 +4828,10 @@ class WidgetBlueprint {
     String? bindingId,
     Object? collectionName = _unset,
     InferenceEngineType? engineType,
+    String? purposeInstructions,
     Object? ragIndexId = _unset,
     String? rationale,
+    List<ContextSource>? referenceSources,
     StorageStrategy? storageStrategy,
     String? titleEn,
     String? titleEs,
@@ -4261,8 +4842,10 @@ class WidgetBlueprint {
       bindingId: bindingId ?? this.bindingId,
       collectionName: identical(collectionName, _unset) ? this.collectionName : collectionName as String?,
       engineType: engineType ?? this.engineType,
+      purposeInstructions: purposeInstructions ?? this.purposeInstructions,
       ragIndexId: identical(ragIndexId, _unset) ? this.ragIndexId : ragIndexId as String?,
       rationale: rationale ?? this.rationale,
+      referenceSources: referenceSources ?? this.referenceSources,
       storageStrategy: storageStrategy ?? this.storageStrategy,
       titleEn: titleEn ?? this.titleEn,
       titleEs: titleEs ?? this.titleEs,

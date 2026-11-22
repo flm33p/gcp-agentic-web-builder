@@ -98,7 +98,9 @@ Deno.test("OpenAPI 3.1 contract parity between backend/openapi.json and web_engi
   assert.ok("/api/v1/sites/{site_id}/spec" in schema.paths);
   assert.ok("/api/v1/sites/{site_id}/collections/{name}" in schema.paths);
   assert.ok("/api/v1/sites/{site_id}/ai-action" in schema.paths);
-  assert.ok("/api/v1/sites/{site_id}/export.zip" in schema.paths);
+  assert.ok("/api/v1/sites/resolve" in schema.paths);
+  assert.ok("/api/v1/admin/sites/{site_id}/export.zip" in schema.paths);
+  assert.ok(!("/api/v1/sites/{site_id}/export.zip" in schema.paths));
 
   const openApiThemes = schema.components.schemas.StyleTheme.enum ?? [];
   assert.deepEqual([...openApiThemes].sort(), [...ALL_STYLE_THEMES].sort());

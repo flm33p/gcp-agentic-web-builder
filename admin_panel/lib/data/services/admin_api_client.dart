@@ -417,14 +417,20 @@ class AdminApiClient {
     return SiteSpec.fromJson(_decodeObject(response));
   }
 
-  /// GET /api/v1/sites/{site_id}/export.zip — Download portable static site ZIP archive.
+  /// GET /api/v1/admin/sites/{site_id}/export.zip — Download portable static site ZIP archive (Admin only).
   Future<Uint8List> downloadSiteZip({
     required String baseUrl,
     required String siteId,
+    String? bearerToken,
+    String? oauthJwt,
   }) async {
+    final Map<String, String> headers = _buildHeaders(
+      bearerToken: bearerToken,
+      oauthJwt: oauthJwt,
+    )..['Accept'] = 'application/zip';
     final http.Response response = await _httpClient.get(
-      Uri.parse('$baseUrl/api/v1/sites/${Uri.encodeComponent(siteId)}/export.zip'),
-      headers: <String, String>{'Accept': 'application/zip'},
+      Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/export.zip'),
+      headers: headers,
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);

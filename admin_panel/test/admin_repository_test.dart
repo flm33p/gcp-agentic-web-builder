@@ -161,7 +161,8 @@ void main() {
           );
         }
 
-        if (request.url.path == '/api/v1/sites/portfolio/export.zip') {
+        if (request.url.path == '/api/v1/admin/sites/portfolio/export.zip') {
+          expect(request.headers['Authorization'], equals('Bearer secret-admin-token'));
           return http.Response.bytes(
             <int>[0x50, 0x4B, 0x03, 0x04],
             200,

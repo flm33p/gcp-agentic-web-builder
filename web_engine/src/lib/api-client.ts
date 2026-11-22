@@ -17,6 +17,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "portfolio",
     custom_domain: null,
     deployment_target: "hybrid_load_balanced",
+    is_root_portfolio: true,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -149,7 +152,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "projects",
@@ -175,7 +177,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: true,
         system_instructions:
           "Adapt the candidate's verified experience from RAG context to match the recruiter's job offer cleanly.",
         decision_questions: [],
@@ -214,6 +215,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "repo-landing",
     custom_domain: null,
     deployment_target: "gcp_primary",
+    is_root_portfolio: false,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -340,7 +344,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "projects",
@@ -366,7 +369,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: true,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "rag_chunks",
@@ -411,6 +413,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "laptop-comparator",
     custom_domain: null,
     deployment_target: "gcp_primary",
+    is_root_portfolio: false,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -480,7 +485,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [
           {
@@ -533,6 +537,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "ai-news",
     custom_domain: null,
     deployment_target: "gcp_primary",
+    is_root_portfolio: false,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -606,7 +613,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "news",

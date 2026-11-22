@@ -213,7 +213,6 @@ export interface InferenceBinding {
   model_tier: ModelTier;
   reasoning_effort: ReasoningEffort;
   use_vertex_ai: boolean;
-  allow_visitor_byok: boolean;
   system_instructions: string | null;
   decision_questions: DecisionQuestionSpec[];
   rag_collection: string | null;
@@ -232,6 +231,9 @@ export interface SiteSpec {
   version: number;
   status: SiteStatus;
   deployment_target?: DeploymentTarget;
+  is_root_portfolio: boolean;
+  maintenance_mode: boolean;
+  live_urls: string[];
   subdomain: string;
   custom_domain: string | null;
   supported_locales: LocaleCode[];
@@ -261,7 +263,6 @@ export interface VisitorAIActionRequest {
   input_text: string;
   decision_questions?: DecisionQuestionSpec[] | null;
   filters?: Record<string, string>;
-  byok_api_key?: string | null;
 }
 
 export interface VisitorAIActionResponse {
