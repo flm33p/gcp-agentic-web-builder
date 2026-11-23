@@ -323,6 +323,15 @@ class DualInferenceGateway:
         fallback_triggered = False
 
         for idx, provider in enumerate(candidates):
+            if idx > 0 and (
+                not self.generative_gateway.is_configured(provider)
+                or (
+                    provider == GenerativeProvider.OLLAMA_LOCAL
+                    and self._settings.ollama_base_url.strip().rstrip("/")
+                    in {"", "http://localhost:11434"}
+                )
+            ):
+                continue
             circuit_key = (
                 f"{provider.value}:{conn.connection_id}"
                 if idx == 0 and conn is not None

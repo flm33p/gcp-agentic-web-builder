@@ -262,9 +262,11 @@ class SecretVaultService:
         except ValueError:
             return None
 
-    async def ensure_hydrated(self) -> None:
+    async def ensure_hydrated(self, *, force: bool = False) -> None:
         """Hydrate admin settings, vault secrets, and encrypted connections from Firestore."""
-        if self._hydrated_from_firestore or not self.firestore.is_remote_enabled():
+        if not self.firestore.is_remote_enabled():
+            return
+        if self._hydrated_from_firestore and not force:
             return
         self._hydrated_from_firestore = True
 
@@ -396,7 +398,7 @@ class SecretVaultService:
         self, *, now: datetime | None = None
     ) -> list[SecretProviderKey]:
         """Automatically purge any API key or connection whose `expires_at` timestamp has passed."""
-        await self.ensure_hydrated()
+        await self.ensure_hydrated(force=True)
         current = now or datetime.now(UTC)
         purged: list[SecretProviderKey] = []
         for key, entry in list(self._entries.items()):

@@ -809,7 +809,7 @@ class PlannerService:
             ),
             prompt=planner_prompt,
             temperature=0.2,
-            max_output_tokens=2048,
+            max_output_tokens=1200,
             fallback_providers=[],
             use_cache=False,
         )

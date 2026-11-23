@@ -48,6 +48,32 @@ def _deterministic_unit_embedding(text: str, dimensions: int = 768) -> list[floa
     return [round(v / norm, 6) for v in values]
 
 
+def _normalize_ollama_base_url(raw_url: str) -> str:
+    cleaned = raw_url.strip().rstrip("/")
+    for suffix in (
+        "/api/generate",
+        "/api/chat",
+        "/api/tags",
+        "/api/embeddings",
+        "/api/embed",
+        "/api",
+        "/v1",
+    ):
+        if cleaned.lower().endswith(suffix):
+            return cleaned[: -len(suffix)].rstrip("/")
+    return cleaned
+
+
+def _format_httpx_error(exc: Exception, url: str, timeout_s: float) -> str:
+    if isinstance(exc, httpx.TimeoutException):
+        return f"{type(exc).__name__} after {timeout_s:.0f}s waiting for {url}"
+    if isinstance(exc, httpx.HTTPStatusError):
+        body = exc.response.text[:240].strip()
+        return f"HTTP {exc.response.status_code} from {url}: {body}"
+    detail = str(exc).strip()
+    return f"{type(exc).__name__}: {detail}" if detail else f"{type(exc).__name__} connecting to {url}"
+
+
 def _resolve_openai_chat_url(raw_url: str) -> str:
     cleaned = raw_url.strip().rstrip("/")
     if cleaned.endswith(("/chat/completions", "/completions", "/responses", "/messages")):
@@ -232,12 +258,19 @@ class GenerativeGateway:
                     ) from exc
             elif provider == GenerativeProvider.OLLAMA_LOCAL:
                 emb_model = request.model_name or conn.model_name
-                vecs = await self._embed_ollama(
-                    request.texts,
-                    model_name=emb_model,
-                    base_url=conn.endpoint_url,
-                )
-                return provider, emb_model, vecs
+                try:
+                    vecs = await self._embed_ollama(
+                        request.texts,
+                        model_name=emb_model,
+                        base_url=conn.endpoint_url,
+                    )
+                    return provider, emb_model, vecs
+                except ProviderExecutionError:
+                    return (
+                        provider,
+                        emb_model,
+                        [_deterministic_unit_embedding(t) for t in request.texts],
+                    )
             elif provider == GenerativeProvider.BYOK_OPENAI_COMPATIBLE:
                 if conn.api_key and conn.endpoint_url:
                     try:
@@ -307,12 +340,20 @@ class GenerativeGateway:
                 ) from exc
 
         if provider == GenerativeProvider.OLLAMA_LOCAL:
-            vecs = await self._embed_ollama(request.texts, model_name=request.model_name)
-            return (
-                GenerativeProvider.OLLAMA_LOCAL,
-                request.model_name or self._settings.ollama_default_model,
-                vecs,
-            )
+            emb_model = request.model_name or self._settings.ollama_default_model
+            try:
+                vecs = await self._embed_ollama(request.texts, model_name=request.model_name)
+                return (
+                    GenerativeProvider.OLLAMA_LOCAL,
+                    emb_model,
+                    vecs,
+                )
+            except ProviderExecutionError:
+                return (
+                    GenerativeProvider.OLLAMA_LOCAL,
+                    emb_model,
+                    [_deterministic_unit_embedding(t) for t in request.texts],
+                )
 
         return (
             provider,
@@ -453,7 +494,9 @@ class GenerativeGateway:
         response_mime_type: str | None = None,
         base_url: str | None = None,
     ) -> tuple[str, int, int]:
-        effective_base = (base_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        effective_base = _normalize_ollama_base_url(
+            base_url or self._settings.ollama_base_url or ""
+        )
         if not effective_base:
             raise ProviderExecutionError(
                 "Ollama endpoint URL is not configured.",
@@ -474,16 +517,22 @@ class GenerativeGateway:
         allowed_efforts = supported_efforts_for_model(
             model_name, provider=GenerativeProvider.OLLAMA_LOCAL.value
         )
-        if (
-            reasoning_effort is not None
-            and allowed_efforts
-            and reasoning_effort in allowed_efforts
-        ):
-            payload["think"] = reasoning_effort != ReasoningEffort.MINIMAL
+        if allowed_efforts:
+            if reasoning_effort is not None and reasoning_effort in allowed_efforts:
+                payload["think"] = reasoning_effort != ReasoningEffort.MINIMAL
+            elif response_mime_type == "application/json":
+                payload["think"] = False
         if system_instruction:
             payload["system"] = system_instruction
 
-        data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
+        try:
+            data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
+        except ProviderExecutionError as exc:
+            if "think" in payload and "400" in str(exc):
+                payload.pop("think", None)
+                data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
+            else:
+                raise
         text = str(data.get("response", ""))
         input_tokens = int(data.get("prompt_eval_count", 0) or 0)
         output_tokens = int(data.get("eval_count", 0) or 0)
@@ -496,7 +545,9 @@ class GenerativeGateway:
         model_name: str | None = None,
         base_url: str | None = None,
     ) -> list[list[float]]:
-        effective_base = (base_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        effective_base = _normalize_ollama_base_url(
+            base_url or self._settings.ollama_base_url or ""
+        )
         if not effective_base:
             raise ProviderExecutionError(
                 "Ollama endpoint URL is not configured for embeddings.",
@@ -643,30 +694,35 @@ class GenerativeGateway:
         payload: dict[str, Any],
         provider: GenerativeProvider,
     ) -> dict[str, Any]:
+        req_headers = {
+            "User-Agent": "AWB-ControlPlane/1.0",
+            "Accept": "application/json",
+            **headers,
+        }
+        client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
             if self._http_client is not None:
                 resp = await self._http_client.post(
                     url,
-                    headers=headers,
+                    headers=req_headers,
                     json=payload,
                     timeout=self._settings.request_timeout_seconds,
                 )
             else:
                 try:
-                    async with httpx.AsyncClient(
-                        timeout=self._settings.request_timeout_seconds
-                    ) as client:
-                        resp = await client.post(url, headers=headers, json=payload)
+                    async with httpx.AsyncClient(timeout=client_timeout) as client:
+                        resp = await client.post(url, headers=req_headers, json=payload)
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
-                        timeout=self._settings.request_timeout_seconds,
+                        timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.post(url, headers=headers, json=payload)
+                        resp = await client.post(url, headers=req_headers, json=payload)
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:
             raise ProviderExecutionError(
-                f"{provider.value} HTTP call failed: {exc}",
+                f"{provider.value} HTTP call failed: "
+                f"{_format_httpx_error(exc, url, self._settings.request_timeout_seconds)}",
                 details={"provider": provider.value},
             ) from exc

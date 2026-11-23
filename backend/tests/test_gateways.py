@@ -863,3 +863,97 @@ async def test_byok_and_ollama_reasoning_effort_forwarding(
     assert sent_requests[1]["json"]["reasoning_effort"] == "high"
     assert "reasoning_effort" not in sent_requests[2]["json"]
 
+
+@pytest.mark.asyncio
+async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Ollama URL normalization, think=False for JSON mode, ReadTimeout formatting, and embed fallback."""
+    captured: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict) -> None:
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._body
+
+    class _TunnelAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            captured.append({"url": url, "json": json, "headers": headers or {}})
+            if url.endswith("/api/embeddings"):
+                raise httpx.ReadTimeout("")
+            if json.get("prompt") == "trigger-timeout":
+                raise httpx.ReadTimeout("")
+            return _FakeResp(
+                {"response": '{"ok": true}', "prompt_eval_count": 5, "eval_count": 4}
+            )
+
+    monkeypatch.setattr("app.gateways.generative_gateway.httpx.AsyncClient", _TunnelAsyncClient)
+
+    tunnel_url = "https://ollama-tunnel.example.trycloudflare.com/api"
+    settings = Settings(ollama_base_url=tunnel_url, request_timeout_seconds=120.0)
+    assert settings.request_timeout_seconds == 120.0
+
+    gw = DualInferenceGateway(settings)
+
+    # 1. JSON mode on thinking model qwen3:8b sets think=False and normalizes /api suffix
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="plan json",
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            reasoning_effort=None,
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        )
+    )
+    assert resp.output_text == '{"ok": true}'
+    assert (
+        captured[0]["url"]
+        == "https://ollama-tunnel.example.trycloudflare.com/api/generate"
+    )
+    assert captured[0]["json"]["think"] is False
+    assert captured[0]["json"]["format"] == "json"
+
+    # 2. ReadTimeout("") produces informative diagnostic containing 'ReadTimeout'
+    with pytest.raises(ProviderExecutionError) as exc_info:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="trigger-timeout",
+                provider=GenerativeProvider.OLLAMA_LOCAL,
+                model_name="qwen3:8b",
+                fallback_providers=[],
+                use_cache=False,
+            )
+        )
+    err_msg = str(exc_info.value)
+    assert "ReadTimeout" in err_msg
+    assert "ollama_local HTTP call failed: ReadTimeout" in err_msg
+
+    # 3. Ollama embedding timeout gracefully falls back to deterministic embeddings
+    emb_resp = await gw.generate_embeddings(
+        EmbeddingRequest(
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            texts=["Portfolio item on Cloud Run"],
+        )
+    )
+    assert emb_resp.provider_used == GenerativeProvider.OLLAMA_LOCAL
+    assert emb_resp.dimensions == 768
+    assert len(emb_resp.vectors) == 1
+
+

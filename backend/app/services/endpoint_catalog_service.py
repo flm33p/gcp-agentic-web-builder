@@ -11,7 +11,11 @@ import httpx
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
 from app.gateways.decision_gateway import DecisionGateway
-from app.gateways.generative_gateway import GenerativeGateway
+from app.gateways.generative_gateway import (
+    GenerativeGateway,
+    _format_httpx_error,
+    _normalize_ollama_base_url,
+)
 from app.schemas.api import (
     DiscoveredModelInfo,
     EndpointProbeRequest,
@@ -195,11 +199,9 @@ class EndpointCatalogService:
         conn: ResolvedConnectionCredentials | None,
         started: float,
     ) -> EndpointProbeResponse:
-        base_url = (
-            req.endpoint_url
-            or (conn.endpoint_url if conn else None)
-            or ""
-        ).strip().rstrip("/")
+        base_url = _normalize_ollama_base_url(
+            req.endpoint_url or (conn.endpoint_url if conn else None) or ""
+        )
         if not _is_valid_http_url(base_url):
             return EndpointProbeResponse(
                 provider=GenerativeProvider.OLLAMA_LOCAL.value,
@@ -752,23 +754,27 @@ class EndpointCatalogService:
     async def _http_get_json(
         self, url: str, headers: dict[str, str]
     ) -> tuple[int | None, dict[str, Any] | None, str | None]:
+        req_headers = {
+            "User-Agent": "AWB-ControlPlane/1.0",
+            "Accept": "application/json",
+            **headers,
+        }
+        client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
             if self._http_client is not None:
                 resp = await self._http_client.get(
-                    url, headers=headers, timeout=self._settings.request_timeout_seconds
+                    url, headers=req_headers, timeout=self._settings.request_timeout_seconds
                 )
             else:
                 try:
-                    async with httpx.AsyncClient(
-                        timeout=self._settings.request_timeout_seconds
-                    ) as client:
-                        resp = await client.get(url, headers=headers)
+                    async with httpx.AsyncClient(timeout=client_timeout) as client:
+                        resp = await client.get(url, headers=req_headers)
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
-                        timeout=self._settings.request_timeout_seconds,
+                        timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.get(url, headers=headers)
+                        resp = await client.get(url, headers=req_headers)
             if resp.status_code >= 400:
                 return resp.status_code, None, f"HTTP {resp.status_code}: {resp.text[:180]}"
             decoded = resp.json()
@@ -776,4 +782,6 @@ class EndpointCatalogService:
                 return resp.status_code, decoded, None
             return resp.status_code, {"data": decoded}, None
         except Exception as exc:
-            return None, None, str(exc)
+            return None, None, _format_httpx_error(
+                exc, url, self._settings.request_timeout_seconds
+            )
