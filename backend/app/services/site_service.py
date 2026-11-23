@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import html
 import io
@@ -38,7 +39,12 @@ from app.schemas.api import (
     SyncSiteResponse,
     UpdateSiteStateRequest,
 )
-from app.schemas.blueprint import ContextSource, SiteBlueprint
+from app.schemas.blueprint import (
+    ContextSource,
+    SectionBlueprint,
+    SiteBlueprint,
+    WidgetBlueprint,
+)
 from app.schemas.common import (
     ConnectionRole,
     DeploymentTarget,
@@ -411,6 +417,80 @@ def _parse_fingerprint(fp: str) -> tuple[str, str]:
     return etag_part, sha_part
 
 
+def _sanitize_legacy_binding_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    """Strip removed legacy keys and invalid reasoning_effort from Firestore InferenceBinding dicts."""
+    cleaned = {k: v for k, v in raw.items() if k in InferenceBinding.model_fields}
+    engine = str(cleaned.get("engine_type") or "").strip().upper()
+    if engine in {
+        InferenceEngineType.DATABASE_ONLY.value,
+        InferenceEngineType.DECISION_MODEL.value,
+    }:
+        cleaned["reasoning_effort"] = None
+    elif cleaned.get("reasoning_effort") is not None:
+        raw_tier = str(cleaned.get("model_tier") or ModelTier.LOW.value).strip().lower()
+        try:
+            tier = ModelTier(raw_tier)
+        except ValueError:
+            tier = ModelTier.LOW
+        allowed = supported_efforts_for_model(
+            str(cleaned.get("model_name") or ""),
+            tier,
+            provider=str(cleaned.get("primary_provider") or ""),
+        )
+        if not allowed or str(cleaned["reasoning_effort"]).strip().lower() not in {
+            e.value for e in allowed
+        }:
+            cleaned["reasoning_effort"] = None
+    return cleaned
+
+
+def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    """Migrate older Firestore SiteBlueprint docs safely under Pydantic extra='forbid'."""
+    cleaned = {k: v for k, v in raw.items() if k in SiteBlueprint.model_fields}
+    raw_sections = cleaned.get("sections")
+    if isinstance(raw_sections, list):
+        migrated_sections: list[dict[str, Any]] = []
+        for sec in raw_sections:
+            if not isinstance(sec, dict):
+                continue
+            sec_clean = {k: v for k, v in sec.items() if k in SectionBlueprint.model_fields}
+            raw_widgets = sec_clean.get("widgets")
+            if isinstance(raw_widgets, list):
+                sec_clean["widgets"] = [
+                    {k: v for k, v in w.items() if k in WidgetBlueprint.model_fields}
+                    for w in raw_widgets
+                    if isinstance(w, dict)
+                ]
+            migrated_sections.append(sec_clean)
+        cleaned["sections"] = migrated_sections
+    raw_bindings = cleaned.get("inference_bindings")
+    if isinstance(raw_bindings, list):
+        cleaned["inference_bindings"] = [
+            _sanitize_legacy_binding_dict(b)
+            for b in raw_bindings
+            if isinstance(b, dict)
+        ]
+    return cleaned
+
+
+def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    """Migrate older Firestore SiteSpec docs safely under Pydantic extra='forbid'."""
+    cleaned = {k: v for k, v in raw.items() if k in SiteSpec.model_fields}
+    raw_bindings = cleaned.get("inference_bindings")
+    if isinstance(raw_bindings, list):
+        cleaned["inference_bindings"] = [
+            _sanitize_legacy_binding_dict(b)
+            for b in raw_bindings
+            if isinstance(b, dict)
+        ]
+    raw_export = cleaned.get("export_config")
+    if isinstance(raw_export, dict):
+        cleaned["export_config"] = {
+            k: v for k, v in raw_export.items() if k in ExportConfig.model_fields
+        }
+    return cleaned
+
+
 class SiteService:
     """Shared service orchestrating Blueprints, SiteSpecs, Collections, RAG, and Sync."""
 
@@ -439,24 +519,41 @@ class SiteService:
 
         raw_bp = doc.get("blueprint")
         if isinstance(raw_bp, dict):
-            bp = SiteBlueprint.model_validate(raw_bp)
-            self.registry.blueprints[site_id] = bp
-            self.registry.plans[bp.blueprint_id] = bp
-            self.registry.ensure_site_collections(
-                site_id, [c.collection_name for c in bp.collections]
-            )
+            try:
+                bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(raw_bp))
+                self.registry.blueprints[site_id] = bp
+                self.registry.plans[bp.blueprint_id] = bp
+                self.registry.ensure_site_collections(
+                    site_id, [c.collection_name for c in bp.collections]
+                )
+            except ValidationError as exc:
+                logger.warning(
+                    "Skipping invalid blueprint inside Firestore site '%s': %s",
+                    site_id,
+                    exc,
+                )
 
         raw_spec = doc.get("site_spec")
         if isinstance(raw_spec, dict):
-            spec = self._with_computed_live_urls(SiteSpec.model_validate(raw_spec))
-            self.registry.specs[site_id] = spec
-            self.registry.ensure_site_collections(
-                site_id, [c.collection_name for c in spec.collections]
-            )
+            try:
+                spec = self._with_computed_live_urls(
+                    SiteSpec.model_validate(_sanitize_legacy_site_spec_dict(raw_spec))
+                )
+                self.registry.specs[site_id] = spec
+                self.registry.ensure_site_collections(
+                    site_id, [c.collection_name for c in spec.collections]
+                )
+            except ValidationError as exc:
+                logger.warning(
+                    "Skipping invalid site_spec inside Firestore site '%s': %s",
+                    site_id,
+                    exc,
+                )
 
         raw_synced = doc.get("last_synced_at")
         if isinstance(raw_synced, str) and raw_synced:
-            self.registry.last_synced[site_id] = datetime.fromisoformat(raw_synced)
+            with contextlib.suppress(ValueError):
+                self.registry.last_synced[site_id] = datetime.fromisoformat(raw_synced)
 
         raw_fp = doc.get("source_fingerprints")
         if isinstance(raw_fp, dict):
@@ -571,7 +668,7 @@ class SiteService:
             if not isinstance(doc, dict) or not doc.get("blueprint_id"):
                 continue
             try:
-                bp = SiteBlueprint.model_validate(doc)
+                bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(doc))
                 self.registry.plans[bp.blueprint_id] = bp
             except ValidationError as exc:
                 logger.warning("Skipping invalid plan document in Firestore: %s", exc)
@@ -582,7 +679,7 @@ class SiteService:
             raw_bp = doc.get("blueprint") if isinstance(doc, dict) else None
             if isinstance(raw_bp, dict):
                 try:
-                    bp = SiteBlueprint.model_validate(raw_bp)
+                    bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(raw_bp))
                     self.registry.plans.setdefault(bp.blueprint_id, bp)
                 except ValidationError:
                     continue
@@ -740,8 +837,11 @@ class SiteService:
                 f"{_ADMIN_PLANS_COLLECTION}/{blueprint_id}"
             )
             if isinstance(doc, dict) and doc.get("blueprint_id"):
-                bp = SiteBlueprint.model_validate(doc)
-                self.registry.plans[bp.blueprint_id] = bp
+                try:
+                    bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(doc))
+                    self.registry.plans[bp.blueprint_id] = bp
+                except ValidationError as exc:
+                    logger.warning("Skipping invalid plan '%s' in Firestore: %s", blueprint_id, exc)
             else:
                 await self._hydrate_plans_from_firestore()
                 bp = self.registry.plans.get(blueprint_id)

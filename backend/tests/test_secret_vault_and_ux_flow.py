@@ -584,3 +584,155 @@ def test_gemini_decisions_connection_does_not_require_manual_model_name(
         assert created["supported_efforts"] == []
 
 
+def test_firestore_legacy_hydration_and_cors_on_unexpected_500() -> None:
+    """Legacy/corrupt Firestore site docs never break /sites or /plans, and 500s keep CORS headers."""
+    settings = Settings(
+        mcp_admin_token="legacy-admin-token-123",
+        secret_vault_key="legacy-vault-key-12345678901234!",
+    )
+    app = create_app(settings)
+    headers = {"Authorization": "Bearer legacy-admin-token-123"}
+    now_iso = datetime.now(UTC).isoformat()
+
+    legacy_bp = {
+        "blueprint_id": "bp-legacy-001",
+        "site_id": "legacy-site",
+        "subdomain": "legacy-site",
+        "site_title": "Legacy Site",
+        "site_description": "Legacy description",
+        "recommended_theme": "bento",
+        "deployment_target": "gcp_primary",
+        "supported_locales": ["es", "en"],
+        "default_locale": "es",
+        "sources": [],
+        "collections": [],
+        "rag_indexes": [],
+        "sections": [
+            {
+                "section_id": "sec-rag",
+                "section_type": "rag_assistant",
+                "order": 0,
+                "title_es": "Asistente",
+                "title_en": "Assistant",
+                "layout_variant": "interactive-island",
+                "storage_strategy": "firestore_vector_rag",
+                "sandbox_html_allowed": True,
+                "widgets": [
+                    {
+                        "widget_id": "rag-assistant",
+                        "widget_type": "RagSynthesisBox",
+                        "title_es": "RAG",
+                        "title_en": "RAG",
+                        "storage_strategy": "firestore_vector_rag",
+                        "engine_type": "GENERATIVE_RAG",
+                        "binding_id": "legacy-site-binding-rag",
+                        "rationale": "Legacy rationale",
+                    }
+                ],
+                "enabled": True,
+                "recommended_by_ai": True,
+            }
+        ],
+        "inference_bindings": [
+            {
+                "binding_id": "legacy-site-binding-rag",
+                "widget_id": "rag-assistant",
+                "plane": "data_plane",
+                "engine_type": "GENERATIVE_RAG",
+                "primary_provider": "ollama_local",
+                "model_name": "gemma3:4b",
+                "model_tier": "low",
+                "reasoning_effort": "medium",
+                "allow_visitor_byok": True,
+            }
+        ],
+        "planner_rationale": "Legacy plan",
+        "estimated_monthly_cost_usd": 0.0,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    legacy_spec = {
+        "spec_id": "spec-legacy-site-v1",
+        "site_id": "legacy-site",
+        "blueprint_id": "bp-legacy-001",
+        "version": 1,
+        "status": "published",
+        "subdomain": "legacy-site",
+        "deployment_target": "gcp_primary",
+        "supported_locales": ["es", "en"],
+        "default_locale": "es",
+        "pages": [],
+        "collections": [],
+        "rag_indexes": [],
+        "inference_bindings": legacy_bp["inference_bindings"],
+        "media_catalogue": [],
+        "i18n_dictionary": {"es": {"site_title": "Legacy Site"}, "en": {"site_title": "Legacy Site"}},
+        "export_config": {
+            "zip_export_enabled": True,
+            "cloudflare_pages_ready": True,
+            "github_pages_ready": True,
+            "deployment_target": "gcp_primary",
+            "obsolete_flag": True,
+        },
+        "published_at": now_iso,
+    }
+
+    class _LegacyFirestoreRepo:
+        def is_remote_enabled(self) -> bool:
+            return True
+
+        async def list_documents(self, collection_path: str, page_size: int = 100):
+            if collection_path == "sites":
+                return [
+                    {
+                        "site_id": "legacy-site",
+                        "blueprint": legacy_bp,
+                        "site_spec": legacy_spec,
+                    },
+                    {
+                        "site_id": "corrupt-site",
+                        "blueprint": {"broken": True},
+                        "site_spec": {"bad": True},
+                    },
+                ]
+            if collection_path == "_admin_plans":
+                return [legacy_bp, {"blueprint_id": "bp-corrupt", "broken": True}]
+            return []
+
+        async def get_document(self, doc_path: str):
+            return None
+
+        async def upsert_document(self, doc_path: str, data: dict):
+            return True
+
+        async def delete_document(self, doc_path: str):
+            return True
+
+    app.state.site_service.firestore = _LegacyFirestoreRepo()
+
+    @app.get("/_test_unhandled_500")
+    async def _raise_unhandled_500() -> dict[str, str]:
+        raise RuntimeError("boom unexpected")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        res_sites = client.get("/api/v1/admin/sites", headers=headers)
+        assert res_sites.status_code == 200
+        sites_body = res_sites.json()
+        assert sites_body["total"] == 1
+        assert sites_body["sites"][0]["site_id"] == "legacy-site"
+        migrated_binding = app.state.site_registry.specs["legacy-site"].inference_bindings[0]
+        assert migrated_binding.reasoning_effort is None
+
+        res_plans = client.get("/api/v1/admin/plans", headers=headers)
+        assert res_plans.status_code == 200
+        plans_body = res_plans.json()
+        assert plans_body["total"] == 1
+        assert plans_body["plans"][0]["blueprint_id"] == "bp-legacy-001"
+
+        res_500 = client.get("/_test_unhandled_500")
+        assert res_500.status_code == 500
+        assert res_500.headers.get("access-control-allow-origin") == "*"
+        assert res_500.json()["error"] == "internal_server_error"
+
+
+

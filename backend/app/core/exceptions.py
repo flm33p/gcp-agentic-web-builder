@@ -1,9 +1,12 @@
 """Domain exceptions and uniform FastAPI JSON error handlers."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 
 class DomainError(Exception):
@@ -88,7 +91,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(DomainError)
     async def handle_domain_error(_request: Request, exc: DomainError) -> JSONResponse:
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = {"Access-Control-Allow-Origin": "*"}
         if exc.status_code == 429:
             headers["Retry-After"] = "60"
         return JSONResponse(
@@ -99,4 +102,21 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "details": exc.details,
             },
             headers=headers,
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception(
+            "Unhandled server exception on %s %s",
+            request.method,
+            request.url.path,
+        )
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": "internal_server_error",
+                "message": f"{type(exc).__name__}: {exc}",
+                "details": {},
+            },
+            headers={"Access-Control-Allow-Origin": "*"},
         )
