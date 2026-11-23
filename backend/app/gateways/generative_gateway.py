@@ -507,9 +507,11 @@ class GenerativeGateway:
             "model": model_name,
             "prompt": prompt,
             "stream": False,
+            "keep_alive": "10m",
             "options": {
                 "temperature": temperature,
                 "num_predict": max_output_tokens,
+                "num_ctx": 4096,
             },
         }
         if response_mime_type == "application/json":
@@ -517,11 +519,17 @@ class GenerativeGateway:
         allowed_efforts = supported_efforts_for_model(
             model_name, provider=GenerativeProvider.OLLAMA_LOCAL.value
         )
-        if allowed_efforts:
-            if reasoning_effort is not None and reasoning_effort in allowed_efforts:
-                payload["think"] = reasoning_effort != ReasoningEffort.MINIMAL
-            elif response_mime_type == "application/json":
-                payload["think"] = False
+        if (
+            allowed_efforts
+            and reasoning_effort is not None
+            and reasoning_effort in allowed_efforts
+        ):
+            payload["think"] = reasoning_effort != ReasoningEffort.MINIMAL
+        elif response_mime_type == "application/json" and reasoning_effort in {
+            None,
+            ReasoningEffort.MINIMAL,
+        }:
+            payload["think"] = False
         if system_instruction:
             payload["system"] = system_instruction
 

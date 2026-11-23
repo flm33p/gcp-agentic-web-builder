@@ -904,12 +904,12 @@ async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diag
     monkeypatch.setattr("app.gateways.generative_gateway.httpx.AsyncClient", _TunnelAsyncClient)
 
     tunnel_url = "https://ollama-tunnel.example.trycloudflare.com/api"
-    settings = Settings(ollama_base_url=tunnel_url, request_timeout_seconds=120.0)
-    assert settings.request_timeout_seconds == 120.0
+    settings = Settings(ollama_base_url=tunnel_url)
+    assert settings.request_timeout_seconds == 50.0
 
     gw = DualInferenceGateway(settings)
 
-    # 1. JSON mode on thinking model qwen3:8b sets think=False and normalizes /api suffix
+    # 1. JSON mode on thinking model qwen3:8b AND non-keyword model gemma3:4b sets think=False, num_ctx=4096, keep_alive=10m
     resp = await gw.synthesize(
         GenerativeSynthesisRequest(
             prompt="plan json",
@@ -927,7 +927,25 @@ async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diag
         == "https://ollama-tunnel.example.trycloudflare.com/api/generate"
     )
     assert captured[0]["json"]["think"] is False
+    assert captured[0]["json"]["keep_alive"] == "10m"
+    assert captured[0]["json"]["options"]["num_ctx"] == 4096
     assert captured[0]["json"]["format"] == "json"
+
+    resp_gemma = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="plan json gemma",
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="gemma3:4b",
+            reasoning_effort=None,
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        )
+    )
+    assert resp_gemma.output_text == '{"ok": true}'
+    assert captured[1]["json"]["think"] is False
+    assert captured[1]["json"]["keep_alive"] == "10m"
+    assert captured[1]["json"]["options"]["num_ctx"] == 4096
 
     # 2. ReadTimeout("") produces informative diagnostic containing 'ReadTimeout'
     with pytest.raises(ProviderExecutionError) as exc_info:
