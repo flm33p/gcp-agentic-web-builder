@@ -221,6 +221,7 @@ jobs:
             --project "${GCP_PROJECT_ID}" \
             --region "${GCP_REGION}" \
             --image "${IMAGE_URI}" \
+            --timeout 300 \
             --quiet
           BACKEND_URL="$(gcloud run services describe "${PROJECT_PREFIX}-backend" --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --format "value(status.url)")"
           echo "BACKEND_URL=${BACKEND_URL}" >> "${GITHUB_ENV}"

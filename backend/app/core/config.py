@@ -126,7 +126,7 @@ class Settings(BaseSettings):
     github_token: str | None = Field(default=None, repr=False)
     markdown_new_base_url: str = Field(default="https://markdown.new")
 
-    request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    request_timeout_seconds: float = Field(default=120.0, ge=1.0, le=300.0)
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":

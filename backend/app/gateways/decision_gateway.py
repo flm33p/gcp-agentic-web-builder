@@ -12,6 +12,7 @@ from google import genai
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
+from app.gateways.generative_gateway import _format_httpx_error, _normalize_ollama_base_url
 from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
@@ -22,6 +23,7 @@ from app.schemas.inference import (
     DecisionEvaluationRequest,
     DecisionOptionProbability,
     DecisionQuestionSpec,
+    supported_efforts_for_model,
 )
 
 if TYPE_CHECKING:
@@ -380,7 +382,9 @@ class DecisionGateway:
         *,
         base_url: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_base = (base_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        effective_base = _normalize_ollama_base_url(
+            base_url or self._settings.ollama_base_url or ""
+        )
         if not effective_base:
             raise ProviderExecutionError(
                 "OLLAMA_BASE_URL is not configured for local System 1 decisions.",
@@ -410,7 +414,16 @@ class DecisionGateway:
                 "num_predict": 512,
             },
         }
-        data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
+        if supported_efforts_for_model(model_name, provider=DecisionProvider.OLLAMA_LOCAL.value):
+            payload["think"] = False
+        try:
+            data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
+        except ProviderExecutionError as exc:
+            if "think" in payload and "400" in str(exc):
+                payload.pop("think", None)
+                data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
+            else:
+                raise
         answers = self._parse_ollama_decision_payload(request.questions, data)
         input_tokens = int(data.get("prompt_eval_count", 0) or 0)
         return answers, input_tokens
@@ -574,31 +587,36 @@ class DecisionGateway:
         payload: dict[str, Any],
         provider: DecisionProvider,
     ) -> dict[str, Any]:
+        req_headers = {
+            "User-Agent": "AWB-ControlPlane/1.0",
+            "Accept": "application/json",
+            **headers,
+        }
+        client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
             if self._http_client is not None:
                 resp = await self._http_client.post(
                     url,
-                    headers=headers,
+                    headers=req_headers,
                     json=payload,
                     timeout=self._settings.request_timeout_seconds,
                 )
             else:
                 try:
-                    async with httpx.AsyncClient(
-                        timeout=self._settings.request_timeout_seconds
-                    ) as client:
-                        resp = await client.post(url, headers=headers, json=payload)
+                    async with httpx.AsyncClient(timeout=client_timeout) as client:
+                        resp = await client.post(url, headers=req_headers, json=payload)
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
-                        timeout=self._settings.request_timeout_seconds,
+                        timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.post(url, headers=headers, json=payload)
+                        resp = await client.post(url, headers=req_headers, json=payload)
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:
             raise ProviderExecutionError(
-                f"{provider.value} HTTP call failed: {exc}",
+                f"{provider.value} HTTP call failed: "
+                f"{_format_httpx_error(exc, url, self._settings.request_timeout_seconds)}",
                 details={"provider": provider.value},
             ) from exc
 

@@ -125,6 +125,8 @@ async def execute_visitor_ai_action(
 
     client_ip = extract_client_ip(http_request)
     effective_vault = vault_service or getattr(gateway, "_vault_service", None)
+    if effective_vault is not None:
+        await effective_vault.ensure_hydrated()
     started = time.perf_counter()
 
     if binding.engine_type == InferenceEngineType.DATABASE_ONLY:
