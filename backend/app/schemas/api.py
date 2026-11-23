@@ -7,6 +7,7 @@ from pydantic import Field, field_validator, model_validator
 
 from app.schemas.blueprint import ContextSource, SiteBlueprint
 from app.schemas.common import (
+    ConnectionRole,
     DecisionProvider,
     DeploymentTarget,
     GenerativeProvider,
@@ -191,22 +192,25 @@ class PlanSiteRequest(StrictBaseModel):
         default=ModelTier.LOW,
         description="Model tier for /plan: low (hydrogen default), mid (argon), high (carbon).",
     )
-    planner_effort: ReasoningEffort = Field(
-        default=ReasoningEffort.HIGH,
-        description="Per-model thinking effort (low, medium, high; xhigh and minimal supported on hydrogen).",
+    planner_effort: ReasoningEffort | None = Field(
+        default=None,
+        description="Optional per-model thinking effort when the selected model supports it.",
     )
     planner_model: str | None = Field(
         default=None,
         max_length=128,
         description="Optional explicit Creation model override from Admin panel.",
     )
+    creation_connection_id: str | None = Field(default=None, max_length=128)
     rag_provider: GenerativeProvider | None = Field(default=None)
     rag_model: str | None = Field(default=None, max_length=128)
     rag_effort: ReasoningEffort | None = Field(default=None)
-    preferred_decision_provider: DecisionProvider = Field(
-        default=DecisionProvider.GEMINI_DECISIONS
-    )
+    web_connection_id: str | None = Field(default=None, max_length=128)
+    preferred_decision_provider: DecisionProvider | None = Field(default=None)
     decision_model: str | None = Field(default=None, max_length=128)
+    decision_connection_id: str | None = Field(default=None, max_length=128)
+    guardrail_connection_id: str | None = Field(default=None, max_length=128)
+    visitor_rate_limit_per_min: int | None = Field(default=None, ge=1, le=600)
 
     @field_validator("subdomain", mode="before")
     @classmethod
@@ -219,12 +223,13 @@ class PlanSiteRequest(StrictBaseModel):
     @model_validator(mode="after")
     def validate_planner_model_and_effort(self) -> "PlanSiteRequest":
         """Ensure planner_effort and optional rag_effort are valid for the chosen models/tiers."""
-        validate_model_and_effort(
-            self.planner_model,
-            self.planner_model_tier,
-            self.planner_effort,
-            provider=self.planner_provider.value if self.planner_provider else None,
-        )
+        if self.planner_effort is not None:
+            validate_model_and_effort(
+                self.planner_model,
+                self.planner_model_tier,
+                self.planner_effort,
+                provider=self.planner_provider.value if self.planner_provider else None,
+            )
         if self.rag_effort is not None:
             validate_model_and_effort(
                 self.rag_model,
@@ -327,12 +332,11 @@ class ChaosTriggerResponse(StrictBaseModel):
 
 
 class SecretStatusItem(StrictBaseModel):
-    """Masked metadata of an encrypted API key stored in the Control Plane vault."""
+    """Metadata of an encrypted credential stored in the Control Plane vault (never plaintext/masked)."""
 
     secret_key: SecretProviderKey
     label: str = Field(..., min_length=1, max_length=128)
     configured: bool = Field(default=False)
-    masked_value: str = Field(default="")
     fingerprint_sha256: str = Field(default="")
     storage_target: SecretStorageTarget = Field(
         default=SecretStorageTarget.FIRESTORE_AES256_GCM
@@ -353,25 +357,96 @@ class UpsertSecretRequest(StrictBaseModel):
     expires_at: datetime | None = None
 
 
+class InferenceConnectionItem(StrictBaseModel):
+    """Named independent connection encrypted at rest inside Firestore AES-256-GCM."""
+
+    connection_id: str = Field(..., min_length=1, max_length=128)
+    name: str = Field(..., min_length=1, max_length=80)
+    role: ConnectionRole
+    provider: str = Field(..., min_length=1, max_length=64)
+    endpoint_url: str | None = Field(default=None, max_length=512)
+    model_name: str = Field(..., min_length=1, max_length=256)
+    reasoning_effort: ReasoningEffort | None = Field(default=None)
+    supported_efforts: list[ReasoningEffort] = Field(default_factory=list)
+    has_api_key: bool = Field(default=False)
+    has_cloudflare_account_id: bool = Field(default=False)
+    gcp_project_id: str | None = Field(default=None, max_length=128)
+    gcp_region: str | None = Field(default=None, max_length=64)
+    configured: bool = Field(default=False)
+    missing_requirements: list[str] = Field(default_factory=list)
+    updated_at: datetime
+    expires_at: datetime | None = None
+
+
+class UpsertConnectionRequest(StrictBaseModel):
+    """Create or update an independent named connection for Creation, Webs, or Decisions."""
+
+    name: str = Field(..., min_length=1, max_length=80)
+    role: ConnectionRole
+    provider: str = Field(..., min_length=1, max_length=64)
+    endpoint_url: str | None = Field(default=None, max_length=512)
+    model_name: str = Field(..., min_length=1, max_length=256)
+    reasoning_effort: ReasoningEffort | None = Field(default=None)
+    api_key: str | None = Field(default=None, max_length=4096, repr=False)
+    cloudflare_account_id: str | None = Field(default=None, max_length=256, repr=False)
+    gcp_project_id: str | None = Field(default=None, max_length=128)
+    gcp_region: str | None = Field(default=None, max_length=64)
+    expires_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_role_provider_and_effort(self) -> "UpsertConnectionRequest":
+        """Ensure provider belongs to the chosen section role and effort is valid for the model."""
+        if self.role in {ConnectionRole.CREATION, ConnectionRole.WEB}:
+            valid_gen = {p.value for p in GenerativeProvider}
+            if self.provider not in valid_gen:
+                raise ValueError(
+                    f"Provider '{self.provider}' is not valid for role '{self.role.value}'."
+                )
+        elif self.role == ConnectionRole.DECISION:
+            valid_dec = {p.value for p in DecisionProvider}
+            if self.provider not in valid_dec:
+                raise ValueError(
+                    f"Provider '{self.provider}' is not valid for role '{self.role.value}'."
+                )
+        if self.reasoning_effort is not None:
+            validate_model_and_effort(
+                self.model_name,
+                ModelTier.LOW,
+                self.reasoning_effort,
+                provider=self.provider,
+            )
+        return self
+
+
+class UpsertTelegramRequest(StrictBaseModel):
+    """Unified write-only payload for Telegram Bot Token and Chat ID."""
+
+    bot_token: str | None = Field(default=None, max_length=4096, repr=False)
+    chat_id: str | None = Field(default=None, max_length=256)
+    expires_at: datetime | None = None
+
+
 class CapabilityReadiness(StrictBaseModel):
-    """Real-time readiness summary for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram."""
+    """Real-time readiness summary for Creation, Webs, Decision, GitHub, and Telegram."""
 
     creation_ready: bool = Field(default=False)
+    creation_connections_count: int = Field(default=0, ge=0)
     creation_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
-    creation_model: str = Field(default="gemini-4-hydrogen")
+    creation_model: str = Field(default="")
     creation_missing: list[str] = Field(default_factory=list)
+    web_ready: bool = Field(default=False)
+    web_connections_count: int = Field(default=0, ge=0)
     rag_ready: bool = Field(default=False)
     rag_provider: GenerativeProvider = Field(default=GenerativeProvider.GEMINI_AI_STUDIO)
-    rag_model: str = Field(default="gemini-4-hydrogen")
+    rag_model: str = Field(default="")
     rag_missing: list[str] = Field(default_factory=list)
     decision_ready: bool = Field(default=False)
+    decision_connections_count: int = Field(default=0, ge=0)
     decision_provider: DecisionProvider = Field(default=DecisionProvider.GEMINI_DECISIONS)
-    decision_model: str = Field(default="gemini-decision-1")
+    decision_model: str = Field(default="")
     decision_missing: list[str] = Field(default_factory=list)
-    cloudflare_ready: bool = Field(default=False)
-    cloudflare_missing: list[str] = Field(default_factory=list)
     github_ready: bool = Field(default=False)
     telegram_ready: bool = Field(default=False)
     public_base_domain: str | None = Field(default=None)
@@ -385,14 +460,8 @@ class DiscoveredModelInfo(StrictBaseModel):
     display_name: str = Field(..., min_length=1, max_length=256)
     supports_generative: bool = Field(default=True)
     supports_decision: bool = Field(default=False)
-    supported_efforts: list[ReasoningEffort] = Field(
-        default_factory=lambda: [
-            ReasoningEffort.LOW,
-            ReasoningEffort.MEDIUM,
-            ReasoningEffort.HIGH,
-        ]
-    )
-    default_effort: ReasoningEffort = Field(default=ReasoningEffort.MEDIUM)
+    supported_efforts: list[ReasoningEffort] = Field(default_factory=list)
+    default_effort: ReasoningEffort | None = Field(default=None)
     context_window: int | None = Field(default=None, ge=1)
     parameter_size: str | None = Field(default=None, max_length=64)
 
@@ -401,8 +470,10 @@ class EndpointProbeRequest(StrictBaseModel):
     """Request to test an AI provider endpoint and discover available models + efforts."""
 
     provider: str = Field(..., min_length=1, max_length=64)
+    connection_id: str | None = Field(default=None, max_length=128)
     endpoint_url: str | None = Field(default=None, max_length=512)
     api_key_override: str | None = Field(default=None, max_length=4096, repr=False)
+    cloudflare_account_id: str | None = Field(default=None, max_length=256, repr=False)
     model_name: str | None = Field(default=None, max_length=256)
     reasoning_effort: ReasoningEffort | None = Field(default=None)
     test_prompt: str | None = Field(default=None, max_length=500)
@@ -433,23 +504,17 @@ class AdminSettingsPayload(StrictBaseModel):
     default_creation_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
-    default_creation_model: str = Field(
-        default="gemini-4-hydrogen", min_length=1, max_length=128
-    )
-    default_creation_effort: ReasoningEffort = Field(default=ReasoningEffort.HIGH)
+    default_creation_model: str = Field(default="", max_length=128)
+    default_creation_effort: ReasoningEffort | None = Field(default=None)
     default_rag_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
-    default_rag_model: str = Field(
-        default="gemini-4-hydrogen", min_length=1, max_length=128
-    )
-    default_rag_effort: ReasoningEffort = Field(default=ReasoningEffort.MEDIUM)
+    default_rag_model: str = Field(default="", max_length=128)
+    default_rag_effort: ReasoningEffort | None = Field(default=None)
     default_decision_provider: DecisionProvider = Field(
         default=DecisionProvider.GEMINI_DECISIONS
     )
-    default_decision_model: str = Field(
-        default="gemini-decision-1", min_length=1, max_length=128
-    )
+    default_decision_model: str = Field(default="", max_length=128)
     enabled_generative_providers: list[GenerativeProvider] = Field(
         default_factory=lambda: [
             GenerativeProvider.GEMINI_AI_STUDIO,
@@ -476,17 +541,11 @@ class AdminSettingsPayload(StrictBaseModel):
         ]
     )
     data_plane_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
-    ollama_base_url: str = Field(default="http://localhost:11434", max_length=512)
-    ollama_default_model: str = Field(default="gemma3:4b", max_length=128)
-    byok_openai_base_url: str = Field(
-        default="https://api.openai.com/v1/chat/completions",
-        max_length=512,
-    )
-    byok_default_model: str = Field(default="gpt-6-luna", max_length=128)
-    jev_api_url: str = Field(
-        default="https://api.jev.ai/v1/decide",
-        max_length=512,
-    )
+    ollama_base_url: str = Field(default="", max_length=512)
+    ollama_default_model: str = Field(default="", max_length=128)
+    byok_openai_base_url: str = Field(default="", max_length=512)
+    byok_default_model: str = Field(default="", max_length=128)
+    jev_api_url: str = Field(default="", max_length=512)
 
     @field_validator("demo_panel_isolated_network", mode="before")
     @classmethod
@@ -496,26 +555,29 @@ class AdminSettingsPayload(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_default_engine_efforts(self) -> "AdminSettingsPayload":
-        """Validate default reasoning efforts for Creation and RAG engines."""
-        validate_model_and_effort(
-            self.default_creation_model,
-            ModelTier.LOW,
-            self.default_creation_effort,
-            provider=self.default_creation_provider.value,
-        )
-        validate_model_and_effort(
-            self.default_rag_model,
-            ModelTier.LOW,
-            self.default_rag_effort,
-            provider=self.default_rag_provider.value,
-        )
+        """Validate default reasoning efforts for Creation and RAG engines when specified."""
+        if self.default_creation_effort is not None:
+            validate_model_and_effort(
+                self.default_creation_model,
+                ModelTier.LOW,
+                self.default_creation_effort,
+                provider=self.default_creation_provider.value,
+            )
+        if self.default_rag_effort is not None:
+            validate_model_and_effort(
+                self.default_rag_model,
+                ModelTier.LOW,
+                self.default_rag_effort,
+                provider=self.default_rag_provider.value,
+            )
         return self
 
 
 class AdminSettingsResponse(StrictBaseModel):
-    """Complete Control Plane configuration, masked secret vault state, and capability readiness."""
+    """Complete Control Plane configuration, named connections, secret statuses, and readiness."""
 
     settings: AdminSettingsPayload
+    connections: list[InferenceConnectionItem] = Field(default_factory=list)
     secrets: list[SecretStatusItem]
     readiness: CapabilityReadiness = Field(default_factory=CapabilityReadiness)
     purged_expired_keys: list[SecretProviderKey] = Field(default_factory=list)

@@ -403,7 +403,7 @@ class AdminApiClient {
     }
   }
 
-  /// GET /api/v1/admin/settings — Get Control Plane configuration and masked secret vault statuses.
+  /// GET /api/v1/admin/settings — Get Control Plane configuration, named connections, and non-secret vault statuses.
   Future<AdminSettingsResponse> getAdminSettings({
     required String baseUrl,
     required String bearerToken,
@@ -474,6 +474,110 @@ class AdminApiClient {
       Uri.parse(
         '$baseUrl/api/v1/admin/settings/secrets/${Uri.encodeComponent(secretKey.value)}',
       ),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/settings/connections — Create a named inference connection.
+  Future<AdminSettingsResponse> createConnection({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required UpsertConnectionRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/settings/connections'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// PUT /api/v1/admin/settings/connections/{connection_id} — Update a named inference connection.
+  Future<AdminSettingsResponse> updateConnection({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String connectionId,
+    required UpsertConnectionRequest request,
+  }) async {
+    final http.Response response = await _httpClient.put(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/settings/connections/${Uri.encodeComponent(connectionId)}',
+      ),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/settings/connections/{connection_id} — Delete a named inference connection.
+  Future<AdminSettingsResponse> deleteConnection({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String connectionId,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/settings/connections/${Uri.encodeComponent(connectionId)}',
+      ),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/settings/integrations/telegram — Save unified Telegram Bot Token + Chat ID.
+  Future<AdminSettingsResponse> upsertTelegram({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required UpsertTelegramRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/settings/integrations/telegram'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminSettingsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/settings/integrations/telegram — Delete unified Telegram integration.
+  Future<AdminSettingsResponse> deleteTelegram({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse('$baseUrl/api/v1/admin/settings/integrations/telegram'),
       headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
     );
     if (response.statusCode != 200) {

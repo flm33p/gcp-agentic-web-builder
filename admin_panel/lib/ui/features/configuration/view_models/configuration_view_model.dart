@@ -3,176 +3,107 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
 
-/// Metadata describing each secret managed by the Control Plane AES-256-GCM Vault.
-class SecretKeyMetadata {
-  const SecretKeyMetadata({
-    required this.key,
-    required this.title,
-    required this.description,
-    required this.placeholder,
+/// Supported provider options strictly scoped per inference section.
+class RoleProviderOption {
+  const RoleProviderOption({
+    required this.id,
+    required this.label,
+    required this.subtitle,
   });
 
-  final SecretProviderKey key;
-  final String title;
-  final String description;
-  final String placeholder;
-
-  static const List<SecretKeyMetadata> catalog = <SecretKeyMetadata>[
-    SecretKeyMetadata(
-      key: SecretProviderKey.geminiApiKey,
-      title: 'Google Gemini API Key (AI Studio & Decisions API)',
-      description:
-          'Usada por Inferencia para Creación, Inferencia de RAG (Gemini) y Motor de Decisión (gemini-decision-1) cuando USE_VERTEX_AI=false.',
-      placeholder: 'AIzaSy...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.cloudflareAccountId,
-      title: 'Cloudflare Account ID',
-      description:
-          'Identificador de cuenta para Pages, Workers AI (@cf/clef/clef-flash) y enrutamiento wildcard.',
-      placeholder: 'cf_acct_...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.cloudflareApiToken,
-      title: 'Cloudflare API Token',
-      description:
-          'Token con permisos de Cloudflare Pages, Workers AI y balanceo Multi-Cloud.',
-      placeholder: 'cf_token_...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.byokApiKey,
-      title: 'BYOK API Key (OpenAI / OpenRouter / Groq Compatible)',
-      description:
-          'Clave para endpoints compatibles OpenAI en Inferencia para Creación o RAG.',
-      placeholder: 'sk-proj-...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.jevApiKey,
-      title: 'Jev API Key (Motor de Decisión)',
-      description: 'Clave para evaluaciones calibradas vía Jev Decision API.',
-      placeholder: 'jev_live_...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.githubToken,
-      title: 'GitHub Token (Ingesta Repositorios)',
-      description:
-          'Evita límites anónimos al sincronizar READMEs, estructura y releases vía ETag.',
-      placeholder: 'ghp_...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.telegramBotToken,
-      title: 'Telegram Bot Token (Auditoría MCP & Alertas)',
-      description:
-          'Dispara alertas operativas de seguridad en publicaciones, MCP y Chaos 500.',
-      placeholder: '123456:ABC-DEF...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.telegramChatId,
-      title: 'Telegram Chat ID',
-      description:
-          'Canal o chat de destino del administrador para notificaciones.',
-      placeholder: '-100123456789',
-    ),
-  ];
-
-  static SecretKeyMetadata byKey(SecretProviderKey key) {
-    return catalog.firstWhere((SecretKeyMetadata m) => m.key == key);
-  }
+  final String id;
+  final String label;
+  final String subtitle;
 }
 
-/// ViewModel managing the 5-block Configuration & single Firestore AES-256-GCM Secret Vault.
+/// ViewModel managing the 4-section Configuration UX:
+/// 1) Inferencia para Creación, 2) Inferencia para Webs,
+/// 3) Inferencia para Decisiones, 4) Integraciones Opcionales (GitHub & Telegram).
 class ConfigurationViewModel extends ChangeNotifier {
   ConfigurationViewModel({required AdminRepository repository})
       : _repository = repository {
-    _applySettings(_repository.cachedSettings);
+    connections = List<InferenceConnectionItem>.from(
+      _repository.cachedConnections,
+    );
+    secrets = List<SecretStatusItem>.from(_repository.cachedSecrets);
     readiness = _repository.cachedReadiness;
   }
 
   final AdminRepository _repository;
 
   bool isLoading = false;
+  bool isProbing = false;
   String? errorMessage;
   String? statusBanner;
   int lastPurgedExpiredCount = 0;
 
-  late List<GenerativeProvider> enabledGenerativeProviders;
-  late List<DecisionProvider> enabledDecisionProviders;
-  late GenerativeProvider defaultCreationProvider;
-  late String defaultCreationModel;
-  late ReasoningEffort defaultCreationEffort;
-  late GenerativeProvider defaultRagProvider;
-  late String defaultRagModel;
-  late ReasoningEffort defaultRagEffort;
-  late DecisionProvider defaultDecisionProvider;
-  late String defaultDecisionModel;
-  late bool useVertexAi;
-  late int dataPlaneRateLimitPerMin;
-  late String ollamaBaseUrl;
-  late String ollamaDefaultModel;
-  late String byokOpenaiBaseUrl;
-  late String byokDefaultModel;
-  late String jevApiUrl;
-
-  late CapabilityReadiness readiness;
+  List<InferenceConnectionItem> connections = <InferenceConnectionItem>[];
   List<SecretStatusItem> secrets = <SecretStatusItem>[];
-  final Set<String> probingProviders = <String>{};
-  final Map<String, EndpointProbeResponse> probeResults =
-      <String, EndpointProbeResponse>{};
+  CapabilityReadiness readiness = const CapabilityReadiness();
 
-  EndpointProbeResponse? probeResultFor(String provider) =>
-      probeResults[provider] ?? _repository.lastProbeFor(provider);
+  static const List<RoleProviderOption> generativeProviderOptions =
+      <RoleProviderOption>[
+    RoleProviderOption(
+      id: 'gemini_ai_studio',
+      label: 'Gemini AI Studio',
+      subtitle: 'API Key directa de Google AI Studio (Free Tier o pago)',
+    ),
+    RoleProviderOption(
+      id: 'vertex_ai',
+      label: 'Vertex AI',
+      subtitle: 'GCP IAM / Metadata Token con Project ID y región',
+    ),
+    RoleProviderOption(
+      id: 'ollama_local',
+      label: 'Ollama',
+      subtitle: 'Servidor Ollama propio (URL HTTP/HTTPS y modelos locales)',
+    ),
+    RoleProviderOption(
+      id: 'byok_openai_compatible',
+      label: 'OpenAI-Compatible (BYOK)',
+      subtitle: 'OpenAI, OpenRouter, Groq o cualquier proxy /v1 unificado',
+    ),
+  ];
 
-  List<DiscoveredModelInfo> catalogFor(String provider) =>
-      _repository.catalogForProvider(provider);
+  static const List<RoleProviderOption> decisionProviderOptions =
+      <RoleProviderOption>[
+    RoleProviderOption(
+      id: 'gemini_decisions',
+      label: 'Gemini Decisions (AI Studio)',
+      subtitle: 'Evaluación en 1 pasada (0 output tokens)',
+    ),
+    RoleProviderOption(
+      id: 'ollama_local',
+      label: 'Ollama',
+      subtitle: 'Evaluación determinista JSON sobre tu servidor Ollama',
+    ),
+    RoleProviderOption(
+      id: 'cloudflare_clef',
+      label: 'Cloudflare Workers AI (Clef)',
+      subtitle: 'Requiere Account ID + API Token exclusivos de Cloudflare',
+    ),
+    RoleProviderOption(
+      id: 'jev_api',
+      label: 'Jev Decision API',
+      subtitle: 'Endpoint Jev de clasificación/rúbrica calibrada',
+    ),
+    RoleProviderOption(
+      id: 'calibrated_fallback',
+      label: 'Heurístico Calibrado (Local · 0 tokens)',
+      subtitle: 'Motor local determinista sin claves externas',
+    ),
+  ];
 
-  ModelTier _inferTier(String modelName) {
-    final String lower = modelName.trim().toLowerCase();
-    if (lower.contains('carbon')) {
-      return ModelTier.high;
-    }
-    if (lower.contains('argon')) {
-      return ModelTier.mid;
-    }
-    return ModelTier.low;
+  static List<RoleProviderOption> providersForRole(ConnectionRole role) {
+    return role == ConnectionRole.decision
+        ? decisionProviderOptions
+        : generativeProviderOptions;
   }
 
-  List<ReasoningEffort> supportedEffortsFor({
-    required String provider,
-    String? modelName,
-  }) {
-    final String effectiveModel = modelName ??
-        (provider == GenerativeProvider.ollamaLocal.value
-            ? ollamaDefaultModel
-            : provider == GenerativeProvider.byokOpenaiCompatible.value
-                ? byokDefaultModel
-                : defaultCreationModel);
-    return _repository.supportedEffortsFor(
-      provider: provider,
-      modelName: effectiveModel,
-      modelTier: _inferTier(effectiveModel),
-    );
-  }
-
-  void _applySettings(AdminSettingsPayload settings) {
-    enabledGenerativeProviders =
-        List<GenerativeProvider>.from(settings.enabledGenerativeProviders);
-    enabledDecisionProviders =
-        List<DecisionProvider>.from(settings.enabledDecisionProviders);
-    defaultCreationProvider = settings.defaultCreationProvider;
-    defaultCreationModel = settings.defaultCreationModel;
-    defaultCreationEffort = settings.defaultCreationEffort;
-    defaultRagProvider = settings.defaultRagProvider;
-    defaultRagModel = settings.defaultRagModel;
-    defaultRagEffort = settings.defaultRagEffort;
-    defaultDecisionProvider = settings.defaultDecisionProvider;
-    defaultDecisionModel = settings.defaultDecisionModel;
-    useVertexAi = settings.useVertexAi;
-    dataPlaneRateLimitPerMin = settings.dataPlaneRateLimitPerMin;
-    ollamaBaseUrl = settings.ollamaBaseUrl;
-    ollamaDefaultModel = settings.ollamaDefaultModel;
-    byokOpenaiBaseUrl = settings.byokOpenaiBaseUrl;
-    byokDefaultModel = settings.byokDefaultModel;
-    jevApiUrl = settings.jevApiUrl;
+  List<InferenceConnectionItem> connectionsFor(ConnectionRole role) {
+    return connections
+        .where((InferenceConnectionItem item) => item.role == role)
+        .toList();
   }
 
   SecretStatusItem statusFor(SecretProviderKey key) {
@@ -183,11 +114,54 @@ class ConfigurationViewModel extends ChangeNotifier {
         label: key.value,
         configured: false,
         storageTarget: SecretStorageTarget.firestoreAes256Gcm,
-        maskedValue: '',
         fingerprintSha256: '',
         expired: false,
       ),
     );
+  }
+
+  bool get githubConfigured {
+    final SecretStatusItem st = statusFor(SecretProviderKey.githubToken);
+    return st.configured && !st.expired;
+  }
+
+  bool get telegramBotConfigured {
+    final SecretStatusItem st = statusFor(SecretProviderKey.telegramBotToken);
+    return st.configured && !st.expired;
+  }
+
+  bool get telegramChatConfigured {
+    final SecretStatusItem st = statusFor(SecretProviderKey.telegramChatId);
+    return st.configured && !st.expired;
+  }
+
+  bool get telegramConfigured =>
+      telegramBotConfigured && telegramChatConfigured;
+
+  List<ReasoningEffort> supportedEffortsFor({
+    required String provider,
+    String? modelName,
+    List<DiscoveredModelInfo> probedModels = const <DiscoveredModelInfo>[],
+  }) {
+    final String cleanModel = (modelName ?? '').trim();
+    if (cleanModel.isNotEmpty) {
+      for (final DiscoveredModelInfo info in probedModels) {
+        if (info.modelId == cleanModel) {
+          return info.supportedEfforts;
+        }
+      }
+    }
+    return allowedEffortsForModel(
+      modelName: cleanModel.isEmpty ? null : cleanModel,
+      provider: provider,
+    );
+  }
+
+  void _applyResponse(AdminSettingsResponse resp) {
+    connections = List<InferenceConnectionItem>.from(resp.connections);
+    secrets = List<SecretStatusItem>.from(resp.secrets);
+    readiness = resp.readiness;
+    lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
   }
 
   Future<void> loadSettings() async {
@@ -196,13 +170,10 @@ class ConfigurationViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       final AdminSettingsResponse resp = await _repository.getAdminSettings();
-      _applySettings(resp.settings);
-      secrets = resp.secrets;
-      readiness = resp.readiness;
-      lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
+      _applyResponse(resp);
       if (resp.purgedExpiredKeys.isNotEmpty) {
         statusBanner =
-            'Se han purgado automáticamente ${resp.purgedExpiredKeys.length} API key(s) caducadas: ${resp.purgedExpiredKeys.map((SecretProviderKey k) => k.value).join(", ")}.';
+            'Se purgaron ${resp.purgedExpiredKeys.length} credenciales caducadas de la bóveda.';
       }
     } catch (e) {
       errorMessage = e.toString();
@@ -212,57 +183,107 @@ class ConfigurationViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> saveSettings() async {
-    if (enabledGenerativeProviders.isEmpty) {
-      errorMessage =
-          'Debes mantener al menos un proveedor de Inferencia (Creación / RAG) habilitado.';
-      notifyListeners();
-      return;
-    }
-    if (enabledDecisionProviders.isEmpty) {
-      errorMessage =
-          'Debes mantener al menos un proveedor de Motor de Decisión habilitado.';
-      notifyListeners();
-      return;
-    }
-
+  Future<bool> createConnection(UpsertConnectionRequest request) async {
     isLoading = true;
     errorMessage = null;
     statusBanner = null;
     notifyListeners();
     try {
-      final AdminSettingsPayload payload = AdminSettingsPayload(
-        defaultSecretStorage: SecretStorageTarget.firestoreAes256Gcm,
-        enabledGenerativeProviders: enabledGenerativeProviders,
-        enabledDecisionProviders: enabledDecisionProviders,
-        defaultCreationProvider: defaultCreationProvider,
-        defaultCreationModel: defaultCreationModel.trim(),
-        defaultCreationEffort: defaultCreationEffort,
-        defaultRagProvider: defaultRagProvider,
-        defaultRagModel: defaultRagModel.trim(),
-        defaultRagEffort: defaultRagEffort,
-        defaultDecisionProvider: defaultDecisionProvider,
-        defaultDecisionModel: defaultDecisionModel.trim(),
-        useVertexAi: useVertexAi,
-        demoPanelIsolatedNetwork: true,
-        dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin,
-        ollamaBaseUrl: ollamaBaseUrl.trim(),
-        ollamaDefaultModel: ollamaDefaultModel.trim(),
-        byokOpenaiBaseUrl: byokOpenaiBaseUrl.trim(),
-        byokDefaultModel: byokDefaultModel.trim(),
-        jevApiUrl: jevApiUrl.trim(),
-      );
       final AdminSettingsResponse resp =
-          await _repository.updateAdminSettings(payload);
-      _applySettings(resp.settings);
-      secrets = resp.secrets;
-      readiness = resp.readiness;
-      lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
-      statusBanner = 'Configuración guardada y capacidades sincronizadas.';
+          await _repository.createConnection(request);
+      _applyResponse(resp);
+      statusBanner =
+          'Conexión "${request.name.trim()}" cifrada (AES-256-GCM) en ${AdminRepository.roleDisplayName(request.role)}.';
+      return true;
+    } catch (e) {
+      errorMessage = e.toString();
+      return false;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> updateConnection(
+    String connectionId,
+    UpsertConnectionRequest request,
+  ) async {
+    isLoading = true;
+    errorMessage = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final AdminSettingsResponse resp =
+          await _repository.updateConnection(connectionId, request);
+      _applyResponse(resp);
+      statusBanner =
+          'Conexión "${request.name.trim()}" actualizada y cifrada.';
+      return true;
+    } catch (e) {
+      errorMessage = e.toString();
+      return false;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteConnection(InferenceConnectionItem conn) async {
+    isLoading = true;
+    errorMessage = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final AdminSettingsResponse resp =
+          await _repository.deleteConnection(conn.connectionId);
+      _applyResponse(resp);
+      statusBanner =
+          'Conexión "${conn.name}" eliminada permanentemente de la bóveda.';
     } catch (e) {
       errorMessage = e.toString();
     } finally {
       isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<EndpointProbeResponse?> probeConnection({
+    required String provider,
+    String? connectionId,
+    String? endpointUrl,
+    String? apiKeyOverride,
+    String? cloudflareAccountId,
+    String? modelName,
+    ReasoningEffort? reasoningEffort,
+    String? testPrompt,
+  }) async {
+    isProbing = true;
+    notifyListeners();
+    try {
+      return await _repository.probeEndpoint(
+        EndpointProbeRequest(
+          provider: provider.trim().toLowerCase(),
+          connectionId: connectionId,
+          endpointUrl:
+              endpointUrl?.trim().isEmpty ?? true ? null : endpointUrl!.trim(),
+          apiKeyOverride: apiKeyOverride?.trim().isEmpty ?? true
+              ? null
+              : apiKeyOverride!.trim(),
+          cloudflareAccountId: cloudflareAccountId?.trim().isEmpty ?? true
+              ? null
+              : cloudflareAccountId!.trim(),
+          modelName:
+              modelName?.trim().isEmpty ?? true ? null : modelName!.trim(),
+          reasoningEffort: reasoningEffort,
+          testPrompt:
+              testPrompt?.trim().isEmpty ?? true ? null : testPrompt!.trim(),
+        ),
+      );
+    } catch (e) {
+      errorMessage = e.toString();
+      return null;
+    } finally {
+      isProbing = false;
       notifyListeners();
     }
   }
@@ -274,11 +295,11 @@ class ConfigurationViewModel extends ChangeNotifier {
   }) async {
     final String trimmed = rawSecretValue.trim();
     if (trimmed.length < 4) {
-      errorMessage = 'La API key introducida debe tener al menos 4 caracteres.';
+      errorMessage =
+          'El valor introducido debe tener al menos 4 caracteres.';
       notifyListeners();
       return false;
     }
-
     isLoading = true;
     errorMessage = null;
     statusBanner = null;
@@ -292,13 +313,9 @@ class ConfigurationViewModel extends ChangeNotifier {
           expiresAt: expiresAt,
         ),
       );
-      _applySettings(resp.settings);
-      secrets = resp.secrets;
-      readiness = resp.readiness;
-      lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
-      final SecretStatusItem updated = statusFor(secretKey);
+      _applyResponse(resp);
       statusBanner =
-          'Clave ${secretKey.value} cifrada con AES-256-GCM en Firestore (${updated.maskedValue}).';
+          'Credencial ${secretKey.value} cifrada con AES-256-GCM en Firestore.';
       return true;
     } catch (e) {
       errorMessage = e.toString();
@@ -317,12 +334,9 @@ class ConfigurationViewModel extends ChangeNotifier {
     try {
       final AdminSettingsResponse resp =
           await _repository.deleteSecret(secretKey);
-      _applySettings(resp.settings);
-      secrets = resp.secrets;
-      readiness = resp.readiness;
-      lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
+      _applyResponse(resp);
       statusBanner =
-          'Clave ${secretKey.value} eliminada permanentemente de la bóveda.';
+          'Credencial ${secretKey.value} eliminada de la bóveda.';
     } catch (e) {
       errorMessage = e.toString();
     } finally {
@@ -331,191 +345,57 @@ class ConfigurationViewModel extends ChangeNotifier {
     }
   }
 
-  void toggleGenerativeProvider(GenerativeProvider provider, bool enabled) {
-    final List<GenerativeProvider> next =
-        List<GenerativeProvider>.from(enabledGenerativeProviders);
-    if (enabled && !next.contains(provider)) {
-      next.add(provider);
-    } else if (!enabled && next.length > 1) {
-      next.remove(provider);
-    }
-    enabledGenerativeProviders = next;
-    notifyListeners();
-  }
-
-  void toggleDecisionProvider(DecisionProvider provider, bool enabled) {
-    final List<DecisionProvider> next =
-        List<DecisionProvider>.from(enabledDecisionProviders);
-    if (enabled && !next.contains(provider)) {
-      next.add(provider);
-    } else if (!enabled && next.length > 1) {
-      next.remove(provider);
-    }
-    enabledDecisionProviders = next;
-    notifyListeners();
-  }
-
-  void setDefaultCreationProvider(GenerativeProvider provider) {
-    defaultCreationProvider = provider;
-    final List<String> catalogIds = catalogFor(provider.value)
-        .map((DiscoveredModelInfo m) => m.modelId)
-        .toList();
-    if (catalogIds.isNotEmpty && !catalogIds.contains(defaultCreationModel)) {
-      defaultCreationModel = catalogIds.first;
-    }
-    final List<ReasoningEffort> allowed = supportedEffortsFor(
-      provider: provider.value,
-      modelName: defaultCreationModel,
-    );
-    if (!allowed.contains(defaultCreationEffort)) {
-      defaultCreationEffort = allowed.contains(ReasoningEffort.high)
-          ? ReasoningEffort.high
-          : (allowed.contains(ReasoningEffort.medium)
-              ? ReasoningEffort.medium
-              : allowed.first);
-    }
-    notifyListeners();
-  }
-
-  void setDefaultCreationModel(String model) {
-    defaultCreationModel = model;
-    final List<ReasoningEffort> allowed = supportedEffortsFor(
-      provider: defaultCreationProvider.value,
-      modelName: model,
-    );
-    if (!allowed.contains(defaultCreationEffort)) {
-      defaultCreationEffort = allowed.contains(ReasoningEffort.medium)
-          ? ReasoningEffort.medium
-          : allowed.first;
-    }
-    notifyListeners();
-  }
-
-  void setDefaultCreationEffort(ReasoningEffort effort) {
-    defaultCreationEffort = effort;
-    notifyListeners();
-  }
-
-  void setDefaultRagProvider(GenerativeProvider provider) {
-    defaultRagProvider = provider;
-    final List<String> catalogIds = catalogFor(provider.value)
-        .map((DiscoveredModelInfo m) => m.modelId)
-        .toList();
-    if (catalogIds.isNotEmpty && !catalogIds.contains(defaultRagModel)) {
-      defaultRagModel = catalogIds.first;
-    }
-    final List<ReasoningEffort> allowed = supportedEffortsFor(
-      provider: provider.value,
-      modelName: defaultRagModel,
-    );
-    if (!allowed.contains(defaultRagEffort)) {
-      defaultRagEffort = allowed.contains(ReasoningEffort.medium)
-          ? ReasoningEffort.medium
-          : allowed.first;
-    }
-    notifyListeners();
-  }
-
-  void setDefaultRagModel(String model) {
-    defaultRagModel = model;
-    final List<ReasoningEffort> allowed = supportedEffortsFor(
-      provider: defaultRagProvider.value,
-      modelName: model,
-    );
-    if (!allowed.contains(defaultRagEffort)) {
-      defaultRagEffort = allowed.contains(ReasoningEffort.medium)
-          ? ReasoningEffort.medium
-          : allowed.first;
-    }
-    notifyListeners();
-  }
-
-  void setDefaultRagEffort(ReasoningEffort effort) {
-    defaultRagEffort = effort;
-    notifyListeners();
-  }
-
-  void setDefaultDecisionProvider(DecisionProvider provider) {
-    defaultDecisionProvider = provider;
-    final List<String> catalogIds = catalogFor(provider.value)
-        .map((DiscoveredModelInfo m) => m.modelId)
-        .toList();
-    if (catalogIds.isNotEmpty && !catalogIds.contains(defaultDecisionModel)) {
-      defaultDecisionModel = catalogIds.first;
-    }
-    notifyListeners();
-  }
-
-  void setDefaultDecisionModel(String model) {
-    defaultDecisionModel = model;
-    notifyListeners();
-  }
-
-  void setOllamaDefaultModel(String value) {
-    ollamaDefaultModel = value;
-    notifyListeners();
-  }
-
-  void setByokDefaultModel(String value) {
-    byokDefaultModel = value;
-    notifyListeners();
-  }
-
-  void setUseVertexAi(bool value) {
-    useVertexAi = value;
-    notifyListeners();
-  }
-
-  void setDataPlaneRateLimit(int value) {
-    dataPlaneRateLimitPerMin = value.clamp(1, 600);
-    notifyListeners();
-  }
-
-  Future<EndpointProbeResponse?> probeEndpoint({
-    required String provider,
-    String? endpointUrl,
-    String? modelName,
-    ReasoningEffort? reasoningEffort,
-    String? testPrompt,
+  Future<bool> upsertTelegram({
+    required String botToken,
+    required String chatId,
+    DateTime? expiresAt,
   }) async {
-    final String key = provider.trim().toLowerCase();
-    probingProviders.add(key);
+    final String cleanToken = botToken.trim();
+    final String cleanChat = chatId.trim();
+    if (cleanToken.isEmpty && cleanChat.isEmpty) {
+      errorMessage =
+          'Introduce el Bot Token y/o el Chat ID de Telegram antes de guardar.';
+      notifyListeners();
+      return false;
+    }
+    isLoading = true;
     errorMessage = null;
+    statusBanner = null;
     notifyListeners();
     try {
-      final EndpointProbeResponse resp = await _repository.probeEndpoint(
-        EndpointProbeRequest(
-          provider: key,
-          endpointUrl:
-              endpointUrl?.trim().isEmpty ?? true ? null : endpointUrl!.trim(),
-          modelName:
-              modelName?.trim().isEmpty ?? true ? null : modelName!.trim(),
-          reasoningEffort: reasoningEffort,
-          testPrompt:
-              testPrompt?.trim().isEmpty ?? true ? null : testPrompt!.trim(),
+      final AdminSettingsResponse resp = await _repository.upsertTelegram(
+        UpsertTelegramRequest(
+          botToken: cleanToken.isEmpty ? null : cleanToken,
+          chatId: cleanChat.isEmpty ? null : cleanChat,
+          expiresAt: expiresAt,
         ),
       );
-      probeResults[key] = resp;
-      if (resp.reachable && resp.models.isNotEmpty) {
-        final List<String> modelIds =
-            resp.models.map((DiscoveredModelInfo m) => m.modelId).toList();
-        if (key == 'ollama_local' &&
-            !modelIds.contains(ollamaDefaultModel.trim())) {
-          ollamaDefaultModel = modelIds.first;
-        } else if (key == 'byok_openai_compatible' &&
-            !modelIds.contains(byokDefaultModel.trim())) {
-          byokDefaultModel = modelIds.first;
-        }
-      }
-      statusBanner = resp.reachable
-          ? 'Endpoint $key OK (${resp.latencyMs.toStringAsFixed(0)} ms): ${resp.message}'
-          : 'Endpoint $key no accesible: ${resp.message}';
-      return resp;
+      _applyResponse(resp);
+      statusBanner =
+          'Integración de Telegram guardada y cifrada con AES-256-GCM.';
+      return true;
     } catch (e) {
       errorMessage = e.toString();
-      return null;
+      return false;
     } finally {
-      probingProviders.remove(key);
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteTelegram() async {
+    isLoading = true;
+    errorMessage = null;
+    statusBanner = null;
+    notifyListeners();
+    try {
+      final AdminSettingsResponse resp = await _repository.deleteTelegram();
+      _applyResponse(resp);
+      statusBanner = 'Integración de Telegram eliminada permanentemente.';
+    } catch (e) {
+      errorMessage = e.toString();
+    } finally {
+      isLoading = false;
       notifyListeners();
     }
   }

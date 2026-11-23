@@ -34,8 +34,6 @@ class PlanAndBuildUseCase {
         preferredTheme: StyleTheme.bento,
         deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
-        plannerEffort: ReasoningEffort.high,
-        preferredDecisionProvider: DecisionProvider.geminiDecisions,
         sources: <ContextSource>[],
         requestedSections: <PlannedSectionType>[],
       ),
@@ -54,8 +52,6 @@ class PlanAndBuildUseCase {
         preferredTheme: StyleTheme.bento,
         deploymentTarget: DeploymentTarget.hybridLoadBalanced,
         plannerModelTier: ModelTier.low,
-        plannerEffort: ReasoningEffort.high,
-        preferredDecisionProvider: DecisionProvider.geminiDecisions,
         sources: <ContextSource>[
           ContextSource(
             sourceId: 'gh-portfolio',
@@ -86,8 +82,6 @@ class PlanAndBuildUseCase {
         preferredTheme: StyleTheme.terminal,
         deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
-        plannerEffort: ReasoningEffort.medium,
-        preferredDecisionProvider: DecisionProvider.geminiDecisions,
         sources: <ContextSource>[
           ContextSource(
             sourceId: 'gh-repo-main',
@@ -112,8 +106,6 @@ class PlanAndBuildUseCase {
         preferredTheme: StyleTheme.minimal,
         deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
-        plannerEffort: ReasoningEffort.high,
-        preferredDecisionProvider: DecisionProvider.geminiDecisions,
         sources: <ContextSource>[
           ContextSource(
             sourceId: 'laptop-rubric',
@@ -142,8 +134,6 @@ class PlanAndBuildUseCase {
         preferredTheme: StyleTheme.brutalist,
         deploymentTarget: DeploymentTarget.gcpPrimary,
         plannerModelTier: ModelTier.low,
-        plannerEffort: ReasoningEffort.low,
-        preferredDecisionProvider: DecisionProvider.cloudflareClef,
         sources: <ContextSource>[
           ContextSource(
             sourceId: 'ai-feed-gemini',
@@ -676,14 +666,15 @@ class PlanAndBuildUseCase {
         modelTier: b.modelTier,
         provider: defaultProvider,
       );
-      final ReasoningEffort nextEffort =
-          engineType == InferenceEngineType.decisionModel
+      final ReasoningEffort? nextEffort = allowed.isEmpty
+          ? null
+          : (engineType == InferenceEngineType.decisionModel
               ? (allowed.contains(ReasoningEffort.low)
                   ? ReasoningEffort.low
                   : allowed.first)
               : (allowed.contains(ReasoningEffort.medium)
                   ? ReasoningEffort.medium
-                  : allowed.first);
+                  : allowed.first));
       return b.copyWith(
         engineType: engineType,
         primaryProvider: defaultProvider,
@@ -711,16 +702,14 @@ class PlanAndBuildUseCase {
         modelTier: sanitized.modelTier,
         provider: sanitized.primaryProvider,
       );
-      if (!allowed.contains(sanitized.reasoningEffort)) {
-        final ReasoningEffort fallbackEffort =
-            allowed.contains(ReasoningEffort.medium)
-                ? ReasoningEffort.medium
-                : (allowed.contains(ReasoningEffort.high)
-                    ? ReasoningEffort.high
-                    : allowed.first);
-        sanitized = sanitized.copyWith(reasoningEffort: fallbackEffort);
+      if (allowed.isEmpty) {
+        sanitized = sanitized.copyWith(reasoningEffort: null);
+      } else if (sanitized.reasoningEffort != null &&
+          !allowed.contains(sanitized.reasoningEffort)) {
+        sanitized = sanitized.copyWith(reasoningEffort: null);
       }
-      if (sanitized.engineType != InferenceEngineType.decisionModel) {
+      if (sanitized.engineType != InferenceEngineType.decisionModel &&
+          sanitized.reasoningEffort != null) {
         validateModelAndEffort(
           modelName: sanitized.modelName,
           modelTier: sanitized.modelTier,

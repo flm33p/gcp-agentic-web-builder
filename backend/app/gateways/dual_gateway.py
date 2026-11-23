@@ -8,6 +8,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError, RateLimitExceededError
@@ -24,6 +25,12 @@ from app.schemas.inference import (
     GenerativeSynthesisResponse,
 )
 
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
+
 
 @dataclass
 class _CircuitState:
@@ -39,10 +46,14 @@ class DualInferenceGateway:
         settings: Settings,
         decision_gateway: DecisionGateway | None = None,
         generative_gateway: GenerativeGateway | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
+        self._vault_service = vault_service
         self.decision_gateway = decision_gateway or DecisionGateway(settings)
-        self.generative_gateway = generative_gateway or GenerativeGateway(settings)
+        self.generative_gateway = generative_gateway or GenerativeGateway(
+            settings, vault_service=vault_service
+        )
 
         self._quotas: dict[InferencePlane, QuotaPlaneSnapshot] = {
             InferencePlane.CONTROL_PLANE: QuotaPlaneSnapshot(
@@ -62,8 +73,31 @@ class DualInferenceGateway:
         canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    def _resolve_connection(
+        self, connection_id: str | None
+    ) -> ResolvedConnectionCredentials | None:
+        if not connection_id:
+            return None
+        if self._vault_service is None:
+            raise ProviderExecutionError(
+                f"Connection '{connection_id}' cannot be resolved without SecretVaultService.",
+                details={"connection_id": connection_id},
+            )
+        conn = self._vault_service.resolve_connection(connection_id)
+        if conn is None:
+            raise ProviderExecutionError(
+                f"Connection '{connection_id}' was not found or has expired.",
+                details={"connection_id": connection_id},
+            )
+        return conn
+
     def _enforce_data_plane_rate_limit(
-        self, plane: InferencePlane, site_id: str, client_ip: str | None
+        self,
+        plane: InferencePlane,
+        site_id: str,
+        client_ip: str | None,
+        *,
+        limit_override: int | None = None,
     ) -> None:
         if plane != InferencePlane.DATA_PLANE:
             return
@@ -74,7 +108,11 @@ class DualInferenceGateway:
         while window and now - window[0] >= 60.0:
             window.popleft()
 
-        limit = self._settings.data_plane_rate_limit_per_min
+        limit = (
+            limit_override
+            if limit_override is not None
+            else self._settings.data_plane_rate_limit_per_min
+        )
         if len(window) >= limit:
             self._quotas[InferencePlane.DATA_PLANE].rate_limited_requests += 1
             raise RateLimitExceededError(
@@ -88,7 +126,6 @@ class DualInferenceGateway:
         if state.opened_until_monotonic <= 0.0:
             return False
         if time.monotonic() >= state.opened_until_monotonic:
-            # Half-open probe allowed after cooldown expires
             state.opened_until_monotonic = 0.0
             state.consecutive_failures = 0
             return False
@@ -124,16 +161,26 @@ class DualInferenceGateway:
         quota = self._quotas[request.plane]
         quota.total_requests += 1
         self._enforce_data_plane_rate_limit(
-            request.plane, request.site_id, request.client_ip
+            request.plane,
+            request.site_id,
+            request.client_ip,
+            limit_override=request.rate_limit_per_min_override,
         )
 
-        primary = request.provider or self._settings.decision_default_provider
+        conn = self._resolve_connection(request.connection_id)
+        primary = (
+            DecisionProvider(conn.provider)
+            if conn is not None
+            else (request.provider or self._settings.decision_default_provider)
+        )
+        effective_model_req = request.model_name or (conn.model_name if conn else None)
         cache_key = self._compute_cache_key(
             {
                 "kind": "decision",
                 "plane": request.plane.value,
+                "connection_id": request.connection_id or "",
                 "provider": primary.value,
-                "model": request.model_name or "",
+                "model": effective_model_req or "",
                 "input_text": request.input_text,
                 "questions": [q.model_dump(mode="json") for q in request.questions],
             }
@@ -159,21 +206,29 @@ class DualInferenceGateway:
         fallback_triggered = False
 
         for idx, provider in enumerate(candidates):
+            circuit_key = (
+                f"{provider.value}:{conn.connection_id}"
+                if idx == 0 and conn is not None
+                else provider.value
+            )
             if provider != DecisionProvider.CALIBRATED_FALLBACK and self._is_circuit_open(
-                provider.value
+                circuit_key
             ):
                 fallback_triggered = True
                 continue
             model_name = (
-                request.model_name
-                if (idx == 0 and request.model_name)
+                effective_model_req
+                if (idx == 0 and effective_model_req)
                 else self.decision_gateway.default_model_for(provider)
             )
             try:
                 answers, input_tokens = await self.decision_gateway.evaluate(
-                    request, provider, model_name
+                    request,
+                    provider,
+                    model_name,
+                    connection=(conn if idx == 0 else None),
                 )
-                self._record_success(provider.value)
+                self._record_success(circuit_key)
                 latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
                 quota.total_input_tokens += input_tokens
                 response = DecisionEvaluationResponse(
@@ -193,7 +248,7 @@ class DualInferenceGateway:
                     self._decision_cache[cache_key] = response
                 return response
             except ProviderExecutionError as exc:
-                self._record_failure(provider.value)
+                self._record_failure(circuit_key)
                 fallback_triggered = True
                 last_error = exc
 
@@ -209,21 +264,35 @@ class DualInferenceGateway:
         quota = self._quotas[request.plane]
         quota.total_requests += 1
         self._enforce_data_plane_rate_limit(
-            request.plane, request.site_id, request.client_ip
+            request.plane,
+            request.site_id,
+            request.client_ip,
+            limit_override=request.rate_limit_per_min_override,
         )
 
-        primary = request.provider or self.generative_gateway.resolve_default_provider(
-            plane=request.plane,
-            use_vertex_override=request.use_vertex_ai,
+        conn = self._resolve_connection(request.connection_id)
+        primary = (
+            GenerativeProvider(conn.provider)
+            if conn is not None
+            else (
+                request.provider
+                or self.generative_gateway.resolve_default_provider(
+                    plane=request.plane,
+                    use_vertex_override=request.use_vertex_ai,
+                )
+            )
         )
+        effective_model_req = request.model_name or (conn.model_name if conn else None)
         cache_key = self._compute_cache_key(
             {
                 "kind": "generative",
                 "plane": request.plane.value,
+                "connection_id": request.connection_id or "",
                 "provider": primary.value,
-                "model": request.model_name or "",
+                "model": effective_model_req or "",
                 "tier": request.model_tier.value,
-                "effort": request.reasoning_effort.value,
+                "effort": request.reasoning_effort.value if request.reasoning_effort else "",
+                "response_mime_type": request.response_mime_type or "",
                 "system": request.system_instruction or "",
                 "prompt": request.prompt,
                 "rag_context": request.rag_context,
@@ -254,21 +323,29 @@ class DualInferenceGateway:
         fallback_triggered = False
 
         for idx, provider in enumerate(candidates):
-            if self._is_circuit_open(provider.value):
+            circuit_key = (
+                f"{provider.value}:{conn.connection_id}"
+                if idx == 0 and conn is not None
+                else provider.value
+            )
+            if self._is_circuit_open(circuit_key):
                 fallback_triggered = True
                 continue
             model_name = (
-                request.model_name
-                if (idx == 0 and request.model_name)
+                effective_model_req
+                if (idx == 0 and effective_model_req)
                 else self.generative_gateway.default_model_for(
                     provider, request.plane, request.model_tier
                 )
             )
             try:
                 text, in_tokens, out_tokens = await self.generative_gateway.synthesize(
-                    request, provider, model_name
+                    request,
+                    provider,
+                    model_name,
+                    connection=(conn if idx == 0 else None),
                 )
-                self._record_success(provider.value)
+                self._record_success(circuit_key)
                 latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
                 quota.total_input_tokens += in_tokens
                 quota.total_output_tokens += out_tokens
@@ -289,7 +366,7 @@ class DualInferenceGateway:
                     self._generative_cache[cache_key] = response
                 return response
             except ProviderExecutionError as exc:
-                self._record_failure(provider.value)
+                self._record_failure(circuit_key)
                 fallback_triggered = True
                 last_error = exc
 

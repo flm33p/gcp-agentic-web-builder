@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -24,6 +24,8 @@ from app.schemas.blueprint import (
     WidgetBlueprint,
 )
 from app.schemas.common import (
+    ConnectionRole,
+    DecisionProvider,
     DecisionQuestionType,
     DeploymentTarget,
     GenerativeProvider,
@@ -43,11 +45,17 @@ from app.schemas.inference import (
 )
 from app.services.json_utils import extract_json_object
 from app.services.readiness import (
-    check_cloudflare_ready,
+    check_connection_ready,
     check_decision_provider_ready,
     check_generative_provider_ready,
 )
 from app.services.site_service import SiteService
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
 
 _VALID_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _VALID_FIELD_TYPES = frozenset(
@@ -160,24 +168,104 @@ class PlannerService:
         settings: Settings,
         gateway: DualInferenceGateway,
         site_service: SiteService,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self.settings = settings
         self.gateway = gateway
         self.site_service = site_service
+        self.vault_service = vault_service
+
+    def _resolve_role_connection(
+        self,
+        connection_id: str | None,
+        role: ConnectionRole,
+        *,
+        explicit_override: bool = False,
+    ) -> ResolvedConnectionCredentials | None:
+        if self.vault_service is None:
+            if connection_id:
+                raise DomainError(
+                    f"Conexión '{connection_id}' no encontrada en la bóveda.",
+                    status_code=422,
+                    error_code="missing_prerequisites",
+                    details={"missing": [f"CONNECTION_{role.value.upper()}"]},
+                )
+            return None
+        if connection_id:
+            conn = self.vault_service.resolve_connection(connection_id)
+            if conn is None:
+                raise DomainError(
+                    f"Conexión '{connection_id}' no encontrada o expirada.",
+                    status_code=422,
+                    error_code="missing_prerequisites",
+                    details={"missing": [f"CONNECTION_{role.value.upper()}"]},
+                )
+            if conn.role != role:
+                raise DomainError(
+                    f"La conexión '{conn.name}' pertenece al rol '{conn.role.value}' "
+                    f"y no puede usarse para '{role.value}'.",
+                    status_code=422,
+                    error_code="invalid_connection_role",
+                    details={
+                        "connection_id": connection_id,
+                        "expected_role": role.value,
+                        "actual_role": conn.role.value,
+                    },
+                )
+            return conn
+        if explicit_override:
+            return None
+        for item in self.vault_service.list_connections(role=role):
+            if item.configured:
+                return self.vault_service.resolve_connection(item.connection_id)
+        return None
 
     def _resolve_creation_engine(
         self, body: PlanSiteRequest
-    ) -> tuple[GenerativeProvider, str, ReasoningEffort]:
+    ) -> tuple[
+        GenerativeProvider,
+        str,
+        ReasoningEffort | None,
+        ResolvedConnectionCredentials | None,
+    ]:
+        explicit_override = (
+            body.creation_connection_id is None
+            and (body.planner_provider is not None or bool(body.planner_model))
+        )
+        conn = self._resolve_role_connection(
+            body.creation_connection_id,
+            ConnectionRole.CREATION,
+            explicit_override=explicit_override,
+        )
+        if conn is not None:
+            provider = GenerativeProvider(conn.provider)
+            model = (body.planner_model or "").strip() or conn.model_name
+            allowed = supported_efforts_for_model(
+                model, body.planner_model_tier, provider=provider.value
+            )
+            effort: ReasoningEffort | None = (
+                body.planner_effort
+                if "planner_effort" in body.model_fields_set
+                else conn.reasoning_effort
+            )
+            if not allowed:
+                effort = None
+            elif effort is not None and effort not in allowed:
+                effort = allowed[0]
+            return provider, model, effort, conn
+
         provider = body.planner_provider or self.settings.creation_default_provider
         if body.planner_model:
             model = body.planner_model
         elif (
             body.planner_provider is None
             and "planner_model_tier" not in body.model_fields_set
+            and self.settings.creation_default_model.strip()
         ) or (
             body.planner_provider is None
             and provider == self.settings.creation_default_provider
             and provider not in {GenerativeProvider.GEMINI_AI_STUDIO, GenerativeProvider.VERTEX_AI}
+            and self.settings.creation_default_model.strip()
         ):
             model = self.settings.creation_default_model
         else:
@@ -193,7 +281,9 @@ class PlannerService:
         allowed = supported_efforts_for_model(
             model, body.planner_model_tier, provider=provider.value
         )
-        if effort not in allowed:
+        if not allowed:
+            effort = None
+        elif effort is not None and effort not in allowed:
             effort = (
                 ReasoningEffort.HIGH
                 if ReasoningEffort.HIGH in allowed
@@ -203,48 +293,145 @@ class PlannerService:
                     else allowed[0]
                 )
             )
-        return provider, model, effort
+        return provider, model, effort, None
 
     def _resolve_rag_engine(
         self, body: PlanSiteRequest
-    ) -> tuple[GenerativeProvider, str, ReasoningEffort]:
+    ) -> tuple[
+        GenerativeProvider,
+        str,
+        ReasoningEffort | None,
+        ResolvedConnectionCredentials | None,
+    ]:
+        explicit_override = (
+            body.web_connection_id is None
+            and (body.rag_provider is not None or bool(body.rag_model))
+        )
+        conn = self._resolve_role_connection(
+            body.web_connection_id,
+            ConnectionRole.WEB,
+            explicit_override=explicit_override,
+        )
+        if conn is not None:
+            provider = GenerativeProvider(conn.provider)
+            model = (body.rag_model or "").strip() or conn.model_name
+            allowed = supported_efforts_for_model(
+                model, ModelTier.LOW, provider=provider.value
+            )
+            effort: ReasoningEffort | None = (
+                body.rag_effort
+                if "rag_effort" in body.model_fields_set
+                else conn.reasoning_effort
+            )
+            if not allowed:
+                effort = None
+            elif effort is not None and effort not in allowed:
+                effort = allowed[0]
+            return provider, model, effort, conn
+
         provider = body.rag_provider or self.settings.rag_default_provider
         if body.rag_model:
             model = body.rag_model
-        elif body.rag_provider is None:
+        elif body.rag_provider is None and self.settings.rag_default_model.strip():
             model = self.settings.rag_default_model
         else:
             model = self.gateway.generative_gateway.default_model_for(
                 provider, InferencePlane.DATA_PLANE, body.planner_model_tier
             )
-        effort = body.rag_effort or self.settings.rag_default_effort
+        effort = (
+            body.rag_effort
+            if "rag_effort" in body.model_fields_set
+            else self.settings.rag_default_effort
+        )
         allowed = supported_efforts_for_model(
             model, ModelTier.LOW, provider=provider.value
         )
-        if effort not in allowed:
+        if not allowed:
+            effort = None
+        elif effort is not None and effort not in allowed:
             effort = (
                 ReasoningEffort.MEDIUM
                 if ReasoningEffort.MEDIUM in allowed
                 else allowed[0]
             )
-        return provider, model, effort
+        return provider, model, effort, None
+
+    def _resolve_decision_engine(
+        self, body: PlanSiteRequest
+    ) -> tuple[
+        DecisionProvider,
+        str,
+        ResolvedConnectionCredentials | None,
+    ]:
+        explicit_override = (
+            body.decision_connection_id is None
+            and (
+                "preferred_decision_provider" in body.model_fields_set
+                and body.preferred_decision_provider is not None
+                or bool(body.decision_model)
+            )
+        )
+        conn = self._resolve_role_connection(
+            body.decision_connection_id,
+            ConnectionRole.DECISION,
+            explicit_override=explicit_override,
+        )
+        if conn is not None:
+            provider = DecisionProvider(conn.provider)
+            model = (body.decision_model or "").strip() or conn.model_name
+            return provider, model, conn
+
+        provider = (
+            body.preferred_decision_provider
+            if "preferred_decision_provider" in body.model_fields_set
+            and body.preferred_decision_provider is not None
+            else self.settings.decision_default_provider
+        )
+        model = body.decision_model or (
+            self.settings.decision_default_model
+            if provider == self.settings.decision_default_provider
+            and self.settings.decision_default_model.strip()
+            else self.gateway.decision_gateway.default_model_for(provider)
+        )
+        return provider, model, None
 
     def _validate_prerequisites(
         self,
         body: PlanSiteRequest,
         *,
         creation_provider: GenerativeProvider,
+        creation_model: str,
+        creation_conn: ResolvedConnectionCredentials | None,
         rag_provider: GenerativeProvider,
-        decision_provider: Any,
+        rag_model: str,
+        web_conn: ResolvedConnectionCredentials | None,
+        decision_provider: DecisionProvider,
+        decision_model: str,
+        decision_conn: ResolvedConnectionCredentials | None,
+        guardrail_conn: ResolvedConnectionCredentials | None,
         check_rag: bool,
         check_decision: bool,
     ) -> None:
         errors: list[str] = []
         missing: list[str] = []
 
-        creation_ok, creation_missing = check_generative_provider_ready(
-            self.settings, creation_provider
-        )
+        if creation_conn is not None:
+            creation_ok, creation_missing = check_connection_ready(
+                creation_conn.provider,
+                endpoint_url=creation_conn.endpoint_url,
+                model_name=creation_model,
+                api_key=creation_conn.api_key,
+                cloudflare_account_id=creation_conn.cloudflare_account_id,
+                gcp_project_id=creation_conn.gcp_project_id,
+                settings=self.settings,
+            )
+        else:
+            creation_ok, creation_missing = check_generative_provider_ready(
+                self.settings, creation_provider
+            )
+            if not creation_model.strip():
+                creation_ok = False
+                creation_missing.append("MODEL_NAME")
         if not creation_ok:
             missing.extend(creation_missing)
             errors.append(
@@ -252,44 +439,85 @@ class PlannerService:
                 f"faltan {', '.join(creation_missing)}."
             )
 
-        if body.deployment_target in {
-            DeploymentTarget.CLOUDFLARE_EDGE,
-            DeploymentTarget.HYBRID_LOAD_BALANCED,
-        }:
-            if not body.subdomain:
-                missing.append("SUBDOMAIN")
-                errors.append(
-                    "Se requiere un subdominio válido para la topología "
-                    f"{body.deployment_target.value}."
-                )
-            cf_ok, cf_missing = check_cloudflare_ready(self.settings)
-            if not cf_ok:
-                missing.extend(cf_missing)
-                errors.append(
-                    f"Cloudflare no configurado ({', '.join(cf_missing)}) para la "
-                    f"topología {body.deployment_target.value}."
-                )
+        if (
+            body.deployment_target
+            in {
+                DeploymentTarget.CLOUDFLARE_EDGE,
+                DeploymentTarget.HYBRID_LOAD_BALANCED,
+            }
+            and not body.subdomain
+        ):
+            missing.append("SUBDOMAIN")
+            errors.append(
+                "Se requiere un subdominio válido para la topología "
+                f"{body.deployment_target.value}."
+            )
 
         if check_rag:
-            rag_ok, rag_missing = check_generative_provider_ready(
-                self.settings, rag_provider
-            )
+            if web_conn is not None:
+                rag_ok, rag_missing = check_connection_ready(
+                    web_conn.provider,
+                    endpoint_url=web_conn.endpoint_url,
+                    model_name=rag_model,
+                    api_key=web_conn.api_key,
+                    cloudflare_account_id=web_conn.cloudflare_account_id,
+                    gcp_project_id=web_conn.gcp_project_id,
+                    settings=self.settings,
+                )
+            else:
+                rag_ok, rag_missing = check_generative_provider_ready(
+                    self.settings, rag_provider
+                )
+                if not rag_model.strip():
+                    rag_ok = False
+                    rag_missing.append("MODEL_NAME")
             if not rag_ok:
                 missing.extend(rag_missing)
                 errors.append(
-                    f"Motor de RAG ({rag_provider.value}) no configurado: "
+                    f"Motor de Webs / RAG ({rag_provider.value}) no configurado: "
                     f"faltan {', '.join(rag_missing)}."
                 )
 
         if check_decision:
-            dec_ok, dec_missing = check_decision_provider_ready(
-                self.settings, decision_provider
-            )
+            if decision_conn is not None:
+                dec_ok, dec_missing = check_connection_ready(
+                    decision_conn.provider,
+                    endpoint_url=decision_conn.endpoint_url,
+                    model_name=decision_model,
+                    api_key=decision_conn.api_key,
+                    cloudflare_account_id=decision_conn.cloudflare_account_id,
+                    gcp_project_id=decision_conn.gcp_project_id,
+                    settings=self.settings,
+                )
+            else:
+                dec_ok, dec_missing = check_decision_provider_ready(
+                    self.settings, decision_provider
+                )
+                if not decision_model.strip():
+                    dec_ok = False
+                    dec_missing.append("MODEL_NAME")
             if not dec_ok:
                 missing.extend(dec_missing)
                 errors.append(
                     f"Motor de Decisión ({decision_provider.value}) no configurado: "
                     f"faltan {', '.join(dec_missing)}."
+                )
+
+        if guardrail_conn is not None:
+            guard_ok, guard_missing = check_connection_ready(
+                guardrail_conn.provider,
+                endpoint_url=guardrail_conn.endpoint_url,
+                model_name=guardrail_conn.model_name,
+                api_key=guardrail_conn.api_key,
+                cloudflare_account_id=guardrail_conn.cloudflare_account_id,
+                gcp_project_id=guardrail_conn.gcp_project_id,
+                settings=self.settings,
+            )
+            if not guard_ok:
+                missing.extend(guard_missing)
+                errors.append(
+                    f"Guardrail System 1 ({guardrail_conn.name}) incompleto: "
+                    f"faltan {', '.join(guard_missing)}."
                 )
 
         if errors:
@@ -533,28 +761,30 @@ class PlannerService:
         started = time.perf_counter()
         now = datetime.now(UTC)
 
-        creation_provider, creation_model, creation_effort = self._resolve_creation_engine(body)
-        rag_provider, rag_model, rag_effort = self._resolve_rag_engine(body)
-        decision_provider = (
-            body.preferred_decision_provider
-            if "preferred_decision_provider" in body.model_fields_set
-            else self.settings.decision_default_provider
+        creation_provider, creation_model, creation_effort, creation_conn = (
+            self._resolve_creation_engine(body)
         )
-        decision_model = (
-            body.decision_model
-            or (
-                self.settings.decision_default_model
-                if decision_provider == self.settings.decision_default_provider
-                else self.gateway.decision_gateway.default_model_for(decision_provider)
-            )
+        rag_provider, rag_model, rag_effort, web_conn = self._resolve_rag_engine(body)
+        decision_provider, decision_model, decision_conn = self._resolve_decision_engine(body)
+        guardrail_conn = (
+            self._resolve_role_connection(body.guardrail_connection_id, ConnectionRole.DECISION)
+            if body.guardrail_connection_id
+            else None
         )
 
         # Pre-flight validation before invoking Creation LLM
         self._validate_prerequisites(
             body,
             creation_provider=creation_provider,
+            creation_model=creation_model,
+            creation_conn=creation_conn,
             rag_provider=rag_provider,
+            rag_model=rag_model,
+            web_conn=web_conn,
             decision_provider=decision_provider,
+            decision_model=decision_model,
+            decision_conn=decision_conn,
+            guardrail_conn=guardrail_conn,
             check_rag=PlannedSectionType.RAG_ASSISTANT in body.requested_sections,
             check_decision=PlannedSectionType.DECISION_EVALUATOR in body.requested_sections,
         )
@@ -569,6 +799,7 @@ class PlannerService:
                 widget_id="planner-harness",
                 plane=InferencePlane.CONTROL_PLANE,
                 provider=creation_provider,
+                connection_id=creation_conn.connection_id if creation_conn else None,
                 model_name=creation_model,
                 model_tier=body.planner_model_tier,
                 reasoning_effort=creation_effort,
@@ -657,8 +888,15 @@ class PlannerService:
             self._validate_prerequisites(
                 body,
                 creation_provider=creation_provider,
+                creation_model=creation_model,
+                creation_conn=creation_conn,
                 rag_provider=rag_provider,
+                rag_model=rag_model,
+                web_conn=web_conn,
                 decision_provider=decision_provider,
+                decision_model=decision_model,
+                decision_conn=decision_conn,
+                guardrail_conn=guardrail_conn,
                 check_rag=enabled_by_type.get(PlannedSectionType.RAG_ASSISTANT, False),
                 check_decision=enabled_by_type.get(
                     PlannedSectionType.DECISION_EVALUATOR, False
@@ -737,6 +975,8 @@ class PlannerService:
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.DECISION_MODEL,
                             primary_provider=decision_provider,
+                            connection_id=decision_conn.connection_id if decision_conn else None,
+                            connection_name=decision_conn.name if decision_conn else None,
                             model_name=decision_model,
                             system_instructions=purpose_instructions,
                             decision_questions=evaluator_questions,
@@ -761,6 +1001,8 @@ class PlannerService:
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.GENERATIVE_RAG,
                             primary_provider=rag_provider,
+                            connection_id=web_conn.connection_id if web_conn else None,
+                            connection_name=web_conn.name if web_conn else None,
                             model_name=rag_model,
                             model_tier=rag_tier,
                             reasoning_effort=rag_effort,
@@ -860,6 +1102,19 @@ class PlannerService:
             rag_indexes=rag_indexes,
             sections=sections,
             inference_bindings=inference_bindings,
+            creation_connection_id=creation_conn.connection_id if creation_conn else None,
+            creation_connection_name=creation_conn.name if creation_conn else None,
+            web_connection_id=web_conn.connection_id if web_conn else None,
+            web_connection_name=web_conn.name if web_conn else None,
+            decision_connection_id=decision_conn.connection_id if decision_conn else None,
+            decision_connection_name=decision_conn.name if decision_conn else None,
+            guardrail_connection_id=guardrail_conn.connection_id if guardrail_conn else None,
+            guardrail_connection_name=guardrail_conn.name if guardrail_conn else None,
+            visitor_rate_limit_per_min=(
+                body.visitor_rate_limit_per_min
+                if body.visitor_rate_limit_per_min is not None
+                else self.settings.data_plane_rate_limit_per_min
+            ),
             planner_rationale=planner_rationale,
             estimated_monthly_cost_usd=0.0,
             created_at=now,

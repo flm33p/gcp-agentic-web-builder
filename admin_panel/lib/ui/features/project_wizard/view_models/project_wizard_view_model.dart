@@ -7,8 +7,9 @@ import '../../../../data/repositories/admin_repository.dart';
 import '../../../../domain/use_cases/plan_and_build_use_case.dart';
 import '../../../core/utils/picked_local_file.dart';
 
-/// ViewModel for View 1 (`Crear Proyecto`): Smart capability blocking, conditional subdomain,
-/// 3 separated inference engines (Creation, RAG, Decision), and Signed URL media uploads.
+/// ViewModel for View 1 (`Crear Proyecto`): Connection selection by unique name
+/// (Creación, Webs, Decisiones), per-site security (Rate Limit + Guardrail System 1),
+/// auto-detected sources/media via Signed URLs, and /plan execution.
 class ProjectWizardViewModel extends ChangeNotifier {
   ProjectWizardViewModel({
     required AdminRepository repository,
@@ -30,17 +31,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
     LocaleCode.es,
     LocaleCode.en,
   ];
-  GenerativeProvider? _plannerProvider;
-  ModelTier _plannerModelTier = ModelTier.low;
-  ReasoningEffort _plannerEffort = ReasoningEffort.high;
+
+  String? _creationConnectionId;
+  String? _webConnectionId;
+  String? _decisionConnectionId;
+  String? _guardrailConnectionId;
+  int _visitorRateLimitPerMin = 30;
+
+  ReasoningEffort? _plannerEffort;
   String _plannerModelOverride = '';
-
-  GenerativeProvider? _ragProvider;
+  ModelTier _plannerModelTier = ModelTier.low;
+  ReasoningEffort? _ragEffort;
   String _ragModelOverride = '';
-  ReasoningEffort _ragEffort = ReasoningEffort.medium;
-
-  DecisionProvider _preferredDecisionProvider = DecisionProvider.geminiDecisions;
-  String _decisionModelOverride = '';
 
   bool _autoDetectSections = true;
   final List<PlannedSectionType> _manualSections = <PlannedSectionType>[
@@ -67,6 +69,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }
 
   void _onRepositorySettingsChanged() {
+    _reconcileSelectedConnections();
     notifyListeners();
   }
 
@@ -74,9 +77,50 @@ class ProjectWizardViewModel extends ChangeNotifier {
     try {
       await _repository.getAdminSettings();
     } catch (_) {
-      // Keep current cached readiness if backend is unreachable during pre-fetch.
+      // Keep cached connections if backend is unreachable during pre-fetch.
     }
+    _reconcileSelectedConnections();
     notifyListeners();
+  }
+
+  void _reconcileSelectedConnections() {
+    _creationConnectionId = _resolveOrPick(
+      _creationConnectionId,
+      creationConnections,
+    );
+    _webConnectionId = _resolveOrPick(_webConnectionId, webConnections);
+    _decisionConnectionId = _resolveOrPick(
+      _decisionConnectionId,
+      decisionConnections,
+    );
+    if (_guardrailConnectionId != null &&
+        !decisionConnections.any(
+          (InferenceConnectionItem c) =>
+              c.connectionId == _guardrailConnectionId,
+        )) {
+      _guardrailConnectionId = null;
+    }
+    _clampPlannerEffort();
+    _clampRagEffort();
+  }
+
+  static String? _resolveOrPick(
+    String? currentId,
+    List<InferenceConnectionItem> list,
+  ) {
+    if (list.isEmpty) {
+      return null;
+    }
+    if (currentId != null &&
+        list.any((InferenceConnectionItem c) => c.connectionId == currentId)) {
+      return currentId;
+    }
+    for (final InferenceConnectionItem item in list) {
+      if (item.configured) {
+        return item.connectionId;
+      }
+    }
+    return list.first.connectionId;
   }
 
   String get selectedTemplateId => _selectedTemplateId;
@@ -88,15 +132,40 @@ class ProjectWizardViewModel extends ChangeNotifier {
   DeploymentTarget get deploymentTarget => _deploymentTarget;
   List<LocaleCode> get supportedLocales =>
       List<LocaleCode>.unmodifiable(_supportedLocales);
-  GenerativeProvider? get plannerProvider => _plannerProvider;
-  ModelTier get plannerModelTier => _plannerModelTier;
-  ReasoningEffort get plannerEffort => _plannerEffort;
+
+  List<InferenceConnectionItem> get creationConnections =>
+      _repository.connectionsForRole(ConnectionRole.creation);
+  List<InferenceConnectionItem> get webConnections =>
+      _repository.connectionsForRole(ConnectionRole.web);
+  List<InferenceConnectionItem> get decisionConnections =>
+      _repository.connectionsForRole(ConnectionRole.decision);
+
+  InferenceConnectionItem? get selectedCreationConnection {
+    final String? id = _resolveOrPick(_creationConnectionId, creationConnections);
+    return _repository.connectionById(id);
+  }
+
+  InferenceConnectionItem? get selectedWebConnection {
+    final String? id = _resolveOrPick(_webConnectionId, webConnections);
+    return _repository.connectionById(id);
+  }
+
+  InferenceConnectionItem? get selectedDecisionConnection {
+    final String? id = _resolveOrPick(_decisionConnectionId, decisionConnections);
+    return _repository.connectionById(id);
+  }
+
+  String? get guardrailConnectionId => _guardrailConnectionId;
+  InferenceConnectionItem? get selectedGuardrailConnection =>
+      _repository.connectionById(_guardrailConnectionId);
+  int get visitorRateLimitPerMin => _visitorRateLimitPerMin;
+
+  ReasoningEffort? get plannerEffort => _plannerEffort;
   String get plannerModelOverride => _plannerModelOverride;
-  GenerativeProvider? get ragProvider => _ragProvider;
+  ModelTier get plannerModelTier => _plannerModelTier;
+  ReasoningEffort? get ragEffort => _ragEffort;
   String get ragModelOverride => _ragModelOverride;
-  ReasoningEffort get ragEffort => _ragEffort;
-  DecisionProvider get preferredDecisionProvider => _preferredDecisionProvider;
-  String get decisionModelOverride => _decisionModelOverride;
+
   bool get autoDetectSections => _autoDetectSections;
   List<PlannedSectionType> get manualSections =>
       List<PlannedSectionType>.unmodifiable(_manualSections);
@@ -111,12 +180,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   PlanSiteResponse? get lastPlanResponse => _lastPlanResponse;
 
-  List<GenerativeProvider> get availableGenerativeProviders =>
-      _repository.cachedSettings.enabledGenerativeProviders;
-
-  List<DecisionProvider> get availableDecisionProviders =>
-      _repository.cachedSettings.enabledDecisionProviders;
-
   bool get requiresSubdomain =>
       _deploymentTarget == DeploymentTarget.cloudflareEdge ||
       _deploymentTarget == DeploymentTarget.hybridLoadBalanced;
@@ -124,145 +187,78 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String get publicBaseDomain =>
       _repository.cachedReadiness.publicBaseDomain ?? 'flm33p.com';
 
-  GenerativeProvider get effectiveCreationProvider =>
-      _plannerProvider ?? _repository.cachedSettings.defaultCreationProvider;
+  String get effectivePlannerProviderId =>
+      selectedCreationConnection?.provider ?? 'unconfigured';
 
-  String get effectivePlannerProviderId => effectiveCreationProvider.value;
+  String get effectiveCreationModel => _plannerModelOverride.trim().isNotEmpty
+      ? _plannerModelOverride.trim()
+      : (selectedCreationConnection?.modelName ?? '');
 
-  GenerativeProvider get effectiveRagProvider =>
-      _ragProvider ?? _repository.cachedSettings.defaultRagProvider;
-
-  String get effectiveRagProviderId => effectiveRagProvider.value;
-
-  List<DiscoveredModelInfo> get plannerCatalog =>
-      _repository.catalogForProvider(effectivePlannerProviderId);
-
-  List<DiscoveredModelInfo> get ragCatalog =>
-      _repository.catalogForProvider(effectiveRagProviderId);
-
-  List<DiscoveredModelInfo> get decisionCatalog =>
-      _repository.catalogForProvider(_preferredDecisionProvider.value);
+  String get effectiveRagModel => _ragModelOverride.trim().isNotEmpty
+      ? _ragModelOverride.trim()
+      : (selectedWebConnection?.modelName ?? '');
 
   EndpointProbeResponse? get plannerProbeResult =>
-      _repository.lastProbeFor(effectivePlannerProviderId);
+      selectedCreationConnection == null
+          ? null
+          : _repository.lastProbeFor(selectedCreationConnection!.provider);
 
   EndpointProbeResponse? get decisionProbeResult =>
-      _repository.lastProbeFor(_preferredDecisionProvider.value);
+      selectedDecisionConnection == null
+          ? null
+          : _repository.lastProbeFor(selectedDecisionConnection!.provider);
 
-  List<ReasoningEffort> get allowedEfforts => _repository.supportedEffortsFor(
-        provider: effectivePlannerProviderId,
-        modelName: _plannerModelOverride.trim().isEmpty
-            ? null
-            : _plannerModelOverride.trim(),
-        modelTier: _plannerModelTier,
-      );
-
-  List<ReasoningEffort> get allowedRagEfforts =>
-      _repository.supportedEffortsFor(
-        provider: effectiveRagProviderId,
-        modelName: _ragModelOverride.trim().isEmpty
-            ? _repository.cachedSettings.defaultRagModel
-            : _ragModelOverride.trim(),
-      );
-
-  static bool _isValidHttpUrl(String raw) {
-    final Uri? parsed = Uri.tryParse(raw.trim());
-    return parsed != null &&
-        (parsed.isScheme('http') || parsed.isScheme('https')) &&
-        parsed.host.isNotEmpty;
+  List<ReasoningEffort> get allowedEfforts {
+    final InferenceConnectionItem? conn = selectedCreationConnection;
+    if (conn == null) {
+      return const <ReasoningEffort>[];
+    }
+    return _repository.supportedEffortsFor(
+      provider: conn.provider,
+      modelName: effectiveCreationModel,
+      modelTier: _plannerModelTier,
+    );
   }
 
-  bool _isGenerativeReady(GenerativeProvider provider, {required bool isCreation}) {
-    if (_repository.isDemoSession) {
-      if (provider == GenerativeProvider.byokOpenaiCompatible) {
-        return _repository.isSecretConfigured(SecretProviderKey.byokApiKey) &&
-            _isValidHttpUrl(_repository.cachedSettings.byokOpenaiBaseUrl);
-      }
-      return true;
+  List<ReasoningEffort> get allowedRagEfforts {
+    final InferenceConnectionItem? conn = selectedWebConnection;
+    if (conn == null) {
+      return const <ReasoningEffort>[];
     }
-
-    final CapabilityReadiness r = _repository.cachedReadiness;
-    if (isCreation && provider == r.creationProvider && r.creationReady) {
-      return true;
-    }
-    if (!isCreation && provider == r.ragProvider && r.ragReady) {
-      return true;
-    }
-
-    return switch (provider) {
-      GenerativeProvider.geminiAiStudio =>
-        _repository.isSecretConfigured(SecretProviderKey.geminiApiKey),
-      GenerativeProvider.vertexAi => _repository.cachedSettings.useVertexAi,
-      GenerativeProvider.ollamaLocal =>
-        _isValidHttpUrl(_repository.cachedSettings.ollamaBaseUrl),
-      GenerativeProvider.byokOpenaiCompatible =>
-        _repository.isSecretConfigured(SecretProviderKey.byokApiKey) &&
-            _isValidHttpUrl(_repository.cachedSettings.byokOpenaiBaseUrl),
-    };
+    return _repository.supportedEffortsFor(
+      provider: conn.provider,
+      modelName: effectiveRagModel,
+    );
   }
 
-  bool _isCloudflareReady() {
-    if (_repository.isDemoSession) {
-      return true;
-    }
-    return _repository.cachedReadiness.cloudflareReady ||
-        (_repository.isSecretConfigured(SecretProviderKey.cloudflareAccountId) &&
-            _repository.isSecretConfigured(SecretProviderKey.cloudflareApiToken));
-  }
-
-  bool _isDecisionReady(DecisionProvider provider) {
-    if (_repository.isDemoSession) {
-      if (provider == DecisionProvider.jevApi) {
-        return _repository.isSecretConfigured(SecretProviderKey.jevApiKey) &&
-            _isValidHttpUrl(_repository.cachedSettings.jevApiUrl);
-      }
-      return true;
-    }
-
-    final CapabilityReadiness r = _repository.cachedReadiness;
-    if (provider == r.decisionProvider && r.decisionReady) {
-      return true;
-    }
-
-    return switch (provider) {
-      DecisionProvider.geminiDecisions =>
-        _repository.isSecretConfigured(SecretProviderKey.geminiApiKey),
-      DecisionProvider.cloudflareClef => _isCloudflareReady(),
-      DecisionProvider.jevApi =>
-        _repository.isSecretConfigured(SecretProviderKey.jevApiKey) &&
-            _isValidHttpUrl(_repository.cachedSettings.jevApiUrl),
-      DecisionProvider.ollamaLocal =>
-        _isValidHttpUrl(_repository.cachedSettings.ollamaBaseUrl),
-      DecisionProvider.calibratedFallback => true,
-    };
-  }
-
-  /// Smart capability blocking evaluating Creation, Cloudflare, RAG, and Decision readiness.
+  /// Smart capability blocking evaluating saved connections per role (zero Cloudflare credential blocks).
   List<String> get missingConfigPrerequisites {
     final List<String> missing = <String>[];
-    if (!_isGenerativeReady(effectiveCreationProvider, isCreation: true)) {
+    final InferenceConnectionItem? creation = selectedCreationConnection;
+    if (creation == null || !creation.configured) {
       missing.add(
-        'Inferencia para Creación (${effectiveCreationProvider.value}) sin API key o endpoint válido',
+        'Añade al menos una conexión lista en Configuración → 1. Inferencia para Creación',
       );
     }
-    if (requiresSubdomain && !_isCloudflareReady()) {
-      missing.add(
-        'Cloudflare Account ID / API Token requerido para ${_deploymentTarget.value}',
-      );
-    }
-    final bool ragExplicit =
-        !_autoDetectSections && _manualSections.contains(PlannedSectionType.ragAssistant);
-    if (ragExplicit && !_isGenerativeReady(effectiveRagProvider, isCreation: false)) {
-      missing.add(
-        'Inferencia de RAG (${effectiveRagProvider.value}) sin configurar',
-      );
+    final bool ragExplicit = !_autoDetectSections &&
+        _manualSections.contains(PlannedSectionType.ragAssistant);
+    if (ragExplicit) {
+      final InferenceConnectionItem? web = selectedWebConnection;
+      if (web == null || !web.configured) {
+        missing.add(
+          'El Asistente RAG requiere una conexión en Configuración → 2. Inferencia para Webs',
+        );
+      }
     }
     final bool decExplicit = !_autoDetectSections &&
         _manualSections.contains(PlannedSectionType.decisionEvaluator);
-    if (decExplicit && !_isDecisionReady(_preferredDecisionProvider)) {
-      missing.add(
-        'Motor de Decisión (${_preferredDecisionProvider.value}) sin configurar',
-      );
+    if (decExplicit) {
+      final InferenceConnectionItem? dec = selectedDecisionConnection;
+      if (dec == null || !dec.configured) {
+        missing.add(
+          'El Evaluador requiere una conexión en Configuración → 3. Inferencia para Decisiones',
+        );
+      }
     }
     return missing;
   }
@@ -286,15 +282,15 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _supportedLocales
       ..clear()
       ..addAll(req.supportedLocales);
-    _plannerProvider = req.plannerProvider;
     _plannerModelTier = req.plannerModelTier;
-    _plannerEffort = req.plannerEffort;
     _plannerModelOverride = req.plannerModel ?? '';
-    _ragProvider = req.ragProvider;
     _ragModelOverride = req.ragModel ?? '';
-    _ragEffort = req.ragEffort ?? _repository.cachedSettings.defaultRagEffort;
-    _preferredDecisionProvider = req.preferredDecisionProvider;
-    _decisionModelOverride = req.decisionModel ?? '';
+    _visitorRateLimitPerMin = req.visitorRateLimitPerMin;
+    _reconcileSelectedConnections();
+    _plannerEffort = req.plannerEffort ?? selectedCreationConnection?.reasoningEffort;
+    _ragEffort = req.ragEffort ?? selectedWebConnection?.reasoningEffort;
+    _clampPlannerEffort();
+    _clampRagEffort();
     if (req.requestedSections.isNotEmpty) {
       _autoDetectSections = false;
       _manualSections
@@ -384,133 +380,96 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPlannerProvider(GenerativeProvider? provider) {
-    _plannerProvider = provider;
-    final List<String> catalogIds =
-        plannerCatalog.map((DiscoveredModelInfo m) => m.modelId).toList();
-    if (_plannerModelOverride.trim().isNotEmpty &&
-        !catalogIds.contains(_plannerModelOverride.trim())) {
-      _plannerModelOverride = catalogIds.isNotEmpty ? catalogIds.first : '';
-    } else if (_plannerModelOverride.trim().isEmpty &&
-        (provider == GenerativeProvider.ollamaLocal ||
-            provider == GenerativeProvider.byokOpenaiCompatible) &&
-        catalogIds.isNotEmpty) {
-      _plannerModelOverride = catalogIds.first;
-    }
+  void setCreationConnection(String? connectionId) {
+    _creationConnectionId = connectionId;
+    _plannerModelOverride = '';
+    final InferenceConnectionItem? conn = selectedCreationConnection;
+    _plannerEffort = conn?.reasoningEffort;
     _clampPlannerEffort();
     notifyListeners();
   }
 
-  void setPlannerEffort(ReasoningEffort effort) {
+  void setWebConnection(String? connectionId) {
+    _webConnectionId = connectionId;
+    _ragModelOverride = '';
+    final InferenceConnectionItem? conn = selectedWebConnection;
+    _ragEffort = conn?.reasoningEffort;
+    _clampRagEffort();
+    notifyListeners();
+  }
+
+  void setDecisionConnection(String? connectionId) {
+    _decisionConnectionId = connectionId;
+    notifyListeners();
+  }
+
+  void setGuardrailConnection(String? connectionId) {
+    _guardrailConnectionId =
+        connectionId == null || connectionId.trim().isEmpty
+            ? null
+            : connectionId.trim();
+    notifyListeners();
+  }
+
+  void setVisitorRateLimitPerMin(int limit) {
+    _visitorRateLimitPerMin = limit.clamp(1, 600);
+    notifyListeners();
+  }
+
+  void setPlannerEffort(ReasoningEffort? effort) {
     _plannerEffort = effort;
     notifyListeners();
   }
 
-  void setPlannerModelOverride(String modelName) {
-    _plannerModelOverride = modelName;
-    final String lower = modelName.trim().toLowerCase();
-    if (lower.contains('argon')) {
-      _plannerModelTier = ModelTier.mid;
-    } else if (lower.contains('carbon')) {
-      _plannerModelTier = ModelTier.high;
-    } else if (lower.contains('hydrogen')) {
-      _plannerModelTier = ModelTier.low;
-    }
-    _clampPlannerEffort();
+  void setRagEffort(ReasoningEffort? effort) {
+    _ragEffort = effort;
     notifyListeners();
   }
 
   void _clampPlannerEffort() {
     final List<ReasoningEffort> allowed = allowedEfforts;
-    if (!allowed.contains(_plannerEffort)) {
-      _plannerEffort = allowed.contains(ReasoningEffort.high)
-          ? ReasoningEffort.high
-          : (allowed.contains(ReasoningEffort.medium)
-              ? ReasoningEffort.medium
-              : allowed.first);
+    if (allowed.isEmpty) {
+      _plannerEffort = null;
+    } else if (_plannerEffort != null && !allowed.contains(_plannerEffort)) {
+      _plannerEffort = null;
     }
   }
 
-  void setRagProvider(GenerativeProvider? provider) {
-    _ragProvider = provider;
-    final List<String> ids =
-        ragCatalog.map((DiscoveredModelInfo m) => m.modelId).toList();
-    if (_ragModelOverride.trim().isNotEmpty && !ids.contains(_ragModelOverride.trim())) {
-      _ragModelOverride = ids.isNotEmpty ? ids.first : '';
-    }
+  void _clampRagEffort() {
     final List<ReasoningEffort> allowed = allowedRagEfforts;
-    if (!allowed.contains(_ragEffort)) {
-      _ragEffort = allowed.contains(ReasoningEffort.medium)
-          ? ReasoningEffort.medium
-          : allowed.first;
+    if (allowed.isEmpty) {
+      _ragEffort = null;
+    } else if (_ragEffort != null && !allowed.contains(_ragEffort)) {
+      _ragEffort = null;
     }
-    notifyListeners();
-  }
-
-  void setRagModelOverride(String modelName) {
-    _ragModelOverride = modelName;
-    final List<ReasoningEffort> allowed = allowedRagEfforts;
-    if (!allowed.contains(_ragEffort)) {
-      _ragEffort = allowed.contains(ReasoningEffort.medium)
-          ? ReasoningEffort.medium
-          : allowed.first;
-    }
-    notifyListeners();
-  }
-
-  void setRagEffort(ReasoningEffort effort) {
-    _ragEffort = effort;
-    notifyListeners();
-  }
-
-  void setPreferredDecisionProvider(DecisionProvider provider) {
-    _preferredDecisionProvider = provider;
-    final List<String> ids =
-        decisionCatalog.map((DiscoveredModelInfo m) => m.modelId).toList();
-    if (_decisionModelOverride.trim().isNotEmpty &&
-        !ids.contains(_decisionModelOverride.trim())) {
-      _decisionModelOverride = ids.isNotEmpty ? ids.first : '';
-    }
-    notifyListeners();
   }
 
   Future<EndpointProbeResponse?> probePlannerEndpoint({
     bool runSmokeTest = false,
   }) async {
+    final InferenceConnectionItem? conn = selectedCreationConnection;
+    if (conn == null) {
+      _errorMessage = 'Selecciona primero una conexión de Creación.';
+      notifyListeners();
+      return null;
+    }
     _isProbingPlanner = true;
     _errorMessage = null;
     notifyListeners();
     try {
-      final AdminSettingsPayload settings = _repository.cachedSettings;
-      final String providerKey = effectivePlannerProviderId;
-      final String? urlOverride = switch (providerKey) {
-        'ollama_local' => settings.ollamaBaseUrl,
-        'byok_openai_compatible' => settings.byokOpenaiBaseUrl,
-        _ => null,
-      };
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
         EndpointProbeRequest(
-          provider: providerKey,
-          endpointUrl: urlOverride,
-          modelName: _plannerModelOverride.trim().isEmpty
-              ? null
-              : _plannerModelOverride.trim(),
+          provider: conn.provider,
+          connectionId: conn.connectionId,
+          endpointUrl: conn.endpointUrl,
+          modelName: effectiveCreationModel,
           reasoningEffort: _plannerEffort,
           testPrompt: runSmokeTest ? 'Responde OK en una palabra.' : null,
         ),
       );
-      if (resp.reachable && resp.models.isNotEmpty) {
-        final List<String> ids =
-            resp.models.map((DiscoveredModelInfo m) => m.modelId).toList();
-        if (_plannerModelOverride.trim().isEmpty ||
-            !ids.contains(_plannerModelOverride.trim())) {
-          _plannerModelOverride = ids.first;
-        }
-        _clampPlannerEffort();
-      }
       _statusMessage = resp.reachable
-          ? 'Endpoint $providerKey verificado: ${resp.models.length} modelo(s) cargado(s).'
-          : 'No se pudo alcanzar $providerKey: ${resp.message}';
+          ? 'Conexión "${conn.name}" verificada (${resp.latencyMs.toStringAsFixed(0)} ms).'
+          : 'No se pudo alcanzar "${conn.name}": ${resp.message}';
       return resp;
     } catch (e) {
       _errorMessage = e.toString();
@@ -524,27 +483,28 @@ class ProjectWizardViewModel extends ChangeNotifier {
   Future<EndpointProbeResponse?> probeDecisionEndpoint({
     bool runSmokeTest = false,
   }) async {
+    final InferenceConnectionItem? conn = selectedDecisionConnection;
+    if (conn == null) {
+      _errorMessage = 'Selecciona primero una conexión de Decisión.';
+      notifyListeners();
+      return null;
+    }
     _isProbingDecision = true;
     _errorMessage = null;
     notifyListeners();
     try {
-      final AdminSettingsPayload settings = _repository.cachedSettings;
-      final String providerKey = _preferredDecisionProvider.value;
-      final String? urlOverride = switch (providerKey) {
-        'ollama_local' => settings.ollamaBaseUrl,
-        'jev_api' => settings.jevApiUrl,
-        _ => null,
-      };
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
         EndpointProbeRequest(
-          provider: providerKey,
-          endpointUrl: urlOverride,
+          provider: conn.provider,
+          connectionId: conn.connectionId,
+          endpointUrl: conn.endpointUrl,
+          modelName: conn.modelName,
           testPrompt: runSmokeTest ? 'Rubrica test' : null,
         ),
       );
       _statusMessage = resp.reachable
-          ? 'Motor de Decisión ($providerKey) verificado: ${resp.message}'
-          : 'Motor de Decisión ($providerKey) no disponible: ${resp.message}';
+          ? 'Conexión Decisión "${conn.name}" verificada (${resp.latencyMs.toStringAsFixed(0)} ms).'
+          : 'Conexión Decisión "${conn.name}" no disponible: ${resp.message}';
       return resp;
     } catch (e) {
       _errorMessage = e.toString();
@@ -758,14 +718,14 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
   }
 
-  /// Invokes `/api/v1/admin/sites/plan` after checking smart capability and subdomain prerequisites.
+  /// Invokes `/api/v1/admin/sites/plan` using named connections and per-site security controls.
   Future<PlanSiteResponse?> generatePlan() async {
     _errorMessage = null;
     _statusMessage = null;
 
     if (isBlockedByConfig) {
       _errorMessage =
-          'Configura primero los prerequisitos obligatorios: ${missingConfigPrerequisites.join(" · ")}.';
+          'Configura primero tus conexiones obligatorias: ${missingConfigPrerequisites.join(" · ")}.';
       notifyListeners();
       return null;
     }
@@ -788,12 +748,10 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       _clampPlannerEffort();
-      final String? modelOverride =
-          _plannerModelOverride.trim().isEmpty ? null : _plannerModelOverride.trim();
-      final String? ragModel =
-          _ragModelOverride.trim().isEmpty ? null : _ragModelOverride.trim();
-      final String? decModel =
-          _decisionModelOverride.trim().isEmpty ? null : _decisionModelOverride.trim();
+      _clampRagEffort();
+      final InferenceConnectionItem? creation = selectedCreationConnection;
+      final InferenceConnectionItem? web = selectedWebConnection;
+      final InferenceConnectionItem? dec = selectedDecisionConnection;
 
       final PlanSiteRequest request = PlanSiteRequest(
         siteId: _siteId,
@@ -807,15 +765,27 @@ class ProjectWizardViewModel extends ChangeNotifier {
         requestedSections: _autoDetectSections
             ? const <PlannedSectionType>[]
             : List<PlannedSectionType>.from(_manualSections),
-        plannerProvider: _plannerProvider,
+        creationConnectionId: creation?.connectionId,
+        plannerProvider: creation == null
+            ? null
+            : GenerativeProvider.fromJson(creation.provider),
         plannerModelTier: _plannerModelTier,
-        plannerEffort: _plannerEffort,
-        plannerModel: modelOverride,
-        ragProvider: _ragProvider,
-        ragModel: ragModel,
-        ragEffort: _ragProvider != null || ragModel != null ? _ragEffort : null,
-        preferredDecisionProvider: _preferredDecisionProvider,
-        decisionModel: decModel,
+        plannerEffort: allowedEfforts.isEmpty ? null : _plannerEffort,
+        plannerModel: effectiveCreationModel.isEmpty
+            ? null
+            : effectiveCreationModel,
+        webConnectionId: web?.connectionId,
+        ragProvider:
+            web == null ? null : GenerativeProvider.fromJson(web.provider),
+        ragModel: effectiveRagModel.isEmpty ? null : effectiveRagModel,
+        ragEffort: allowedRagEfforts.isEmpty ? null : _ragEffort,
+        decisionConnectionId: dec?.connectionId,
+        preferredDecisionProvider: dec == null
+            ? null
+            : DecisionProvider.fromJson(dec.provider),
+        decisionModel: dec?.modelName,
+        guardrailConnectionId: _guardrailConnectionId,
+        visitorRateLimitPerMin: _visitorRateLimitPerMin,
       );
       final PlanSiteResponse response = await _repository.planSite(request);
       _lastPlanResponse = response;

@@ -156,11 +156,13 @@ async def execute_visitor_ai_action(
                 widget_id=body.widget_id,
                 plane=InferencePlane.DATA_PLANE,
                 provider=provider,
+                connection_id=binding.connection_id or spec.decision_connection_id,
                 model_name=binding.model_name,
                 input_text=body.input_text,
                 questions=questions,
                 use_cache=binding.cache.enabled,
                 client_ip=client_ip,
+                rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
             )
         )
         return VisitorAIActionResponse(
@@ -182,8 +184,14 @@ async def execute_visitor_ai_action(
         if binding.primary_provider in {p.value for p in GenerativeProvider}
         else None
     )
+    web_connection_id = binding.connection_id or spec.web_connection_id
     rag_context = (
-        await rag_service.query(site_id, body.input_text, top_k=binding.top_k)
+        await rag_service.query(
+            site_id,
+            body.input_text,
+            top_k=binding.top_k,
+            connection_id=web_connection_id,
+        )
         if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
         else []
     )
@@ -193,6 +201,7 @@ async def execute_visitor_ai_action(
             widget_id=body.widget_id,
             plane=InferencePlane.DATA_PLANE,
             provider=gen_provider,
+            connection_id=web_connection_id,
             model_name=binding.model_name,
             model_tier=binding.model_tier,
             reasoning_effort=binding.reasoning_effort,
@@ -205,6 +214,7 @@ async def execute_visitor_ai_action(
             max_output_tokens=binding.max_output_tokens,
             use_cache=binding.cache.enabled,
             client_ip=client_ip,
+            rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
         )
     )
     return VisitorAIActionResponse(

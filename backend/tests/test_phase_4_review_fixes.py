@@ -20,6 +20,7 @@ from app.schemas.api import (
     AdminSettingsPayload,
     BuildSiteRequest,
     PlanSiteRequest,
+    UpdateSiteStateRequest,
     UpsertSecretRequest,
 )
 from app.schemas.blueprint import ContextSource
@@ -28,11 +29,6 @@ from app.schemas.common import (
     SecretProviderKey,
     SecretStorageTarget,
     SourceType,
-)
-from app.services.cloudflare_pages_service import (
-    CloudflarePagesDeployer,
-    blake3_hex,
-    compute_cf_asset_hash,
 )
 from app.services.gcp_auth import GoogleOidcTokenVerifier
 from app.services.planner_service import PlannerService
@@ -212,201 +208,63 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
             assert denied.status_code == 401
 
 
-def test_blake3_official_test_vectors() -> None:
-    """Verify pure-Python BLAKE3 implementation matches official test vectors."""
-    assert (
-        blake3_hex(b"")
-        == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
-    )
-    assert (
-        blake3_hex(b"abc")
-        == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
-    )
-    seq_1025 = bytes(i % 251 for i in range(1025))
-    assert (
-        blake3_hex(seq_1025)
-        == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"
-    )
-    asset_hash = compute_cf_asset_hash(b"<h1>Portfolio</h1>", "/index.html")
-    assert len(asset_hash) == 32
-    assert asset_hash == asset_hash.lower()
-
-
 @pytest.mark.asyncio
-async def test_cloudflare_pages_direct_upload_flow() -> None:
-    """Verify 5-step Direct Upload REST workflow (upload-token -> check-missing -> upload -> upsert -> deploy)."""
-    steps: list[tuple[str, str, str | None]] = []
-    uploaded_keys: list[str] = []
-    manifest_seen: dict[str, str] = {}
-
-    def cf_handler(request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        auth = request.headers.get("Authorization")
-        steps.append((request.method, path, auth))
-
-        if path.endswith("/pages/projects/awb-portfolio-edge/upload-token"):
-            assert auth == "Bearer cf-api-tok-123"
-            return httpx.Response(200, json={"success": True, "result": {"jwt": "cf-upload-jwt"}})
-
-        if path.endswith("/pages/assets/check-missing"):
-            assert auth == "Bearer cf-upload-jwt"
-            hashes_list = json.loads(request.content.decode("utf-8"))["hashes"]
-            return httpx.Response(200, json={"success": True, "result": hashes_list[:1]})
-
-        if path.endswith("/pages/assets/upload"):
-            assert auth == "Bearer cf-upload-jwt"
-            items = json.loads(request.content.decode("utf-8"))
-            for item in items:
-                assert item["base64"] is True
-                assert len(item["key"]) == 32
-                uploaded_keys.append(item["key"])
-            return httpx.Response(200, json={"success": True, "result": True})
-
-        if path.endswith("/pages/assets/upsert-hashes"):
-            assert auth == "Bearer cf-upload-jwt"
-            return httpx.Response(200, json={"success": True, "result": True})
-
-        if path.endswith("/pages/projects/awb-portfolio-edge/deployments"):
-            assert auth == "Bearer cf-api-tok-123"
-            body_text = request.content.decode("utf-8", errors="ignore")
-            assert 'name="manifest"' in body_text
-            assert "/index.html" in body_text
-            manifest_seen["checked"] = "ok"
-            return httpx.Response(
-                200,
-                json={
-                    "success": True,
-                    "result": {
-                        "id": "dep-123",
-                        "url": "https://dep-123.awb-portfolio-edge.pages.dev",
-                    },
-                },
-            )
-
-        return httpx.Response(404)
-
-    settings = Settings(
-        cloudflare_account_id="cf-acct-001",
-        cloudflare_api_token="cf-api-tok-123",  # nosec B106
-        cloudflare_pages_project="awb-portfolio-edge",
-        cloudflare_api_base_url="https://cf.test/client/v4",
-    )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(cf_handler)) as client:
-        deployer = CloudflarePagesDeployer(settings, http_client=client)
-        result = await deployer.deploy_static_files(
-            project_name="awb-portfolio-edge",
-            files={
-                "index.html": (b"<h1>Hello</h1>", "text/html; charset=utf-8"),
-                "styles/refero-theme.css": (b"body{}", "text/css; charset=utf-8"),
-            },
-        )
-
-    assert [s[1].rsplit("/", 1)[-1] for s in steps] == [
-        "upload-token",
-        "check-missing",
-        "upload",
-        "upsert-hashes",
-        "deployments",
-    ]
-    assert result.deployment_id == "dep-123"
-    assert result.uploaded_files == 1
-    assert result.total_files == 2
-    assert len(uploaded_keys) == 1
-    assert manifest_seen["checked"] == "ok"
-
-
-@pytest.mark.asyncio
-async def test_site_service_build_deploys_to_pages_when_hybrid_and_tolerates_cf_error() -> None:
-    """build_site must push static bundle to Pages on hybrid_load_balanced, skip gcp_primary, and never fail on CF error."""
-    deploy_calls: list[str] = []
-    fail_cf = False
-
-    def cf_handler(request: httpx.Request) -> httpx.Response:
-        if fail_cf:
-            return httpx.Response(500, json={"success": False})
-        path = request.url.path
-        if path.endswith("/upload-token"):
-            deploy_calls.append("upload-token")
-            return httpx.Response(200, json={"success": True, "result": {"jwt": "jwt-ok"}})
-        if path.endswith("/check-missing"):
-            return httpx.Response(200, json={"success": True, "result": []})
-        if path.endswith("/upsert-hashes"):
-            return httpx.Response(200, json={"success": True, "result": True})
-        if path.endswith("/deployments"):
-            deploy_calls.append("deployments")
-            return httpx.Response(
-                200,
-                json={"success": True, "result": {"id": "dep-hybrid", "url": "https://pages.dev"}},
-            )
-        return httpx.Response(404)
-
-    settings = Settings(
-        gemini_api_key="hybrid-gemini-key",
-        cloudflare_account_id="cf-acct-001",
-        cloudflare_api_token="cf-api-tok-123",  # nosec B106
-        cloudflare_pages_project="awb-portfolio-edge",
-        cloudflare_api_base_url="https://cf.test/client/v4",
-    )
+async def test_site_service_build_and_state_succeed_without_cloudflare_credentials() -> None:
+    """build_site and update_site_state work for hybrid_load_balanced without Cloudflare credentials."""
+    settings = Settings(gemini_api_key="hybrid-gemini-key")
     registry = InMemorySiteRegistry()
     gateway = DualInferenceGateway(settings)
     install_fake_creation_llm(gateway)
     telegram = TelegramNotifier(settings)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(cf_handler)) as cf_client:
-        deployer = CloudflarePagesDeployer(settings, http_client=cf_client)
-        site_service = SiteService(
-            settings=settings,
-            registry=registry,
-            gateway=gateway,
-            telegram=telegram,
-            cloudflare_deployer=deployer,
-        )
-        planner = PlannerService(settings=settings, gateway=gateway, site_service=site_service)
+    site_service = SiteService(
+        settings=settings,
+        registry=registry,
+        gateway=gateway,
+        telegram=telegram,
+    )
+    planner = PlannerService(settings=settings, gateway=gateway, site_service=site_service)
 
-        hybrid_plan = await planner.plan_site(
-            PlanSiteRequest(
-                site_id="portfolio",
-                subdomain="portfolio",
-                site_title="Portfolio",
-                goal_prompt="Personal portfolio",
-                deployment_target=DeploymentTarget.HYBRID_LOAD_BALANCED,
-                sources=[
-                    ContextSource(
-                        source_id="bio",
-                        source_type=SourceType.RAW_TEXT,
-                        uri_or_ref="Cloud architect",
-                    )
-                ],
-            )
+    hybrid_plan = await planner.plan_site(
+        PlanSiteRequest(
+            site_id="portfolio",
+            subdomain="portfolio",
+            site_title="Portfolio",
+            goal_prompt="Personal portfolio",
+            deployment_target=DeploymentTarget.HYBRID_LOAD_BALANCED,
+            sources=[
+                ContextSource(
+                    source_id="bio",
+                    source_type=SourceType.RAW_TEXT,
+                    uri_or_ref="Cloud architect",
+                )
+            ],
         )
-        res_hybrid = await site_service.build_site(
-            BuildSiteRequest(blueprint=hybrid_plan.blueprint, publish_immediately=True)
-        )
-        assert res_hybrid.site_spec.site_id == "portfolio"
-        assert deploy_calls == ["upload-token", "deployments"]
+    )
+    res_hybrid = await site_service.build_site(
+        BuildSiteRequest(blueprint=hybrid_plan.blueprint, publish_immediately=True)
+    )
+    assert res_hybrid.site_spec.site_id == "portfolio"
 
-        # GCP_PRIMARY must skip Cloudflare Pages deploy
-        deploy_calls.clear()
-        gcp_plan = await planner.plan_site(
-            PlanSiteRequest(
-                site_id="repo-landing",
-                subdomain="repo-landing",
-                site_title="Repo",
-                goal_prompt="Repo landing page",
-                deployment_target=DeploymentTarget.GCP_PRIMARY,
-                sources=[],
-            )
-        )
-        await site_service.build_site(
-            BuildSiteRequest(blueprint=gcp_plan.blueprint, publish_immediately=True)
-        )
-        assert deploy_calls == []
+    state_res = await site_service.update_site_state(
+        "portfolio", UpdateSiteStateRequest(maintenance_mode=True)
+    )
+    assert state_res.cloudflare_republished is False
+    assert state_res.site_spec.maintenance_mode is True
 
-        # Cloudflare 500 error must NOT fail GCP build_site
-        fail_cf = True
-        res_degraded = await site_service.build_site(
-            BuildSiteRequest(blueprint=hybrid_plan.blueprint, publish_immediately=True)
+    gcp_plan = await planner.plan_site(
+        PlanSiteRequest(
+            site_id="repo-landing",
+            subdomain="repo-landing",
+            site_title="Repo",
+            goal_prompt="Repo landing page",
+            deployment_target=DeploymentTarget.GCP_PRIMARY,
+            sources=[],
         )
-        assert res_degraded.site_spec.version == 2
+    )
+    res_gcp = await site_service.build_site(
+        BuildSiteRequest(blueprint=gcp_plan.blueprint, publish_immediately=True)
+    )
+    assert res_gcp.site_spec.site_id == "repo-landing"
 
 
 @pytest.mark.asyncio
@@ -471,7 +329,6 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
             "secret_key": SecretProviderKey.JEV_API_KEY.value,
             "ciphertext_b64": ct_exp,
             "nonce_b64": nonce_exp,
-            "masked_value": "expi••••-key",
             "fingerprint_sha256": "sha256:000000000000",
             "storage_target": "gcp",
             "updated_at": datetime.now(UTC).isoformat(),

@@ -96,7 +96,10 @@ void main() {
     expect(find.text('cv-cloud-architect.pdf'), findsOneWidget);
     expect(find.text('notas.md'), findsOneWidget);
 
-    expect(find.byKey(const Key('wizard_planner_model_dropdown')), findsOneWidget);
+    expect(find.byKey(const Key('wizard_creation_connection_dropdown')), findsOneWidget);
+    expect(find.byKey(const Key('wizard_decision_connection_dropdown')), findsOneWidget);
+    expect(find.byKey(const Key('wizard_visitor_rate_limit_input')), findsOneWidget);
+    expect(find.byKey(const Key('wizard_guardrail_connection_dropdown')), findsOneWidget);
     expect(find.byKey(const Key('wizard_planner_effort_dropdown')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('wizard_probe_planner_button')));
     await tester.pumpAndSettle();
@@ -182,47 +185,72 @@ void main() {
     expect(find.textContaining('Sitios Gestionados'), findsNothing);
     expect(find.byKey(const Key('chaos_trigger_button')), findsOneWidget);
 
-    // 6. Switch to Configuración and verify 5 clean sections without vault target or topology card
+    // 6. Switch to Configuración and verify 4 clean sections without global save, defaults, or masked values
     await tester.tap(find.text('Configuración'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('config_section_google')), findsOneWidget);
-    expect(find.byKey(const Key('config_section_cloudflare')), findsOneWidget);
-    expect(find.byKey(const Key('config_section_inference')), findsOneWidget);
-    expect(find.byKey(const Key('config_section_decision')), findsOneWidget);
-    expect(find.byKey(const Key('config_section_integrations')), findsOneWidget);
+    expect(find.byKey(const Key('config_role_card_creation')), findsOneWidget);
+    expect(find.byKey(const Key('config_role_card_web')), findsOneWidget);
+    expect(find.byKey(const Key('config_role_card_decision')), findsOneWidget);
+    expect(find.byKey(const Key('config_integrations_card')), findsOneWidget);
+    expect(find.byKey(const Key('telegram_unified_card')), findsOneWidget);
 
+    expect(find.text('Sincronizar Bóveda'), findsNothing);
+    expect(find.text('Guardar Configuración Global'), findsNothing);
+    expect(find.textContaining('Ollama Local'), findsNothing);
     expect(find.byKey(const Key('default_secret_storage_dropdown')), findsNothing);
-    expect(find.byKey(const Key('secret_target_gemini_api_key')), findsNothing);
     expect(find.byKey(const Key('config_isolated_demo_network_locked')), findsNothing);
 
     await tester.ensureVisible(
-      find.byKey(const Key('secret_input_gemini_api_key')),
+      find.byKey(const Key('add_connection_creation')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('add_connection_creation')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('connection_name_input')),
+      'Mi Ollama Creación',
+    );
+    await tester.tap(find.byKey(const Key('connection_probe_button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('connection_model_input')),
+      'gemini-4-hydrogen',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('connection_effort_dropdown')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('connection_api_key_input')),
+      'AIzaSyConnectionSecret987',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('connection_save_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Mi Ollama Creación'), findsOneWidget);
+
+    await tester.ensureVisible(
+      find.byKey(const Key('telegram_bot_token_input')),
     );
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.byKey(const Key('secret_input_gemini_api_key')),
-      'AIzaSySecretKey987654321',
+      find.byKey(const Key('telegram_bot_token_input')),
+      '123456:ABC-DEF',
+    );
+    await tester.enterText(
+      find.byKey(const Key('telegram_chat_id_input')),
+      '-100123456789',
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(
-      find.byKey(const Key('save_secret_gemini_api_key')),
-    );
+    await tester.ensureVisible(find.byKey(const Key('telegram_save_button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('save_secret_gemini_api_key')));
+    await tester.tap(find.byKey(const Key('telegram_save_button')));
     await tester.pumpAndSettle();
 
-    final TextField geminiField = tester.widget<TextField>(
-      find.byKey(const Key('secret_input_gemini_api_key')),
+    final TextField tgTokenField = tester.widget<TextField>(
+      find.byKey(const Key('telegram_bot_token_input')),
     );
-    expect(geminiField.controller?.text, isEmpty);
-    expect(find.textContaining('Cifrada: AIz••••••••4321'), findsOneWidget);
-
-    await tester.ensureVisible(find.byKey(const Key('probe_endpoint_ollama_local')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('probe_endpoint_ollama_local')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Endpoint ollama_local OK'), findsWidgets);
+    expect(tgTokenField.controller?.text, isEmpty);
   });
 
   testWidgets(
@@ -237,19 +265,19 @@ void main() {
         return http.Response(
           jsonEncode(<String, dynamic>{
             'settings': const AdminSettingsPayload().toJson(),
+            'connections': <dynamic>[],
             'secrets': <Map<String, dynamic>>[],
             'readiness': <String, dynamic>{
               'creation_ready': false,
-              'creation_missing': <String>['GEMINI_API_KEY'],
+              'creation_connections_count': 0,
+              'creation_missing': <String>['CONNECTION_CREATION'],
+              'web_ready': false,
+              'web_connections_count': 0,
               'rag_ready': false,
-              'rag_missing': <String>['GEMINI_API_KEY'],
+              'rag_missing': <String>[],
               'decision_ready': false,
-              'decision_missing': <String>['GEMINI_API_KEY'],
-              'cloudflare_ready': false,
-              'cloudflare_missing': <String>[
-                'CLOUDFLARE_ACCOUNT_ID',
-                'CLOUDFLARE_API_TOKEN',
-              ],
+              'decision_connections_count': 0,
+              'decision_missing': <String>[],
               'public_base_domain': 'flm33p.com',
             },
             'purged_expired_keys': <String>[],
@@ -322,7 +350,7 @@ void main() {
     await tester.tap(find.byKey(const Key('wizard_go_to_config_button')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('config_section_google')), findsOneWidget);
+    expect(find.byKey(const Key('config_role_card_creation')), findsOneWidget);
   });
 
   testWidgets(

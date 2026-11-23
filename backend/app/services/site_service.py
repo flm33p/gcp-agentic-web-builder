@@ -14,7 +14,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from pydantic import ValidationError
@@ -40,7 +40,9 @@ from app.schemas.api import (
 )
 from app.schemas.blueprint import ContextSource, SiteBlueprint
 from app.schemas.common import (
+    ConnectionRole,
     DeploymentTarget,
+    GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
     ModelTier,
@@ -67,12 +69,17 @@ from app.schemas.site_spec import (
     SandboxIframeConfig,
     SiteSpec,
 )
-from app.services.cloudflare_pages_service import CloudflarePagesDeployer
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.json_utils import extract_json_object
-from app.services.readiness import check_generative_provider_ready
+from app.services.readiness import check_connection_ready, check_generative_provider_ready
 from app.services.telegram_service import TelegramNotifier
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +406,7 @@ class SiteService:
         telegram: TelegramNotifier,
         firestore: FirestoreRepository | None = None,
         ingestion_service: IngestionService | None = None,
-        cloudflare_deployer: CloudflarePagesDeployer | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
@@ -407,7 +414,7 @@ class SiteService:
         self.telegram = telegram
         self.firestore = firestore or FirestoreRepository(settings)
         self.ingestion_service = ingestion_service or IngestionService(settings)
-        self.cloudflare_deployer = cloudflare_deployer or CloudflarePagesDeployer(settings)
+        self.vault_service = vault_service
 
     def _ingest_site_document(self, doc: dict[str, Any]) -> str | None:
         site_id = doc.get("site_id")
@@ -495,12 +502,14 @@ class SiteService:
                 urls.append(f"https://{subdomain}.{base_domain}")
             if clean_custom:
                 urls.append(f"https://{clean_custom}")
-            if deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED and web_engine_url:
+            if web_engine_url and (
+                deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED
+                or (
+                    deployment_target == DeploymentTarget.CLOUDFLARE_EDGE
+                    and not base_domain
+                )
+            ):
                 urls.append(f"{web_engine_url}/sites/{site_id}")
-            elif deployment_target == DeploymentTarget.CLOUDFLARE_EDGE and not base_domain:
-                pages_proj = (self.settings.cloudflare_pages_project or "").strip()
-                if pages_proj:
-                    urls.append(f"https://{pages_proj}.pages.dev")
         else:
             if web_engine_url:
                 urls.append(f"{web_engine_url}/sites/{site_id}")
@@ -1025,34 +1034,6 @@ class SiteService:
                 updated_spec.model_dump(mode="json"),
             )
 
-        cloudflare_republished = False
-        if self.cloudflare_deployer.is_configured() and (
-            updated_spec.is_root_portfolio
-            or updated_spec.deployment_target
-            in {DeploymentTarget.HYBRID_LOAD_BALANCED, DeploymentTarget.CLOUDFLARE_EDGE}
-        ):
-            if updated_spec.maintenance_mode:
-                static_files = self._build_maintenance_static_files(updated_spec)
-            else:
-                site_cols = self.registry.collections.get(site_id, {})
-                collections_data = {
-                    col.collection_name: list(site_cols.get(col.collection_name, [])[:100])
-                    for col in updated_spec.collections
-                }
-                static_files = self._build_static_site_files(updated_spec, collections_data)
-            try:
-                await self.cloudflare_deployer.deploy_static_files(
-                    project_name=self.settings.cloudflare_pages_project,
-                    files=static_files,
-                )
-                cloudflare_republished = True
-            except (DomainError, httpx.HTTPError) as exc:
-                logger.warning(
-                    "Cloudflare Pages republish failed for '%s': %s",
-                    site_id,
-                    exc,
-                )
-
         summary = self._build_site_summary(site_id)
         if summary is None:
             raise ResourceNotFoundError(f"Site '{site_id}' not found.")
@@ -1060,7 +1041,7 @@ class SiteService:
             site_spec=updated_spec,
             summary=summary,
             previous_root_site_id=previous_root_site_id,
-            cloudflare_republished=cloudflare_republished,
+            cloudflare_republished=False,
         )
 
     async def delete_site(self, site_id: str) -> DeleteResourceResponse:
@@ -1122,6 +1103,8 @@ class SiteService:
         self,
         site_id: str,
         chunks_meta: list[dict[str, Any]],
+        *,
+        connection_id: str | None = None,
     ) -> list[dict[str, Any]]:
         if not chunks_meta:
             return []
@@ -1130,6 +1113,7 @@ class SiteService:
             EmbeddingRequest(
                 site_id=site_id,
                 plane=InferencePlane.CONTROL_PLANE,
+                connection_id=connection_id,
                 texts=texts,
             )
         )
@@ -1191,6 +1175,26 @@ class SiteService:
         cleaned = _BASE_OR_META_REFRESH_RE.sub("", cleaned)
         return cleaned.strip()
 
+    def _resolve_creation_connection_for_site(
+        self,
+        *,
+        site_id: str,
+        connection_id: str | None = None,
+    ) -> ResolvedConnectionCredentials | None:
+        if self.vault_service is None:
+            return None
+        bp = self.registry.blueprints.get(site_id)
+        spec = self.registry.specs.get(site_id)
+        eff_id = connection_id or (bp.creation_connection_id if bp else None) or (
+            spec.creation_connection_id if spec else None
+        )
+        if eff_id:
+            return self.vault_service.resolve_connection(eff_id)
+        for item in self.vault_service.list_connections(role=ConnectionRole.CREATION):
+            if item.configured:
+                return self.vault_service.resolve_connection(item.connection_id)
+        return None
+
     async def _try_creation_llm_json(
         self,
         *,
@@ -1199,19 +1203,42 @@ class SiteService:
         system_instruction: str,
         prompt: str,
         max_output_tokens: int = 2048,
+        connection_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Invoke the configured Creation LLM returning a parsed JSON object, or None if unavailable."""
-        provider = self.settings.creation_default_provider
-        ready, _ = check_generative_provider_ready(self.settings, provider)
-        if not ready:
-            return None
+        conn = self._resolve_creation_connection_for_site(
+            site_id=site_id,
+            connection_id=connection_id,
+        )
+        if conn is not None:
+            provider = GenerativeProvider(conn.provider)
+            model_name = conn.model_name
+            ready, _ = check_connection_ready(
+                conn.provider,
+                endpoint_url=conn.endpoint_url,
+                model_name=model_name,
+                api_key=conn.api_key,
+                cloudflare_account_id=conn.cloudflare_account_id,
+                gcp_project_id=conn.gcp_project_id,
+                settings=self.settings,
+            )
+            if not ready:
+                return None
+            effort = conn.reasoning_effort
+        else:
+            provider = self.settings.creation_default_provider
+            model_name = self.settings.creation_default_model
+            ready, _ = check_generative_provider_ready(self.settings, provider)
+            if not ready or not model_name.strip():
+                return None
+            effort = self.settings.creation_default_effort
 
-        model_name = self.settings.creation_default_model
-        effort = self.settings.creation_default_effort
         allowed = supported_efforts_for_model(
             model_name, ModelTier.LOW, provider=provider.value
         )
-        if effort not in allowed:
+        if not allowed:
+            effort = None
+        elif effort is not None and effort not in allowed:
             effort = (
                 ReasoningEffort.MEDIUM
                 if ReasoningEffort.MEDIUM in allowed
@@ -1224,6 +1251,7 @@ class SiteService:
                     widget_id=widget_id,
                     plane=InferencePlane.CONTROL_PLANE,
                     provider=provider,
+                    connection_id=conn.connection_id if conn else None,
                     model_name=model_name,
                     model_tier=ModelTier.LOW,
                     reasoning_effort=effort,
@@ -1284,6 +1312,7 @@ class SiteService:
             system_instruction="You are a bilingual ES/EN UX copywriter. Output strict JSON only.",
             prompt=prompt,
             max_output_tokens=1500,
+            connection_id=bp.creation_connection_id,
         )
 
     async def _structure_catalog_items_with_ai(
@@ -1321,6 +1350,7 @@ class SiteService:
             system_instruction="Extract accurate structured records from provided sources. Output strict JSON only.",
             prompt=prompt,
             max_output_tokens=2048,
+            connection_id=bp.creation_connection_id,
         )
         raw_items = data.get("items") if isinstance(data, dict) else None
         if not isinstance(raw_items, list):
@@ -1388,6 +1418,7 @@ class SiteService:
             system_instruction="You design calibrated System 1 decision rubrics. Output strict JSON only.",
             prompt=prompt,
             max_output_tokens=2048,
+            connection_id=bp.creation_connection_id,
         )
         raw_questions = data.get("decision_questions") if isinstance(data, dict) else None
         if not isinstance(raw_questions, list):
@@ -1450,6 +1481,7 @@ class SiteService:
             system_instruction="Generate self-contained safe HTML/CSS/JS widgets. Output strict JSON only.",
             prompt=prompt,
             max_output_tokens=2048,
+            connection_id=bp.creation_connection_id,
         )
         if isinstance(data, dict) and isinstance(data.get("html_content"), str):
             sanitized = self._sanitize_sandbox_html(data["html_content"])
@@ -1743,6 +1775,15 @@ class SiteService:
                 collections=bp.collections,
                 rag_indexes=bp.rag_indexes,
                 inference_bindings=updated_bindings,
+                creation_connection_id=bp.creation_connection_id,
+                creation_connection_name=bp.creation_connection_name,
+                web_connection_id=bp.web_connection_id,
+                web_connection_name=bp.web_connection_name,
+                decision_connection_id=bp.decision_connection_id,
+                decision_connection_name=bp.decision_connection_name,
+                guardrail_connection_id=bp.guardrail_connection_id,
+                guardrail_connection_name=bp.guardrail_connection_name,
+                visitor_rate_limit_per_min=bp.visitor_rate_limit_per_min,
                 media_catalogue=media_catalogue,
                 i18n_dictionary=i18n_dictionary,
                 export_config=ExportConfig(deployment_target=effective_target),
@@ -1755,7 +1796,11 @@ class SiteService:
         self.registry.blueprints[updated_bp.site_id] = updated_bp
         self.registry.specs[updated_bp.site_id] = spec
 
-        indexed_chunks = await self._index_site_rag_chunks(bp.site_id, chunks_to_index)
+        indexed_chunks = await self._index_site_rag_chunks(
+            bp.site_id,
+            chunks_to_index,
+            connection_id=bp.web_connection_id,
+        )
         self.registry.rag_chunks[bp.site_id] = indexed_chunks
 
         if self.firestore.is_remote_enabled():
@@ -1772,36 +1817,6 @@ class SiteService:
                 await self.firestore.upsert_document(
                     f"sites/{bp.site_id}/collection_schemas/{col.collection_name}",
                     col.model_dump(mode="json"),
-                )
-
-        if (
-            body.publish_immediately
-            and (
-                spec.is_root_portfolio
-                or spec.deployment_target
-                in {DeploymentTarget.HYBRID_LOAD_BALANCED, DeploymentTarget.CLOUDFLARE_EDGE}
-            )
-            and self.cloudflare_deployer.is_configured()
-        ):
-            if spec.maintenance_mode:
-                static_files = self._build_maintenance_static_files(spec)
-            else:
-                site_cols = self.registry.collections.get(bp.site_id, {})
-                collections_data = {
-                    col.collection_name: list(site_cols.get(col.collection_name, [])[:100])
-                    for col in spec.collections
-                }
-                static_files = self._build_static_site_files(spec, collections_data)
-            try:
-                await self.cloudflare_deployer.deploy_static_files(
-                    project_name=self.settings.cloudflare_pages_project,
-                    files=static_files,
-                )
-            except (DomainError, httpx.HTTPError) as exc:
-                logger.warning(
-                    "Cloudflare Pages deploy skipped/failed for '%s': %s",
-                    bp.site_id,
-                    exc,
                 )
 
         telegram_notified = await self.telegram.notify_site_built(spec)
@@ -1874,7 +1889,14 @@ class SiteService:
             tokens_consumed=0,
         )
 
-    async def query_site_rag(self, site_id: str, query: str, top_k: int = 4) -> list[str]:
+    async def query_site_rag(
+        self,
+        site_id: str,
+        query: str,
+        top_k: int = 4,
+        *,
+        connection_id: str | None = None,
+    ) -> list[str]:
         """Execute vector similarity search (find_nearest) over site RAG chunks."""
         if site_id not in self.registry.blueprints and site_id not in self.registry.specs:
             hydrated = await self._hydrate_site_from_firestore(site_id)
@@ -1891,10 +1913,18 @@ class SiteService:
         if not chunks:
             return []
 
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        effective_conn_id = (
+            connection_id
+            or (spec.web_connection_id if spec else None)
+            or (bp.web_connection_id if bp else None)
+        )
         emb_resp = await self.gateway.generate_embeddings(
             EmbeddingRequest(
                 site_id=site_id,
                 plane=InferencePlane.CONTROL_PLANE,
+                connection_id=effective_conn_id,
                 texts=[query],
             )
         )
@@ -2069,7 +2099,15 @@ class SiteService:
 
         embeddings_recomputed = 0
         if changed_chunks:
-            new_indexed = await self._index_site_rag_chunks(site_id, changed_chunks)
+            web_conn_id = (
+                (bp.web_connection_id if bp else None)
+                or (spec.web_connection_id if spec else None)
+            )
+            new_indexed = await self._index_site_rag_chunks(
+                site_id,
+                changed_chunks,
+                connection_id=web_conn_id,
+            )
             embeddings_recomputed = len(new_indexed)
             by_id: dict[str, dict[str, Any]] = {}
             for chunk in existing_chunks:
@@ -2307,9 +2345,21 @@ class RAGService:
     def __init__(self, site_service: SiteService) -> None:
         self._site_service = site_service
 
-    async def query(self, site_id: str, query: str, top_k: int = 4) -> list[str]:
+    async def query(
+        self,
+        site_id: str,
+        query: str,
+        top_k: int = 4,
+        *,
+        connection_id: str | None = None,
+    ) -> list[str]:
         """Run similarity search over indexed site context chunks."""
-        return await self._site_service.query_site_rag(site_id, query, top_k=top_k)
+        return await self._site_service.query_site_rag(
+            site_id,
+            query,
+            top_k=top_k,
+            connection_id=connection_id,
+        )
 
 
 class SyncService:
