@@ -435,6 +435,22 @@ class GenerativeGateway:
                 genai_types.ThinkingLevel.MEDIUM,
             )
             thinking_config = genai_types.ThinkingConfig(thinking_level=thinking_level)
+        elif (
+            reasoning_effort is None
+            and response_mime_type == "application/json"
+            and allowed_efforts
+        ):
+            default_json_effort = (
+                ReasoningEffort.MINIMAL
+                if ReasoningEffort.MINIMAL in allowed_efforts
+                else ReasoningEffort.LOW
+            )
+            thinking_level = getattr(
+                genai_types.ThinkingLevel,
+                default_json_effort.name,
+                genai_types.ThinkingLevel.LOW,
+            )
+            thinking_config = genai_types.ThinkingConfig(thinking_level=thinking_level)
 
         safety_settings: list[genai_types.SafetySetting] | None = None
         if plane == InferencePlane.DATA_PLANE:
@@ -476,7 +492,22 @@ class GenerativeGateway:
                 details={"provider": provider.value},
             ) from exc
 
-        text = getattr(response, "text", None) or ""
+        text = ""
+        try:
+            text = (getattr(response, "text", None) or "").strip()
+        except Exception:
+            text = ""
+        if not text:
+            candidates = getattr(response, "candidates", None) or []
+            if candidates:
+                content = getattr(candidates[0], "content", None)
+                parts = getattr(content, "parts", None) or []
+                non_thought_parts = [
+                    str(getattr(part, "text", "") or "")
+                    for part in parts
+                    if not getattr(part, "thought", False) and getattr(part, "text", None)
+                ]
+                text = "".join(non_thought_parts).strip()
         usage = getattr(response, "usage_metadata", None)
         input_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
         output_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
@@ -541,9 +572,68 @@ class GenerativeGateway:
                 data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
             else:
                 raise
-        text = str(data.get("response", ""))
+        text = str(data.get("response") or "").strip()
         input_tokens = int(data.get("prompt_eval_count", 0) or 0)
         output_tokens = int(data.get("eval_count", 0) or 0)
+
+        if not text:
+            thinking_text = str(data.get("thinking") or "").strip()
+            if response_mime_type == "application/json" and "{" in thinking_text:
+                from app.services.json_utils import extract_json_object
+
+                try:
+                    extract_json_object(thinking_text)
+                    text = thinking_text
+                except ValueError:
+                    text = ""
+
+        if not text:
+            chat_url = f"{effective_base}/api/chat"
+            chat_messages: list[dict[str, str]] = []
+            if system_instruction:
+                chat_messages.append({"role": "system", "content": system_instruction})
+            chat_messages.append({"role": "user", "content": prompt})
+            chat_payload: dict[str, Any] = {
+                "model": model_name,
+                "messages": chat_messages,
+                "stream": False,
+                "keep_alive": "10m",
+                "options": {
+                    "temperature": temperature,
+                    "num_predict": max(max_output_tokens, 1024),
+                    "num_ctx": 4096,
+                },
+            }
+            chat_data = await self._post_json(
+                chat_url, {}, chat_payload, GenerativeProvider.OLLAMA_LOCAL
+            )
+            message_node = chat_data.get("message")
+            if isinstance(message_node, dict):
+                text = str(message_node.get("content") or "").strip()
+                if not text:
+                    chat_thinking = str(message_node.get("thinking") or "").strip()
+                    if response_mime_type != "application/json" or "{" in chat_thinking:
+                        text = chat_thinking
+            else:
+                text = str(chat_data.get("response") or "").strip()
+            input_tokens = int(chat_data.get("prompt_eval_count", input_tokens) or input_tokens)
+            output_tokens = int(chat_data.get("eval_count", output_tokens) or output_tokens)
+            data = chat_data
+
+        if not text:
+            done_reason = data.get("done_reason")
+            has_thinking = bool(
+                str(data.get("thinking") or "").strip()
+                or (
+                    isinstance(data.get("message"), dict)
+                    and str(data["message"].get("thinking") or "").strip()
+                )
+            )
+            raise ProviderExecutionError(
+                f"Ollama ({model_name}) returned empty output after /api/generate and /api/chat "
+                f"(done_reason={done_reason}, eval_count={output_tokens}, has_thinking={has_thinking}).",
+                details={"provider": GenerativeProvider.OLLAMA_LOCAL.value, "model": model_name},
+            )
         return text, input_tokens, output_tokens
 
     async def _embed_ollama(

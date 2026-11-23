@@ -796,6 +796,9 @@ class PlannerService:
         planner_prompt = self._build_planner_prompt(body, effective_subdomain)
 
         # Real Creation LLM invocation: explicit failure if LLM fails or returns invalid JSON
+        plan_max_tokens = (
+            1024 if creation_provider == GenerativeProvider.OLLAMA_LOCAL else 2048
+        )
         synth_req = GenerativeSynthesisRequest(
             site_id=body.site_id,
             widget_id="planner-harness",
@@ -811,7 +814,7 @@ class PlannerService:
             ),
             prompt=planner_prompt,
             temperature=0.2,
-            max_output_tokens=600,
+            max_output_tokens=plan_max_tokens,
             fallback_providers=[],
             use_cache=False,
         )

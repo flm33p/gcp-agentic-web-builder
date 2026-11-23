@@ -385,7 +385,7 @@ class UpsertConnectionRequest(StrictBaseModel):
     role: ConnectionRole
     provider: str = Field(..., min_length=1, max_length=64)
     endpoint_url: str | None = Field(default=None, max_length=512)
-    model_name: str = Field(..., min_length=1, max_length=256)
+    model_name: str = Field(default="", max_length=256)
     reasoning_effort: ReasoningEffort | None = Field(default=None)
     api_key: str | None = Field(default=None, max_length=4096, repr=False)
     cloudflare_account_id: str | None = Field(default=None, max_length=256, repr=False)
@@ -407,6 +407,15 @@ class UpsertConnectionRequest(StrictBaseModel):
             if self.provider not in valid_dec:
                 raise ValueError(
                     f"Provider '{self.provider}' is not valid for role '{self.role.value}'."
+                )
+        if not self.model_name.strip():
+            if self.provider == DecisionProvider.GEMINI_DECISIONS.value:
+                self.model_name = "gemini-decision-1"
+            elif self.provider == DecisionProvider.CALIBRATED_FALLBACK.value:
+                self.model_name = "calibrated-rubric-heuristic-v1"
+            else:
+                raise ValueError(
+                    f"model_name is required for provider '{self.provider}'."
                 )
         if self.reasoning_effort is not None:
             validate_model_and_effort(

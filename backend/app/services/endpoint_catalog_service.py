@@ -493,6 +493,21 @@ class EndpointCatalogService:
                 )
             )
 
+        if is_decision_provider and not models:
+            models.append(
+                DiscoveredModelInfo(
+                    model_id=self._settings.gemini_decision_model,
+                    display_name=(
+                        f"{self._settings.gemini_decision_model} "
+                        "(Gemini Decisions API · 0 Output Tokens)"
+                    ),
+                    supports_generative=False,
+                    supports_decision=True,
+                    supported_efforts=[],
+                    default_effort=None,
+                )
+            )
+
         return EndpointProbeResponse(
             provider=provider,
             endpoint_url=base_models_url,

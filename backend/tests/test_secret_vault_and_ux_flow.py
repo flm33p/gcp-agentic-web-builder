@@ -498,3 +498,89 @@ def test_endpoint_probe_route_discovers_models_and_checks_fallback(monkeypatch) 
         assert "xhigh" in by_id["gpt-5-mini"]["supported_efforts"]
         assert "xhigh" not in by_id["gpt-4o-mini"]["supported_efforts"]
 
+
+def test_gemini_decisions_connection_does_not_require_manual_model_name(
+    monkeypatch,
+) -> None:
+    """Gemini Decisions API auto-assigns gemini-decision-1 when model_name is omitted and on probe."""
+    settings = Settings(
+        mcp_admin_token="gd-admin-token-123",
+        secret_vault_key="gd-vault-key-1234567890123456!",
+        gemini_api_key=None,
+    )
+    app = create_app(settings)
+    headers = {"Authorization": "Bearer gd-admin-token-123"}
+
+    class _FakeGeminiResp:
+        def __init__(self, status_code: int, payload: dict) -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _FakeGeminiProbeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def get(self, url: str, headers: dict | None = None):
+            # Real Google /v1beta/models returns generative models without decision model entries
+            return _FakeGeminiResp(
+                200,
+                {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.5-flash",
+                            "displayName": "Gemini 2.5 Flash",
+                            "supportedGenerationMethods": ["generateContent"],
+                        }
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(
+        "app.services.endpoint_catalog_service.httpx.AsyncClient",
+        _FakeGeminiProbeClient,
+    )
+
+    with TestClient(app) as client:
+        # 1. Probing gemini_decisions returns gemini-decision-1 even if /v1beta/models lists only generative models
+        probe_res = client.post(
+            "/api/v1/admin/endpoints/probe",
+            headers=headers,
+            json={
+                "provider": "gemini_decisions",
+                "api_key_override": "test-key-decision-000000",  # gitleaks:allow
+            },
+        )
+        assert probe_res.status_code == 200
+        probe_body = probe_res.json()
+        assert probe_body["reachable"] is True
+        assert probe_body["models"][0]["model_id"] == "gemini-decision-1"
+
+        # 2. Creating gemini_decisions connection WITHOUT model_name succeeds and auto-assigns gemini-decision-1
+        create_res = client.post(
+            "/api/v1/admin/settings/connections",
+            headers=headers,
+            json={
+                "name": "Gemini Decisions Auto",
+                "role": "decision",
+                "provider": "gemini_decisions",
+                "api_key": "test-key-decision-000000",  # gitleaks:allow
+            },
+        )
+        assert create_res.status_code == 200
+        conns = create_res.json()["connections"]
+        created = next(c for c in conns if c["name"] == "Gemini Decisions Auto")
+        assert created["model_name"] == "gemini-decision-1"
+        assert created["configured"] is True
+        assert created["supported_efforts"] == []
+
+

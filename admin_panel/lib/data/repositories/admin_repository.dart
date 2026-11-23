@@ -803,7 +803,14 @@ class AdminRepository {
     if (session.demoMode) {
       final DateTime now = DateTime.now().toUtc();
       final String cleanName = request.name.trim();
-      final String cleanModel = request.modelName.trim();
+      final String rawModel = request.modelName.trim();
+      final String cleanModel = rawModel.isNotEmpty
+          ? rawModel
+          : (request.provider == 'gemini_decisions'
+              ? 'gemini-decision-1'
+              : (request.provider == 'calibrated_fallback'
+                  ? 'calibrated-rubric-heuristic-v1'
+                  : ''));
       if (cleanName.isEmpty || cleanModel.isEmpty) {
         throw const AdminApiException(
           statusCode: 422,
