@@ -77,3 +77,13 @@ variable "admin_panel_image" {
 variable "demo_panel_image" {
   type = string
 }
+
+variable "public_base_domain" {
+  type    = string
+  default = ""
+}
+
+variable "web_engine_public_url" {
+  type    = string
+  default = ""
+}

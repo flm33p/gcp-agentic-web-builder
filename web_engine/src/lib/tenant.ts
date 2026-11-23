@@ -3,16 +3,21 @@ import type { LocaleCode } from "../types/openapi.ts";
 export interface ResolvedTenant {
   siteId: string | null;
   subdomain: string | null;
+  isRoot: boolean;
+  requestHost: string | null;
   locale: LocaleCode;
-  source: "path" | "query" | "subdomain" | "hub";
+  source: "path" | "query" | "subdomain" | "root";
 }
 
-const RESERVED_SUBDOMAINS = new Set(["www", "admin", "api", "app", "localhost"]);
-const KNOWN_SITES = new Set([
-  "portfolio",
-  "repo-landing",
-  "laptop-comparator",
-  "ai-news",
+const RESERVED_SUBDOMAINS = new Set([
+  "www",
+  "studio",
+  "builder",
+  "admin",
+  "demo-admin",
+  "api",
+  "app",
+  "localhost",
 ]);
 
 function normalizeLocale(raw: string | null | undefined): LocaleCode | null {
@@ -23,16 +28,46 @@ function normalizeLocale(raw: string | null | undefined): LocaleCode | null {
   return null;
 }
 
-function extractSubdomainFromHost(hostHeader: string | null): string | null {
+function normalizeHost(hostHeader: string | null): string | null {
   if (!hostHeader) return null;
-  const hostname = hostHeader.split(":")[0]?.trim().toLowerCase() ?? "";
+  const first = hostHeader.split(",")[0]?.trim() ?? "";
+  const hostname = first.split(":")[0]?.trim().toLowerCase() ?? "";
+  return hostname || null;
+}
+
+function extractSubdomainFromHost(
+  hostHeader: string | null,
+  baseDomain?: string | null,
+): string | null {
+  const hostname = normalizeHost(hostHeader);
   if (
     !hostname ||
     /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) ||
+    hostname.startsWith("[") ||
     hostname.endsWith(".run.app") ||
     hostname.endsWith(".pages.dev")
   ) {
     return null;
+  }
+
+  const cleanBase = (baseDomain ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "");
+
+  if (cleanBase) {
+    if (hostname === cleanBase || hostname === `www.${cleanBase}`) {
+      return null;
+    }
+    const suffix = `.${cleanBase}`;
+    if (hostname.endsWith(suffix)) {
+      const candidate = hostname.slice(0, -suffix.length);
+      if (candidate && !RESERVED_SUBDOMAINS.has(candidate)) {
+        return candidate;
+      }
+      return null;
+    }
   }
 
   const parts = hostname.split(".").filter(Boolean);
@@ -50,21 +85,23 @@ function extractSubdomainFromHost(hostHeader: string | null): string | null {
 }
 
 /**
- * Resolve target site_id/subdomain and locale from HTTP Host, URL pathname, and query params.
+ * Resolve target site_id/subdomain/root and locale from HTTP Host, URL pathname, and query params.
  * Supports:
  * 1. Explicit path `/sites/<site_id>` or `/en/sites/<site_id>`
  * 2. Query override `?site=<site_id>`
- * 3. Dynamic subdomain `portfolio.tudominio.com` or `portfolio.localhost:4321`
- * 4. Hub fallback when accessed via root apex domain
+ * 3. Dynamic wildcard subdomain `<subdominio>.flm33p.com` or `portfolio.localhost:4321`
+ * 4. Root apex domain (`flm33p.com`, `www.flm33p.com`, Cloud Run `/` without path)
  */
 export function resolveTenantFromRequest(
   hostHeader: string | null,
   pathname: string,
   searchParams: URLSearchParams,
   acceptLanguage?: string | null,
+  baseDomain?: string | null,
 ): ResolvedTenant {
   const cleanPath = pathname.replace(/\/+$/, "") || "/";
   const pathSegments = cleanPath.split("/").filter(Boolean);
+  const requestHost = normalizeHost(hostHeader);
 
   let locale: LocaleCode | null = normalizeLocale(searchParams.get("lang"));
   let effectiveSegments = [...pathSegments];
@@ -91,7 +128,9 @@ export function resolveTenantFromRequest(
     const siteId = effectiveSegments[1].trim().toLowerCase();
     return {
       siteId,
-      subdomain: siteId,
+      subdomain: null,
+      isRoot: false,
+      requestHost,
       locale: resolvedLocale,
       source: "path",
     };
@@ -102,38 +141,34 @@ export function resolveTenantFromRequest(
   if (querySite) {
     return {
       siteId: querySite,
-      subdomain: querySite,
+      subdomain: null,
+      isRoot: false,
+      requestHost,
       locale: resolvedLocale,
       source: "query",
     };
   }
 
-  // 3. Dynamic subdomain
-  const sub = extractSubdomainFromHost(hostHeader);
+  // 3. Dynamic wildcard subdomain
+  const sub = extractSubdomainFromHost(hostHeader, baseDomain);
   if (sub) {
     return {
-      siteId: sub,
+      siteId: null,
       subdomain: sub,
+      isRoot: false,
+      requestHost,
       locale: resolvedLocale,
       source: "subdomain",
     };
   }
 
-  // 4. Optional single-segment site path `/<known-site>`
-  if (effectiveSegments.length === 1 && KNOWN_SITES.has(effectiveSegments[0])) {
-    const slug = effectiveSegments[0];
-    return {
-      siteId: slug,
-      subdomain: slug,
-      locale: resolvedLocale,
-      source: "path",
-    };
-  }
-
+  // 4. Root apex domain / direct Cloud Run `/`
   return {
     siteId: null,
     subdomain: null,
+    isRoot: true,
+    requestHost,
     locale: resolvedLocale,
-    source: "hub",
+    source: "root",
   };
 }

@@ -82,7 +82,72 @@ body {
   border: 1px solid var(--refero-border);
 }
 
+.refero-btn-primary {
+  background-color: var(--refero-primary);
+  color: #ffffff;
+  border-radius: var(--refero-radius);
+}
+
+.refero-badge-accent {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: var(--refero-accent);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  border-radius: var(--refero-radius);
+}
+
 [data-refero-theme="brutalist"] .refero-surface-card {
   border-width: 2px;
   box-shadow: 4px 4px 0 #111827;
+}
+
+@keyframes awb-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes awb-beacon-pulse {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.16);
+  }
+}
+
+.awb-orbit-slow {
+  transform-origin: 160px 160px;
+  animation: awb-orbit-spin 28s linear infinite;
+}
+
+.awb-orbit-reverse {
+  transform-origin: 160px 160px;
+  animation: awb-orbit-spin 18s linear infinite reverse;
+}
+
+.awb-beacon-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: awb-beacon-pulse 2.6s ease-in-out infinite;
+}
+
+.awb-grid-backdrop {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .awb-orbit-slow,
+  .awb-orbit-reverse,
+  .awb-beacon-pulse {
+    animation: none !important;
+  }
 }

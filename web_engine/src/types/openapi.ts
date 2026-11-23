@@ -24,6 +24,7 @@ export type DecisionProvider =
   | "gemini_decisions"
   | "cloudflare_clef"
   | "jev_api"
+  | "ollama_local"
   | "calibrated_fallback";
 
 export type GenerativeProvider =
@@ -247,6 +248,17 @@ export interface SiteSpec {
   i18n_dictionary: Record<string, Record<string, string>>;
   export_config: ExportConfig;
   published_at: string;
+}
+
+export interface ResolveSiteResponse {
+  found: boolean;
+  maintenance_mode: boolean;
+  is_root_portfolio: boolean;
+  reason: string;
+  site_id: string | null;
+  subdomain: string | null;
+  site_title: string | null;
+  site_spec: SiteSpec | null;
 }
 
 export interface CollectionQueryResponse {
