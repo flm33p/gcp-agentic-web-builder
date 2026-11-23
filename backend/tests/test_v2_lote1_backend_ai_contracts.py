@@ -19,7 +19,6 @@ from app.schemas.common import (
     PlannedSectionType,
     SecretStorageTarget,
 )
-from app.services.cloudflare_pages_service import CloudflarePagesDeployer
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import (
     FirestoreRepository,
@@ -148,8 +147,7 @@ async def test_vault_v1_to_v2_hydration_migration_and_readiness_computation() ->
         assert hydrated.settings.default_rag_provider.value == "gemini_ai_studio"
         assert hydrated.settings.data_plane_rate_limit_per_min == 42
         assert hydrated.readiness.creation_ready is False
-        assert "GEMINI_API_KEY" in hydrated.readiness.creation_missing
-        assert hydrated.readiness.cloudflare_ready is False
+        assert "CONNECTION_CREATION" in hydrated.readiness.creation_missing
         assert hydrated.readiness.public_base_domain == "flm33p.com"
         assert hydrated.readiness.web_engine_public_url == "https://web-engine.run.app"
 
@@ -174,7 +172,7 @@ def test_plan_prerequisite_gating_422_and_explicit_503_failure() -> None:
         assert res.json()["error"] == "missing_prerequisites"
         assert "GEMINI_API_KEY" in res.json()["details"]["missing"]
 
-    # 2. Cloudflare/Hybrid without subdomain or Cloudflare keys -> 422
+    # 2. Cloudflare/Hybrid without subdomain -> 422 (does not require Cloudflare API token)
     app_no_cf = create_app(Settings(mcp_admin_token="v2-token", gemini_api_key="ok-key"))
     install_fake_creation_llm(app_no_cf.state.dual_gateway)
     with TestClient(app_no_cf) as client:
@@ -191,7 +189,7 @@ def test_plan_prerequisite_gating_422_and_explicit_503_failure() -> None:
         assert res_cf.status_code == 422
         missing_codes = res_cf.json()["details"]["missing"]
         assert "SUBDOMAIN" in missing_codes
-        assert "CLOUDFLARE_API_TOKEN" in missing_codes
+        assert "CLOUDFLARE_API_TOKEN" not in missing_codes
 
         # 3. RAG / Decision activated without ready provider -> 422
         res_dec = client.post(
@@ -420,29 +418,21 @@ async def test_plans_crud_and_sites_lifecycle_root_transfer_maintenance_and_reso
         firestore_emulator_host="localhost:8085",
         mcp_admin_token="lifecycle-token",
         gemini_api_key="lifecycle-gemini-key",
-        cloudflare_account_id="cf-acct",
-        cloudflare_api_token="cf-tok",
-        cloudflare_pages_project="awb-edge",
         public_base_domain="flm33p.com",
         web_engine_public_url="https://web-engine.run.app",
     )
 
-    async with (
-        httpx.AsyncClient(transport=httpx.MockTransport(fake_fs.handler)) as fs_client,
-        httpx.AsyncClient(transport=httpx.MockTransport(cf_handler)) as cf_client,
-    ):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fake_fs.handler)) as fs_client:
         app = create_app(settings)
         gateway: DualInferenceGateway = app.state.dual_gateway
         install_fake_creation_llm(gateway)
         fs_repo = FirestoreRepository(settings, http_client=fs_client)
-        cf_deployer = CloudflarePagesDeployer(settings, http_client=cf_client)
         site_service = SiteService(
             settings=settings,
             registry=InMemorySiteRegistry(),
             gateway=gateway,
             telegram=TelegramNotifier(settings),
             firestore=fs_repo,
-            cloudflare_deployer=cf_deployer,
         )
         # Rebind app services to use the emulator-backed repositories
         app.state.firestore_repository = fs_repo
@@ -535,7 +525,7 @@ async def test_plans_crud_and_sites_lifecycle_root_transfer_maintenance_and_reso
             body_a = state_a.json()
             assert body_a["site_spec"]["is_root_portfolio"] is True
             assert body_a["site_spec"]["deployment_target"] == "hybrid_load_balanced"
-            assert body_a["cloudflare_republished"] is True
+            assert body_a["cloudflare_republished"] is False
             assert body_a["site_spec"]["live_urls"] == [
                 "https://flm33p.com",
                 "https://www.flm33p.com",
@@ -611,7 +601,6 @@ async def test_plans_crud_and_sites_lifecycle_root_transfer_maintenance_and_reso
                 gateway=gateway,
                 telegram=TelegramNotifier(settings),
                 firestore=fs_repo,
-                cloudflare_deployer=cf_deployer,
             )
             hydrated_plans = await cold_site_service.list_plans()
             assert hydrated_plans.total == 2

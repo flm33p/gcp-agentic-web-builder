@@ -55,6 +55,40 @@ void main() {
         ),
         throwsArgumentError,
       );
+      validateModelAndEffort(
+        modelName: 'gemma3:4b',
+        modelTier: ModelTier.low,
+        reasoningEffort: null,
+        provider: 'ollama_local',
+      );
+      expect(
+        allowedEffortsForModel(
+          modelName: '',
+          provider: 'gemini_ai_studio',
+        ),
+        isEmpty,
+      );
+      expect(
+        allowedEffortsForModel(
+          modelName: 'gemma3:4b',
+          provider: 'ollama_local',
+        ),
+        isEmpty,
+      );
+      expect(
+        allowedEffortsForModel(
+          modelName: 'qwen3:8b',
+          provider: 'ollama_local',
+        ).length,
+        equals(4),
+      );
+      expect(
+        allowedEffortsForModel(
+          modelName: 'gemini-decision-1',
+          provider: 'gemini_decisions',
+        ),
+        isEmpty,
+      );
     });
 
     test('PlanSiteRequest, SiteBlueprint, InferenceBinding, and SiteSpec JSON roundtrip', () {

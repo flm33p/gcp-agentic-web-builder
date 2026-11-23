@@ -59,15 +59,87 @@ class PlanDesignerViewModel extends ChangeNotifier {
     );
   }
 
-  List<String> get enabledGenerativeProviderIds => _repository
-      .cachedSettings.enabledGenerativeProviders
-      .map((GenerativeProvider p) => p.value)
-      .toList();
+  List<String> get enabledGenerativeProviderIds =>
+      PrimaryProviderConstants.generativeProviders;
 
-  List<String> get enabledDecisionProviderIds => _repository
-      .cachedSettings.enabledDecisionProviders
-      .map((DecisionProvider p) => p.value)
-      .toList();
+  List<String> get enabledDecisionProviderIds =>
+      PrimaryProviderConstants.decisionProviders;
+
+  List<InferenceConnectionItem> get webConnections =>
+      _repository.connectionsForRole(ConnectionRole.web);
+
+  List<InferenceConnectionItem> get decisionConnections =>
+      _repository.connectionsForRole(ConnectionRole.decision);
+
+  void updateBindingConnection(
+    InferenceBinding binding,
+    String? connectionId,
+  ) {
+    final SiteBlueprint? current = _blueprint;
+    final InferenceConnectionItem? conn =
+        _repository.connectionById(connectionId);
+    if (current == null || conn == null) {
+      return;
+    }
+    final List<ReasoningEffort> allowed = _repository.supportedEffortsFor(
+      provider: conn.provider,
+      modelName: conn.modelName,
+      modelTier: binding.modelTier,
+    );
+    final ReasoningEffort? nextEffort = allowed.contains(conn.reasoningEffort)
+        ? conn.reasoningEffort
+        : null;
+    final InferenceBinding next = binding.copyWith(
+      connectionId: conn.connectionId,
+      connectionName: conn.name,
+      primaryProvider: conn.provider,
+      modelName: conn.modelName,
+      reasoningEffort: nextEffort,
+      useVertexAi: conn.provider == GenerativeProvider.vertexAi.value,
+    );
+    SiteBlueprint updatedBp = _useCase.updateInferenceBinding(current, next);
+    if (binding.engineType == InferenceEngineType.generativeRag) {
+      updatedBp = updatedBp.copyWith(
+        webConnectionId: conn.connectionId,
+        webConnectionName: conn.name,
+      );
+    } else if (binding.engineType == InferenceEngineType.decisionModel) {
+      updatedBp = updatedBp.copyWith(
+        decisionConnectionId: conn.connectionId,
+        decisionConnectionName: conn.name,
+      );
+    }
+    _blueprint = updatedBp;
+    _errorMessage = null;
+    notifyListeners();
+  }
+
+  void updateVisitorRateLimit(int value) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _blueprint = current.copyWith(
+      visitorRateLimitPerMin: value.clamp(1, 600),
+      updatedAt: DateTime.now().toUtc(),
+    );
+    notifyListeners();
+  }
+
+  void updateGuardrailConnection(String? connectionId) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    final InferenceConnectionItem? conn =
+        _repository.connectionById(connectionId);
+    _blueprint = current.copyWith(
+      guardrailConnectionId: conn?.connectionId,
+      guardrailConnectionName: conn?.name,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    notifyListeners();
+  }
 
   Future<void> loadPlans() async {
     _isLoadingPlans = true;
@@ -419,7 +491,7 @@ class PlanDesignerViewModel extends ChangeNotifier {
 
   void updateBindingReasoningEffort(
     InferenceBinding binding,
-    ReasoningEffort effort,
+    ReasoningEffort? effort,
   ) {
     final SiteBlueprint? current = _blueprint;
     if (current == null) {
@@ -438,23 +510,20 @@ class PlanDesignerViewModel extends ChangeNotifier {
   Future<EndpointProbeResponse?> probeBindingEndpoint(
     String provider, {
     String? modelName,
+    String? connectionId,
   }) async {
     final String key = provider.trim().toLowerCase();
+    final InferenceConnectionItem? conn =
+        _repository.connectionById(connectionId);
     _probingProviders.add(key);
     _errorMessage = null;
     notifyListeners();
     try {
-      final AdminSettingsPayload settings = _repository.cachedSettings;
-      final String? urlOverride = switch (key) {
-        'ollama_local' => settings.ollamaBaseUrl,
-        'byok_openai_compatible' => settings.byokOpenaiBaseUrl,
-        'jev_api' => settings.jevApiUrl,
-        _ => null,
-      };
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
         EndpointProbeRequest(
           provider: key,
-          endpointUrl: urlOverride,
+          connectionId: conn?.connectionId,
+          endpointUrl: conn?.endpointUrl,
           modelName: modelName,
         ),
       );

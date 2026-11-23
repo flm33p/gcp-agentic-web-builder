@@ -82,12 +82,12 @@ class Settings(BaseSettings):
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
     creation_default_model: str = Field(default="gemini-4-hydrogen")
-    creation_default_effort: ReasoningEffort = Field(default=ReasoningEffort.HIGH)
+    creation_default_effort: ReasoningEffort | None = Field(default=None)
     rag_default_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
     rag_default_model: str = Field(default="gemini-4-hydrogen")
-    rag_default_effort: ReasoningEffort = Field(default=ReasoningEffort.MEDIUM)
+    rag_default_effort: ReasoningEffort | None = Field(default=None)
     generative_default_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
@@ -174,74 +174,14 @@ class Settings(BaseSettings):
         provider: str | None = None,
     ) -> tuple[ReasoningEffort, ...]:
         """Return supported ReasoningEffort levels for a given model and endpoint/provider."""
-        lower = (model_name or "").strip().lower()
-        provider_lower = (provider or "").strip().lower()
+        from app.schemas.inference import supported_efforts_for_model
 
-        if (
-            "gemini-decision" in lower
-            or "clef" in lower
-            or "jev-decision" in lower
-            or "calibrated-rubric" in lower
-            or provider_lower in {"gemini_decisions", "cloudflare_clef", "jev_api", "calibrated_fallback"}
-        ):
-            return (ReasoningEffort.MINIMAL, ReasoningEffort.LOW)
-
-        if "argon" in lower or "carbon" in lower or (
-            not lower and model_tier in {ModelTier.MID, ModelTier.HIGH}
-        ):
-            return (
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
+        return tuple(
+            supported_efforts_for_model(
+                model_name,
+                model_tier=model_tier,
+                provider=provider,
             )
-
-        if "o1" in lower:
-            return (
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
-            )
-
-        if any(
-            kw in lower
-            for kw in ("hydrogen", "flash", "lite", "gpt-5", "gpt-6", "o3", "o4", "deepseek-r1", "qwq", "thinking")
-        ):
-            return (
-                ReasoningEffort.MINIMAL,
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
-                ReasoningEffort.XHIGH,
-            )
-
-        if provider_lower == "ollama_local" or ":" in lower:
-            if any(kw in lower for kw in ("qwen3", "deepseek", "qwq", "gpt-oss", "r1")):
-                return (
-                    ReasoningEffort.MINIMAL,
-                    ReasoningEffort.LOW,
-                    ReasoningEffort.MEDIUM,
-                    ReasoningEffort.HIGH,
-                )
-            return (
-                ReasoningEffort.MINIMAL,
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
-            )
-
-        if lower.startswith(("gpt-4", "claude", "llama", "mistral", "mixtral")):
-            return (
-                ReasoningEffort.LOW,
-                ReasoningEffort.MEDIUM,
-                ReasoningEffort.HIGH,
-            )
-
-        return (
-            ReasoningEffort.MINIMAL,
-            ReasoningEffort.LOW,
-            ReasoningEffort.MEDIUM,
-            ReasoningEffort.HIGH,
-            ReasoningEffort.XHIGH,
         )
 
 

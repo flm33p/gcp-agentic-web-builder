@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../data/models/openapi_models.dart';
+import '../../../../data/repositories/admin_repository.dart';
 import '../../../core/theme/admin_theme.dart';
 import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_file_picker.dart';
@@ -542,6 +543,63 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
               );
             },
           ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 14),
+            child: Divider(),
+          ),
+          const Text(
+            'Seguridad y Guardarraíles de la Web',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                flex: 2,
+                child: TextFormField(
+                  key: ValueKey<String>('designer_rate_limit_${bp.blueprintId}'),
+                  initialValue: bp.visitorRateLimitPerMin.toString(),
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Rate Limit Visitantes (req/min por IP)',
+                    hintText: '30',
+                  ),
+                  onChanged: (String raw) {
+                    final int? parsed = int.tryParse(raw.trim());
+                    if (parsed != null) {
+                      vm.updateVisitorRateLimit(parsed);
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: AdminLabeledDropdown<String?>(
+                  key: const Key('designer_guardrail_connection_dropdown'),
+                  labelText: 'Guardrail System 1 (opcional)',
+                  value: vm.decisionConnections.any(
+                    (InferenceConnectionItem c) =>
+                        c.connectionId == bp.guardrailConnectionId,
+                  )
+                      ? bp.guardrailConnectionId
+                      : null,
+                  items: <DropdownMenuItem<String?>>[
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Solo filtros deterministas (0 tokens)'),
+                    ),
+                    for (final InferenceConnectionItem c in vm.decisionConnections)
+                      DropdownMenuItem<String?>(
+                        value: c.connectionId,
+                        child: Text('${c.name} (${c.modelName})'),
+                      ),
+                  ],
+                  onChanged: vm.updateGuardrailConnection,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -690,6 +748,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                           section: sec,
                           widgetSpec: widgetSpec,
                           binding: binding,
+                          decisionConnections: vm.decisionConnections,
                           enabledDecisionProviders: vm.enabledDecisionProviderIds,
                           modelCatalog: binding == null
                               ? const <DiscoveredModelInfo>[]
@@ -699,6 +758,10 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                           probeResult: binding == null
                               ? null
                               : vm.probeResultFor(binding.primaryProvider),
+                          onConnectionChanged: binding == null
+                              ? null
+                              : (String? cid) =>
+                                  vm.updateBindingConnection(binding, cid),
                           onProviderChanged: binding == null
                               ? null
                               : (String p) => vm.updateBindingProvider(binding, p),
@@ -710,6 +773,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                               : () => vm.probeBindingEndpoint(
                                     binding.primaryProvider,
                                     modelName: binding.modelName,
+                                    connectionId: binding.connectionId,
                                   ),
                           onAttachReferenceFiles: () =>
                               _attachReferenceFiles(sec.sectionId),
@@ -738,19 +802,24 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                         return _RagWidgetEditorCard(
                           widgetSpec: widgetSpec,
                           binding: binding,
+                          webConnections: vm.webConnections,
                           enabledGenerativeProviders:
                               vm.enabledGenerativeProviderIds,
                           modelCatalog: binding == null
                               ? const <DiscoveredModelInfo>[]
                               : vm.catalogForProvider(binding.primaryProvider),
                           allowedEfforts: binding == null
-                              ? const <ReasoningEffort>[ReasoningEffort.medium]
+                              ? const <ReasoningEffort>[]
                               : vm.allowedEffortsForBinding(binding),
                           isProbingEndpoint: binding != null &&
                               vm.isProbingProvider(binding.primaryProvider),
                           probeResult: binding == null
                               ? null
                               : vm.probeResultFor(binding.primaryProvider),
+                          onConnectionChanged: binding == null
+                              ? null
+                              : (String? cid) =>
+                                  vm.updateBindingConnection(binding, cid),
                           onProviderChanged: binding == null
                               ? null
                               : (String p) => vm.updateBindingProvider(binding, p),
@@ -759,13 +828,14 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                               : (String m) => vm.updateBindingModel(binding, m),
                           onEffortChanged: binding == null
                               ? null
-                              : (ReasoningEffort eff) =>
+                              : (ReasoningEffort? eff) =>
                                   vm.updateBindingReasoningEffort(binding, eff),
                           onProbeEndpoint: binding == null
                               ? null
                               : () => vm.probeBindingEndpoint(
                                     binding.primaryProvider,
                                     modelName: binding.modelName,
+                                    connectionId: binding.connectionId,
                                   ),
                         );
                       }
@@ -1055,10 +1125,12 @@ class _EvaluatorSectionEditor extends StatelessWidget {
     required this.section,
     required this.widgetSpec,
     required this.binding,
+    required this.decisionConnections,
     required this.enabledDecisionProviders,
     required this.modelCatalog,
     required this.isProbingEndpoint,
     required this.probeResult,
+    required this.onConnectionChanged,
     required this.onProviderChanged,
     required this.onModelChanged,
     required this.onProbeEndpoint,
@@ -1071,10 +1143,12 @@ class _EvaluatorSectionEditor extends StatelessWidget {
   final SectionBlueprint section;
   final WidgetBlueprint widgetSpec;
   final InferenceBinding? binding;
+  final List<InferenceConnectionItem> decisionConnections;
   final List<String> enabledDecisionProviders;
   final List<DiscoveredModelInfo> modelCatalog;
   final bool isProbingEndpoint;
   final EndpointProbeResponse? probeResult;
+  final ValueChanged<String?>? onConnectionChanged;
   final ValueChanged<String>? onProviderChanged;
   final ValueChanged<String>? onModelChanged;
   final VoidCallback? onProbeEndpoint;
@@ -1146,6 +1220,35 @@ class _EvaluatorSectionEditor extends StatelessWidget {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
+                if (decisionConnections.isNotEmpty)
+                  SizedBox(
+                    width: 280,
+                    child: AdminLabeledDropdown<String?>(
+                      key: Key('connection_selector_${widgetSpec.widgetId}'),
+                      labelText: 'Conexión de Decisión',
+                      value: decisionConnections.any(
+                        (InferenceConnectionItem c) =>
+                            c.connectionId == activeBinding.connectionId,
+                      )
+                          ? activeBinding.connectionId
+                          : null,
+                      items: <DropdownMenuItem<String?>>[
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Manual / heredada'),
+                        ),
+                        for (final InferenceConnectionItem c
+                            in decisionConnections)
+                          DropdownMenuItem<String?>(
+                            value: c.connectionId,
+                            child: Text(
+                              '${c.name} (${AdminRepository.providerDisplayName(c.provider)})',
+                            ),
+                          ),
+                      ],
+                      onChanged: onConnectionChanged,
+                    ),
+                  ),
                 SizedBox(
                   width: 240,
                   child: AdminLabeledDropdown<String>(
@@ -1154,7 +1257,10 @@ class _EvaluatorSectionEditor extends StatelessWidget {
                     value: currentProvider,
                     items: <DropdownMenuItem<String>>[
                       for (final String p in decOptions)
-                        DropdownMenuItem<String>(value: p, child: Text(p)),
+                        DropdownMenuItem<String>(
+                          value: p,
+                          child: Text(AdminRepository.providerDisplayName(p)),
+                        ),
                     ],
                     onChanged: (String? p) {
                       if (p != null) {
@@ -1355,11 +1461,13 @@ class _RagWidgetEditorCard extends StatelessWidget {
   const _RagWidgetEditorCard({
     required this.widgetSpec,
     required this.binding,
+    required this.webConnections,
     required this.enabledGenerativeProviders,
     required this.modelCatalog,
     required this.allowedEfforts,
     required this.isProbingEndpoint,
     required this.probeResult,
+    required this.onConnectionChanged,
     required this.onProviderChanged,
     required this.onModelChanged,
     required this.onEffortChanged,
@@ -1368,14 +1476,16 @@ class _RagWidgetEditorCard extends StatelessWidget {
 
   final WidgetBlueprint widgetSpec;
   final InferenceBinding? binding;
+  final List<InferenceConnectionItem> webConnections;
   final List<String> enabledGenerativeProviders;
   final List<DiscoveredModelInfo> modelCatalog;
   final List<ReasoningEffort> allowedEfforts;
   final bool isProbingEndpoint;
   final EndpointProbeResponse? probeResult;
+  final ValueChanged<String?>? onConnectionChanged;
   final ValueChanged<String>? onProviderChanged;
   final ValueChanged<String>? onModelChanged;
-  final ValueChanged<ReasoningEffort>? onEffortChanged;
+  final ValueChanged<ReasoningEffort?>? onEffortChanged;
   final VoidCallback? onProbeEndpoint;
 
   @override
@@ -1399,13 +1509,10 @@ class _RagWidgetEditorCard extends StatelessWidget {
                 modelOptions.contains(activeBinding.modelName.trim())
             ? activeBinding.modelName.trim()
             : modelOptions.first);
-    final List<ReasoningEffort> effortOptions = allowedEfforts.isNotEmpty
-        ? allowedEfforts
-        : const <ReasoningEffort>[ReasoningEffort.medium];
-    final ReasoningEffort currentEffort = activeBinding != null &&
-            effortOptions.contains(activeBinding.reasoningEffort)
+    final ReasoningEffort? currentEffort = activeBinding != null &&
+            allowedEfforts.contains(activeBinding.reasoningEffort)
         ? activeBinding.reasoningEffort
-        : effortOptions.first;
+        : null;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1427,7 +1534,7 @@ class _RagWidgetEditorCard extends StatelessWidget {
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
               const AdminTagChip(
-                label: 'Inferencia de RAG',
+                label: 'Inferencia de Webs / RAG',
                 color: AdminColors.primarySoft,
               ),
             ],
@@ -1439,15 +1546,46 @@ class _RagWidgetEditorCard extends StatelessWidget {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
+                if (webConnections.isNotEmpty)
+                  SizedBox(
+                    width: 280,
+                    child: AdminLabeledDropdown<String?>(
+                      key: Key('connection_selector_${widgetSpec.widgetId}'),
+                      labelText: 'Conexión Web / RAG',
+                      value: webConnections.any(
+                        (InferenceConnectionItem c) =>
+                            c.connectionId == activeBinding.connectionId,
+                      )
+                          ? activeBinding.connectionId
+                          : null,
+                      items: <DropdownMenuItem<String?>>[
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Manual / heredada'),
+                        ),
+                        for (final InferenceConnectionItem c in webConnections)
+                          DropdownMenuItem<String?>(
+                            value: c.connectionId,
+                            child: Text(
+                              '${c.name} (${AdminRepository.providerDisplayName(c.provider)})',
+                            ),
+                          ),
+                      ],
+                      onChanged: onConnectionChanged,
+                    ),
+                  ),
                 SizedBox(
                   width: 240,
                   child: AdminLabeledDropdown<String>(
                     key: Key('provider_selector_${widgetSpec.widgetId}'),
-                    labelText: 'Proveedor RAG',
+                    labelText: 'Proveedor Web / RAG',
                     value: currentProvider,
                     items: <DropdownMenuItem<String>>[
                       for (final String p in genOptions)
-                        DropdownMenuItem<String>(value: p, child: Text(p)),
+                        DropdownMenuItem<String>(
+                          value: p,
+                          child: Text(AdminRepository.providerDisplayName(p)),
+                        ),
                     ],
                     onChanged: (String? p) {
                       if (p != null) {
@@ -1474,26 +1612,29 @@ class _RagWidgetEditorCard extends StatelessWidget {
                       },
                     ),
                   ),
-                SizedBox(
-                  width: 175,
-                  child: AdminLabeledDropdown<ReasoningEffort>(
-                    key: Key('effort_selector_${widgetSpec.widgetId}'),
-                    labelText: 'Esfuerzo',
-                    value: currentEffort,
-                    items: <DropdownMenuItem<ReasoningEffort>>[
-                      for (final ReasoningEffort e in effortOptions)
-                        DropdownMenuItem<ReasoningEffort>(
-                          value: e,
-                          child: Text(e.value.toUpperCase()),
+                if (allowedEfforts.isNotEmpty)
+                  SizedBox(
+                    width: 195,
+                    child: AdminLabeledDropdown<ReasoningEffort?>(
+                      key: Key('effort_selector_${widgetSpec.widgetId}'),
+                      labelText: 'Esfuerzo',
+                      value: currentEffort,
+                      items: <DropdownMenuItem<ReasoningEffort?>>[
+                        const DropdownMenuItem<ReasoningEffort?>(
+                          value: null,
+                          child: Text('Sin ajuste explícito'),
                         ),
-                    ],
-                    onChanged: (ReasoningEffort? eff) {
-                      if (eff != null) {
+                        for (final ReasoningEffort e in allowedEfforts)
+                          DropdownMenuItem<ReasoningEffort?>(
+                            value: e,
+                            child: Text(e.value.toUpperCase()),
+                          ),
+                      ],
+                      onChanged: (ReasoningEffort? eff) {
                         onEffortChanged?.call(eff);
-                      }
-                    },
+                      },
+                    ),
                   ),
-                ),
                 if (onProbeEndpoint != null)
                   OutlinedButton.icon(
                     key: Key('probe_binding_${widgetSpec.widgetId}'),

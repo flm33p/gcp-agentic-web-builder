@@ -40,13 +40,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.openapi_version = "3.1.0"
 
-    dual_gateway = DualInferenceGateway(resolved_settings)
     site_registry = InMemorySiteRegistry()
     telegram_notifier = TelegramNotifier(resolved_settings)
     firestore_repository = FirestoreRepository(resolved_settings)
     secret_vault_service = SecretVaultService(
         settings=resolved_settings,
         firestore=firestore_repository,
+    )
+    dual_gateway = DualInferenceGateway(
+        resolved_settings,
+        vault_service=secret_vault_service,
     )
     ingestion_service = IngestionService(resolved_settings)
     site_service = SiteService(
@@ -56,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         telegram=telegram_notifier,
         firestore=firestore_repository,
         ingestion_service=ingestion_service,
+        vault_service=secret_vault_service,
     )
     rag_service = RAGService(site_service)
     sync_service = SyncService(site_service)
@@ -63,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=resolved_settings,
         gateway=dual_gateway,
         site_service=site_service,
+        vault_service=secret_vault_service,
     )
     media_service = MediaService(resolved_settings)
     oidc_verifier = GoogleOidcTokenVerifier(resolved_settings)

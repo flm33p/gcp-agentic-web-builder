@@ -38,7 +38,9 @@ from app.schemas.api import (
     SyncSiteRequest,
     SyncSiteResponse,
     UpdateSiteStateRequest,
+    UpsertConnectionRequest,
     UpsertSecretRequest,
+    UpsertTelegramRequest,
 )
 from app.schemas.blueprint import SiteBlueprint
 from app.schemas.common import SecretProviderKey
@@ -244,12 +246,12 @@ async def generate_signed_urls(
 @router.get(
     "/settings",
     response_model=AdminSettingsResponse,
-    summary="Get Control Plane Configuration & Masked Secret Vault",
+    summary="Get Control Plane Configuration, Connections & Secret Vault",
 )
 async def get_admin_settings(
     vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
 ) -> AdminSettingsResponse:
-    """Return global Control Plane settings and masked API key statuses (never plaintext)."""
+    """Return Control Plane settings, named connections, and non-secret vault statuses (never plaintext or masked)."""
     return await vault_service.get_admin_settings()
 
 
@@ -290,6 +292,71 @@ async def delete_secret(
 ) -> AdminSettingsResponse:
     """Remove an API key immediately from runtime and persistent vault storage."""
     return await vault_service.delete_secret(secret_key)
+
+
+@router.post(
+    "/settings/connections",
+    response_model=AdminSettingsResponse,
+    summary="Create Independent Named Inference Connection",
+)
+async def create_connection(
+    body: UpsertConnectionRequest,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Encrypt and store a new independent named connection for Creation, Webs, or Decisions."""
+    return await vault_service.upsert_connection(body)
+
+
+@router.put(
+    "/settings/connections/{connection_id}",
+    response_model=AdminSettingsResponse,
+    summary="Update Independent Named Inference Connection",
+)
+async def update_connection(
+    connection_id: str,
+    body: UpsertConnectionRequest,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Update a saved named connection while preserving existing encrypted secrets if omitted."""
+    return await vault_service.upsert_connection(body, connection_id=connection_id)
+
+
+@router.delete(
+    "/settings/connections/{connection_id}",
+    response_model=AdminSettingsResponse,
+    summary="Delete Independent Named Inference Connection",
+)
+async def delete_connection(
+    connection_id: str,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Permanently delete a named inference connection and its encrypted credentials."""
+    return await vault_service.delete_connection(connection_id)
+
+
+@router.post(
+    "/settings/integrations/telegram",
+    response_model=AdminSettingsResponse,
+    summary="Save Unified Telegram Bot Token and Chat ID",
+)
+async def upsert_telegram(
+    body: UpsertTelegramRequest,
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Encrypt and save Telegram Bot Token and Chat ID together in one card action."""
+    return await vault_service.upsert_telegram(body)
+
+
+@router.delete(
+    "/settings/integrations/telegram",
+    response_model=AdminSettingsResponse,
+    summary="Delete Telegram Bot Token and Chat ID",
+)
+async def delete_telegram(
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> AdminSettingsResponse:
+    """Permanently remove Telegram credentials from the encrypted vault."""
+    return await vault_service.delete_telegram()
 
 
 @router.post(

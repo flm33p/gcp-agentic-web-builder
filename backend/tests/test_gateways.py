@@ -675,21 +675,21 @@ async def test_ollama_system1_decision_zero_output_tokens_and_fallback(
     """Verify DecisionProvider.OLLAMA_LOCAL evaluates JSON decisions with 0 billed output tokens."""
     from app.schemas.inference import supported_efforts_for_model
 
-    assert supported_efforts_for_model(None, provider="ollama_local") == [
+    assert supported_efforts_for_model(None, provider="ollama_local") == []
+    assert supported_efforts_for_model("gemma3:4b", provider="ollama_local") == []
+    assert supported_efforts_for_model("qwen3:8b", provider="ollama_local") == [
         ReasoningEffort.MINIMAL,
         ReasoningEffort.LOW,
         ReasoningEffort.MEDIUM,
         ReasoningEffort.HIGH,
     ]
-    assert supported_efforts_for_model("gpt-4o-mini", provider="byok_openai_compatible") == [
+    assert supported_efforts_for_model("gpt-4o-mini", provider="byok_openai_compatible") == []
+    assert supported_efforts_for_model("o3-mini", provider="byok_openai_compatible") == [
         ReasoningEffort.LOW,
         ReasoningEffort.MEDIUM,
         ReasoningEffort.HIGH,
     ]
-    assert supported_efforts_for_model("gemini-decision-1", provider="gemini_decisions") == [
-        ReasoningEffort.MINIMAL,
-        ReasoningEffort.LOW,
-    ]
+    assert supported_efforts_for_model("gemini-decision-1", provider="gemini_decisions") == []
 
     captured_payload: dict = {}
 
@@ -854,7 +854,7 @@ async def test_byok_and_ollama_reasoning_effort_forwarding(
             prompt="hello",
             provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
             model_name="gpt-4o-mini",
-            reasoning_effort=ReasoningEffort.MEDIUM,
+            reasoning_effort=None,
             use_cache=False,
         )
     )

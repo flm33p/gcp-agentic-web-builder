@@ -1,0 +1,5 @@
+# False-positive test fixtures and nonce variable reference in commit abd5662
+abd56622b03dbed945b99eba9e3f030d1e633824:backend/app/services/secret_vault_service.py:generic-api-key:595
+abd56622b03dbed945b99eba9e3f030d1e633824:backend/tests/test_secret_vault_and_ux_flow.py:generic-api-key:149
+abd56622b03dbed945b99eba9e3f030d1e633824:backend/tests/test_secret_vault_and_ux_flow.py:generic-api-key:186
+abd56622b03dbed945b99eba9e3f030d1e633824:backend/tests/test_secret_vault_and_ux_flow.py:generic-api-key:318

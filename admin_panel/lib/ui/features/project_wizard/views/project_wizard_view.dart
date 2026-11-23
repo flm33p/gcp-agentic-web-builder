@@ -35,6 +35,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _goalController = TextEditingController();
   final TextEditingController _sourceUriController = TextEditingController();
+  final TextEditingController _rateLimitController = TextEditingController();
 
   SourceType _detectedPreviewType = SourceType.githubRepo;
   bool _isFileHovering = false;
@@ -85,6 +86,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     _subdomainController.text = vm.subdomain;
     _titleController.text = vm.siteTitle;
     _goalController.text = vm.goalPrompt;
+    _rateLimitController.text = vm.visitorRateLimitPerMin.toString();
   }
 
   @override
@@ -96,6 +98,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     _titleController.dispose();
     _goalController.dispose();
     _sourceUriController.dispose();
+    _rateLimitController.dispose();
     super.dispose();
   }
 
@@ -112,7 +115,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   String _deploymentTargetLabel(DeploymentTarget target) {
     return switch (target) {
       DeploymentTarget.gcpPrimary => 'GCP Primary (Cloud Run /sites/<id>)',
-      DeploymentTarget.cloudflareEdge => 'Cloudflare Edge (Pages + Wildcard)',
+      DeploymentTarget.cloudflareEdge => 'Cloudflare Edge (Workers Wildcard)',
       DeploymentTarget.hybridLoadBalanced =>
         'Load Balancer Híbrido (GCP + Cloudflare)',
     };
@@ -297,15 +300,15 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   }
 
   Widget _buildMetadataAndControlCard(ProjectWizardViewModel vm) {
-    final List<GenerativeProvider> enabledGen = vm.availableGenerativeProviders;
-    final List<DecisionProvider> enabledDec = vm.availableDecisionProviders;
-    final DecisionProvider activeDec =
-        enabledDec.contains(vm.preferredDecisionProvider)
-            ? vm.preferredDecisionProvider
-            : enabledDec.first;
+    final List<InferenceConnectionItem> creationConns = vm.creationConnections;
+    final List<InferenceConnectionItem> webConns = vm.webConnections;
+    final List<InferenceConnectionItem> decConns = vm.decisionConnections;
+    final InferenceConnectionItem? selCreation = vm.selectedCreationConnection;
+    final InferenceConnectionItem? selWeb = vm.selectedWebConnection;
+    final InferenceConnectionItem? selDecision = vm.selectedDecisionConnection;
 
     return AdminSectionCard(
-      title: '1. Identidad, Topología y Motores de Inferencia',
+      title: '1. Identidad, Topología y Conexiones de IA',
       icon: Icons.web_asset,
       iconColor: AdminColors.primarySoft,
       child: Column(
@@ -464,213 +467,222 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             child: Divider(),
           ),
           const Text(
-            'Motores del Proyecto (Heredan defaults de Configuración):',
+            'Conexiones del Proyecto (por nombre único de Configuración):',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
           ),
           const SizedBox(height: 12),
+          if (creationConns.isEmpty)
+            const AdminStatusBanner(
+              message:
+                  'Sin conexiones en "1. Inferencia para Creación". Añade una en Configuración antes de generar un plan.',
+              color: AdminColors.warning,
+              icon: Icons.warning_amber_rounded,
+            )
+          else
+            AdminLabeledDropdown<String>(
+              key: const Key('wizard_creation_connection_dropdown'),
+              labelText: 'Conexión de Creación (/plan y /build)',
+              value: selCreation?.connectionId ?? creationConns.first.connectionId,
+              items: creationConns.map((InferenceConnectionItem c) {
+                return DropdownMenuItem<String>(
+                  value: c.connectionId,
+                  child: Text(
+                    '${c.name} · ${AdminRepository.providerDisplayName(c.provider)} · ${c.modelName}',
+                  ),
+                );
+              }).toList(),
+              onChanged: vm.setCreationConnection,
+            ),
+          if (vm.allowedEfforts.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            AdminLabeledDropdown<ReasoningEffort?>(
+              key: const Key('wizard_planner_effort_dropdown'),
+              labelText: 'Esfuerzo Creación (soportado por este endpoint)',
+              value: vm.allowedEfforts.contains(vm.plannerEffort)
+                  ? vm.plannerEffort
+                  : null,
+              items: <DropdownMenuItem<ReasoningEffort?>>[
+                const DropdownMenuItem<ReasoningEffort?>(
+                  value: null,
+                  child: Text('Sin ajuste explícito'),
+                ),
+                for (final ReasoningEffort eff in vm.allowedEfforts)
+                  DropdownMenuItem<ReasoningEffort?>(
+                    value: eff,
+                    child: Text(eff.value.toUpperCase()),
+                  ),
+              ],
+              onChanged: vm.setPlannerEffort,
+            ),
+          ],
+          const SizedBox(height: 12),
+          if (webConns.isNotEmpty) ...<Widget>[
+            AdminLabeledDropdown<String>(
+              key: const Key('wizard_web_connection_dropdown'),
+              labelText: 'Conexión para Webs (RAG & síntesis pública)',
+              value: selWeb?.connectionId ?? webConns.first.connectionId,
+              items: webConns.map((InferenceConnectionItem c) {
+                return DropdownMenuItem<String>(
+                  value: c.connectionId,
+                  child: Text(
+                    '${c.name} · ${AdminRepository.providerDisplayName(c.provider)} · ${c.modelName}',
+                  ),
+                );
+              }).toList(),
+              onChanged: vm.setWebConnection,
+            ),
+            if (vm.allowedRagEfforts.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              AdminLabeledDropdown<ReasoningEffort?>(
+                key: const Key('wizard_rag_effort_dropdown'),
+                labelText: 'Esfuerzo Web / RAG',
+                value: vm.allowedRagEfforts.contains(vm.ragEffort)
+                    ? vm.ragEffort
+                    : null,
+                items: <DropdownMenuItem<ReasoningEffort?>>[
+                  const DropdownMenuItem<ReasoningEffort?>(
+                    value: null,
+                    child: Text('Sin ajuste explícito'),
+                  ),
+                  for (final ReasoningEffort eff in vm.allowedRagEfforts)
+                    DropdownMenuItem<ReasoningEffort?>(
+                      value: eff,
+                      child: Text(eff.value.toUpperCase()),
+                    ),
+                ],
+                onChanged: vm.setRagEffort,
+              ),
+            ],
+            const SizedBox(height: 12),
+          ],
+          if (decConns.isNotEmpty) ...<Widget>[
+            AdminLabeledDropdown<String>(
+              key: const Key('wizard_decision_connection_dropdown'),
+              labelText: 'Conexión de Decisiones (System 1 · 0 Output)',
+              value: selDecision?.connectionId ?? decConns.first.connectionId,
+              items: decConns.map((InferenceConnectionItem c) {
+                return DropdownMenuItem<String>(
+                  value: c.connectionId,
+                  child: Text(
+                    '${c.name} · ${AdminRepository.providerDisplayName(c.provider)} · ${c.modelName}',
+                  ),
+                );
+              }).toList(),
+              onChanged: vm.setDecisionConnection,
+            ),
+            const SizedBox(height: 10),
+          ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (selCreation != null)
+                OutlinedButton.icon(
+                  key: const Key('wizard_probe_planner_button'),
+                  onPressed: vm.isProbingPlanner
+                      ? null
+                      : () => vm.probePlannerEndpoint(runSmokeTest: true),
+                  icon: vm.isProbingPlanner
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.radar_outlined, size: 16),
+                  label: Text('Probar "${selCreation.name}"'),
+                ),
+              if (selDecision != null)
+                OutlinedButton.icon(
+                  key: const Key('wizard_probe_decision_button'),
+                  onPressed: vm.isProbingDecision
+                      ? null
+                      : () => vm.probeDecisionEndpoint(runSmokeTest: true),
+                  icon: vm.isProbingDecision
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.bolt_outlined, size: 16),
+                  label: Text('Probar "${selDecision.name}"'),
+                ),
+              if (vm.plannerProbeResult != null)
+                AdminTagChip(
+                  label: vm.plannerProbeResult!.reachable
+                      ? '${vm.plannerProbeResult!.provider}: ${vm.plannerProbeResult!.models.length} modelos (${vm.plannerProbeResult!.latencyMs.toStringAsFixed(0)} ms)'
+                      : '${vm.plannerProbeResult!.provider}: Error',
+                  color: vm.plannerProbeResult!.reachable
+                      ? AdminColors.accent
+                      : AdminColors.danger,
+                ),
+              if (vm.decisionProbeResult != null)
+                AdminTagChip(
+                  label: vm.decisionProbeResult!.reachable
+                      ? '${vm.decisionProbeResult!.provider}: OK (${vm.decisionProbeResult!.latencyMs.toStringAsFixed(0)} ms)'
+                      : '${vm.decisionProbeResult!.provider}: Error',
+                  color: vm.decisionProbeResult!.reachable
+                      ? AdminColors.accent
+                      : AdminColors.danger,
+                ),
+            ],
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Divider(),
+          ),
+          const Text(
+            'Seguridad y Guardarraíles de la Web',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: <Widget>[
               Expanded(
-                child: AdminLabeledDropdown<GenerativeProvider?>(
-                  key: const Key('wizard_planner_provider_dropdown'),
-                  labelText: 'Inferencia para Creación (/plan)',
-                  value: vm.plannerProvider != null &&
-                          enabledGen.contains(vm.plannerProvider)
-                      ? vm.plannerProvider
-                      : null,
-                  items: <DropdownMenuItem<GenerativeProvider?>>[
-                    const DropdownMenuItem<GenerativeProvider?>(
-                      value: null,
-                      child: Text('Por defecto (Configuración)'),
-                    ),
-                    for (final GenerativeProvider p in enabledGen)
-                      DropdownMenuItem<GenerativeProvider?>(
-                        value: p,
-                        child: Text(p.value),
-                      ),
-                  ],
-                  onChanged: vm.setPlannerProvider,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: AdminLabeledDropdown<DecisionProvider>(
-                  key: const Key('wizard_decision_provider_dropdown'),
-                  labelText: 'Inferencia de Decisión (0 Output)',
-                  value: activeDec,
-                  items: <DropdownMenuItem<DecisionProvider>>[
-                    for (final DecisionProvider dp in enabledDec)
-                      DropdownMenuItem<DecisionProvider>(
-                        value: dp,
-                        child: Text(dp.value),
-                      ),
-                  ],
-                  onChanged: (DecisionProvider? dp) {
-                    if (dp != null) {
-                      vm.setPreferredDecisionProvider(dp);
+                flex: 2,
+                child: TextField(
+                  key: const Key('wizard_visitor_rate_limit_input'),
+                  controller: _rateLimitController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Rate Limit Visitantes (req/min por IP)',
+                    hintText: '30',
+                  ),
+                  onChanged: (String raw) {
+                    final int? parsed = int.tryParse(raw.trim());
+                    if (parsed != null) {
+                      vm.setVisitorRateLimitPerMin(parsed);
                     }
                   },
                 ),
               ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: AdminLabeledDropdown<String?>(
+                  key: const Key('wizard_guardrail_connection_dropdown'),
+                  labelText: 'Guardrail System 1 (opcional)',
+                  value: decConns.any(
+                    (InferenceConnectionItem c) =>
+                        c.connectionId == vm.guardrailConnectionId,
+                  )
+                      ? vm.guardrailConnectionId
+                      : null,
+                  items: <DropdownMenuItem<String?>>[
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Solo filtros deterministas (0 tokens)'),
+                    ),
+                    for (final InferenceConnectionItem c in decConns)
+                      DropdownMenuItem<String?>(
+                        value: c.connectionId,
+                        child: Text('${c.name} (${c.modelName})'),
+                      ),
+                  ],
+                  onChanged: vm.setGuardrailConnection,
+                ),
+              ),
             ],
-          ),
-          const SizedBox(height: 12),
-          Builder(
-            builder: (BuildContext context) {
-              final List<DiscoveredModelInfo> catalog = vm.plannerCatalog;
-              final List<String> modelOptions = <String>[
-                '',
-                ...<String>{
-                  if (vm.plannerModelOverride.trim().isNotEmpty)
-                    vm.plannerModelOverride.trim(),
-                  ...catalog.map((DiscoveredModelInfo m) => m.modelId),
-                },
-              ];
-              final String currentModelVal =
-                  modelOptions.contains(vm.plannerModelOverride.trim())
-                      ? vm.plannerModelOverride.trim()
-                      : '';
-              final List<ReasoningEffort> allowedEfforts = vm.allowedEfforts;
-              final ReasoningEffort safeEffort =
-                  allowedEfforts.contains(vm.plannerEffort)
-                      ? vm.plannerEffort
-                      : allowedEfforts.first;
-              final EndpointProbeResponse? plannerProbe = vm.plannerProbeResult;
-              final EndpointProbeResponse? decProbe = vm.decisionProbeResult;
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        flex: 3,
-                        child: AdminLabeledDropdown<String>(
-                          key: const Key('wizard_planner_model_dropdown'),
-                          labelText:
-                              'Modelo Creación (${vm.effectivePlannerProviderId})',
-                          value: currentModelVal,
-                          items: <DropdownMenuItem<String>>[
-                            DropdownMenuItem<String>(
-                              value: '',
-                              child: Text(
-                                'Por defecto (${vm.plannerModelTier.value.toUpperCase()})',
-                              ),
-                            ),
-                            for (final String id in modelOptions.where((String s) => s.isNotEmpty))
-                              DropdownMenuItem<String>(
-                                value: id,
-                                child: Text(id),
-                              ),
-                          ],
-                          onChanged: (String? next) {
-                            if (next != null) {
-                              vm.setPlannerModelOverride(next);
-                            }
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: AdminLabeledDropdown<ReasoningEffort>(
-                          key: const Key('wizard_planner_effort_dropdown'),
-                          labelText: 'Esfuerzo Creación',
-                          value: safeEffort,
-                          items: <DropdownMenuItem<ReasoningEffort>>[
-                            for (final ReasoningEffort eff in allowedEfforts)
-                              DropdownMenuItem<ReasoningEffort>(
-                                value: eff,
-                                child: Text(eff.value.toUpperCase()),
-                              ),
-                          ],
-                          onChanged: (ReasoningEffort? eff) {
-                            if (eff != null) {
-                              vm.setPlannerEffort(eff);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  AdminLabeledDropdown<GenerativeProvider?>(
-                    key: const Key('wizard_rag_provider_dropdown'),
-                    labelText: 'Inferencia de RAG (Asistentes)',
-                    value: vm.ragProvider != null &&
-                            enabledGen.contains(vm.ragProvider)
-                        ? vm.ragProvider
-                        : null,
-                    items: <DropdownMenuItem<GenerativeProvider?>>[
-                      const DropdownMenuItem<GenerativeProvider?>(
-                        value: null,
-                        child: Text('Por defecto (Configuración)'),
-                      ),
-                      for (final GenerativeProvider p in enabledGen)
-                        DropdownMenuItem<GenerativeProvider?>(
-                          value: p,
-                          child: Text(p.value),
-                        ),
-                    ],
-                    onChanged: vm.setRagProvider,
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      OutlinedButton.icon(
-                        key: const Key('wizard_probe_planner_button'),
-                        onPressed: vm.isProbingPlanner
-                            ? null
-                            : () => vm.probePlannerEndpoint(runSmokeTest: true),
-                        icon: vm.isProbingPlanner
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.radar_outlined, size: 16),
-                        label: Text('Probar ${vm.effectivePlannerProviderId}'),
-                      ),
-                      OutlinedButton.icon(
-                        key: const Key('wizard_probe_decision_button'),
-                        onPressed: vm.isProbingDecision
-                            ? null
-                            : () => vm.probeDecisionEndpoint(runSmokeTest: true),
-                        icon: vm.isProbingDecision
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.bolt_outlined, size: 16),
-                        label: Text('Probar Decisión (${activeDec.value})'),
-                      ),
-                      if (plannerProbe != null)
-                        AdminTagChip(
-                          label: plannerProbe.reachable
-                              ? '${plannerProbe.provider}: ${plannerProbe.models.length} modelos (${plannerProbe.latencyMs.toStringAsFixed(0)} ms)'
-                              : '${plannerProbe.provider}: Error',
-                          color: plannerProbe.reachable
-                              ? AdminColors.accent
-                              : AdminColors.danger,
-                        ),
-                      if (decProbe != null)
-                        AdminTagChip(
-                          label: decProbe.reachable
-                              ? '${decProbe.provider}: OK (${decProbe.latencyMs.toStringAsFixed(0)} ms)'
-                              : '${decProbe.provider}: Error',
-                          color: decProbe.reachable
-                              ? AdminColors.accent
-                              : AdminColors.danger,
-                        ),
-                    ],
-                  ),
-                ],
-              );
-            },
           ),
         ],
       ),

@@ -1,8 +1,7 @@
-"""Security & UX flow tests for AES-256-GCM Secret Vault, auto-expiration purge, and dynamic sections/media."""
+"""Security & UX flow tests for AES-256-GCM Secret Vault, Named Connections, Zero Defaults, Unified Telegram, and Dynamic Models."""
 
 from datetime import UTC, datetime, timedelta
 
-import httpx
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -13,13 +12,13 @@ from app.schemas.common import (
     SecretProviderKey,
     SecretStorageTarget,
 )
-from app.services.cloudflare_pages_service import CloudflarePagesDeployer
+from app.schemas.inference import supported_efforts_for_model
 from app.services.secret_vault_service import SecretVaultService
 from tests.helpers import install_fake_creation_llm
 
 
 def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_purge() -> None:
-    """Verify AES-256-GCM encryption at rest, zero plaintext readback, and automatic expiration purge."""
+    """Verify AES-256-GCM encryption at rest, zero plaintext or masked readback, and automatic expiration purge."""
     settings = Settings(
         mcp_admin_token="vault-admin-token-123",
         secret_vault_key="unit-test-master-vault-key-32bytes!",
@@ -27,18 +26,23 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
     )
     app = create_app(settings)
     headers = {"Authorization": "Bearer vault-admin-token-123"}
-    raw_secret = "AIzaSySuperSecretGeminiKey987654321"
+    raw_secret = "ghp_SuperSecretGitHubPat987654321"
 
     with TestClient(app) as client:
-        # 1. Initial GET /api/v1/admin/settings shows gemini_api_key unconfigured
+        # 1. Initial GET /api/v1/admin/settings shows zero defaults and NO masked_value key anywhere
         res_init = client.get("/api/v1/admin/settings", headers=headers)
         assert res_init.status_code == 200
+        assert "masked_value" not in res_init.text
         body_init = res_init.json()
-        gemini_item = next(
-            s for s in body_init["secrets"] if s["secret_key"] == "gemini_api_key"
+        assert body_init["connections"] == []
+        assert body_init["settings"]["default_creation_model"] == ""
+        assert body_init["settings"]["default_creation_effort"] is None
+        assert body_init["settings"]["ollama_base_url"] == ""
+        assert body_init["settings"]["byok_openai_base_url"] == ""
+        gh_item = next(
+            s for s in body_init["secrets"] if s["secret_key"] == "github_token"
         )
-        assert gemini_item["configured"] is False
-        assert gemini_item["masked_value"] == ""
+        assert gh_item["configured"] is False
         assert body_init["readiness"]["creation_ready"] is False
 
         # Legacy storage targets outside firestore_aes256_gcm are rejected with 422
@@ -46,7 +50,7 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
             "/api/v1/admin/settings/secrets",
             headers=headers,
             json={
-                "secret_key": "gemini_api_key",
+                "secret_key": "github_token",
                 "secret_value": raw_secret,
                 "storage_target": "gcp",
             },
@@ -59,7 +63,7 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
             "/api/v1/admin/settings/secrets",
             headers=headers,
             json={
-                "secret_key": "gemini_api_key",
+                "secret_key": "github_token",
                 "secret_value": raw_secret,
                 "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
                 "expires_at": future_exp,
@@ -67,35 +71,29 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
         )
         assert res_upsert.status_code == 200
         upsert_body = res_upsert.json()
-        # Raw secret must NEVER appear in response JSON
         assert raw_secret not in res_upsert.text
+        assert "masked_value" not in res_upsert.text
         status_payload = next(
-            s for s in upsert_body["secrets"] if s["secret_key"] == "gemini_api_key"
+            s for s in upsert_body["secrets"] if s["secret_key"] == "github_token"
         )
         assert status_payload["configured"] is True
         assert status_payload["storage_target"] == "firestore_aes256_gcm"
-        assert upsert_body["readiness"]["creation_ready"] is True
-        assert upsert_body["readiness"]["rag_ready"] is True
-        assert status_payload["masked_value"].startswith("AIza")
-        assert status_payload["masked_value"].endswith("4321")
+        assert upsert_body["readiness"]["github_ready"] is True
         assert status_payload["fingerprint_sha256"].startswith("sha256:")
 
-        # Verify encrypted at-rest envelope inside vault service
         vault: SecretVaultService = app.state.secret_vault_service
-        envelope = vault._entries[SecretProviderKey.GEMINI_API_KEY]
+        envelope = vault._entries[SecretProviderKey.GITHUB_TOKEN]
         assert raw_secret not in envelope.ciphertext_b64
         assert envelope.nonce_b64 != ""
-        # Verify round-trip AES-256-GCM decryption works internally
         assert (
             vault._decrypt(
                 envelope.ciphertext_b64,
                 envelope.nonce_b64,
-                SecretProviderKey.GEMINI_API_KEY.value,
+                SecretProviderKey.GITHUB_TOKEN.value,
             )
             == raw_secret
         )
-        # Runtime settings updated in-memory for immediate gateway usage
-        assert settings.gemini_api_key == raw_secret
+        assert settings.github_token == raw_secret
 
         # 3. Past expiration date on submission immediately purges and does not activate
         past_exp = (datetime.now(UTC) - timedelta(seconds=10)).isoformat()
@@ -118,120 +116,225 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
         res_after_exp = client.get("/api/v1/admin/settings", headers=headers)
         assert res_after_exp.status_code == 200
         after_body = res_after_exp.json()
-        assert "gemini_api_key" in after_body["purged_expired_keys"]
-        gemini_after = next(
-            s for s in after_body["secrets"] if s["secret_key"] == "gemini_api_key"
+        assert "github_token" in after_body["purged_expired_keys"]
+        gh_after = next(
+            s for s in after_body["secrets"] if s["secret_key"] == "github_token"
         )
-        assert gemini_after["configured"] is False
-        assert SecretProviderKey.GEMINI_API_KEY not in vault._entries
-        assert settings.gemini_api_key is None
+        assert gh_after["configured"] is False
+        assert SecretProviderKey.GITHUB_TOKEN not in vault._entries
+        assert settings.github_token is None
 
 
-def test_admin_settings_update_and_delete_secret() -> None:
-    """Verify updating preconfigured technical options and explicitly deleting a secret."""
-    settings = Settings(mcp_admin_token="vault-admin-token-123")
+def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> None:
+    """Verify independent Creation/Web/Decision connections, unique names (409), Clef-only CF, and unified Telegram."""
+    settings = Settings(
+        mcp_admin_token="vault-admin-token-123",
+        secret_vault_key="vault-key-connections-1234567890!",
+        gemini_api_key=None,
+    )
     app = create_app(settings)
     headers = {"Authorization": "Bearer vault-admin-token-123"}
 
     with TestClient(app) as client:
-        # Upsert Cloudflare token + account id
-        res_cf = client.post(
-            "/api/v1/admin/settings/secrets",
+        # 1. Creation connection with Gemini AI Studio Key A + thinking model effort
+        c1 = client.post(
+            "/api/v1/admin/settings/connections",
             headers=headers,
             json={
-                "secret_key": "cloudflare_api_token",
-                "secret_value": "cf_live_token_abcdef123456",
-                "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
+                "name": "Gemini Creación Personal",
+                "role": "creation",
+                "provider": "gemini_ai_studio",
+                "model_name": "gemini-4-hydrogen",
+                "reasoning_effort": "high",
+                "api_key": "test-key-aaaa-0000000000",  # gitleaks:allow
             },
         )
-        assert res_cf.status_code == 200
-        assert settings.cloudflare_api_token == "cf_live_token_abcdef123456"
+        assert c1.status_code == 200
+        assert "test-key-aaaa-0000000000" not in c1.text  # gitleaks:allow
+        assert "masked_value" not in c1.text
+        conn1 = c1.json()["connections"][0]
+        assert conn1["name"] == "Gemini Creación Personal"
+        assert conn1["configured"] is True
+        assert conn1["reasoning_effort"] == "high"
+        assert "xhigh" in conn1["supported_efforts"]
 
-        # Update global settings with 3 separate default engines (no deployment targets)
-        res_put = client.put(
-            "/api/v1/admin/settings",
+        # 2. Separate Web connection with DIFFERENT Gemini AI Studio Key B
+        c2 = client.post(
+            "/api/v1/admin/settings/connections",
             headers=headers,
             json={
-                "default_secret_storage": "firestore_aes256_gcm",
-                "enabled_generative_providers": ["gemini_ai_studio", "ollama_local"],
-                "enabled_decision_providers": ["gemini_decisions", "cloudflare_clef"],
-                "default_creation_provider": "gemini_ai_studio",
-                "default_creation_model": "gemini-4-carbon",
-                "default_creation_effort": "high",
-                "default_rag_provider": "ollama_local",
-                "default_rag_model": "qwen2.5-coder:7b",
-                "default_rag_effort": "medium",
-                "default_decision_provider": "cloudflare_clef",
-                "default_decision_model": "@cf/clef/clef-flash",
-                "use_vertex_ai": False,
-                "demo_panel_isolated_network": False,
-                "data_plane_rate_limit_per_min": 25,
-                "ollama_base_url": "http://localhost:11434",
-                "ollama_default_model": "qwen2.5-coder:7b",
-                "byok_openai_base_url": "https://openrouter.ai/api/v1/chat/completions",
-                "byok_default_model": "gpt-4o-mini",
-                "jev_api_url": "https://jev.custom.example/v1/decide",
+                "name": "Gemini Webs Visitantes",
+                "role": "web",
+                "provider": "gemini_ai_studio",
+                "model_name": "gemini-4-hydrogen",
+                "reasoning_effort": "low",
+                "api_key": "test-key-bbbb-0000000000",  # gitleaks:allow
             },
         )
-        assert res_put.status_code == 200
-        put_body = res_put.json()
-        put_data = put_body["settings"]
-        assert put_data["default_secret_storage"] == "firestore_aes256_gcm"
-        assert put_data["default_creation_model"] == "gemini-4-carbon"
-        assert put_data["default_rag_provider"] == "ollama_local"
-        assert put_data["default_decision_provider"] == "cloudflare_clef"
-        assert put_data["demo_panel_isolated_network"] is True
-        assert put_body["readiness"]["rag_ready"] is True
-        assert put_body["readiness"]["decision_ready"] is False
-        assert "CLOUDFLARE_ACCOUNT_ID" in put_body["readiness"]["decision_missing"]
-        assert (
-            put_data["byok_openai_base_url"]
-            == "https://openrouter.ai/api/v1/chat/completions"
+        assert c2.status_code == 200
+        assert "test-key-bbbb-0000000000" not in c2.text  # gitleaks:allow
+        conn2 = next(
+            c for c in c2.json()["connections"] if c["name"] == "Gemini Webs Visitantes"
         )
-        assert put_data["jev_api_url"] == "https://jev.custom.example/v1/decide"
-        assert settings.data_plane_rate_limit_per_min == 25
-        assert settings.creation_default_model == "gemini-4-carbon"
-        assert settings.rag_default_model == "qwen2.5-coder:7b"
-        assert (
-            settings.byok_openai_base_url
-            == "https://openrouter.ai/api/v1/chat/completions"
-        )
-        assert settings.jev_api_url == "https://jev.custom.example/v1/decide"
+        assert conn2["configured"] is True
 
-        # Delete Cloudflare secret
-        res_del = client.delete(
-            "/api/v1/admin/settings/secrets/cloudflare_api_token",
+        # Verify distinct decrypted keys inside vault
+        vault: SecretVaultService = app.state.secret_vault_service
+        dec1 = vault.resolve_connection(conn1["connection_id"])
+        dec2 = vault.resolve_connection(conn2["connection_id"])
+        assert dec1 is not None and dec2 is not None
+        assert dec1.api_key == "test-key-aaaa-0000000000"  # gitleaks:allow
+        assert dec2.api_key == "test-key-bbbb-0000000000"  # gitleaks:allow
+
+        # 3. Duplicate name (case-insensitive across roles) returns 409
+        dup = client.post(
+            "/api/v1/admin/settings/connections",
+            headers=headers,
+            json={
+                "name": "gemini creación personal",
+                "role": "decision",
+                "provider": "gemini_decisions",
+                "model_name": "gemini-decision-1",
+                "api_key": "test-key-cccc-0000000000",  # gitleaks:allow
+            },
+        )
+        assert dup.status_code == 409
+        assert dup.json()["error"] == "duplicate_connection_name"
+
+        # 4. Cloudflare Workers AI (Clef) inside Decision section holds Account ID + API Token exclusively
+        c_clef = client.post(
+            "/api/v1/admin/settings/connections",
+            headers=headers,
+            json={
+                "name": "Clef Edge Guardrail",
+                "role": "decision",
+                "provider": "cloudflare_clef",
+                "model_name": "@cf/clef/clef-flash",
+                "cloudflare_account_id": "cf-acct-exclusivo-001",
+                "api_key": "cf-token-exclusivo-999",
+            },
+        )
+        assert c_clef.status_code == 200
+        assert "cf-acct-exclusivo-001" not in c_clef.text
+        assert "cf-token-exclusivo-999" not in c_clef.text
+        clef_item = next(
+            c for c in c_clef.json()["connections"] if c["name"] == "Clef Edge Guardrail"
+        )
+        assert clef_item["configured"] is True
+        assert clef_item["has_cloudflare_account_id"] is True
+        assert clef_item["supported_efforts"] == []
+        assert clef_item["reasoning_effort"] is None
+
+        # 5. Unified Telegram save + delete
+        tg_save = client.post(
+            "/api/v1/admin/settings/integrations/telegram",
+            headers=headers,
+            json={"bot_token": "123456:TelegramBotTokenXYZ", "chat_id": "-10099887766"},
+        )
+        assert tg_save.status_code == 200
+        assert "123456:TelegramBotTokenXYZ" not in tg_save.text
+        assert tg_save.json()["readiness"]["telegram_ready"] is True
+        assert settings.telegram_bot_token == "123456:TelegramBotTokenXYZ"
+        assert settings.telegram_chat_id == "-10099887766"
+
+        tg_del = client.delete("/api/v1/admin/settings/integrations/telegram", headers=headers)
+        assert tg_del.status_code == 200
+        assert tg_del.json()["readiness"]["telegram_ready"] is False
+        assert settings.telegram_bot_token is None
+        assert settings.telegram_chat_id is None
+
+        # 6. Update connection model & preserve encrypted API key when omitted on PUT
+        c_upd = client.put(
+            f"/api/v1/admin/settings/connections/{conn2['connection_id']}",
+            headers=headers,
+            json={
+                "name": "Gemini Webs Visitantes",
+                "role": "web",
+                "provider": "gemini_ai_studio",
+                "model_name": "gemini-4-argon",
+                "reasoning_effort": "medium",
+            },
+        )
+        assert c_upd.status_code == 200
+        dec2_after = vault.resolve_connection(conn2["connection_id"])
+        assert dec2_after is not None and dec2_after.api_key == "test-key-bbbb-0000000000"  # gitleaks:allow
+
+        c_del = client.delete(
+            f"/api/v1/admin/settings/connections/{clef_item['connection_id']}",
             headers=headers,
         )
-        assert res_del.status_code == 200
-        cf_after = next(
-            s
-            for s in res_del.json()["secrets"]
-            if s["secret_key"] == "cloudflare_api_token"
+        assert c_del.status_code == 200
+        assert all(
+            c["connection_id"] != clef_item["connection_id"]
+            for c in c_del.json()["connections"]
         )
-        assert cf_after["configured"] is False
-        assert settings.cloudflare_api_token is None
 
 
-def test_plan_and_build_multimedia_integration_and_section_filtering() -> None:
-    """Verify uploaded MEDIA_ASSET sources create sec-media and populate SiteSpec.media_catalogue."""
+def test_dynamic_effort_support_per_model_and_endpoint() -> None:
+    """Verify effort options are empty by default unless model+endpoint actually supports reasoning."""
+    assert supported_efforts_for_model("", provider="gemini_ai_studio") == []
+    assert supported_efforts_for_model(None, provider="ollama_local") == []
+    assert supported_efforts_for_model("gemma3:4b", provider="ollama_local") == []
+    assert supported_efforts_for_model("llama3.2:3b", provider="ollama_local") == []
+    assert supported_efforts_for_model("gpt-4o-mini", provider="byok_openai_compatible") == []
+    assert supported_efforts_for_model("gemini-decision-1", provider="gemini_decisions") == []
+    assert len(supported_efforts_for_model("qwen3:8b", provider="ollama_local")) == 4
+    assert len(supported_efforts_for_model("o3-mini", provider="byok_openai_compatible")) == 3
+
+
+def test_plan_and_build_multimedia_integration_and_named_connections() -> None:
+    """Verify MEDIA_ASSET sources, named connections propagation, and per-site rate limit without Cloudflare keys."""
     settings = Settings(
         mcp_admin_token="vault-admin-token-123",
-        gemini_api_key="test-gemini-key",
-        cloudflare_account_id="cf-acct-test",
-        cloudflare_api_token="cf-tok-test",
+        secret_vault_key="vault-key-plan-build-1234567890!",
+        gemini_api_key=None,
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
-    app.state.site_service.cloudflare_deployer = CloudflarePagesDeployer(
-        settings,
-        http_client=httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _r: httpx.Response(500))
-        ),
-    )
     headers = {"Authorization": "Bearer vault-admin-token-123"}
 
     with TestClient(app) as client:
+        c_create = client.post(
+            "/api/v1/admin/settings/connections",
+            headers=headers,
+            json={
+                "name": "Creation Conn",
+                "role": "creation",
+                "provider": "gemini_ai_studio",
+                "model_name": "gemini-4-hydrogen",
+                "api_key": "test-key-create-00000000",  # gitleaks:allow
+            },
+        ).json()["connections"]
+        create_id = c_create[0]["connection_id"]
+
+        c_web = client.post(
+            "/api/v1/admin/settings/connections",
+            headers=headers,
+            json={
+                "name": "Web Conn",
+                "role": "web",
+                "provider": "gemini_ai_studio",
+                "model_name": "gemini-4-hydrogen",
+                "api_key": "test-key-web-00000000000",  # gitleaks:allow
+            },
+        ).json()["connections"]
+        web_id = next(c["connection_id"] for c in c_web if c["name"] == "Web Conn")
+
+        c_dec = client.post(
+            "/api/v1/admin/settings/connections",
+            headers=headers,
+            json={
+                "name": "Guardrail Heuristic",
+                "role": "decision",
+                "provider": "calibrated_fallback",
+                "model_name": "calibrated-rubric-heuristic-v1",
+            },
+        ).json()["connections"]
+        dec_id = next(
+            c["connection_id"] for c in c_dec if c["name"] == "Guardrail Heuristic"
+        )
+
+        # HYBRID_LOAD_BALANCED works cleanly WITHOUT any Cloudflare API keys
         plan_res = client.post(
             "/api/v1/admin/sites/plan",
             headers=headers,
@@ -243,6 +346,11 @@ def test_plan_and_build_multimedia_integration_and_section_filtering() -> None:
                 "preferred_theme": "bento",
                 "deployment_target": DeploymentTarget.HYBRID_LOAD_BALANCED.value,
                 "supported_locales": ["es", "en"],
+                "creation_connection_id": create_id,
+                "web_connection_id": web_id,
+                "decision_connection_id": dec_id,
+                "guardrail_connection_id": dec_id,
+                "visitor_rate_limit_per_min": 15,
                 "requested_sections": [
                     PlannedSectionType.CATALOG_DB.value,
                     PlannedSectionType.RAG_ASSISTANT.value,
@@ -265,14 +373,16 @@ def test_plan_and_build_multimedia_integration_and_section_filtering() -> None:
         assert plan_res.status_code == 200
         blueprint = plan_res.json()["blueprint"]
         assert blueprint["deployment_target"] == "hybrid_load_balanced"
+        assert blueprint["creation_connection_id"] == create_id
+        assert blueprint["web_connection_id"] == web_id
+        assert blueprint["guardrail_connection_id"] == dec_id
+        assert blueprint["visitor_rate_limit_per_min"] == 15
 
         section_ids = [s["section_id"] for s in blueprint["sections"]]
-        # Because a media_asset source was attached, sec-media is automatically included!
         assert "sec-catalog" in section_ids
         assert "sec-rag" in section_ids
         assert "sec-media" in section_ids
 
-        # Disable sec-rag before building to verify enabled filtering
         for sec in blueprint["sections"]:
             if sec["section_id"] == "sec-rag":
                 sec["enabled"] = False
@@ -280,14 +390,13 @@ def test_plan_and_build_multimedia_integration_and_section_filtering() -> None:
         build_res = client.post(
             "/api/v1/admin/sites/build",
             headers=headers,
-            json={
-                "blueprint": blueprint,
-                "publish_immediately": True,
-            },
+            json={"blueprint": blueprint, "publish_immediately": True},
         )
         assert build_res.status_code == 200
         site_spec = build_res.json()["site_spec"]
         assert site_spec["deployment_target"] == "hybrid_load_balanced"
+        assert site_spec["visitor_rate_limit_per_min"] == 15
+        assert site_spec["guardrail_connection_name"] == "Guardrail Heuristic"
         assert len(site_spec["media_catalogue"]) == 1
         assert site_spec["media_catalogue"][0]["asset_id"] == "asset_demo_video"
         assert site_spec["media_catalogue"][0]["mime_type"] == "video/mp4"
@@ -298,6 +407,14 @@ def test_plan_and_build_multimedia_integration_and_section_filtering() -> None:
         assert "sec-catalog" in built_section_ids
         assert "sec-media" in built_section_ids
         assert "sec-rag" not in built_section_ids
+
+        # Execute database action via public /ai-action
+        pub_res = client.post(
+            "/api/v1/sites/portfolio/ai-action",
+            json={"widget_id": "catalog-grid", "locale": "es", "input_text": "ver"},
+        )
+        assert pub_res.status_code == 200
+        assert pub_res.json()["output_tokens"] == 0
 
 
 def test_endpoint_probe_route_discovers_models_and_checks_fallback(monkeypatch) -> None:

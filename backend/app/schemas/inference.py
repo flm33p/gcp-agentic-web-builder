@@ -23,7 +23,11 @@ def supported_efforts_for_model(
     model_tier: ModelTier = ModelTier.LOW,
     provider: str | None = None,
 ) -> list[ReasoningEffort]:
-    """Return allowed ReasoningEffort options tailored to a specific model & endpoint/provider."""
+    """Return allowed ReasoningEffort options tailored to a specific model & endpoint/provider.
+
+    Returns an empty list when no model is specified or the selected model/provider
+    does not expose reasoning/thinking effort controls.
+    """
     lower = (model_name or "").strip().lower()
     provider_lower = (provider or "").strip().lower()
 
@@ -34,45 +38,23 @@ def supported_efforts_for_model(
         or "calibrated-rubric" in lower
         or provider_lower in {"gemini_decisions", "cloudflare_clef", "jev_api", "calibrated_fallback"}
     ):
-        return [ReasoningEffort.MINIMAL, ReasoningEffort.LOW]
+        return []
 
-    if "argon" in lower or "carbon" in lower or (
-        not lower and model_tier in {ModelTier.MID, ModelTier.HIGH}
-    ):
+    if not lower:
+        return []
+
+    if "argon" in lower or "carbon" in lower:
         return [
             ReasoningEffort.LOW,
             ReasoningEffort.MEDIUM,
             ReasoningEffort.HIGH,
         ]
 
-    if "o1" in lower:
-        return [
-            ReasoningEffort.LOW,
-            ReasoningEffort.MEDIUM,
-            ReasoningEffort.HIGH,
-        ]
-
-    if provider_lower == "ollama_local" or ":" in lower:
-        return [
-            ReasoningEffort.MINIMAL,
-            ReasoningEffort.LOW,
-            ReasoningEffort.MEDIUM,
-            ReasoningEffort.HIGH,
-        ]
-
-    if any(
-        kw in lower
-        for kw in (
-            "hydrogen",
-            "flash",
-            "lite",
-            "gpt-5",
-            "gpt-6",
-            "o3",
-            "o4",
-            "deepseek-r1",
-            "qwq",
-            "thinking",
+    if "hydrogen" in lower or (
+        provider_lower in {"", "gemini_ai_studio", "vertex_ai"}
+        and any(
+            kw in lower
+            for kw in ("gemini-2.5", "gemini-3", "gemini-4", "flash-thinking", "thinking")
         )
     ):
         return [
@@ -83,36 +65,76 @@ def supported_efforts_for_model(
             ReasoningEffort.XHIGH,
         ]
 
-    if lower.startswith(("gpt-4", "claude", "llama", "mistral", "mixtral")):
-        return [
-            ReasoningEffort.LOW,
-            ReasoningEffort.MEDIUM,
-            ReasoningEffort.HIGH,
-        ]
+    if provider_lower == "ollama_local" or ":" in lower:
+        if any(kw in lower for kw in ("qwen3", "deepseek-r1", "qwq", "gpt-oss", "thinking")):
+            return [
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            ]
+        return []
 
-    return [
-        ReasoningEffort.MINIMAL,
-        ReasoningEffort.LOW,
-        ReasoningEffort.MEDIUM,
-        ReasoningEffort.HIGH,
-        ReasoningEffort.XHIGH,
-    ]
+    if provider_lower in {"", "byok_openai_compatible"}:
+        if any(kw in lower for kw in ("o1", "o3", "o4", "deepseek-r1", "qwq")):
+            return [
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            ]
+        if any(kw in lower for kw in ("gpt-5", "gpt-6")):
+            return [
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+            ]
+
+    return []
 
 
 def validate_model_and_effort(
     model_name: str | None,
     model_tier: ModelTier,
-    reasoning_effort: ReasoningEffort,
+    reasoning_effort: ReasoningEffort | None,
     provider: str | None = None,
 ) -> None:
-    """Validate that per-model reasoning effort is supported by the selected model/tier."""
-    allowed = supported_efforts_for_model(model_name, model_tier, provider=provider)
-    if reasoning_effort not in allowed:
-        target = model_name or f"tier:{model_tier.value}"
-        is_argon_or_carbon = (
-            bool(model_name)
-            and ("argon" in model_name.lower() or "carbon" in model_name.lower())
-        ) or (not model_name and model_tier in {ModelTier.MID, ModelTier.HIGH})
+    """Validate that per-model reasoning effort is supported by the selected model/endpoint."""
+    if reasoning_effort is None:
+        return
+    clean_model = (model_name or "").strip()
+    provider_lower = (provider or "").strip().lower()
+    if clean_model:
+        allowed = supported_efforts_for_model(clean_model, model_tier, provider=provider)
+        target = clean_model
+        is_argon_or_carbon = "argon" in clean_model.lower() or "carbon" in clean_model.lower()
+    else:
+        if provider_lower in {
+            "gemini_decisions",
+            "cloudflare_clef",
+            "jev_api",
+            "calibrated_fallback",
+        }:
+            allowed = []
+        elif model_tier in {ModelTier.MID, ModelTier.HIGH}:
+            allowed = [
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            ]
+        else:
+            allowed = [
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+                ReasoningEffort.XHIGH,
+            ]
+        target = f"tier:{model_tier.value}"
+        is_argon_or_carbon = model_tier in {ModelTier.MID, ModelTier.HIGH}
+
+    if not allowed or reasoning_effort not in allowed:
         if is_argon_or_carbon:
             raise ValueError(
                 f"Reasoning effort '{reasoning_effort.value}' is only supported on "
@@ -208,15 +230,17 @@ class InferenceBinding(StrictBaseModel):
     widget_id: str = Field(..., min_length=1, max_length=128)
     plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
     engine_type: InferenceEngineType
+    connection_id: str | None = Field(default=None, max_length=128)
+    connection_name: str | None = Field(default=None, max_length=128)
     primary_provider: DecisionProvider | GenerativeProvider | Literal["firestore_native"]
     model_name: str = Field(..., min_length=1, max_length=128)
     model_tier: ModelTier = Field(
         default=ModelTier.LOW,
         description="Model tier selector: low (hydrogen default), mid (argon), high (carbon).",
     )
-    reasoning_effort: ReasoningEffort = Field(
-        default=ReasoningEffort.MEDIUM,
-        description="Per-model thinking effort: minimal/low/medium/high/xhigh (xhigh & minimal only on hydrogen).",
+    reasoning_effort: ReasoningEffort | None = Field(
+        default=None,
+        description="Optional per-model thinking effort applied only when the selected model supports it.",
     )
     use_vertex_ai: bool = Field(
         default=False,
@@ -235,10 +259,14 @@ class InferenceBinding(StrictBaseModel):
     @model_validator(mode="after")
     def validate_binding_effort(self) -> "InferenceBinding":
         """Ensure generative widget binding uses a valid effort for its selected model."""
-        if self.engine_type not in {
-            InferenceEngineType.DATABASE_ONLY,
-            InferenceEngineType.DECISION_MODEL,
-        }:
+        if (
+            self.reasoning_effort is not None
+            and self.engine_type
+            not in {
+                InferenceEngineType.DATABASE_ONLY,
+                InferenceEngineType.DECISION_MODEL,
+            }
+        ):
             validate_model_and_effort(
                 self.model_name,
                 self.model_tier,
@@ -254,6 +282,7 @@ class DecisionEvaluationRequest(StrictBaseModel):
     site_id: str = Field(default="global", min_length=1, max_length=128)
     widget_id: str = Field(default="decision-widget", min_length=1, max_length=128)
     plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
+    connection_id: str | None = Field(default=None, max_length=128)
     provider: DecisionProvider | None = Field(
         default=None,
         description="Explicit System 1 provider override.",
@@ -275,6 +304,7 @@ class DecisionEvaluationRequest(StrictBaseModel):
     )
     use_cache: bool = Field(default=True)
     client_ip: str | None = Field(default=None, max_length=64)
+    rate_limit_per_min_override: int | None = Field(default=None, ge=1, le=600)
 
 
 class DecisionOptionProbability(StrictBaseModel):
@@ -325,15 +355,16 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     site_id: str = Field(default="global", min_length=1, max_length=128)
     widget_id: str = Field(default="generative-widget", min_length=1, max_length=128)
     plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
+    connection_id: str | None = Field(default=None, max_length=128)
     provider: GenerativeProvider | None = Field(default=None)
     model_name: str | None = Field(default=None, max_length=128)
     model_tier: ModelTier = Field(
         default=ModelTier.LOW,
         description="Model tier when model_name is omitted: low (hydrogen), mid (argon), high (carbon).",
     )
-    reasoning_effort: ReasoningEffort = Field(
-        default=ReasoningEffort.MEDIUM,
-        description="Per-model ThinkingConfig effort (minimal, low, medium, high, xhigh).",
+    reasoning_effort: ReasoningEffort | None = Field(
+        default=None,
+        description="Optional per-model ThinkingConfig effort applied only when supported.",
     )
     use_vertex_ai: bool | None = Field(
         default=None,
@@ -345,6 +376,7 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     response_locale: LocaleCode = Field(default=LocaleCode.ES)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_output_tokens: int = Field(default=1024, ge=1, le=8192)
+    response_mime_type: str | None = Field(default=None, max_length=64)
     byok_api_key: str | None = Field(
         default=None,
         repr=False,
@@ -358,16 +390,18 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     )
     use_cache: bool = Field(default=True)
     client_ip: str | None = Field(default=None, max_length=64)
+    rate_limit_per_min_override: int | None = Field(default=None, ge=1, le=600)
 
     @model_validator(mode="after")
     def validate_request_effort(self) -> "GenerativeSynthesisRequest":
-        """Validate that reasoning_effort is supported by the selected model/tier."""
-        validate_model_and_effort(
-            self.model_name,
-            self.model_tier,
-            self.reasoning_effort,
-            provider=self.provider.value if self.provider else None,
-        )
+        """Validate that reasoning_effort is supported by the selected model/endpoint."""
+        if self.reasoning_effort is not None:
+            validate_model_and_effort(
+                self.model_name,
+                self.model_tier,
+                self.reasoning_effort,
+                provider=self.provider.value if self.provider else None,
+            )
         return self
 
 
@@ -392,6 +426,7 @@ class EmbeddingRequest(StrictBaseModel):
 
     site_id: str = Field(default="global", min_length=1, max_length=128)
     plane: InferencePlane = Field(default=InferencePlane.CONTROL_PLANE)
+    connection_id: str | None = Field(default=None, max_length=128)
     provider: GenerativeProvider | None = Field(default=None)
     model_name: str | None = Field(default=None, max_length=128)
     texts: list[str] = Field(..., min_length=1, max_length=100)

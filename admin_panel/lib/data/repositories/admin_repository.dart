@@ -28,6 +28,7 @@ class AdminRepository {
     required AuthService authService,
   })  : _apiClient = apiClient,
         _authService = authService {
+    _seedDemoConnections();
     _seedDemoPlans();
   }
 
@@ -131,25 +132,31 @@ class AdminRepository {
       DecisionProvider.calibratedFallback,
     ],
     defaultCreationProvider: GenerativeProvider.geminiAiStudio,
-    defaultCreationModel: 'gemini-4-hydrogen',
-    defaultCreationEffort: ReasoningEffort.high,
+    defaultCreationModel: '',
+    defaultCreationEffort: null,
     defaultRagProvider: GenerativeProvider.geminiAiStudio,
-    defaultRagModel: 'gemini-4-hydrogen',
-    defaultRagEffort: ReasoningEffort.medium,
+    defaultRagModel: '',
+    defaultRagEffort: null,
     defaultDecisionProvider: DecisionProvider.geminiDecisions,
-    defaultDecisionModel: 'gemini-decision-1',
+    defaultDecisionModel: '',
     useVertexAi: false,
     demoPanelIsolatedNetwork: true,
     dataPlaneRateLimitPerMin: 30,
-    ollamaBaseUrl: 'http://localhost:11434',
-    ollamaDefaultModel: 'gemma3:4b',
-    byokOpenaiBaseUrl: 'https://api.openai.com/v1/chat/completions',
-    byokDefaultModel: 'gpt-6-luna',
-    jevApiUrl: 'https://api.jev.ai/v1/decide',
+    ollamaBaseUrl: '',
+    ollamaDefaultModel: '',
+    byokOpenaiBaseUrl: '',
+    byokDefaultModel: '',
+    jevApiUrl: '',
   );
 
   final Map<SecretProviderKey, SecretStatusItem> _demoSecrets =
       <SecretProviderKey, SecretStatusItem>{};
+  final List<InferenceConnectionItem> _demoConnections =
+      <InferenceConnectionItem>[];
+  final Map<String, Map<String, String>> _demoConnectionSecrets =
+      <String, Map<String, String>>{};
+  List<InferenceConnectionItem> _cachedConnections =
+      const <InferenceConnectionItem>[];
   List<SecretStatusItem> _cachedSecrets = const <SecretStatusItem>[];
   CapabilityReadiness _cachedReadiness = const CapabilityReadiness(
     publicBaseDomain: 'flm33p.com',
@@ -161,7 +168,55 @@ class AdminRepository {
   int _demoControlRequests = 14;
   final int _demoDataRequests = 312;
 
+  static String providerDisplayName(String provider) {
+    return switch (provider.trim().toLowerCase()) {
+      'gemini_ai_studio' => 'Gemini AI Studio',
+      'vertex_ai' => 'Vertex AI (Google Cloud)',
+      'ollama_local' => 'Ollama',
+      'byok_openai_compatible' => 'OpenAI-Compatible (BYOK)',
+      'gemini_decisions' => 'Gemini Decisions (AI Studio)',
+      'cloudflare_clef' => 'Cloudflare Workers AI (Clef)',
+      'jev_api' => 'Jev Decision API',
+      'calibrated_fallback' => 'Heurístico Calibrado (Local · 0 tokens)',
+      'firestore_native' => 'Firestore Nativo (0 tokens)',
+      _ => provider,
+    };
+  }
+
+  static String roleDisplayName(ConnectionRole role) {
+    return switch (role) {
+      ConnectionRole.creation => 'Inferencia para Creación',
+      ConnectionRole.web => 'Inferencia para Webs',
+      ConnectionRole.decision => 'Inferencia para Decisiones',
+    };
+  }
+
   AdminSettingsPayload get cachedSettings => _demoSettings;
+  List<InferenceConnectionItem> get cachedConnections {
+    if (isDemoSession && !_hasLoadedSettings && _cachedConnections.isEmpty) {
+      return List<InferenceConnectionItem>.unmodifiable(_demoConnections);
+    }
+    return List<InferenceConnectionItem>.unmodifiable(_cachedConnections);
+  }
+
+  List<InferenceConnectionItem> connectionsForRole(ConnectionRole role) {
+    return cachedConnections
+        .where((InferenceConnectionItem c) => c.role == role)
+        .toList();
+  }
+
+  InferenceConnectionItem? connectionById(String? connectionId) {
+    if (connectionId == null || connectionId.trim().isEmpty) {
+      return null;
+    }
+    for (final InferenceConnectionItem conn in cachedConnections) {
+      if (conn.connectionId == connectionId.trim()) {
+        return conn;
+      }
+    }
+    return null;
+  }
+
   List<SecretStatusItem> get cachedSecrets =>
       List<SecretStatusItem>.unmodifiable(_cachedSecrets);
   CapabilityReadiness get cachedReadiness => _cachedReadiness;
@@ -176,6 +231,68 @@ class AdminRepository {
     }
     final SecretStatusItem? demoItem = _demoSecrets[key];
     return demoItem != null && demoItem.configured && !demoItem.expired;
+  }
+
+  void _seedDemoConnections() {
+    if (_demoConnections.isNotEmpty) {
+      return;
+    }
+    final DateTime now = DateTime.utc(2026, 11, 20, 10, 0);
+    _demoConnections.addAll(<InferenceConnectionItem>[
+      InferenceConnectionItem(
+        connectionId: 'conn-demo-creation',
+        name: 'Gemini Creación Demo',
+        role: ConnectionRole.creation,
+        provider: 'gemini_ai_studio',
+        modelName: 'gemini-4-hydrogen',
+        reasoningEffort: ReasoningEffort.high,
+        supportedEfforts: allowedEffortsForModel(
+          modelName: 'gemini-4-hydrogen',
+          provider: 'gemini_ai_studio',
+        ),
+        hasApiKey: true,
+        configured: true,
+        updatedAt: now,
+      ),
+      InferenceConnectionItem(
+        connectionId: 'conn-demo-web',
+        name: 'Gemini Webs Demo',
+        role: ConnectionRole.web,
+        provider: 'gemini_ai_studio',
+        modelName: 'gemini-4-hydrogen',
+        reasoningEffort: ReasoningEffort.medium,
+        supportedEfforts: allowedEffortsForModel(
+          modelName: 'gemini-4-hydrogen',
+          provider: 'gemini_ai_studio',
+        ),
+        hasApiKey: true,
+        configured: true,
+        updatedAt: now,
+      ),
+      InferenceConnectionItem(
+        connectionId: 'conn-demo-decision',
+        name: 'Gemini Decisiones Demo',
+        role: ConnectionRole.decision,
+        provider: 'gemini_decisions',
+        modelName: 'gemini-decision-1',
+        reasoningEffort: null,
+        supportedEfforts: const <ReasoningEffort>[],
+        hasApiKey: true,
+        configured: true,
+        updatedAt: now,
+      ),
+      InferenceConnectionItem(
+        connectionId: 'conn-demo-heuristic',
+        name: 'Heurístico Local Demo',
+        role: ConnectionRole.decision,
+        provider: 'calibrated_fallback',
+        modelName: 'calibrated-rubric-heuristic-v1',
+        reasoningEffort: null,
+        supportedEfforts: const <ReasoningEffort>[],
+        configured: true,
+        updatedAt: now,
+      ),
+    ]);
   }
 
   void _seedDemoPlans() {
@@ -199,15 +316,18 @@ class AdminRepository {
   EndpointProbeResponse? lastProbeFor(String provider) =>
       _probeCache[provider.trim().toLowerCase()];
 
-  /// Returns discovered models for [provider] from the latest endpoint probe,
-  /// or realistic endpoint-tailored defaults with per-model allowed efforts.
+  /// Returns discovered models for [provider] from the latest endpoint probe.
+  /// In Live mode returns only probed models (zero fake defaults).
   List<DiscoveredModelInfo> catalogForProvider(String provider) {
     final String key = provider.trim().toLowerCase();
     final EndpointProbeResponse? cached = _probeCache[key];
     if (cached != null && cached.models.isNotEmpty) {
       return cached.models;
     }
-    return _defaultCatalogForProvider(key, _demoSettings);
+    if (isDemoSession) {
+      return _defaultCatalogForProvider(key, _demoSettings);
+    }
+    return const <DiscoveredModelInfo>[];
   }
 
   /// Resolves allowed [ReasoningEffort] values for a specific endpoint + model.
@@ -219,8 +339,7 @@ class AdminRepository {
     final List<DiscoveredModelInfo> catalog = catalogForProvider(provider);
     if (modelName != null && modelName.trim().isNotEmpty) {
       for (final DiscoveredModelInfo info in catalog) {
-        if (info.modelId == modelName.trim() &&
-            info.supportedEfforts.isNotEmpty) {
+        if (info.modelId == modelName.trim()) {
           return info.supportedEfforts;
         }
       }
@@ -274,9 +393,11 @@ class AdminRepository {
             supportsGenerative: true,
             supportsDecision: true,
             supportedEfforts: eff,
-            defaultEffort: eff.contains(ReasoningEffort.medium)
-                ? ReasoningEffort.medium
-                : eff.first,
+            defaultEffort: eff.isEmpty
+                ? null
+                : (eff.contains(ReasoningEffort.medium)
+                    ? ReasoningEffort.medium
+                    : eff.first),
           );
         }).toList();
       case 'byok_openai_compatible':
@@ -291,8 +412,8 @@ class AdminRepository {
             'llama-3.3-70b-versatile',
             'deepseek-r1-distill-llama-70b',
           ] else ...<String>[
-            'gpt-6-luna',
             'gpt-4o-mini',
+            'gpt-6-luna',
             'o3-mini',
           ],
         ];
@@ -309,9 +430,11 @@ class AdminRepository {
             supportsGenerative: true,
             supportsDecision: false,
             supportedEfforts: eff,
-            defaultEffort: eff.contains(ReasoningEffort.medium)
-                ? ReasoningEffort.medium
-                : eff.first,
+            defaultEffort: eff.isEmpty
+                ? null
+                : (eff.contains(ReasoningEffort.medium)
+                    ? ReasoningEffort.medium
+                    : eff.first),
           );
         }).toList();
       case 'gemini_decisions':
@@ -321,11 +444,8 @@ class AdminRepository {
             displayName: 'gemini-decision-1 (Decisión · 0 Output Tokens)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[
-              ReasoningEffort.minimal,
-              ReasoningEffort.low,
-            ],
-            defaultEffort: ReasoningEffort.low,
+            supportedEfforts: <ReasoningEffort>[],
+            defaultEffort: null,
           ),
         ];
       case 'cloudflare_clef':
@@ -335,11 +455,8 @@ class AdminRepository {
             displayName: '@cf/clef/clef-flash (Workers AI Decisión)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[
-              ReasoningEffort.minimal,
-              ReasoningEffort.low,
-            ],
-            defaultEffort: ReasoningEffort.low,
+            supportedEfforts: <ReasoningEffort>[],
+            defaultEffort: null,
           ),
         ];
       case 'jev_api':
@@ -349,11 +466,8 @@ class AdminRepository {
             displayName: 'jev-decision-v1 (Jev Decisión)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[
-              ReasoningEffort.minimal,
-              ReasoningEffort.low,
-            ],
-            defaultEffort: ReasoningEffort.low,
+            supportedEfforts: <ReasoningEffort>[],
+            defaultEffort: null,
           ),
         ];
       case 'calibrated_fallback':
@@ -363,11 +477,8 @@ class AdminRepository {
             displayName: 'calibrated-rubric-heuristic-v1 (Heurístico Local 0 Tokens)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[
-              ReasoningEffort.minimal,
-              ReasoningEffort.low,
-            ],
-            defaultEffort: ReasoningEffort.minimal,
+            supportedEfforts: <ReasoningEffort>[],
+            defaultEffort: null,
           ),
         ];
       default:
@@ -432,9 +543,16 @@ class AdminRepository {
     final List<DiscoveredModelInfo> catalog =
         _defaultCatalogForProvider(key, effective);
     final String endpointUrl = switch (key) {
-      'ollama_local' => effective.ollamaBaseUrl,
-      'byok_openai_compatible' => effective.byokOpenaiBaseUrl,
-      'jev_api' => effective.jevApiUrl,
+      'ollama_local' => (request.endpointUrl?.trim().isNotEmpty ?? false)
+          ? request.endpointUrl!.trim()
+          : 'http://localhost:11434',
+      'byok_openai_compatible' =>
+        (request.endpointUrl?.trim().isNotEmpty ?? false)
+            ? request.endpointUrl!.trim()
+            : 'https://api.openai.com/v1',
+      'jev_api' => (request.endpointUrl?.trim().isNotEmpty ?? false)
+          ? request.endpointUrl!.trim()
+          : 'https://api.jev.ai/v1/decide',
       'cloudflare_clef' =>
         'https://api.cloudflare.com/client/v4/accounts/<id>/ai/models/search',
       'calibrated_fallback' => 'local://calibrated-rubric-heuristic-v1',
@@ -448,13 +566,14 @@ class AdminRepository {
         key == 'cloudflare_clef' ||
         endpointUrl.startsWith('http://') ||
         endpointUrl.startsWith('https://');
-    final String chosenModel = request.modelName ??
-        (catalog.isNotEmpty ? catalog.first.modelId : 'unknown-model');
+    final String chosenModel = (request.modelName?.trim().isNotEmpty ?? false)
+        ? request.modelName!.trim()
+        : (catalog.isNotEmpty ? catalog.first.modelId : 'manual-model');
     final String? smokeOutput =
         (request.testPrompt != null && request.testPrompt!.trim().isNotEmpty)
             ? (key == 'calibrated_fallback'
                 ? 'calibrated_fallback -> semaphore=strong, score=0.86, output_tokens=0 (Demo)'
-                : '[$chosenModel @ ${request.reasoningEffort?.value ?? "medium"}] Respuesta OK desde $endpointUrl (Demo)')
+                : '[$chosenModel] Respuesta OK desde $endpointUrl (Demo)')
             : null;
 
     return EndpointProbeResponse(
@@ -491,14 +610,6 @@ class AdminRepository {
 
   SiteBlueprint? cachedBlueprintFor(String siteId) => _cachedBlueprints[siteId];
 
-  static String maskSecretValue(String rawValue) {
-    final String cleaned = rawValue.trim();
-    if (cleaned.length <= 8) {
-      return '*' * (cleaned.length < 4 ? 4 : cleaned.length);
-    }
-    return '${cleaned.substring(0, 3)}••••••••${cleaned.substring(cleaned.length - 4)}';
-  }
-
   static String _computeDemoFingerprint(String rawValue) {
     final List<int> bytes = utf8.encode(rawValue.trim());
     int hash1 = 0x811c9dc5;
@@ -523,6 +634,14 @@ class AdminRepository {
     for (final SecretProviderKey key in expired) {
       _demoSecrets.remove(key);
     }
+    _demoConnections.removeWhere((InferenceConnectionItem item) {
+      final DateTime? exp = item.expiresAt;
+      final bool isExpired = exp != null && !exp.toUtc().isAfter(now);
+      if (isExpired) {
+        _demoConnectionSecrets.remove(item.connectionId);
+      }
+      return isExpired;
+    });
     return expired;
   }
 
@@ -534,7 +653,6 @@ class AdminRepository {
             label: key.value,
             configured: false,
             storageTarget: SecretStorageTarget.firestoreAes256Gcm,
-            maskedValue: '',
             fingerprintSha256: '',
             expired: false,
           );
@@ -542,48 +660,55 @@ class AdminRepository {
   }
 
   CapabilityReadiness _buildDemoReadiness() {
-    final bool hasByok = _demoSecrets.containsKey(SecretProviderKey.byokApiKey);
-    final bool hasJev = _demoSecrets.containsKey(SecretProviderKey.jevApiKey);
+    final List<InferenceConnectionItem> creation =
+        _demoConnections.where((InferenceConnectionItem c) => c.role == ConnectionRole.creation).toList();
+    final List<InferenceConnectionItem> web =
+        _demoConnections.where((InferenceConnectionItem c) => c.role == ConnectionRole.web).toList();
+    final List<InferenceConnectionItem> decision =
+        _demoConnections.where((InferenceConnectionItem c) => c.role == ConnectionRole.decision).toList();
     final bool hasGithub = _demoSecrets.containsKey(SecretProviderKey.githubToken);
     final bool hasTelegram =
         _demoSecrets.containsKey(SecretProviderKey.telegramBotToken) &&
             _demoSecrets.containsKey(SecretProviderKey.telegramChatId);
 
-    final bool creationReady =
-        _demoSettings.defaultCreationProvider !=
-                GenerativeProvider.byokOpenaiCompatible ||
-            hasByok;
-    final List<String> creationMissing = creationReady
-        ? const <String>[]
-        : const <String>['BYOK_API_KEY'];
-
-    final bool ragReady = _demoSettings.defaultRagProvider !=
-            GenerativeProvider.byokOpenaiCompatible ||
-        hasByok;
-    final List<String> ragMissing =
-        ragReady ? const <String>[] : const <String>['BYOK_API_KEY'];
-
-    final bool decisionReady =
-        _demoSettings.defaultDecisionProvider != DecisionProvider.jevApi ||
-            hasJev;
-    final List<String> decisionMissing =
-        decisionReady ? const <String>[] : const <String>['JEV_API_KEY'];
+    final InferenceConnectionItem? readyCreation = creation
+        .cast<InferenceConnectionItem?>()
+        .firstWhere((InferenceConnectionItem? c) => c?.configured ?? false, orElse: () => null);
+    final InferenceConnectionItem? readyWeb = web
+        .cast<InferenceConnectionItem?>()
+        .firstWhere((InferenceConnectionItem? c) => c?.configured ?? false, orElse: () => null);
+    final InferenceConnectionItem? readyDec = decision
+        .cast<InferenceConnectionItem?>()
+        .firstWhere((InferenceConnectionItem? c) => c?.configured ?? false, orElse: () => null);
 
     return CapabilityReadiness(
-      creationReady: creationReady,
-      creationProvider: _demoSettings.defaultCreationProvider,
-      creationModel: _demoSettings.defaultCreationModel,
-      creationMissing: creationMissing,
-      ragReady: ragReady,
-      ragProvider: _demoSettings.defaultRagProvider,
-      ragModel: _demoSettings.defaultRagModel,
-      ragMissing: ragMissing,
-      decisionReady: decisionReady,
-      decisionProvider: _demoSettings.defaultDecisionProvider,
-      decisionModel: _demoSettings.defaultDecisionModel,
-      decisionMissing: decisionMissing,
-      cloudflareReady: true,
-      cloudflareMissing: const <String>[],
+      creationReady: readyCreation != null,
+      creationConnectionsCount: creation.length,
+      creationProvider: GenerativeProvider.fromJson(
+        readyCreation?.provider ?? GenerativeProvider.geminiAiStudio.value,
+      ),
+      creationModel: readyCreation?.modelName ?? '',
+      creationMissing: readyCreation == null
+          ? const <String>['CONNECTION_CREATION']
+          : const <String>[],
+      webReady: readyWeb != null,
+      webConnectionsCount: web.length,
+      ragReady: readyWeb != null,
+      ragProvider: GenerativeProvider.fromJson(
+        readyWeb?.provider ?? GenerativeProvider.geminiAiStudio.value,
+      ),
+      ragModel: readyWeb?.modelName ?? '',
+      ragMissing:
+          readyWeb == null ? const <String>['CONNECTION_WEB'] : const <String>[],
+      decisionReady: readyDec != null,
+      decisionConnectionsCount: decision.length,
+      decisionProvider: DecisionProvider.fromJson(
+        readyDec?.provider ?? DecisionProvider.geminiDecisions.value,
+      ),
+      decisionModel: readyDec?.modelName ?? '',
+      decisionMissing: readyDec == null
+          ? const <String>['CONNECTION_DECISION']
+          : const <String>[],
       githubReady: hasGithub,
       telegramReady: hasTelegram,
       publicBaseDomain: 'flm33p.com',
@@ -593,23 +718,31 @@ class AdminRepository {
 
   void _syncSettingsCache(AdminSettingsResponse response) {
     _demoSettings = response.settings;
+    _cachedConnections = response.connections;
     _cachedSecrets = response.secrets;
     _cachedReadiness = response.readiness;
     _hasLoadedSettings = true;
     settingsVersion.value += 1;
   }
 
+  AdminSettingsResponse _buildDemoSettingsResponse(
+    List<SecretProviderKey> purged,
+  ) {
+    return AdminSettingsResponse(
+      settings: _demoSettings,
+      connections: List<InferenceConnectionItem>.unmodifiable(_demoConnections),
+      secrets: _buildDemoSecretStatuses(),
+      readiness: _buildDemoReadiness(),
+      purgedExpiredKeys: purged,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
   Future<AdminSettingsResponse> getAdminSettings() async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
       final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
-      final AdminSettingsResponse resp = AdminSettingsResponse(
-        settings: _demoSettings,
-        secrets: _buildDemoSecretStatuses(),
-        readiness: _buildDemoReadiness(),
-        purgedExpiredKeys: purged,
-        updatedAt: DateTime.now().toUtc(),
-      );
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
       _syncSettingsCache(resp);
       return resp;
     }
@@ -632,13 +765,7 @@ class AdminRepository {
         demoPanelIsolatedNetwork: true,
       );
       final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
-      final AdminSettingsResponse resp = AdminSettingsResponse(
-        settings: _demoSettings,
-        secrets: _buildDemoSecretStatuses(),
-        readiness: _buildDemoReadiness(),
-        purgedExpiredKeys: purged,
-        updatedAt: DateTime.now().toUtc(),
-      );
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
       _syncSettingsCache(resp);
       return resp;
     }
@@ -650,6 +777,261 @@ class AdminRepository {
     );
     _syncSettingsCache(response);
     return response;
+  }
+
+  Future<AdminSettingsResponse> createConnection(
+    UpsertConnectionRequest request,
+  ) async {
+    return _upsertDemoOrLiveConnection(request: request);
+  }
+
+  Future<AdminSettingsResponse> updateConnection(
+    String connectionId,
+    UpsertConnectionRequest request,
+  ) async {
+    return _upsertDemoOrLiveConnection(
+      connectionId: connectionId,
+      request: request,
+    );
+  }
+
+  Future<AdminSettingsResponse> _upsertDemoOrLiveConnection({
+    String? connectionId,
+    required UpsertConnectionRequest request,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final DateTime now = DateTime.now().toUtc();
+      final String cleanName = request.name.trim();
+      final String cleanModel = request.modelName.trim();
+      if (cleanName.isEmpty || cleanModel.isEmpty) {
+        throw const AdminApiException(
+          statusCode: 422,
+          message: 'El nombre de conexión y el ID de modelo son obligatorios.',
+          errorCode: 'validation_error',
+        );
+      }
+      if (request.expiresAt != null && !request.expiresAt!.toUtc().isAfter(now)) {
+        throw const AdminApiException(
+          statusCode: 422,
+          message: 'La fecha de expiración debe estar en el futuro.',
+          errorCode: 'invalid_expiration',
+        );
+      }
+      final bool duplicate = _demoConnections.any(
+        (InferenceConnectionItem item) =>
+            item.connectionId != connectionId &&
+            item.name.trim().toLowerCase() == cleanName.toLowerCase(),
+      );
+      if (duplicate) {
+        throw AdminApiException(
+          statusCode: 409,
+          message: "Ya existe una conexión llamada '$cleanName'. Usa un nombre único.",
+          errorCode: 'duplicate_connection_name',
+        );
+      }
+      final String cid = connectionId ??
+          'conn-${request.role.value}-${now.microsecondsSinceEpoch}';
+      final Map<String, String> existingSecrets =
+          _demoConnectionSecrets[cid] ?? <String, String>{};
+      final String? effKey = (request.apiKey != null && request.apiKey!.trim().isNotEmpty)
+          ? request.apiKey!.trim()
+          : existingSecrets['apiKey'];
+      final String? effCfAcct = (request.cloudflareAccountId != null &&
+              request.cloudflareAccountId!.trim().isNotEmpty)
+          ? request.cloudflareAccountId!.trim()
+          : existingSecrets['cfAccountId'];
+      _demoConnectionSecrets[cid] = <String, String>{
+        if (effKey != null) 'apiKey': effKey,
+        if (effCfAcct != null) 'cfAccountId': effCfAcct,
+      };
+      final List<ReasoningEffort> supported = allowedEffortsForModel(
+        modelName: cleanModel,
+        provider: request.provider,
+      );
+      final List<String> missing = <String>[];
+      final String prov = request.provider.trim().toLowerCase();
+      if ((prov == 'gemini_ai_studio' ||
+              prov == 'gemini_decisions' ||
+              prov == 'byok_openai_compatible' ||
+              prov == 'jev_api') &&
+          (effKey == null || effKey.isEmpty)) {
+        missing.add('API_KEY');
+      }
+      if ((prov == 'ollama_local' ||
+              prov == 'byok_openai_compatible' ||
+              prov == 'jev_api') &&
+          !_isHttpUrl(request.endpointUrl ?? '')) {
+        missing.add('ENDPOINT_URL');
+      }
+      if (prov == 'cloudflare_clef') {
+        if (effCfAcct == null || effCfAcct.isEmpty) {
+          missing.add('CLOUDFLARE_ACCOUNT_ID');
+        }
+        if (effKey == null || effKey.isEmpty) {
+          missing.add('CLOUDFLARE_API_TOKEN');
+        }
+      }
+      final InferenceConnectionItem created = InferenceConnectionItem(
+        connectionId: cid,
+        name: cleanName,
+        role: request.role,
+        provider: request.provider.trim().toLowerCase(),
+        endpointUrl: request.endpointUrl?.trim().isEmpty ?? true
+            ? null
+            : request.endpointUrl!.trim(),
+        modelName: cleanModel,
+        reasoningEffort: supported.contains(request.reasoningEffort)
+            ? request.reasoningEffort
+            : null,
+        supportedEfforts: supported,
+        hasApiKey: effKey != null && effKey.isNotEmpty,
+        hasCloudflareAccountId: effCfAcct != null && effCfAcct.isNotEmpty,
+        gcpProjectId: request.gcpProjectId?.trim().isEmpty ?? true
+            ? null
+            : request.gcpProjectId!.trim(),
+        gcpRegion: request.gcpRegion?.trim().isEmpty ?? true
+            ? null
+            : request.gcpRegion!.trim(),
+        configured: missing.isEmpty,
+        missingRequirements: missing,
+        updatedAt: now,
+        expiresAt: request.expiresAt?.toUtc(),
+      );
+      _demoConnections.removeWhere((InferenceConnectionItem item) => item.connectionId == cid);
+      _demoConnections.add(created);
+      final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
+      _syncSettingsCache(resp);
+      return resp;
+    }
+
+    final AdminSettingsResponse resp = connectionId == null
+        ? await _apiClient.createConnection(
+            baseUrl: session.backendBaseUrl,
+            bearerToken: session.bearerToken,
+            oauthJwt: session.oauthJwt,
+            request: request,
+          )
+        : await _apiClient.updateConnection(
+            baseUrl: session.backendBaseUrl,
+            bearerToken: session.bearerToken,
+            oauthJwt: session.oauthJwt,
+            connectionId: connectionId,
+            request: request,
+          );
+    _syncSettingsCache(resp);
+    return resp;
+  }
+
+  Future<AdminSettingsResponse> deleteConnection(String connectionId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int before = _demoConnections.length;
+      _demoConnections.removeWhere(
+        (InferenceConnectionItem item) => item.connectionId == connectionId,
+      );
+      _demoConnectionSecrets.remove(connectionId);
+      if (_demoConnections.length == before) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Conexión '$connectionId' no encontrada.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
+      _syncSettingsCache(resp);
+      return resp;
+    }
+    final AdminSettingsResponse resp = await _apiClient.deleteConnection(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      connectionId: connectionId,
+    );
+    _syncSettingsCache(resp);
+    return resp;
+  }
+
+  Future<AdminSettingsResponse> upsertTelegram(
+    UpsertTelegramRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final DateTime now = DateTime.now().toUtc();
+      if (request.expiresAt != null && !request.expiresAt!.toUtc().isAfter(now)) {
+        throw const AdminApiException(
+          statusCode: 422,
+          message: 'La fecha de expiración (expires_at) debe estar en el futuro.',
+          errorCode: 'invalid_expiration',
+        );
+      }
+      final String? token = request.botToken?.trim();
+      final String? chatId = request.chatId?.trim();
+      if (token != null && token.isNotEmpty) {
+        _demoSecrets[SecretProviderKey.telegramBotToken] = SecretStatusItem(
+          secretKey: SecretProviderKey.telegramBotToken,
+          label: SecretProviderKey.telegramBotToken.value,
+          configured: true,
+          storageTarget: SecretStorageTarget.firestoreAes256Gcm,
+          fingerprintSha256: _computeDemoFingerprint(token),
+          updatedAt: now,
+          expiresAt: request.expiresAt?.toUtc(),
+          expired: false,
+        );
+      }
+      if (chatId != null && chatId.isNotEmpty) {
+        _demoSecrets[SecretProviderKey.telegramChatId] = SecretStatusItem(
+          secretKey: SecretProviderKey.telegramChatId,
+          label: SecretProviderKey.telegramChatId.value,
+          configured: true,
+          storageTarget: SecretStorageTarget.firestoreAes256Gcm,
+          fingerprintSha256: _computeDemoFingerprint(chatId),
+          updatedAt: now,
+          expiresAt: request.expiresAt?.toUtc(),
+          expired: false,
+        );
+      }
+      final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
+      _syncSettingsCache(resp);
+      return resp;
+    }
+    final AdminSettingsResponse resp = await _apiClient.upsertTelegram(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      request: request,
+    );
+    _syncSettingsCache(resp);
+    return resp;
+  }
+
+  Future<AdminSettingsResponse> deleteTelegram() async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      _demoSecrets.remove(SecretProviderKey.telegramBotToken);
+      _demoSecrets.remove(SecretProviderKey.telegramChatId);
+      final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
+      _syncSettingsCache(resp);
+      return resp;
+    }
+    final AdminSettingsResponse resp = await _apiClient.deleteTelegram(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+    );
+    _syncSettingsCache(resp);
+    return resp;
+  }
+
+  static bool _isHttpUrl(String raw) {
+    final Uri? parsed = Uri.tryParse(raw.trim());
+    return parsed != null &&
+        (parsed.isScheme('http') || parsed.isScheme('https')) &&
+        parsed.host.isNotEmpty;
   }
 
   Future<AdminSettingsResponse> upsertSecret(UpsertSecretRequest request) async {
@@ -670,20 +1052,13 @@ class AdminRepository {
         label: request.secretKey.value,
         configured: true,
         storageTarget: SecretStorageTarget.firestoreAes256Gcm,
-        maskedValue: maskSecretValue(cleaned),
         fingerprintSha256: _computeDemoFingerprint(cleaned),
         updatedAt: now,
         expiresAt: request.expiresAt?.toUtc(),
         expired: false,
       );
       _demoSecrets[request.secretKey] = status;
-      final AdminSettingsResponse resp = AdminSettingsResponse(
-        settings: _demoSettings,
-        secrets: _buildDemoSecretStatuses(),
-        readiness: _buildDemoReadiness(),
-        purgedExpiredKeys: purged,
-        updatedAt: now,
-      );
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
       _syncSettingsCache(resp);
       return resp;
     }
@@ -704,13 +1079,7 @@ class AdminRepository {
     if (session.demoMode) {
       _demoSecrets.remove(secretKey);
       final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
-      final AdminSettingsResponse resp = AdminSettingsResponse(
-        settings: _demoSettings,
-        secrets: _buildDemoSecretStatuses(),
-        readiness: _buildDemoReadiness(),
-        purgedExpiredKeys: purged,
-        updatedAt: DateTime.now().toUtc(),
-      );
+      final AdminSettingsResponse resp = _buildDemoSettingsResponse(purged);
       _syncSettingsCache(resp);
       return resp;
     }
@@ -1052,9 +1421,7 @@ class AdminRepository {
         siteSpec: updatedSpec,
         summary: updatedSummary,
         previousRootSiteId: previousRootSiteId,
-        cloudflareRepublished: nextRoot ||
-            nextTarget == DeploymentTarget.hybridLoadBalanced ||
-            nextTarget == DeploymentTarget.cloudflareEdge,
+        cloudflareRepublished: false,
       );
     }
 
@@ -1101,11 +1468,13 @@ class AdminRepository {
   }
 
   Future<PlanSiteResponse> planSite(PlanSiteRequest request) async {
+    final InferenceConnectionItem? conn =
+        connectionById(request.creationConnectionId);
     validateModelAndEffort(
-      modelName: request.plannerModel,
+      modelName: request.plannerModel ?? conn?.modelName,
       modelTier: request.plannerModelTier,
       reasoningEffort: request.plannerEffort,
-      provider: request.plannerProvider?.value,
+      provider: request.plannerProvider?.value ?? conn?.provider,
     );
     final AdminSession session = _requireSession();
     if (session.demoMode) {
@@ -1453,7 +1822,9 @@ class AdminRepository {
       service: 'gcp-agentic-web-builder-backend',
       version: '0.1.0',
       environment: 'demo-offline',
-      useVertexAi: _demoSettings.useVertexAi,
+      useVertexAi: _demoConnections.any(
+        (InferenceConnectionItem c) => c.provider == 'vertex_ai',
+      ),
       providers: <ProviderHealthStatus>[
         const ProviderHealthStatus(
           providerId: 'gemini_decisions',
@@ -1574,19 +1945,52 @@ class AdminRepository {
                 .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
                 .replaceAll(RegExp(r'^-+|-+$'), '');
 
+    final InferenceConnectionItem? creationConn =
+        connectionById(request.creationConnectionId) ??
+            connectionsForRole(ConnectionRole.creation)
+                .cast<InferenceConnectionItem?>()
+                .firstWhere((InferenceConnectionItem? c) => c != null, orElse: () => null);
+    final InferenceConnectionItem? webConn =
+        connectionById(request.webConnectionId) ??
+            connectionsForRole(ConnectionRole.web)
+                .cast<InferenceConnectionItem?>()
+                .firstWhere((InferenceConnectionItem? c) => c != null, orElse: () => null);
+    final InferenceConnectionItem? decConn =
+        connectionById(request.decisionConnectionId) ??
+            connectionsForRole(ConnectionRole.decision)
+                .cast<InferenceConnectionItem?>()
+                .firstWhere((InferenceConnectionItem? c) => c != null, orElse: () => null);
+    final InferenceConnectionItem? guardConn =
+        connectionById(request.guardrailConnectionId);
+
+    final DecisionProvider decProv = request.preferredDecisionProvider ??
+        (decConn != null
+            ? DecisionProvider.fromJson(decConn.provider)
+            : DecisionProvider.geminiDecisions);
     final String decModel = request.decisionModel ??
-        switch (request.preferredDecisionProvider) {
+        decConn?.modelName ??
+        switch (decProv) {
           DecisionProvider.geminiDecisions => 'gemini-decision-1',
           DecisionProvider.cloudflareClef => '@cf/clef/clef-flash',
           DecisionProvider.jevApi => 'jev-decision-v1',
-          DecisionProvider.ollamaLocal => _demoSettings.ollamaDefaultModel,
-          DecisionProvider.calibratedFallback => 'calibrated-rubric-fallback-v1',
+          DecisionProvider.ollamaLocal => 'gemma3:4b',
+          DecisionProvider.calibratedFallback => 'calibrated-rubric-heuristic-v1',
         };
-    final GenerativeProvider ragProv =
-        request.ragProvider ?? _demoSettings.defaultRagProvider;
-    final String ragModel = request.ragModel ?? _demoSettings.defaultRagModel;
-    final ReasoningEffort ragEffort =
-        request.ragEffort ?? _demoSettings.defaultRagEffort;
+    final GenerativeProvider ragProv = request.ragProvider ??
+        (webConn != null
+            ? GenerativeProvider.fromJson(webConn.provider)
+            : GenerativeProvider.geminiAiStudio);
+    final String ragModel = request.ragModel ??
+        webConn?.modelName ??
+        'gemini-4-hydrogen';
+    final List<ReasoningEffort> allowedRag = allowedEffortsForModel(
+      modelName: ragModel,
+      provider: ragProv.value,
+    );
+    final ReasoningEffort? requestedRagEffort =
+        request.ragEffort ?? webConn?.reasoningEffort;
+    final ReasoningEffort? ragEffort =
+        allowedRag.contains(requestedRagEffort) ? requestedRagEffort : null;
 
     final List<PlannedSectionType> activeTypes = _detectRecommendedSections(request);
     final List<SectionBlueprint> sections = <SectionBlueprint>[];
@@ -1652,7 +2056,7 @@ class AdminRepository {
               bindingId: decBindingId,
               purposeInstructions: purpose,
               rationale:
-                  'Uses single-pass Decision Engine (${request.preferredDecisionProvider.value}) with 0 output tokens.',
+                  'Uses single-pass Decision Engine (${decProv.value}) with 0 output tokens.',
             ),
           ],
         ),
@@ -1820,7 +2224,9 @@ class AdminRepository {
           bindingId: decBindingId,
           widgetId: 'system1-evaluator',
           engineType: InferenceEngineType.decisionModel,
-          primaryProvider: request.preferredDecisionProvider.value,
+          primaryProvider: decProv.value,
+          connectionId: decConn?.connectionId,
+          connectionName: decConn?.name,
           modelName: decModel,
           decisionQuestions: const <DecisionQuestionSpec>[
             DecisionQuestionSpec(
@@ -1841,22 +2247,36 @@ class AdminRepository {
           widgetId: 'rag-assistant',
           engineType: InferenceEngineType.generativeRag,
           primaryProvider: ragProv.value,
+          connectionId: webConn?.connectionId,
+          connectionName: webConn?.name,
           modelName: ragModel,
           modelTier: request.plannerModelTier,
           reasoningEffort: ragEffort,
           ragCollection: 'rag_chunks',
         ),
       ],
+      creationConnectionId: creationConn?.connectionId,
+      creationConnectionName: creationConn?.name,
+      webConnectionId: webConn?.connectionId,
+      webConnectionName: webConn?.name,
+      decisionConnectionId: decConn?.connectionId,
+      decisionConnectionName: decConn?.name,
+      guardrailConnectionId: guardConn?.connectionId,
+      guardrailConnectionName: guardConn?.name,
+      visitorRateLimitPerMin: request.visitorRateLimitPerMin ?? 30,
       plannerRationale:
-          'Arquitectura híbrida \$0/mes para "${request.siteTitle}": colección Firestore "$colName" a 0 tokens, Motor de Decisión (${request.preferredDecisionProvider.value}) a 0 output tokens y Motor de RAG ($ragModel) sobre Firestore Vector Search (${request.deploymentTarget.value}).',
+          'Arquitectura híbrida \$0/mes para "${request.siteTitle}": colección Firestore "$colName" a 0 tokens, Motor de Decisión (${decProv.value}) a 0 output tokens y Motor de RAG ($ragModel) sobre Firestore Vector Search (${request.deploymentTarget.value}).',
       createdAt: now,
       updatedAt: now,
     );
 
+    final GenerativeProvider usedPlannerProv = request.plannerProvider ??
+        (creationConn != null
+            ? GenerativeProvider.fromJson(creationConn.provider)
+            : GenerativeProvider.geminiAiStudio);
     return PlanSiteResponse(
       blueprint: blueprint,
-      plannerProviderUsed:
-          request.plannerProvider ?? _demoSettings.defaultCreationProvider,
+      plannerProviderUsed: usedPlannerProv,
       latencyMs: 64.2,
     );
   }
@@ -1963,6 +2383,15 @@ class AdminRepository {
       collections: bp.collections,
       ragIndexes: bp.ragIndexes,
       inferenceBindings: bp.inferenceBindings,
+      creationConnectionId: bp.creationConnectionId,
+      creationConnectionName: bp.creationConnectionName,
+      webConnectionId: bp.webConnectionId,
+      webConnectionName: bp.webConnectionName,
+      decisionConnectionId: bp.decisionConnectionId,
+      decisionConnectionName: bp.decisionConnectionName,
+      guardrailConnectionId: bp.guardrailConnectionId,
+      guardrailConnectionName: bp.guardrailConnectionName,
+      visitorRateLimitPerMin: bp.visitorRateLimitPerMin,
       mediaCatalogue: mediaById.values.toList(),
       exportConfig: ExportConfig(deploymentTarget: bp.deploymentTarget),
       i18nDictionary: <String, Map<String, String>>{

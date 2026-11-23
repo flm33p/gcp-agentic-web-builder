@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from google import genai
@@ -23,6 +23,9 @@ from app.schemas.inference import (
     DecisionOptionProbability,
     DecisionQuestionSpec,
 )
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import ResolvedConnectionCredentials
 
 
 def score_to_semaphore(normalized_score: float) -> SemaphoreLevel:
@@ -109,19 +112,39 @@ class DecisionGateway:
         request: DecisionEvaluationRequest,
         provider: DecisionProvider,
         model_name: str,
+        *,
+        connection: ResolvedConnectionCredentials | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
         """Run decision evaluation on a specific System 1 provider.
 
         Returns (answers_by_question_id, input_tokens). Output tokens are always 0.
         """
         if provider == DecisionProvider.GEMINI_DECISIONS:
-            return await self._evaluate_gemini_decisions(request, model_name)
+            return await self._evaluate_gemini_decisions(
+                request,
+                model_name,
+                api_key=connection.api_key if connection else None,
+            )
         if provider == DecisionProvider.CLOUDFLARE_CLEF:
-            return await self._evaluate_cloudflare_clef(request, model_name)
+            return await self._evaluate_cloudflare_clef(
+                request,
+                model_name,
+                account_id=connection.cloudflare_account_id if connection else None,
+                api_token=connection.api_key if connection else None,
+            )
         if provider == DecisionProvider.JEV_API:
-            return await self._evaluate_jev_api(request, model_name)
+            return await self._evaluate_jev_api(
+                request,
+                model_name,
+                api_key=connection.api_key if connection else None,
+                jev_url=connection.endpoint_url if connection else None,
+            )
         if provider == DecisionProvider.OLLAMA_LOCAL:
-            return await self._evaluate_ollama(request, model_name)
+            return await self._evaluate_ollama(
+                request,
+                model_name,
+                base_url=connection.endpoint_url if connection else None,
+            )
         return self._evaluate_calibrated_fallback(request), max(
             1, len(request.input_text) // 4
         )
@@ -130,15 +153,18 @@ class DecisionGateway:
         self,
         request: DecisionEvaluationRequest,
         model_name: str,
+        *,
+        api_key: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        if not self._settings.gemini_api_key:
+        effective_key = api_key or self._settings.gemini_api_key
+        if not effective_key:
             raise ProviderExecutionError(
                 "GEMINI_API_KEY is not configured for Gemini Decisions API.",
                 details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
             )
 
         client = genai.Client(
-            api_key=self._settings.gemini_api_key,
+            api_key=effective_key,
             http_options={"api_version": "v1beta"},
         )
         questions_payload: dict[str, dict[str, Any]] = {}
@@ -289,11 +315,13 @@ class DecisionGateway:
         self,
         request: DecisionEvaluationRequest,
         model_name: str,
+        *,
+        account_id: str | None = None,
+        api_token: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        if not (
-            self._settings.cloudflare_account_id
-            and self._settings.cloudflare_api_token
-        ):
+        effective_account = account_id or self._settings.cloudflare_account_id
+        effective_token = api_token or self._settings.cloudflare_api_token
+        if not (effective_account and effective_token):
             raise ProviderExecutionError(
                 "Cloudflare Workers AI credentials are not configured for Clef.",
                 details={"provider": DecisionProvider.CLOUDFLARE_CLEF.value},
@@ -301,9 +329,9 @@ class DecisionGateway:
 
         url = (
             "https://api.cloudflare.com/client/v4/accounts/"
-            f"{self._settings.cloudflare_account_id}/ai/run/{model_name}"
+            f"{effective_account}/ai/run/{model_name}"
         )
-        headers = {"Authorization": f"Bearer {self._settings.cloudflare_api_token}"}
+        headers = {"Authorization": f"Bearer {effective_token}"}
         payload = {
             "input": request.input_text,
             "questions": [q.model_dump(mode="json") for q in request.questions],
@@ -320,21 +348,26 @@ class DecisionGateway:
         self,
         request: DecisionEvaluationRequest,
         model_name: str,
+        *,
+        api_key: str | None = None,
+        jev_url: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        if not self._settings.jev_api_key:
+        effective_key = api_key or self._settings.jev_api_key
+        effective_url = jev_url or self._settings.jev_api_url
+        if not effective_key:
             raise ProviderExecutionError(
                 "JEV_API_KEY is not configured for Jev Decision API.",
                 details={"provider": DecisionProvider.JEV_API.value},
             )
 
-        headers = {"Authorization": f"Bearer {self._settings.jev_api_key}"}
+        headers = {"Authorization": f"Bearer {effective_key}"}
         payload = {
             "model": model_name,
             "input": request.input_text,
             "questions": [q.model_dump(mode="json") for q in request.questions],
         }
         data = await self._post_json(
-            self._settings.jev_api_url, headers, payload, DecisionProvider.JEV_API
+            effective_url, headers, payload, DecisionProvider.JEV_API
         )
         return self._normalize_external_decision_payload(
             request.questions, data, DecisionProvider.JEV_API
@@ -344,14 +377,17 @@ class DecisionGateway:
         self,
         request: DecisionEvaluationRequest,
         model_name: str,
+        *,
+        base_url: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        if not self._settings.ollama_base_url:
+        effective_base = (base_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        if not effective_base:
             raise ProviderExecutionError(
                 "OLLAMA_BASE_URL is not configured for local System 1 decisions.",
                 details={"provider": DecisionProvider.OLLAMA_LOCAL.value},
             )
 
-        url = f"{self._settings.ollama_base_url.rstrip('/')}/api/generate"
+        url = f"{effective_base}/api/generate"
         questions_spec = [q.model_dump(mode="json") for q in request.questions]
         prompt = (
             "You are a System 1 calibrated decision evaluator. Analyze the input and return ONLY "
