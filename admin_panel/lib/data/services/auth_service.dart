@@ -52,6 +52,14 @@ class AuthService extends ChangeNotifier {
   static const String configuredPanelMode =
       String.fromEnvironment('PANEL_MODE', defaultValue: 'private');
 
+  /// Returns `true` when [host] belongs to an isolated Demo Admin Panel domain.
+  static bool isDemoHost(String host) {
+    final String lower = host.trim().toLowerCase();
+    return lower.startsWith('builder.') ||
+        lower.startsWith('demo-admin.') ||
+        lower.contains('demo-admin-panel');
+  }
+
   /// Returns `true` when running as the isolated Demo Admin Panel build or host.
   static bool get isDemoIsolatedBuild {
     if (configuredPanelMode.trim().toLowerCase() == 'demo_isolated') {
@@ -59,9 +67,7 @@ class AuthService extends ChangeNotifier {
     }
     if (kIsWeb) {
       try {
-        final String host = Uri.base.host.toLowerCase();
-        if (host.startsWith('demo-admin.') ||
-            host.contains('demo-admin-panel')) {
+        if (isDemoHost(Uri.base.host)) {
           return true;
         }
       } catch (_) {

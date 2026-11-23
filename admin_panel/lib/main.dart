@@ -7,7 +7,7 @@ void main() {
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Container(
-        color: const Color(0xFF0B0F19),
+        color: const Color(0xFF101319),
         padding: const EdgeInsets.all(24),
         alignment: Alignment.center,
         child: SingleChildScrollView(

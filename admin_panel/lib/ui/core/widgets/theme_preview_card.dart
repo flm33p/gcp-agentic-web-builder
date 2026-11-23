@@ -144,7 +144,7 @@ class ThemePreviewCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Selecciona un tema visual y previsualiza en tiempo real los tokens CSS (superficie, tipografía, tarjetas BD 0-Tokens y semáforo System 1) que renderizará Astro.',
+              'Selecciona un tema visual y previsualiza en tiempo real los tokens CSS (superficie, tipografía, tarjetas BD 0-Tokens y Evaluador de Decisión) que renderizará Astro.',
               style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 12),
@@ -268,7 +268,7 @@ class ThemePreviewCard extends StatelessWidget {
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
-                                    'Semáforo System 1 (0 Output)',
+                                    'Evaluador de Decisión (0 Output)',
                                     style: TextStyle(
                                       color: tokens.textColor,
                                       fontWeight: FontWeight.w700,

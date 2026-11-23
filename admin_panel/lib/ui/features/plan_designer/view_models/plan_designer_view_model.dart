@@ -1,10 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
 import '../../../../domain/use_cases/plan_and_build_use_case.dart';
+import '../../../core/utils/picked_local_file.dart';
 
-/// ViewModel for View 2 (`Revisar Plan`): Interactive `/plan` Review, Theme Preview, Section Manager & Build Publisher.
+/// ViewModel for View 2 (`Revisar Planes`): Persisted plans CRUD, editable purpose
+/// instructions, simplified Evaluator with reference files & Advanced accordion, and /build.
 class PlanDesignerViewModel extends ChangeNotifier {
   PlanDesignerViewModel({
     required AdminRepository repository,
@@ -15,18 +19,24 @@ class PlanDesignerViewModel extends ChangeNotifier {
   final AdminRepository _repository;
   final PlanAndBuildUseCase _useCase;
 
+  List<PlanSummary> _plans = <PlanSummary>[];
   SiteBlueprint? _blueprint;
   String _customDomain = '';
   bool _publishImmediately = true;
+  bool _isLoadingPlans = false;
+  bool _isSavingPlan = false;
   bool _isBuilding = false;
   String? _statusMessage;
   String? _errorMessage;
   BuildSiteResponse? _buildResult;
   final Set<String> _probingProviders = <String>{};
 
+  List<PlanSummary> get plans => List<PlanSummary>.unmodifiable(_plans);
   SiteBlueprint? get blueprint => _blueprint;
   String get customDomain => _customDomain;
   bool get publishImmediately => _publishImmediately;
+  bool get isLoadingPlans => _isLoadingPlans;
+  bool get isSavingPlan => _isSavingPlan;
   bool get isBuilding => _isBuilding;
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
@@ -59,13 +69,148 @@ class PlanDesignerViewModel extends ChangeNotifier {
       .map((DecisionProvider p) => p.value)
       .toList();
 
+  Future<void> loadPlans() async {
+    _isLoadingPlans = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final ListPlansResponse resp = await _repository.listPlans();
+      _plans = resp.plans;
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingPlans = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> openPlan(String blueprintId) async {
+    _isLoadingPlans = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteBlueprint bp = await _repository.getPlan(blueprintId);
+      _blueprint = bp;
+      _buildResult = null;
+      _statusMessage = 'Plan "${bp.siteTitle}" (${bp.blueprintId}) abierto para edición.';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingPlans = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> openPlanForSite({
+    String? blueprintId,
+    required String siteId,
+  }) async {
+    _isLoadingPlans = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteBlueprint bp = await _repository.getPlanForSite(
+        siteId,
+        blueprintId: blueprintId,
+      );
+      _blueprint = bp;
+      _buildResult = null;
+      _statusMessage = 'Plan "${bp.blueprintId}" reabierto desde Mis Sitios Web.';
+      final ListPlansResponse resp = await _repository.listPlans();
+      _plans = resp.plans;
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingPlans = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> saveCurrentPlan() async {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _isSavingPlan = true;
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      final SiteBlueprint saved =
+          await _repository.updatePlan(current.blueprintId, current);
+      _blueprint = saved;
+      final ListPlansResponse resp = await _repository.listPlans();
+      _plans = resp.plans;
+      _statusMessage = 'Cambios del plan "${saved.blueprintId}" guardados en Firestore.';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isSavingPlan = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> duplicatePlan(String blueprintId) async {
+    _isLoadingPlans = true;
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      final SiteBlueprint cloned = await _repository.duplicatePlan(blueprintId);
+      _blueprint = cloned;
+      _buildResult = null;
+      final ListPlansResponse resp = await _repository.listPlans();
+      _plans = resp.plans;
+      _statusMessage =
+          'Plan duplicado como "${cloned.siteTitle}" (${cloned.blueprintId}).';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingPlans = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deletePlan(String blueprintId) async {
+    _isLoadingPlans = true;
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      await _repository.deletePlan(blueprintId);
+      if (_blueprint?.blueprintId == blueprintId) {
+        _blueprint = null;
+        _buildResult = null;
+      }
+      final ListPlansResponse resp = await _repository.listPlans();
+      _plans = resp.plans;
+      _statusMessage = 'Plan "$blueprintId" eliminado de Firestore.';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingPlans = false;
+      notifyListeners();
+    }
+  }
+
+  Future<BuildSiteResponse?> publishPlanById(String blueprintId) async {
+    if (_blueprint?.blueprintId != blueprintId) {
+      await openPlan(blueprintId);
+    }
+    if (_blueprint == null) {
+      return null;
+    }
+    return approveAndBuild();
+  }
+
   void loadPlan(PlanSiteResponse response) {
     _blueprint = response.blueprint;
     _buildResult = null;
     _errorMessage = null;
     _statusMessage =
-        'Plan "${response.blueprint.blueprintId}" listo (${response.plannerProviderUsed.value}, ${response.latencyMs.toStringAsFixed(1)} ms). Revisa temas, secciones recomendadas por la IA y motores antes de aprobar al final.';
+        'Plan "${response.blueprint.blueprintId}" listo (${response.plannerProviderUsed.value}, ${response.latencyMs.toStringAsFixed(1)} ms).';
     notifyListeners();
+    loadPlans();
   }
 
   void loadBlueprint(SiteBlueprint blueprint) {
@@ -118,6 +263,15 @@ class PlanDesignerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void updateSectionPurpose(String sectionId, String purpose) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _blueprint = _useCase.updateSectionPurpose(current, sectionId, purpose);
+    notifyListeners();
+  }
+
   void addOrEnableSectionByType(PlannedSectionType sectionType) {
     final SiteBlueprint? current = _blueprint;
     if (current == null) {
@@ -128,22 +282,80 @@ class PlanDesignerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateSectionStorageStrategy(String sectionId, StorageStrategy strategy) {
+  Future<void> attachReferenceFilesToSection(
+    String sectionId,
+    List<PickedLocalFile> files,
+  ) async {
     final SiteBlueprint? current = _blueprint;
-    if (current == null) {
+    if (current == null || files.isEmpty) {
       return;
     }
-    _blueprint = _useCase.updateSectionStorageStrategy(current, sectionId, strategy);
+    SiteBlueprint updated = current;
+    int added = 0;
+    final List<String> skipped = <String>[];
+
+    for (final PickedLocalFile file in files) {
+      final String name = file.name.trim().isEmpty ? 'referencia.txt' : file.name.trim();
+      final String lower = name.toLowerCase();
+      final bool isPdf =
+          lower.endsWith('.pdf') || file.mimeType.toLowerCase() == 'application/pdf';
+      final bool isTextRef = lower.endsWith('.md') ||
+          lower.endsWith('.markdown') ||
+          lower.endsWith('.txt') ||
+          lower.endsWith('.csv') ||
+          lower.endsWith('.json');
+      if (!isPdf && !isTextRef) {
+        skipped.add(name);
+        continue;
+      }
+
+      final String sourceId =
+          'ref_${DateTime.now().millisecondsSinceEpoch}_${added}_${name.hashCode.abs()}';
+      final String resolvedMime = file.mimeType.trim().isNotEmpty
+          ? file.mimeType.trim()
+          : PlanAndBuildUseCase.inferMediaMimeType(name);
+
+      final Map<String, String> metadata = <String, String>{
+        'filename': name,
+        'mime_type': resolvedMime,
+        'size_bytes': file.sizeBytes.toString(),
+      };
+      if (isPdf) {
+        metadata['content_base64'] = base64Encode(file.bytes);
+      } else {
+        metadata['content'] = utf8.decode(file.bytes, allowMalformed: true);
+      }
+
+      final ContextSource src = ContextSource(
+        sourceId: sourceId,
+        sourceType: isPdf ? SourceType.pdfDocument : SourceType.rawText,
+        uriOrRef: 'inline://$name',
+        title: name,
+        metadata: metadata,
+      );
+      updated = _useCase.addSectionReferenceSource(updated, sectionId, src);
+      added += 1;
+    }
+
+    _blueprint = updated;
+    if (skipped.isNotEmpty) {
+      _errorMessage =
+          'Formato no compatible para referencia (${skipped.join(", ")}). Usa PDF, MD, TXT, CSV o JSON.';
+    } else if (added > 0) {
+      _errorMessage = null;
+      _statusMessage =
+          '$added archivo(s) de referencia adjuntado(s) al Evaluador para sintetizar criterios en /build.';
+    }
     notifyListeners();
   }
 
-  void updateWidgetEngine(String widgetId, InferenceEngineType engineType) {
+  void removeReferenceSourceFromSection(String sectionId, String sourceId) {
     final SiteBlueprint? current = _blueprint;
     if (current == null) {
       return;
     }
-    _blueprint = _useCase.updateWidgetEngine(current, widgetId, engineType);
-    _statusMessage = 'Motor de "$widgetId" actualizado a ${engineType.value}.';
+    _blueprint =
+        _useCase.removeSectionReferenceSource(current, sectionId, sourceId);
     notifyListeners();
   }
 
@@ -205,24 +417,6 @@ class PlanDesignerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateBindingModelTier(InferenceBinding binding, ModelTier tier) {
-    final SiteBlueprint? current = _blueprint;
-    if (current == null) {
-      return;
-    }
-    final String nextModel = _useCase.defaultModelForProvider(
-      providerId: binding.primaryProvider,
-      tier: tier,
-    );
-    final InferenceBinding next = binding.copyWith(
-      modelTier: tier,
-      modelName: nextModel,
-    );
-    _blueprint = _useCase.updateInferenceBinding(current, next);
-    _errorMessage = null;
-    notifyListeners();
-  }
-
   void updateBindingReasoningEffort(
     InferenceBinding binding,
     ReasoningEffort effort,
@@ -277,24 +471,6 @@ class PlanDesignerViewModel extends ChangeNotifier {
     }
   }
 
-  void toggleBindingVertexAi(InferenceBinding binding, bool useVertex) {
-    final SiteBlueprint? current = _blueprint;
-    if (current == null) {
-      return;
-    }
-    final String provider = useVertex
-        ? GenerativeProvider.vertexAi.value
-        : GenerativeProvider.geminiAiStudio.value;
-    _blueprint = _useCase.updateInferenceBinding(
-      current,
-      binding.copyWith(
-        useVertexAi: useVertex,
-        primaryProvider: provider,
-      ),
-    );
-    notifyListeners();
-  }
-
   void addDecisionQuestion({
     required InferenceBinding binding,
     required String questionId,
@@ -305,9 +481,11 @@ class PlanDesignerViewModel extends ChangeNotifier {
     if (current == null) {
       return;
     }
-    final String cleanId = questionId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final String cleanId =
+        questionId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     if (cleanId.isEmpty || instructions.trim().isEmpty) {
-      _errorMessage = 'El ID e instrucciones de la pregunta System 1 son obligatorios.';
+      _errorMessage =
+          'El ID e instrucciones del criterio del Evaluador son obligatorios.';
       notifyListeners();
       return;
     }
@@ -340,6 +518,15 @@ class PlanDesignerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void removeDecisionQuestion(InferenceBinding binding, String questionId) {
+    final SiteBlueprint? current = _blueprint;
+    if (current == null) {
+      return;
+    }
+    _blueprint = _useCase.removeDecisionQuestion(current, binding, questionId);
+    notifyListeners();
+  }
+
   void addCollection({
     required String collectionName,
     required String purpose,
@@ -348,7 +535,10 @@ class PlanDesignerViewModel extends ChangeNotifier {
     if (current == null) {
       return;
     }
-    final String clean = collectionName.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '_');
+    final String clean = collectionName
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_]'), '_');
     if (clean.isEmpty || !RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(clean)) {
       _errorMessage = 'El nombre de colección debe cumplir ^[a-z][a-z0-9_]*\$.';
       notifyListeners();
@@ -396,13 +586,15 @@ class PlanDesignerViewModel extends ChangeNotifier {
   Future<BuildSiteResponse?> approveAndBuild() async {
     final SiteBlueprint? current = _blueprint;
     if (current == null) {
-      _errorMessage = 'Genera primero un /plan desde Crear Proyecto.';
+      _errorMessage = 'Selecciona o genera primero un plan.';
       notifyListeners();
       return null;
     }
-    final bool hasEnabledSection = current.sections.any((SectionBlueprint s) => s.enabled);
+    final bool hasEnabledSection =
+        current.sections.any((SectionBlueprint s) => s.enabled);
     if (!hasEnabledSection) {
-      _errorMessage = 'Debes mantener al menos una sección habilitada para publicar el sitio.';
+      _errorMessage =
+          'Debes mantener al menos una sección habilitada para publicar el sitio.';
       notifyListeners();
       return null;
     }
@@ -420,6 +612,12 @@ class PlanDesignerViewModel extends ChangeNotifier {
       );
       final BuildSiteResponse resp = await _repository.buildSite(req);
       _buildResult = resp;
+      try {
+        final ListPlansResponse plansResp = await _repository.listPlans();
+        _plans = plansResp.plans;
+      } catch (_) {
+        // Non-fatal if plans list refresh fails immediately after build.
+      }
       _statusMessage =
           'SiteSpec "${resp.siteSpec.specId}" publicado (${resp.collectionsProvisioned.length} colecciones, ${resp.ragIndexesConfigured.length} índices RAG). Telegram notificado: ${resp.telegramNotified}.';
       return resp;
