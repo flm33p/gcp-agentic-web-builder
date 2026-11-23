@@ -173,3 +173,9 @@ variable "portfolio_gcp_weight" {
     error_message = "portfolio_gcp_weight must be between 0 and 100."
   }
 }
+
+variable "web_engine_public_url" {
+  description = "Optional override for awb-web-engine public HTTPS URL injected into backend (defaults to deterministic Cloud Run v2 URL)."
+  type        = string
+  default     = ""
+}

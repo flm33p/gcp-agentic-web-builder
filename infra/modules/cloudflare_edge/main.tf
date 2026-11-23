@@ -5,13 +5,11 @@ locals {
   demo_panel_host  = replace(var.demo_panel_url, "https://", "")
 
   dns_cnames = {
-    "@"        = cloudflare_pages_project.portfolio_edge.subdomain
-    www        = cloudflare_pages_project.portfolio_edge.subdomain
-    admin      = local.admin_panel_host
-    demo-admin = local.demo_panel_host
-    repo       = local.web_engine_host
-    comparador = local.web_engine_host
-    noticias   = local.web_engine_host
+    "@"     = cloudflare_pages_project.portfolio_edge.subdomain
+    www     = cloudflare_pages_project.portfolio_edge.subdomain
+    studio  = local.admin_panel_host
+    builder = local.demo_panel_host
+    "*"     = local.web_engine_host
   }
 }
 
@@ -57,6 +55,11 @@ resource "cloudflare_workers_script" "portfolio_lb" {
     name = "PORTFOLIO_GCP_WEIGHT"
     text = tostring(var.portfolio_gcp_weight)
   }
+
+  plain_text_binding {
+    name = "PUBLIC_BASE_DOMAIN"
+    text = var.cloudflare_domain
+  }
 }
 
 resource "cloudflare_workers_route" "portfolio_route" {
@@ -65,16 +68,9 @@ resource "cloudflare_workers_route" "portfolio_route" {
   script_name = cloudflare_workers_script.portfolio_lb.name
 }
 
-resource "cloudflare_workers_route" "portfolio_www_route" {
+resource "cloudflare_workers_route" "wildcard_subdomain_route" {
   zone_id     = var.cloudflare_zone_id
-  pattern     = "www.${var.cloudflare_domain}/*"
-  script_name = cloudflare_workers_script.portfolio_lb.name
-}
-
-resource "cloudflare_workers_route" "subdomain_routes" {
-  for_each    = toset(["admin", "demo-admin", "repo", "comparador", "noticias"])
-  zone_id     = var.cloudflare_zone_id
-  pattern     = "${each.value}.${var.cloudflare_domain}/*"
+  pattern     = "*.${var.cloudflare_domain}/*"
   script_name = cloudflare_workers_script.portfolio_lb.name
 }
 
@@ -90,8 +86,8 @@ resource "cloudflare_record" "subdomains" {
 
 resource "cloudflare_zero_trust_access_application" "admin_panel" {
   account_id       = var.cloudflare_account_id
-  name             = "${var.project_prefix}-admin-panel-access"
-  domain           = "admin.${var.cloudflare_domain}"
+  name             = "${var.project_prefix}-studio-admin-access"
+  domain           = "studio.${var.cloudflare_domain}"
   type             = "self_hosted"
   session_duration = "12h"
 }

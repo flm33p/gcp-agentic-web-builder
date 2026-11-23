@@ -38,7 +38,7 @@ export function RagSynthesisBox({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const client = new DataPlaneClient({ baseUrl: apiBaseUrl, allowFallback: true });
+      const client = new DataPlaneClient({ baseUrl: apiBaseUrl });
       const res = await client.runVisitorAIAction(siteId, {
         widget_id: widgetId,
         locale,

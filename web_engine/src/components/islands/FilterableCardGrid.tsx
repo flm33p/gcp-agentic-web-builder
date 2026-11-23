@@ -44,7 +44,7 @@ export function FilterableCardGrid({
     setSelectedTag(tag);
     setLoading(true);
     try {
-      const client = new DataPlaneClient({ baseUrl: apiBaseUrl, allowFallback: true });
+      const client = new DataPlaneClient({ baseUrl: apiBaseUrl });
       const res = await client.fetchSiteCollection(siteId, collectionName, {
         tag: tag || undefined,
         limit: 50,
