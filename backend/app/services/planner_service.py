@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.core.exceptions import DomainError, ProviderExecutionError
+from app.core.exceptions import DomainError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import PlanSiteRequest, PlanSiteResponse
 from app.schemas.blueprint import (
@@ -43,7 +43,7 @@ from app.schemas.inference import (
     InferenceBinding,
     supported_efforts_for_model,
 )
-from app.services.json_utils import extract_json_object
+from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -590,7 +590,8 @@ class PlannerService:
             f"- deployment_target: {body.deployment_target.value}\n"
             f"- locales: {[loc.value for loc in body.supported_locales]}\n"
             f"- requested_sections (empty means choose best sections): {requested}\n"
-            f"- sources: {json.dumps(sources_summary, ensure_ascii=False)}\n"
+            f"- sources:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('external_sources', json.dumps(sources_summary, ensure_ascii=False))}\n"
         )
 
     @staticmethod
@@ -793,35 +794,28 @@ class PlannerService:
         planner_prompt = self._build_planner_prompt(body, effective_subdomain)
 
         # Real Creation LLM invocation: explicit failure if LLM fails or returns invalid JSON
-        synth = await self.gateway.synthesize(
-            GenerativeSynthesisRequest(
-                site_id=body.site_id,
-                widget_id="planner-harness",
-                plane=InferencePlane.CONTROL_PLANE,
-                provider=creation_provider,
-                connection_id=creation_conn.connection_id if creation_conn else None,
-                model_name=creation_model,
-                model_tier=body.planner_model_tier,
-                reasoning_effort=creation_effort,
-                system_instruction=(
-                    "You are a senior GCP & Astro web architect. "
-                    "Respond strictly with valid JSON matching the requested schema."
-                ),
-                prompt=planner_prompt,
-                temperature=0.2,
-                max_output_tokens=2048,
-                fallback_providers=[],
-                use_cache=False,
-            )
+        synth_req = GenerativeSynthesisRequest(
+            site_id=body.site_id,
+            widget_id="planner-harness",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=creation_provider,
+            connection_id=creation_conn.connection_id if creation_conn else None,
+            model_name=creation_model,
+            model_tier=body.planner_model_tier,
+            reasoning_effort=creation_effort,
+            system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
+                "You are a senior GCP & Astro web architect. "
+                "Respond strictly with valid JSON matching the requested schema."
+            ),
+            prompt=planner_prompt,
+            temperature=0.2,
+            max_output_tokens=2048,
+            fallback_providers=[],
+            use_cache=False,
         )
-
-        try:
-            plan_json = extract_json_object(synth.output_text)
-        except ValueError as exc:
-            raise ProviderExecutionError(
-                f"Creation LLM ({creation_provider.value}) did not return valid JSON for /plan: {exc}",
-                details={"provider": creation_provider.value, "model": synth.model_used},
-            ) from exc
+        plan_json, synth = await ControlPlaneStructuredHarness.invoke_json_with_repair(
+            self.gateway, synth_req
+        )
 
         collections = self._parse_collections(body, plan_json.get("collections"))
         primary_collection = collections[0].collection_name

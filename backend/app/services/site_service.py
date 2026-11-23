@@ -70,8 +70,8 @@ from app.schemas.site_spec import (
     SiteSpec,
 )
 from app.services.gcp_auth import GcpMetadataTokenProvider
+from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
-from app.services.json_utils import extract_json_object
 from app.services.readiness import check_connection_ready, check_generative_provider_ready
 from app.services.telegram_service import TelegramNotifier
 
@@ -86,11 +86,27 @@ logger = logging.getLogger(__name__)
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
 
 _EXTERNAL_SCRIPT_SRC_RE = re.compile(
-    r"<script\b[^>]*\bsrc\s*=[^>]*>.*?</script>",
+    r"<script\b[^>]*\bsrc\s*=[^>]*>.*?</script>|<script\b[^>]*\bsrc\s*=[^>]*/?>",
     re.IGNORECASE | re.DOTALL,
 )
 _BASE_OR_META_REFRESH_RE = re.compile(
     r"<(?:base|meta\b[^>]*http-equiv)\b[^>]*>",
+    re.IGNORECASE,
+)
+_UNSAFE_SANDBOX_EMBED_RE = re.compile(
+    r"<iframe\b[^>]*>.*?</iframe>|<iframe\b[^>]*/?>|"
+    r"<object\b[^>]*>.*?</object>|<object\b[^>]*/?>|"
+    r"<embed\b[^>]*>.*?</embed>|<embed\b[^>]*/?>",
+    re.IGNORECASE | re.DOTALL,
+)
+_EXTERNAL_LINK_OR_FORM_RE = re.compile(
+    r"<link\b[^>]*\bhref\s*=\s*['\"]?https?://[^>]*>|"
+    r"<form\b[^>]*\baction\s*=\s*['\"]?https?://[^>]*>",
+    re.IGNORECASE,
+)
+_DOM_ESCAPE_RE = re.compile(
+    r"\b(?:document\s*\.\s*cookie|window\s*\.\s*top|window\s*\.\s*parent|"
+    r"parent\s*\.\s*postMessage|top\s*\.\s*location)\b",
     re.IGNORECASE,
 )
 
@@ -1170,9 +1186,12 @@ class SiteService:
 
     @staticmethod
     def _sanitize_sandbox_html(raw_html: str) -> str:
-        """Strip unsafe external script/base tags from LLM-generated sandbox HTML."""
+        """Strip unsafe external tags, nested embeds, and DOM-escape primitives from sandbox HTML."""
         cleaned = _EXTERNAL_SCRIPT_SRC_RE.sub("", raw_html or "")
         cleaned = _BASE_OR_META_REFRESH_RE.sub("", cleaned)
+        cleaned = _UNSAFE_SANDBOX_EMBED_RE.sub("", cleaned)
+        cleaned = _EXTERNAL_LINK_OR_FORM_RE.sub("", cleaned)
+        cleaned = _DOM_ESCAPE_RE.sub("", cleaned)
         return cleaned.strip()
 
     def _resolve_creation_connection_for_site(
@@ -1245,25 +1264,28 @@ class SiteService:
                 else allowed[0]
             )
         try:
-            synth = await self.gateway.synthesize(
-                GenerativeSynthesisRequest(
-                    site_id=site_id,
-                    widget_id=widget_id,
-                    plane=InferencePlane.CONTROL_PLANE,
-                    provider=provider,
-                    connection_id=conn.connection_id if conn else None,
-                    model_name=model_name,
-                    model_tier=ModelTier.LOW,
-                    reasoning_effort=effort,
-                    system_instruction=system_instruction,
-                    prompt=prompt,
-                    temperature=0.2,
-                    max_output_tokens=max_output_tokens,
-                    fallback_providers=[],
-                    use_cache=False,
-                )
+            synth_req = GenerativeSynthesisRequest(
+                site_id=site_id,
+                widget_id=widget_id,
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=provider,
+                connection_id=conn.connection_id if conn else None,
+                model_name=model_name,
+                model_tier=ModelTier.LOW,
+                reasoning_effort=effort,
+                system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
+                    system_instruction
+                ),
+                prompt=prompt,
+                temperature=0.2,
+                max_output_tokens=max_output_tokens,
+                fallback_providers=[],
+                use_cache=False,
             )
-            return extract_json_object(synth.output_text)
+            parsed, _ = await ControlPlaneStructuredHarness.invoke_json_with_repair(
+                self.gateway, synth_req
+            )
+            return parsed
         except (ProviderExecutionError, ValueError) as exc:
             logger.warning(
                 "Creation LLM helper skipped for site='%s' widget='%s': %s",
@@ -1304,7 +1326,8 @@ class SiteService:
             f"Site title: {bp.site_title}\n"
             f"Description: {bp.site_description}\n"
             f"Sections: {json.dumps(sections_brief, ensure_ascii=False)}\n"
-            f"Context excerpt:\n{corpus_excerpt[:3000]}"
+            f"Context excerpt:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('corpus_excerpt', corpus_excerpt[:3000])}"
         )
         return await self._try_creation_llm_json(
             site_id=bp.site_id,
@@ -1342,7 +1365,8 @@ class SiteService:
             '{"items": [{"id": "slug-1", "title": "...", "summary": "...", "tags": ["tag1"]}]}\n'
             f"Collection purpose: {target_col_schema.purpose}\n"
             f"Fields: {json.dumps(fields_spec, ensure_ascii=False)}\n"
-            f"Source content:\n{doc_snippets[:5000]}"
+            f"Source content:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_sources', doc_snippets[:5000])}"
         )
         data = await self._try_creation_llm_json(
             site_id=bp.site_id,
@@ -1410,7 +1434,8 @@ class SiteService:
             "}\n\n"
             f"Site: {bp.site_title}\n"
             f"Purpose instructions: {purpose_text}\n"
-            f"Reference materials:\n{reference_docs_text[:6000]}"
+            f"Reference materials:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('evaluator_references', reference_docs_text[:6000])}"
         )
         data = await self._try_creation_llm_json(
             site_id=bp.site_id,
