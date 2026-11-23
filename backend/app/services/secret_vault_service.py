@@ -589,13 +589,13 @@ class SecretVaultService:
 
         raw_api_key = (body.api_key or "").strip()
         if raw_api_key:
-            api_ct, api_nonce = self._encrypt(raw_api_key, f"conn:{target_id}:api_key")
+            api_ct, cipher_nonce_b64 = self._encrypt(raw_api_key, f"conn:{target_id}:api_key")
         elif existing is not None and existing.provider == body.provider:
             api_ct = existing.api_key_ciphertext_b64
-            api_nonce = existing.api_key_nonce_b64
+            cipher_nonce_b64 = existing.api_key_nonce_b64  # gitleaks:allow
         else:
             api_ct = ""
-            api_nonce = ""
+            cipher_nonce_b64 = ""
 
         raw_cf_acct = (body.cloudflare_account_id or "").strip()
         if raw_cf_acct:
@@ -620,7 +620,7 @@ class SecretVaultService:
             model_name=body.model_name.strip(),
             reasoning_effort=body.reasoning_effort,
             api_key_ciphertext_b64=api_ct,
-            api_key_nonce_b64=api_nonce,
+            api_key_nonce_b64=cipher_nonce_b64,
             cf_account_ciphertext_b64=cf_ct,
             cf_account_nonce_b64=cf_nonce,
             gcp_project_id=gcp_project,

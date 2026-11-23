@@ -146,11 +146,11 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
                 "provider": "gemini_ai_studio",
                 "model_name": "gemini-4-hydrogen",
                 "reasoning_effort": "high",
-                "api_key": "AIzaSyCreationKeyAAA111",
+                "api_key": "test-key-aaaa-0000000000",  # gitleaks:allow
             },
         )
         assert c1.status_code == 200
-        assert "AIzaSyCreationKeyAAA111" not in c1.text
+        assert "test-key-aaaa-0000000000" not in c1.text  # gitleaks:allow
         assert "masked_value" not in c1.text
         conn1 = c1.json()["connections"][0]
         assert conn1["name"] == "Gemini Creación Personal"
@@ -168,11 +168,11 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
                 "provider": "gemini_ai_studio",
                 "model_name": "gemini-4-hydrogen",
                 "reasoning_effort": "low",
-                "api_key": "AIzaSyWebPublicKeyBBB222",
+                "api_key": "test-key-bbbb-0000000000",  # gitleaks:allow
             },
         )
         assert c2.status_code == 200
-        assert "AIzaSyWebPublicKeyBBB222" not in c2.text
+        assert "test-key-bbbb-0000000000" not in c2.text  # gitleaks:allow
         conn2 = next(
             c for c in c2.json()["connections"] if c["name"] == "Gemini Webs Visitantes"
         )
@@ -183,8 +183,8 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
         dec1 = vault.resolve_connection(conn1["connection_id"])
         dec2 = vault.resolve_connection(conn2["connection_id"])
         assert dec1 is not None and dec2 is not None
-        assert dec1.api_key == "AIzaSyCreationKeyAAA111"
-        assert dec2.api_key == "AIzaSyWebPublicKeyBBB222"
+        assert dec1.api_key == "test-key-aaaa-0000000000"  # gitleaks:allow
+        assert dec2.api_key == "test-key-bbbb-0000000000"  # gitleaks:allow
 
         # 3. Duplicate name (case-insensitive across roles) returns 409
         dup = client.post(
@@ -195,7 +195,7 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
                 "role": "decision",
                 "provider": "gemini_decisions",
                 "model_name": "gemini-decision-1",
-                "api_key": "AIzaSyDecisionKeyCCC",
+                "api_key": "test-key-cccc-0000000000",  # gitleaks:allow
             },
         )
         assert dup.status_code == 409
@@ -257,7 +257,7 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
         )
         assert c_upd.status_code == 200
         dec2_after = vault.resolve_connection(conn2["connection_id"])
-        assert dec2_after is not None and dec2_after.api_key == "AIzaSyWebPublicKeyBBB222"
+        assert dec2_after is not None and dec2_after.api_key == "test-key-bbbb-0000000000"  # gitleaks:allow
 
         c_del = client.delete(
             f"/api/v1/admin/settings/connections/{clef_item['connection_id']}",
@@ -302,7 +302,7 @@ def test_plan_and_build_multimedia_integration_and_named_connections() -> None:
                 "role": "creation",
                 "provider": "gemini_ai_studio",
                 "model_name": "gemini-4-hydrogen",
-                "api_key": "AIzaSyCreate1234",
+                "api_key": "test-key-create-00000000",  # gitleaks:allow
             },
         ).json()["connections"]
         create_id = c_create[0]["connection_id"]
@@ -315,7 +315,7 @@ def test_plan_and_build_multimedia_integration_and_named_connections() -> None:
                 "role": "web",
                 "provider": "gemini_ai_studio",
                 "model_name": "gemini-4-hydrogen",
-                "api_key": "AIzaSyWeb1234",
+                "api_key": "test-key-web-00000000000",  # gitleaks:allow
             },
         ).json()["connections"]
         web_id = next(c["connection_id"] for c in c_web if c["name"] == "Web Conn")

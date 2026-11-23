@@ -285,7 +285,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _plannerModelTier = req.plannerModelTier;
     _plannerModelOverride = req.plannerModel ?? '';
     _ragModelOverride = req.ragModel ?? '';
-    _visitorRateLimitPerMin = req.visitorRateLimitPerMin;
+    _visitorRateLimitPerMin = req.visitorRateLimitPerMin ?? 30;
     _reconcileSelectedConnections();
     _plannerEffort = req.plannerEffort ?? selectedCreationConnection?.reasoningEffort;
     _ragEffort = req.ragEffort ?? selectedWebConnection?.reasoningEffort;
