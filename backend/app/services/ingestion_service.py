@@ -691,18 +691,56 @@ class DocumentParser:
         )
         inline_content = source.metadata.get("content") or ""
         uri = source.uri_or_ref.strip()
+        mime_hint = (source.metadata.get("mime_type") or "").lower()
+        name_hint = (
+            source.metadata.get("filename") or source.title or ""
+        ).lower()
+        is_explicit_text_format = (
+            any(tok in mime_hint for tok in ("text/", "json", "csv", "markdown"))
+            or name_hint.endswith((".csv", ".json", ".txt", ".md", ".markdown"))
+        )
+        parsed_as_pdf = False
 
         if b64_payload:
-            pdf_bytes = self._decode_base64(b64_payload)
-            raw_markdown = extract_text_from_pdf_bytes(pdf_bytes)
+            raw_bytes = self._decode_base64(b64_payload)
+            if (
+                raw_bytes.startswith(b"%PDF")
+                or "pdf" in mime_hint
+                or name_hint.endswith(".pdf")
+                or (
+                    source.source_type == SourceType.PDF_DOCUMENT
+                    and not is_explicit_text_format
+                )
+            ):
+                raw_markdown = extract_text_from_pdf_bytes(raw_bytes)
+                parsed_as_pdf = True
+            else:
+                raw_markdown = raw_bytes.decode("utf-8", errors="replace")
             from_live = True
-        elif uri.startswith("data:application/pdf;base64,"):
-            pdf_bytes = self._decode_base64(uri.split(",", 1)[1])
-            raw_markdown = extract_text_from_pdf_bytes(pdf_bytes)
+        elif uri.startswith("data:") and ";base64," in uri:
+            header_part, b64_part = uri.split(";base64,", 1)
+            raw_bytes = self._decode_base64(b64_part)
+            if "application/pdf" in header_part.lower() or raw_bytes.startswith(b"%PDF"):
+                raw_markdown = extract_text_from_pdf_bytes(raw_bytes)
+                parsed_as_pdf = True
+            else:
+                raw_markdown = raw_bytes.decode("utf-8", errors="replace")
             from_live = True
         elif uri.startswith("base64:"):
-            pdf_bytes = self._decode_base64(uri[len("base64:") :])
-            raw_markdown = extract_text_from_pdf_bytes(pdf_bytes)
+            raw_bytes = self._decode_base64(uri[len("base64:") :])
+            if (
+                raw_bytes.startswith(b"%PDF")
+                or "pdf" in mime_hint
+                or name_hint.endswith(".pdf")
+                or (
+                    source.source_type == SourceType.PDF_DOCUMENT
+                    and not is_explicit_text_format
+                )
+            ):
+                raw_markdown = extract_text_from_pdf_bytes(raw_bytes)
+                parsed_as_pdf = True
+            else:
+                raw_markdown = raw_bytes.decode("utf-8", errors="replace")
             from_live = True
         elif inline_content:
             raw_markdown = inline_content
@@ -720,6 +758,7 @@ class DocumentParser:
                 from_live = True
         elif await asyncio.to_thread(self._is_readable_local_doc, uri):
             raw_markdown = await asyncio.to_thread(self._read_local_doc, uri)
+            parsed_as_pdf = uri.lower().endswith(".pdf")
             from_live = True
         elif source.source_type == SourceType.RAW_TEXT:
             raw_markdown = uri
@@ -746,7 +785,9 @@ class DocumentParser:
                 metadata=dict(source.metadata),
             )
 
-        if source.source_type == SourceType.PDF_DOCUMENT:
+        if source.source_type == SourceType.PDF_DOCUMENT and (
+            parsed_as_pdf or not is_explicit_text_format
+        ):
             raw_markdown = _promote_cv_headings(raw_markdown)
 
         if source.title and not raw_markdown.lstrip().startswith("#"):
@@ -782,7 +823,8 @@ class DocumentParser:
             return False
         candidate = Path(uri)
         return (
-            candidate.suffix.lower() in {".pdf", ".txt", ".md", ".markdown"}
+            candidate.suffix.lower()
+            in {".pdf", ".txt", ".md", ".markdown", ".csv", ".json"}
             and candidate.is_file()
         )
 

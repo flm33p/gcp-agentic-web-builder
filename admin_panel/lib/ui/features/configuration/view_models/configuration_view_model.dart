@@ -86,11 +86,15 @@ class ConfigurationViewModel extends ChangeNotifier {
   late SecretStorageTarget defaultSecretStorage;
   late List<GenerativeProvider> enabledGenerativeProviders;
   late List<DecisionProvider> enabledDecisionProviders;
-  late ModelTier defaultModelTier;
-  late ReasoningEffort defaultReasoningEffort;
+  late GenerativeProvider defaultCreationProvider;
+  late String defaultCreationModel;
+  late ReasoningEffort defaultCreationEffort;
+  late GenerativeProvider defaultRagProvider;
+  late String defaultRagModel;
+  late ReasoningEffort defaultRagEffort;
+  late DecisionProvider defaultDecisionProvider;
+  late String defaultDecisionModel;
   late bool useVertexAi;
-  late DeploymentTarget defaultDeploymentTarget;
-  late DeploymentTarget portfolioDeploymentTarget;
   late bool demoPanelIsolatedNetwork;
   late int dataPlaneRateLimitPerMin;
   late String ollamaBaseUrl;
@@ -110,14 +114,31 @@ class ConfigurationViewModel extends ChangeNotifier {
   List<DiscoveredModelInfo> catalogFor(String provider) =>
       _repository.catalogForProvider(provider);
 
+  ModelTier _inferTier(String modelName) {
+    final String lower = modelName.trim().toLowerCase();
+    if (lower.contains('carbon')) {
+      return ModelTier.high;
+    }
+    if (lower.contains('argon')) {
+      return ModelTier.mid;
+    }
+    return ModelTier.low;
+  }
+
   List<ReasoningEffort> supportedEffortsFor({
     required String provider,
     String? modelName,
   }) {
+    final String effectiveModel = modelName ??
+        (provider == GenerativeProvider.ollamaLocal.value
+            ? ollamaDefaultModel
+            : provider == GenerativeProvider.byokOpenaiCompatible.value
+                ? byokDefaultModel
+                : defaultCreationModel);
     return _repository.supportedEffortsFor(
       provider: provider,
-      modelName: modelName,
-      modelTier: defaultModelTier,
+      modelName: effectiveModel,
+      modelTier: _inferTier(effectiveModel),
     );
   }
 
@@ -125,11 +146,15 @@ class ConfigurationViewModel extends ChangeNotifier {
     defaultSecretStorage = settings.defaultSecretStorage;
     enabledGenerativeProviders = List<GenerativeProvider>.from(settings.enabledGenerativeProviders);
     enabledDecisionProviders = List<DecisionProvider>.from(settings.enabledDecisionProviders);
-    defaultModelTier = settings.defaultModelTier;
-    defaultReasoningEffort = settings.defaultReasoningEffort;
+    defaultCreationProvider = settings.defaultCreationProvider;
+    defaultCreationModel = settings.defaultCreationModel;
+    defaultCreationEffort = settings.defaultCreationEffort;
+    defaultRagProvider = settings.defaultRagProvider;
+    defaultRagModel = settings.defaultRagModel;
+    defaultRagEffort = settings.defaultRagEffort;
+    defaultDecisionProvider = settings.defaultDecisionProvider;
+    defaultDecisionModel = settings.defaultDecisionModel;
     useVertexAi = settings.useVertexAi;
-    defaultDeploymentTarget = settings.defaultDeploymentTarget;
-    portfolioDeploymentTarget = settings.portfolioDeploymentTarget;
     demoPanelIsolatedNetwork = true;
     dataPlaneRateLimitPerMin = settings.dataPlaneRateLimitPerMin;
     ollamaBaseUrl = settings.ollamaBaseUrl;
@@ -196,11 +221,15 @@ class ConfigurationViewModel extends ChangeNotifier {
         defaultSecretStorage: defaultSecretStorage,
         enabledGenerativeProviders: enabledGenerativeProviders,
         enabledDecisionProviders: enabledDecisionProviders,
-        defaultModelTier: defaultModelTier,
-        defaultReasoningEffort: defaultReasoningEffort,
+        defaultCreationProvider: defaultCreationProvider,
+        defaultCreationModel: defaultCreationModel.trim(),
+        defaultCreationEffort: defaultCreationEffort,
+        defaultRagProvider: defaultRagProvider,
+        defaultRagModel: defaultRagModel.trim(),
+        defaultRagEffort: defaultRagEffort,
+        defaultDecisionProvider: defaultDecisionProvider,
+        defaultDecisionModel: defaultDecisionModel.trim(),
         useVertexAi: useVertexAi,
-        defaultDeploymentTarget: defaultDeploymentTarget,
-        portfolioDeploymentTarget: portfolioDeploymentTarget,
         demoPanelIsolatedNetwork: demoPanelIsolatedNetwork,
         dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin,
         ollamaBaseUrl: ollamaBaseUrl.trim(),
@@ -310,22 +339,61 @@ class ConfigurationViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDefaultModelTier(ModelTier tier) {
-    defaultModelTier = tier;
-    final String activeProvider = useVertexAi
-        ? GenerativeProvider.vertexAi.value
-        : GenerativeProvider.geminiAiStudio.value;
-    final List<ReasoningEffort> allowed = supportedEffortsFor(provider: activeProvider);
-    if (!allowed.contains(defaultReasoningEffort)) {
-      defaultReasoningEffort = allowed.contains(ReasoningEffort.medium)
+  void setDefaultCreationProvider(GenerativeProvider provider) {
+    defaultCreationProvider = provider;
+    final List<ReasoningEffort> allowed = supportedEffortsFor(
+      provider: provider.value,
+      modelName: defaultCreationModel,
+    );
+    if (!allowed.contains(defaultCreationEffort)) {
+      defaultCreationEffort = allowed.contains(ReasoningEffort.medium)
           ? ReasoningEffort.medium
           : allowed.first;
     }
     notifyListeners();
   }
 
-  void setDefaultReasoningEffort(ReasoningEffort effort) {
-    defaultReasoningEffort = effort;
+  void setDefaultCreationModel(String model) {
+    defaultCreationModel = model;
+    final List<ReasoningEffort> allowed = supportedEffortsFor(
+      provider: defaultCreationProvider.value,
+      modelName: model,
+    );
+    if (!allowed.contains(defaultCreationEffort)) {
+      defaultCreationEffort = allowed.contains(ReasoningEffort.medium)
+          ? ReasoningEffort.medium
+          : allowed.first;
+    }
+    notifyListeners();
+  }
+
+  void setDefaultCreationEffort(ReasoningEffort effort) {
+    defaultCreationEffort = effort;
+    notifyListeners();
+  }
+
+  void setDefaultRagProvider(GenerativeProvider provider) {
+    defaultRagProvider = provider;
+    notifyListeners();
+  }
+
+  void setDefaultRagModel(String model) {
+    defaultRagModel = model;
+    notifyListeners();
+  }
+
+  void setDefaultRagEffort(ReasoningEffort effort) {
+    defaultRagEffort = effort;
+    notifyListeners();
+  }
+
+  void setDefaultDecisionProvider(DecisionProvider provider) {
+    defaultDecisionProvider = provider;
+    notifyListeners();
+  }
+
+  void setDefaultDecisionModel(String model) {
+    defaultDecisionModel = model;
     notifyListeners();
   }
 
@@ -356,16 +424,6 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   void setUseVertexAi(bool value) {
     useVertexAi = value;
-    notifyListeners();
-  }
-
-  void setDefaultDeploymentTarget(DeploymentTarget target) {
-    defaultDeploymentTarget = target;
-    notifyListeners();
-  }
-
-  void setPortfolioDeploymentTarget(DeploymentTarget target) {
-    portfolioDeploymentTarget = target;
     notifyListeners();
   }
 

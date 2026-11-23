@@ -485,15 +485,6 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    SwitchListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Permitir modo Sandbox iframe HTML aislado'),
-                      value: sec.sandboxHtmlAllowed,
-                      onChanged: (bool val) =>
-                          vm.updateSectionSandboxHtml(sec.sectionId, val),
-                    ),
                     const Divider(height: 18),
                     ...sec.widgets.map((WidgetBlueprint widgetSpec) {
                       final InferenceBinding? binding = vm.bindingForWidget(widgetSpec);
@@ -531,9 +522,6 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                                   binding.primaryProvider,
                                   modelName: binding.modelName,
                                 ),
-                        onByokChanged: binding == null
-                            ? null
-                            : (bool v) => vm.toggleBindingVisitorByok(binding, v),
                         onAddDecisionQuestion: binding == null
                             ? null
                             : (String qId, DecisionQuestionType type, String instr) =>
@@ -759,7 +747,6 @@ class _WidgetBindingEditorCard extends StatelessWidget {
     required this.onModelChanged,
     required this.onEffortChanged,
     required this.onProbeEndpoint,
-    required this.onByokChanged,
     required this.onAddDecisionQuestion,
   });
 
@@ -776,7 +763,6 @@ class _WidgetBindingEditorCard extends StatelessWidget {
   final ValueChanged<String>? onModelChanged;
   final ValueChanged<ReasoningEffort>? onEffortChanged;
   final VoidCallback? onProbeEndpoint;
-  final ValueChanged<bool>? onByokChanged;
   final void Function(String qId, DecisionQuestionType type, String instructions)?
       onAddDecisionQuestion;
 
@@ -953,14 +939,6 @@ class _WidgetBindingEditorCard extends StatelessWidget {
                         )
                       : const Icon(Icons.radar_outlined, size: 16),
                   label: const Text('Probar / Modelos'),
-                ),
-              if (activeBinding != null &&
-                  (widgetSpec.engineType == InferenceEngineType.generativeRag ||
-                      widgetSpec.engineType == InferenceEngineType.scheduledExtractor))
-                FilterChip(
-                  label: const Text('Permitir BYOK del Visitante'),
-                  selected: activeBinding.allowVisitorByok,
-                  onSelected: (bool v) => onByokChanged?.call(v),
                 ),
             ],
           ),

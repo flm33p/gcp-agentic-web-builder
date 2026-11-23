@@ -1,13 +1,18 @@
-"""Agentic /plan harness proposing editable SiteBlueprints persisted to Firestore."""
+"""Agentic /plan harness proposing real LLM-generated SiteBlueprints persisted to Firestore."""
 
 from __future__ import annotations
 
+import json
+import re
 import time
 import uuid
 from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.core.exceptions import ProviderExecutionError
+from app.core.exceptions import DomainError, ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import PlanSiteRequest, PlanSiteResponse
 from app.schemas.blueprint import (
@@ -20,10 +25,13 @@ from app.schemas.blueprint import (
 )
 from app.schemas.common import (
     DecisionQuestionType,
+    DeploymentTarget,
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
+    ModelTier,
     PlannedSectionType,
+    ReasoningEffort,
     SourceType,
     StorageStrategy,
 )
@@ -31,12 +39,121 @@ from app.schemas.inference import (
     DecisionQuestionSpec,
     GenerativeSynthesisRequest,
     InferenceBinding,
+    supported_efforts_for_model,
+)
+from app.services.json_utils import extract_json_object
+from app.services.readiness import (
+    check_cloudflare_ready,
+    check_decision_provider_ready,
+    check_generative_provider_ready,
 )
 from app.services.site_service import SiteService
 
+_VALID_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_VALID_FIELD_TYPES = frozenset(
+    {"string", "number", "boolean", "string_array", "datetime", "url"}
+)
+
+_SECTION_DEFAULTS: dict[PlannedSectionType, dict[str, Any]] = {
+    PlannedSectionType.CATALOG_DB: {
+        "section_id": "sec-catalog",
+        "widget_id": "catalog-grid",
+        "widget_type": "FilterableCardGrid",
+        "storage_strategy": StorageStrategy.FIRESTORE_COLLECTION,
+        "engine_type": InferenceEngineType.DATABASE_ONLY,
+        "layout_variant": "bento-grid",
+        "title_es": "Catálogo Estructurado",
+        "title_en": "Structured Catalog",
+        "widget_title_es": "Tarjetas Filtrables",
+        "widget_title_en": "Filterable Cards",
+        "purpose_instructions": (
+            "Mostrar fichas estructuradas y filtrables por etiquetas directamente desde Firestore a 0 tokens."
+        ),
+        "rationale": "Structured items filtered at 0 AI tokens directly via Firestore.",
+    },
+    PlannedSectionType.DECISION_EVALUATOR: {
+        "section_id": "sec-decision",
+        "widget_id": "system1-evaluator",
+        "widget_type": "SemaphoreEvaluator",
+        "storage_strategy": StorageStrategy.STATIC_CDN,
+        "engine_type": InferenceEngineType.DECISION_MODEL,
+        "layout_variant": "split-panel",
+        "title_es": "Evaluador Instantáneo",
+        "title_en": "Instant Evaluator",
+        "widget_title_es": "Semáforo Calibrado",
+        "widget_title_en": "Calibrated Semaphore",
+        "purpose_instructions": (
+            "Evaluar entradas del visitante frente a criterios calibrados con semáforo y probabilidades."
+        ),
+        "rationale": "Uses single-pass Decision Model with 0 output tokens and calibrated probabilities.",
+    },
+    PlannedSectionType.RAG_ASSISTANT: {
+        "section_id": "sec-rag",
+        "widget_id": "rag-assistant",
+        "widget_type": "RagSynthesisBox",
+        "storage_strategy": StorageStrategy.FIRESTORE_VECTOR_RAG,
+        "engine_type": InferenceEngineType.GENERATIVE_RAG,
+        "layout_variant": "interactive-island",
+        "title_es": "Asistente Documental RAG",
+        "title_en": "Document RAG Assistant",
+        "widget_title_es": "Síntesis Adaptada",
+        "widget_title_en": "Tailored Synthesis",
+        "purpose_instructions": (
+            "Responder y sintetizar propuestas personalizadas ancladas exclusivamente en los documentos indexados."
+        ),
+        "rationale": "Synthesizes personalized output grounded in Firestore Vector Search.",
+    },
+    PlannedSectionType.MEDIA_GALLERY: {
+        "section_id": "sec-media",
+        "widget_id": "media-showcase",
+        "widget_type": "MediaGalleryIsland",
+        "storage_strategy": StorageStrategy.STATIC_CDN,
+        "engine_type": InferenceEngineType.DATABASE_ONLY,
+        "layout_variant": "media-showcase",
+        "title_es": "Galería Multimedia & Demos CDN",
+        "title_en": "Multimedia Gallery & CDN Demos",
+        "widget_title_es": "Imágenes y Vídeos del Proyecto",
+        "widget_title_en": "Project Images & Videos",
+        "purpose_instructions": (
+            "Presentar los vídeos e imágenes subidos a Cloud Storage CDN con previsualización optimizada."
+        ),
+        "rationale": "Displays uploaded GCS Signed URL images and videos directly from CDN at 0 tokens.",
+    },
+    PlannedSectionType.SANDBOX_HTML: {
+        "section_id": "sec-sandbox",
+        "widget_id": "sandbox-block",
+        "widget_type": "SandboxIframeBlock",
+        "storage_strategy": StorageStrategy.STATIC_CDN,
+        "engine_type": InferenceEngineType.DATABASE_ONLY,
+        "layout_variant": "full-width",
+        "title_es": "Bloque Interactivo Sandbox HTML",
+        "title_en": "Interactive Sandbox HTML Block",
+        "widget_title_es": "Widget HTML Aislado",
+        "widget_title_en": "Isolated HTML Widget",
+        "purpose_instructions": (
+            "Renderizar un widget HTML interactivo autocontenido dentro de un iframe con CSP estricta."
+        ),
+        "rationale": "Renders custom generated HTML inside a strict CSP sandboxed iframe.",
+    },
+}
+
+
+def _sanitize_identifier(raw: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", (raw or "").strip().lower()).strip("_")
+    if not cleaned or not cleaned[0].isalpha():
+        cleaned = f"{fallback}_{cleaned}".strip("_") if cleaned else fallback
+    cleaned = cleaned[:64]
+    return cleaned if _VALID_IDENT_RE.match(cleaned) else fallback
+
+
+def _derive_subdomain(site_id: str) -> str:
+    slug = re.sub(r"[^a-z0-9-]+", "-", site_id.lower()).strip("-")
+    slug = re.sub(r"-{2,}", "-", slug)[:63].strip("-")
+    return slug or "site"
+
 
 class PlannerService:
-    """Control Plane /plan agent analyzing context sources into SiteBlueprints."""
+    """Control Plane /plan agent calling the Creation LLM to build SiteBlueprints."""
 
     def __init__(
         self,
@@ -48,119 +165,435 @@ class PlannerService:
         self.gateway = gateway
         self.site_service = site_service
 
-    @staticmethod
-    def _detect_recommended_sections(
-        body: PlanSiteRequest,
-    ) -> set[PlannedSectionType]:
-        """Recommend required sections based on goal prompt, context sources, and uploaded media."""
-        if body.requested_sections:
-            return set(body.requested_sections)
-
-        goal_lower = body.goal_prompt.lower()
-        has_media = any(s.source_type == SourceType.MEDIA_ASSET for s in body.sources)
-        has_docs_or_repos = any(
-            s.source_type
-            in {
-                SourceType.GITHUB_REPO,
-                SourceType.PDF_DOCUMENT,
-                SourceType.MARKDOWN_URL,
-                SourceType.RAW_TEXT,
-            }
-            for s in body.sources
-        )
-        wants_decision = any(
-            kw in goal_lower
-            for kw in (
-                "system 1",
-                "semaforo",
-                "semáforo",
-                "comparador",
-                "comparator",
-                "rubric",
-                "rúbrica",
-                "clef",
-                "jev",
-                "decision",
-                "score",
-                "evalua",
-            )
-        )
-        wants_sandbox = any(
-            kw in goal_lower for kw in ("sandbox", "iframe", "html libre", "custom html")
-        )
-
-        recommended: set[PlannedSectionType] = {
-            PlannedSectionType.CATALOG_DB,
-            PlannedSectionType.RAG_ASSISTANT,
-        }
-        if wants_decision or not has_docs_or_repos:
-            recommended.add(PlannedSectionType.DECISION_EVALUATOR)
-        if has_media or any(
-            kw in goal_lower for kw in ("video", "vídeo", "imagen", "galería", "gallery", "media")
+    def _resolve_creation_engine(
+        self, body: PlanSiteRequest
+    ) -> tuple[GenerativeProvider, str, ReasoningEffort]:
+        provider = body.planner_provider or self.settings.creation_default_provider
+        if body.planner_model:
+            model = body.planner_model
+        elif (
+            body.planner_provider is None
+            and "planner_model_tier" not in body.model_fields_set
+        ) or (
+            body.planner_provider is None
+            and provider == self.settings.creation_default_provider
+            and provider not in {GenerativeProvider.GEMINI_AI_STUDIO, GenerativeProvider.VERTEX_AI}
         ):
-            recommended.add(PlannedSectionType.MEDIA_GALLERY)
-        if wants_sandbox:
-            recommended.add(PlannedSectionType.SANDBOX_HTML)
+            model = self.settings.creation_default_model
+        else:
+            model = self.gateway.generative_gateway.default_model_for(
+                provider, InferencePlane.CONTROL_PLANE, body.planner_model_tier
+            )
 
-        return recommended
+        effort = (
+            body.planner_effort
+            if "planner_effort" in body.model_fields_set
+            else self.settings.creation_default_effort
+        )
+        allowed = supported_efforts_for_model(
+            model, body.planner_model_tier, provider=provider.value
+        )
+        if effort not in allowed:
+            effort = (
+                ReasoningEffort.HIGH
+                if ReasoningEffort.HIGH in allowed
+                else (
+                    ReasoningEffort.MEDIUM
+                    if ReasoningEffort.MEDIUM in allowed
+                    else allowed[0]
+                )
+            )
+        return provider, model, effort
+
+    def _resolve_rag_engine(
+        self, body: PlanSiteRequest
+    ) -> tuple[GenerativeProvider, str, ReasoningEffort]:
+        provider = body.rag_provider or self.settings.rag_default_provider
+        if body.rag_model:
+            model = body.rag_model
+        elif body.rag_provider is None:
+            model = self.settings.rag_default_model
+        else:
+            model = self.gateway.generative_gateway.default_model_for(
+                provider, InferencePlane.DATA_PLANE, body.planner_model_tier
+            )
+        effort = body.rag_effort or self.settings.rag_default_effort
+        allowed = supported_efforts_for_model(
+            model, ModelTier.LOW, provider=provider.value
+        )
+        if effort not in allowed:
+            effort = (
+                ReasoningEffort.MEDIUM
+                if ReasoningEffort.MEDIUM in allowed
+                else allowed[0]
+            )
+        return provider, model, effort
+
+    def _validate_prerequisites(
+        self,
+        body: PlanSiteRequest,
+        *,
+        creation_provider: GenerativeProvider,
+        rag_provider: GenerativeProvider,
+        decision_provider: Any,
+        check_rag: bool,
+        check_decision: bool,
+    ) -> None:
+        errors: list[str] = []
+        missing: list[str] = []
+
+        creation_ok, creation_missing = check_generative_provider_ready(
+            self.settings, creation_provider
+        )
+        if not creation_ok:
+            missing.extend(creation_missing)
+            errors.append(
+                f"Motor de Creación ({creation_provider.value}) no configurado: "
+                f"faltan {', '.join(creation_missing)}."
+            )
+
+        if body.deployment_target in {
+            DeploymentTarget.CLOUDFLARE_EDGE,
+            DeploymentTarget.HYBRID_LOAD_BALANCED,
+        }:
+            if not body.subdomain:
+                missing.append("SUBDOMAIN")
+                errors.append(
+                    "Se requiere un subdominio válido para la topología "
+                    f"{body.deployment_target.value}."
+                )
+            cf_ok, cf_missing = check_cloudflare_ready(self.settings)
+            if not cf_ok:
+                missing.extend(cf_missing)
+                errors.append(
+                    f"Cloudflare no configurado ({', '.join(cf_missing)}) para la "
+                    f"topología {body.deployment_target.value}."
+                )
+
+        if check_rag:
+            rag_ok, rag_missing = check_generative_provider_ready(
+                self.settings, rag_provider
+            )
+            if not rag_ok:
+                missing.extend(rag_missing)
+                errors.append(
+                    f"Motor de RAG ({rag_provider.value}) no configurado: "
+                    f"faltan {', '.join(rag_missing)}."
+                )
+
+        if check_decision:
+            dec_ok, dec_missing = check_decision_provider_ready(
+                self.settings, decision_provider
+            )
+            if not dec_ok:
+                missing.extend(dec_missing)
+                errors.append(
+                    f"Motor de Decisión ({decision_provider.value}) no configurado: "
+                    f"faltan {', '.join(dec_missing)}."
+                )
+
+        if errors:
+            raise DomainError(
+                " ".join(errors),
+                status_code=422,
+                error_code="missing_prerequisites",
+                details={
+                    "missing": list(dict.fromkeys(missing)),
+                    "errors": errors,
+                },
+            )
+
+    @staticmethod
+    def _build_planner_prompt(body: PlanSiteRequest, effective_subdomain: str) -> str:
+        sources_summary = [
+            {
+                "source_id": s.source_id,
+                "source_type": s.source_type.value,
+                "title": s.title or s.source_id,
+                "uri_or_ref": s.uri_or_ref[:240],
+            }
+            for s in body.sources[:15]
+        ]
+        requested = [s.value for s in body.requested_sections]
+        return (
+            "Design a complete JSON SiteBlueprint architecture for an Astro + React + Firestore "
+            "website. Return ONLY a single valid JSON object (no markdown prose outside JSON) with keys:\n"
+            "{\n"
+            '  "site_description": "concise description <= 400 chars",\n'
+            '  "planner_rationale": "architectural summary <= 800 chars",\n'
+            '  "collections": [\n'
+            "    {\n"
+            '      "collection_name": "snake_case_name",\n'
+            '      "purpose": "purpose description",\n'
+            '      "fields": [{"name": "title", "field_type": "string", "filterable": true, "sortable": true, "required": true, "description": "..."}]\n'
+            "    }\n"
+            "  ],\n"
+            '  "sections": [\n'
+            "    {\n"
+            '      "section_type": "catalog_db|decision_evaluator|rag_assistant|media_gallery|sandbox_html",\n'
+            '      "enabled": true,\n'
+            '      "title_es": "...",\n'
+            '      "title_en": "...",\n'
+            '      "layout_variant": "bento-grid|split-panel|interactive-island|media-showcase|full-width",\n'
+            '      "purpose_instructions": "editable functional prompt/instructions for this block",\n'
+            '      "widget_title_es": "...",\n'
+            '      "widget_title_en": "...",\n'
+            '      "rationale": "..."\n'
+            "    }\n"
+            "  ],\n"
+            '  "evaluator_criteria": [\n'
+            "    {\n"
+            '      "question_id": "snake_id",\n'
+            '      "type": "noul|choice|score",\n'
+            '      "instructions": "...",\n'
+            '      "noul_true_description": null,\n'
+            '      "noul_false_description": null,\n'
+            '      "choice_criteria": null,\n'
+            '      "score_criteria": ["Weak", "Medium", "Strong"]\n'
+            "    }\n"
+            "  ]\n"
+            "}\n\n"
+            f"Input specification:\n"
+            f"- site_id: {body.site_id}\n"
+            f"- subdomain: {effective_subdomain}\n"
+            f"- site_title: {body.site_title}\n"
+            f"- goal_prompt: {body.goal_prompt}\n"
+            f"- theme: {body.preferred_theme.value}\n"
+            f"- deployment_target: {body.deployment_target.value}\n"
+            f"- locales: {[loc.value for loc in body.supported_locales]}\n"
+            f"- requested_sections (empty means choose best sections): {requested}\n"
+            f"- sources: {json.dumps(sources_summary, ensure_ascii=False)}\n"
+        )
+
+    @staticmethod
+    def _parse_collections(
+        body: PlanSiteRequest, raw_collections: Any
+    ) -> list[FirestoreCollectionSchema]:
+        parsed: list[FirestoreCollectionSchema] = []
+        seen_names: set[str] = set()
+        if isinstance(raw_collections, list):
+            for idx, item in enumerate(raw_collections[:5]):
+                if not isinstance(item, dict):
+                    continue
+                col_name = _sanitize_identifier(
+                    str(item.get("collection_name") or ""), f"items_{idx + 1}"
+                )
+                if col_name in seen_names:
+                    continue
+                seen_names.add(col_name)
+
+                raw_fields = item.get("fields")
+                fields: list[CollectionFieldSpec] = []
+                seen_fields: set[str] = set()
+                if isinstance(raw_fields, list):
+                    for f_idx, rf in enumerate(raw_fields[:12]):
+                        if not isinstance(rf, dict):
+                            continue
+                        f_name = _sanitize_identifier(
+                            str(rf.get("name") or ""), f"field_{f_idx + 1}"
+                        )
+                        if f_name in seen_fields:
+                            continue
+                        seen_fields.add(f_name)
+                        raw_type = str(rf.get("field_type") or "string").strip()
+                        f_type = raw_type if raw_type in _VALID_FIELD_TYPES else "string"
+                        fields.append(
+                            CollectionFieldSpec(
+                                name=f_name,
+                                field_type=f_type,  # type: ignore[arg-type]
+                                filterable=bool(rf.get("filterable", False)),
+                                sortable=bool(rf.get("sortable", False)),
+                                required=bool(rf.get("required", True)),
+                                description=str(rf.get("description") or "")[:512],
+                            )
+                        )
+                if not fields:
+                    fields = [
+                        CollectionFieldSpec(
+                            name="title",
+                            field_type="string",
+                            filterable=True,
+                            sortable=True,
+                            description="Primary item headline",
+                        ),
+                        CollectionFieldSpec(
+                            name="tags",
+                            field_type="string_array",
+                            filterable=True,
+                            description="Filterable tags",
+                        ),
+                        CollectionFieldSpec(
+                            name="summary",
+                            field_type="string",
+                            description="Concise summary",
+                        ),
+                    ]
+                purpose = str(
+                    item.get("purpose")
+                    or "Zero-token filterable catalog served directly from Firestore."
+                ).strip()[:512]
+                parsed.append(
+                    FirestoreCollectionSchema(
+                        collection_name=col_name,
+                        firestore_path_template=f"sites/{body.site_id}/collections/{col_name}",
+                        purpose=purpose or "Firestore collection",
+                        fields=fields,
+                        zero_token_runtime=True,
+                    )
+                )
+
+        if not parsed:
+            default_col = (
+                "news"
+                if any(s.source_type == SourceType.MARKDOWN_URL for s in body.sources)
+                and "news" in body.goal_prompt.lower()
+                else "projects"
+            )
+            parsed.append(
+                FirestoreCollectionSchema(
+                    collection_name=default_col,
+                    firestore_path_template=f"sites/{body.site_id}/collections/{default_col}",
+                    purpose="Zero-token filterable item catalog served directly from Firestore.",
+                    fields=[
+                        CollectionFieldSpec(
+                            name="title",
+                            field_type="string",
+                            filterable=True,
+                            sortable=True,
+                            description="Primary item headline",
+                        ),
+                        CollectionFieldSpec(
+                            name="tags",
+                            field_type="string_array",
+                            filterable=True,
+                            description="Filterable technology or category tags",
+                        ),
+                        CollectionFieldSpec(
+                            name="summary",
+                            field_type="string",
+                            filterable=False,
+                            description="Concise bilingual description",
+                        ),
+                    ],
+                    zero_token_runtime=True,
+                )
+            )
+        return parsed
+
+    @staticmethod
+    def _parse_evaluator_criteria(
+        raw_criteria: Any, goal_prompt: str
+    ) -> list[DecisionQuestionSpec]:
+        questions: list[DecisionQuestionSpec] = []
+        seen_ids: set[str] = set()
+        if isinstance(raw_criteria, list):
+            for idx, item in enumerate(raw_criteria[:10]):
+                if not isinstance(item, dict):
+                    continue
+                raw_qid = str(item.get("question_id") or f"criterion_{idx + 1}")
+                qid = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_qid).strip("_-")[:64]
+                if not qid or qid in seen_ids:
+                    qid = f"criterion_{idx + 1}"
+                seen_ids.add(qid)
+                candidate = {
+                    "question_id": qid,
+                    "type": str(item.get("type") or "score").strip().lower(),
+                    "instructions": str(
+                        item.get("instructions") or f"Evaluate against goal: {goal_prompt}"
+                    ).strip()[:4000],
+                    "noul_true_description": item.get("noul_true_description"),
+                    "noul_false_description": item.get("noul_false_description"),
+                    "choice_criteria": item.get("choice_criteria"),
+                    "score_criteria": item.get("score_criteria"),
+                }
+                try:
+                    questions.append(DecisionQuestionSpec.model_validate(candidate))
+                except ValidationError:
+                    continue
+
+        if not questions:
+            questions.append(
+                DecisionQuestionSpec(
+                    question_id="overall_fit",
+                    type=DecisionQuestionType.SCORE,
+                    instructions=(
+                        f"Rate the evaluated item quality/fit for: {goal_prompt[:300]}"
+                    ),
+                    score_criteria=[
+                        "Weak / below baseline criteria",
+                        "Medium / balanced trade-offs",
+                        "Strong / exceeds baseline criteria",
+                    ],
+                )
+            )
+        return questions
 
     async def plan_site(self, body: PlanSiteRequest) -> PlanSiteResponse:
-        """Analyze heterogeneous sources on Control Plane and propose an editable SiteBlueprint."""
+        """Analyze sources with the real Creation LLM and persist an editable SiteBlueprint."""
         started = time.perf_counter()
         now = datetime.now(UTC)
 
-        decision_provider = body.preferred_decision_provider
-        decision_model = self.gateway.decision_gateway.default_model_for(decision_provider)
-        gen_provider = (
-            body.planner_provider
-            or self.gateway.generative_gateway.resolve_default_provider(
-                plane=InferencePlane.CONTROL_PLANE
+        creation_provider, creation_model, creation_effort = self._resolve_creation_engine(body)
+        rag_provider, rag_model, rag_effort = self._resolve_rag_engine(body)
+        decision_provider = (
+            body.preferred_decision_provider
+            if "preferred_decision_provider" in body.model_fields_set
+            else self.settings.decision_default_provider
+        )
+        decision_model = (
+            body.decision_model
+            or (
+                self.settings.decision_default_model
+                if decision_provider == self.settings.decision_default_provider
+                else self.gateway.decision_gateway.default_model_for(decision_provider)
             )
         )
-        gen_model = body.planner_model or self.gateway.generative_gateway.default_model_for(
-            gen_provider, InferencePlane.CONTROL_PLANE, body.planner_model_tier
+
+        # Pre-flight validation before invoking Creation LLM
+        self._validate_prerequisites(
+            body,
+            creation_provider=creation_provider,
+            rag_provider=rag_provider,
+            decision_provider=decision_provider,
+            check_rag=PlannedSectionType.RAG_ASSISTANT in body.requested_sections,
+            check_decision=PlannedSectionType.DECISION_EVALUATOR in body.requested_sections,
         )
 
-        recommended_types = self._detect_recommended_sections(body)
-        has_media_sources = any(s.source_type == SourceType.MEDIA_ASSET for s in body.sources)
+        effective_subdomain = body.subdomain or _derive_subdomain(body.site_id)
+        planner_prompt = self._build_planner_prompt(body, effective_subdomain)
 
-        # Structural collection recommended for 0-token runtime filtering
-        collection_name = (
-            "news"
-            if any(s.source_type == SourceType.MARKDOWN_URL for s in body.sources)
-            and "news" in body.goal_prompt.lower()
-            else "projects"
-        )
-        collections = [
-            FirestoreCollectionSchema(
-                collection_name=collection_name,
-                firestore_path_template=f"sites/{body.site_id}/collections/{collection_name}",
-                purpose="Zero-token filterable item catalog served directly from Firestore.",
-                fields=[
-                    CollectionFieldSpec(
-                        name="title",
-                        field_type="string",
-                        filterable=True,
-                        sortable=True,
-                        description="Primary item headline",
-                    ),
-                    CollectionFieldSpec(
-                        name="tags",
-                        field_type="string_array",
-                        filterable=True,
-                        description="Filterable technology or category tags",
-                    ),
-                    CollectionFieldSpec(
-                        name="summary",
-                        field_type="string",
-                        filterable=False,
-                        description="Concise bilingual description",
-                    ),
-                ],
-                zero_token_runtime=True,
+        # Real Creation LLM invocation: explicit failure if LLM fails or returns invalid JSON
+        synth = await self.gateway.synthesize(
+            GenerativeSynthesisRequest(
+                site_id=body.site_id,
+                widget_id="planner-harness",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=creation_provider,
+                model_name=creation_model,
+                model_tier=body.planner_model_tier,
+                reasoning_effort=creation_effort,
+                system_instruction=(
+                    "You are a senior GCP & Astro web architect. "
+                    "Respond strictly with valid JSON matching the requested schema."
+                ),
+                prompt=planner_prompt,
+                temperature=0.2,
+                max_output_tokens=2048,
+                fallback_providers=[],
+                use_cache=False,
             )
-        ]
+        )
 
+        try:
+            plan_json = extract_json_object(synth.output_text)
+        except ValueError as exc:
+            raise ProviderExecutionError(
+                f"Creation LLM ({creation_provider.value}) did not return valid JSON for /plan: {exc}",
+                details={"provider": creation_provider.value, "model": synth.model_used},
+            ) from exc
+
+        collections = self._parse_collections(body, plan_json.get("collections"))
+        primary_collection = collections[0].collection_name
         rag_index_id = f"{body.site_id}-rag-primary"
         rag_indexes = [
             RagIndexConfig(
@@ -174,260 +607,250 @@ class PlannerService:
             )
         ]
 
+        has_media_sources = any(s.source_type == SourceType.MEDIA_ASSET for s in body.sources)
+        raw_sections = plan_json.get("sections")
+        llm_sections_by_type: dict[PlannedSectionType, dict[str, Any]] = {}
+        ordered_types: list[PlannedSectionType] = []
+        if isinstance(raw_sections, list):
+            for entry in raw_sections:
+                if not isinstance(entry, dict):
+                    continue
+                raw_type = str(entry.get("section_type") or "").strip().lower()
+                try:
+                    sec_type = PlannedSectionType(raw_type)
+                except ValueError:
+                    continue
+                if sec_type not in llm_sections_by_type:
+                    llm_sections_by_type[sec_type] = entry
+                    ordered_types.append(sec_type)
+
+        if body.requested_sections:
+            for req_type in body.requested_sections:
+                if req_type not in ordered_types:
+                    ordered_types.append(req_type)
+        elif not ordered_types:
+            ordered_types = [
+                PlannedSectionType.CATALOG_DB,
+                PlannedSectionType.RAG_ASSISTANT,
+                PlannedSectionType.DECISION_EVALUATOR,
+            ]
+
+        if has_media_sources and PlannedSectionType.MEDIA_GALLERY not in ordered_types:
+            ordered_types.append(PlannedSectionType.MEDIA_GALLERY)
+
+        # Compute enabled flags honoring explicit requested_sections and media_asset rule
+        enabled_by_type: dict[PlannedSectionType, bool] = {}
+        for sec_type in ordered_types:
+            if body.requested_sections:
+                enabled_by_type[sec_type] = (
+                    sec_type in body.requested_sections
+                    or (has_media_sources and sec_type == PlannedSectionType.MEDIA_GALLERY)
+                )
+            else:
+                llm_entry = llm_sections_by_type.get(sec_type, {})
+                enabled_by_type[sec_type] = bool(llm_entry.get("enabled", True)) or (
+                    has_media_sources and sec_type == PlannedSectionType.MEDIA_GALLERY
+                )
+
+        # If AI auto-detected RAG or Evaluator, validate their prerequisites now
+        if not body.requested_sections:
+            self._validate_prerequisites(
+                body,
+                creation_provider=creation_provider,
+                rag_provider=rag_provider,
+                decision_provider=decision_provider,
+                check_rag=enabled_by_type.get(PlannedSectionType.RAG_ASSISTANT, False),
+                check_decision=enabled_by_type.get(
+                    PlannedSectionType.DECISION_EVALUATOR, False
+                ),
+            )
+
+        evaluator_questions = self._parse_evaluator_criteria(
+            plan_json.get("evaluator_criteria"), body.goal_prompt
+        )
+
         db_binding_id = f"{body.site_id}-binding-db"
         dec_binding_id = f"{body.site_id}-binding-decision"
         rag_binding_id = f"{body.site_id}-binding-rag"
         media_binding_id = f"{body.site_id}-binding-media"
         sandbox_binding_id = f"{body.site_id}-binding-sandbox"
 
-        inference_bindings = [
-            InferenceBinding(
-                binding_id=db_binding_id,
-                widget_id="catalog-grid",
-                plane=InferencePlane.DATA_PLANE,
-                engine_type=InferenceEngineType.DATABASE_ONLY,
-                primary_provider="firestore_native",
-                model_name="firestore-query-v1",
-                rag_collection=collection_name,
-            ),
-            InferenceBinding(
-                binding_id=dec_binding_id,
-                widget_id="system1-evaluator",
-                plane=InferencePlane.DATA_PLANE,
-                engine_type=InferenceEngineType.DECISION_MODEL,
-                primary_provider=decision_provider,
-                model_name=decision_model,
-                decision_questions=[
-                    DecisionQuestionSpec(
-                        question_id="overall_fit",
-                        type=DecisionQuestionType.SCORE,
-                        instructions=(
-                            "Rate the evaluated item quality/fit against the user rubric."
-                        ),
-                        score_criteria=[
-                            "Weak / below baseline criteria",
-                            "Medium / balanced trade-offs",
-                            "Strong / exceeds baseline criteria",
-                        ],
-                    )
-                ],
-            ),
-            InferenceBinding(
-                binding_id=rag_binding_id,
-                widget_id="rag-assistant",
-                plane=InferencePlane.DATA_PLANE,
-                engine_type=InferenceEngineType.GENERATIVE_RAG,
-                primary_provider=(
-                    GenerativeProvider.VERTEX_AI
-                    if self.settings.use_vertex_ai
-                    else GenerativeProvider.GEMINI_AI_STUDIO
-                ),
-                model_name=self.settings.resolve_gemini_model(body.planner_model_tier),
-                model_tier=body.planner_model_tier,
-                reasoning_effort=body.planner_effort,
-                use_vertex_ai=self.settings.use_vertex_ai,
-                allow_visitor_byok=True,
-                rag_collection="rag_chunks",
-                top_k=4,
-            ),
-        ]
+        sections: list[SectionBlueprint] = []
+        inference_bindings: list[InferenceBinding] = []
+        seen_binding_ids: set[str] = set()
 
-        sections: list[SectionBlueprint] = [
-            SectionBlueprint(
-                section_id="sec-catalog",
-                section_type=PlannedSectionType.CATALOG_DB,
-                order=0,
-                title_es="Catálogo Estructurado",
-                title_en="Structured Catalog",
-                layout_variant="bento-grid",
-                storage_strategy=StorageStrategy.FIRESTORE_COLLECTION,
-                enabled=PlannedSectionType.CATALOG_DB in recommended_types,
-                recommended_by_ai=PlannedSectionType.CATALOG_DB in recommended_types,
-                widgets=[
-                    WidgetBlueprint(
-                        widget_id="catalog-grid",
-                        widget_type="FilterableCardGrid",
-                        title_es="Tarjetas Filtrables",
-                        title_en="Filterable Cards",
-                        storage_strategy=StorageStrategy.FIRESTORE_COLLECTION,
-                        engine_type=InferenceEngineType.DATABASE_ONLY,
-                        binding_id=db_binding_id,
-                        collection_name=collection_name,
-                        rationale="Structured items filtered at 0 AI tokens directly via Firestore.",
-                    )
-                ],
-            ),
-            SectionBlueprint(
-                section_id="sec-decision",
-                section_type=PlannedSectionType.DECISION_EVALUATOR,
-                order=1,
-                title_es="Evaluador Instantáneo (System 1)",
-                title_en="Instant Evaluator (System 1)",
-                layout_variant="split-panel",
-                storage_strategy=StorageStrategy.STATIC_CDN,
-                enabled=PlannedSectionType.DECISION_EVALUATOR in recommended_types,
-                recommended_by_ai=PlannedSectionType.DECISION_EVALUATOR in recommended_types,
-                widgets=[
-                    WidgetBlueprint(
-                        widget_id="system1-evaluator",
-                        widget_type="SemaphoreEvaluator",
-                        title_es="Semáforo Calibrado",
-                        title_en="Calibrated Semaphore",
-                        storage_strategy=StorageStrategy.STATIC_CDN,
-                        engine_type=InferenceEngineType.DECISION_MODEL,
-                        binding_id=dec_binding_id,
-                        rationale=(
-                            "Uses single-pass Decision Model (gemini-decision-1 / Clef / Jev) "
-                            "with 0 output tokens and calibrated probabilities."
-                        ),
-                    )
-                ],
-            ),
-            SectionBlueprint(
-                section_id="sec-rag",
-                section_type=PlannedSectionType.RAG_ASSISTANT,
-                order=2,
-                title_es="Asistente Documental RAG (System 2)",
-                title_en="Document RAG Assistant (System 2)",
-                layout_variant="interactive-island",
-                storage_strategy=StorageStrategy.FIRESTORE_VECTOR_RAG,
-                enabled=PlannedSectionType.RAG_ASSISTANT in recommended_types,
-                recommended_by_ai=PlannedSectionType.RAG_ASSISTANT in recommended_types,
-                widgets=[
-                    WidgetBlueprint(
-                        widget_id="rag-assistant",
-                        widget_type="RagSynthesisBox",
-                        title_es="Síntesis Adaptada",
-                        title_en="Tailored Synthesis",
-                        storage_strategy=StorageStrategy.FIRESTORE_VECTOR_RAG,
-                        engine_type=InferenceEngineType.GENERATIVE_RAG,
-                        binding_id=rag_binding_id,
-                        rag_index_id=rag_index_id,
-                        rationale="Synthesizes personalized output grounded in Firestore Vector Search.",
-                    )
-                ],
-            ),
-        ]
+        for sec_type in ordered_types:
+            defaults = _SECTION_DEFAULTS[sec_type]
+            llm_entry = llm_sections_by_type.get(sec_type, {})
+            is_enabled = enabled_by_type[sec_type]
+            if not is_enabled and sec_type in {
+                PlannedSectionType.MEDIA_GALLERY,
+                PlannedSectionType.SANDBOX_HTML,
+            } and sec_type not in llm_sections_by_type:
+                continue
 
-        if has_media_sources or PlannedSectionType.MEDIA_GALLERY in recommended_types:
-            inference_bindings.append(
-                InferenceBinding(
-                    binding_id=media_binding_id,
-                    widget_id="media-showcase",
-                    plane=InferencePlane.DATA_PLANE,
-                    engine_type=InferenceEngineType.DATABASE_ONLY,
-                    primary_provider="firestore_native",
-                    model_name="firestore-query-v1",
+            title_es = str(llm_entry.get("title_es") or defaults["title_es"]).strip()[:256]
+            title_en = str(llm_entry.get("title_en") or defaults["title_en"]).strip()[:256]
+            widget_title_es = str(
+                llm_entry.get("widget_title_es") or defaults["widget_title_es"]
+            ).strip()[:256]
+            widget_title_en = str(
+                llm_entry.get("widget_title_en") or defaults["widget_title_en"]
+            ).strip()[:256]
+            layout_variant = str(
+                llm_entry.get("layout_variant") or defaults["layout_variant"]
+            ).strip()[:64]
+            purpose_instructions = str(
+                llm_entry.get("purpose_instructions") or defaults["purpose_instructions"]
+            ).strip()[:4000]
+            rationale = str(
+                llm_entry.get("rationale") or defaults["rationale"]
+            ).strip()[:1000]
+
+            if sec_type == PlannedSectionType.CATALOG_DB:
+                binding_id = db_binding_id
+                col_ref: str | None = primary_collection
+                rag_idx_ref: str | None = None
+                if binding_id not in seen_binding_ids:
+                    seen_binding_ids.add(binding_id)
+                    inference_bindings.append(
+                        InferenceBinding(
+                            binding_id=binding_id,
+                            widget_id=defaults["widget_id"],
+                            plane=InferencePlane.DATA_PLANE,
+                            engine_type=InferenceEngineType.DATABASE_ONLY,
+                            primary_provider="firestore_native",
+                            model_name="firestore-query-v1",
+                            rag_collection=primary_collection,
+                        )
+                    )
+            elif sec_type == PlannedSectionType.DECISION_EVALUATOR:
+                binding_id = dec_binding_id
+                col_ref = None
+                rag_idx_ref = None
+                if binding_id not in seen_binding_ids:
+                    seen_binding_ids.add(binding_id)
+                    inference_bindings.append(
+                        InferenceBinding(
+                            binding_id=binding_id,
+                            widget_id=defaults["widget_id"],
+                            plane=InferencePlane.DATA_PLANE,
+                            engine_type=InferenceEngineType.DECISION_MODEL,
+                            primary_provider=decision_provider,
+                            model_name=decision_model,
+                            system_instructions=purpose_instructions,
+                            decision_questions=evaluator_questions,
+                        )
+                    )
+            elif sec_type == PlannedSectionType.RAG_ASSISTANT:
+                binding_id = rag_binding_id
+                col_ref = None
+                rag_idx_ref = rag_index_id
+                rag_lower = rag_model.lower()
+                rag_tier = (
+                    ModelTier.HIGH
+                    if "carbon" in rag_lower
+                    else (ModelTier.MID if "argon" in rag_lower else ModelTier.LOW)
                 )
-            )
+                if binding_id not in seen_binding_ids:
+                    seen_binding_ids.add(binding_id)
+                    inference_bindings.append(
+                        InferenceBinding(
+                            binding_id=binding_id,
+                            widget_id=defaults["widget_id"],
+                            plane=InferencePlane.DATA_PLANE,
+                            engine_type=InferenceEngineType.GENERATIVE_RAG,
+                            primary_provider=rag_provider,
+                            model_name=rag_model,
+                            model_tier=rag_tier,
+                            reasoning_effort=rag_effort,
+                            use_vertex_ai=(rag_provider == GenerativeProvider.VERTEX_AI),
+                            system_instructions=purpose_instructions,
+                            rag_collection="rag_chunks",
+                            top_k=4,
+                        )
+                    )
+            elif sec_type == PlannedSectionType.MEDIA_GALLERY:
+                binding_id = media_binding_id
+                col_ref = None
+                rag_idx_ref = None
+                if binding_id not in seen_binding_ids:
+                    seen_binding_ids.add(binding_id)
+                    inference_bindings.append(
+                        InferenceBinding(
+                            binding_id=binding_id,
+                            widget_id=defaults["widget_id"],
+                            plane=InferencePlane.DATA_PLANE,
+                            engine_type=InferenceEngineType.DATABASE_ONLY,
+                            primary_provider="firestore_native",
+                            model_name="firestore-query-v1",
+                        )
+                    )
+            else:
+                binding_id = sandbox_binding_id
+                col_ref = None
+                rag_idx_ref = None
+                if binding_id not in seen_binding_ids:
+                    seen_binding_ids.add(binding_id)
+                    inference_bindings.append(
+                        InferenceBinding(
+                            binding_id=binding_id,
+                            widget_id=defaults["widget_id"],
+                            plane=InferencePlane.DATA_PLANE,
+                            engine_type=InferenceEngineType.DATABASE_ONLY,
+                            primary_provider="firestore_native",
+                            model_name="firestore-query-v1",
+                            system_instructions=purpose_instructions,
+                        )
+                    )
+
             sections.append(
                 SectionBlueprint(
-                    section_id="sec-media",
-                    section_type=PlannedSectionType.MEDIA_GALLERY,
+                    section_id=defaults["section_id"],
+                    section_type=sec_type,
                     order=len(sections),
-                    title_es="Galería Multimedia & Demos CDN",
-                    title_en="Multimedia Gallery & CDN Demos",
-                    layout_variant="media-showcase",
-                    storage_strategy=StorageStrategy.STATIC_CDN,
-                    enabled=True,
-                    recommended_by_ai=True,
+                    title_es=title_es or defaults["title_es"],
+                    title_en=title_en or defaults["title_en"],
+                    layout_variant=layout_variant or defaults["layout_variant"],
+                    storage_strategy=defaults["storage_strategy"],
+                    purpose_instructions=purpose_instructions,
+                    enabled=is_enabled,
+                    recommended_by_ai=(sec_type in llm_sections_by_type) or is_enabled,
                     widgets=[
                         WidgetBlueprint(
-                            widget_id="media-showcase",
-                            widget_type="MediaGalleryIsland",
-                            title_es="Imágenes y Vídeos del Proyecto",
-                            title_en="Project Images & Videos",
-                            storage_strategy=StorageStrategy.STATIC_CDN,
-                            engine_type=InferenceEngineType.DATABASE_ONLY,
-                            binding_id=media_binding_id,
-                            rationale=(
-                                "Displays uploaded GCS Signed URL images and videos directly from CDN at 0 tokens."
-                            ),
+                            widget_id=defaults["widget_id"],
+                            widget_type=defaults["widget_type"],
+                            title_es=widget_title_es or defaults["widget_title_es"],
+                            title_en=widget_title_en or defaults["widget_title_en"],
+                            storage_strategy=defaults["storage_strategy"],
+                            engine_type=defaults["engine_type"],
+                            binding_id=binding_id,
+                            collection_name=col_ref,
+                            rag_index_id=rag_idx_ref,
+                            purpose_instructions=purpose_instructions,
+                            rationale=rationale or defaults["rationale"],
                         )
                     ],
                 )
             )
 
-        if PlannedSectionType.SANDBOX_HTML in recommended_types:
-            inference_bindings.append(
-                InferenceBinding(
-                    binding_id=sandbox_binding_id,
-                    widget_id="sandbox-block",
-                    plane=InferencePlane.DATA_PLANE,
-                    engine_type=InferenceEngineType.DATABASE_ONLY,
-                    primary_provider="firestore_native",
-                    model_name="firestore-query-v1",
-                )
+        site_description = str(
+            plan_json.get("site_description") or body.goal_prompt
+        ).strip()[:1000]
+        planner_rationale = str(
+            plan_json.get("planner_rationale")
+            or (
+                f"Arquitectura $0/mes generada con {creation_provider.value} ({synth.model_used}) "
+                f"para '{body.site_title}'."
             )
-            sections.append(
-                SectionBlueprint(
-                    section_id="sec-sandbox",
-                    section_type=PlannedSectionType.SANDBOX_HTML,
-                    order=len(sections),
-                    title_es="Bloque Interactivo Sandbox HTML",
-                    title_en="Interactive Sandbox HTML Block",
-                    layout_variant="full-width",
-                    storage_strategy=StorageStrategy.STATIC_CDN,
-                    sandbox_html_allowed=True,
-                    enabled=True,
-                    recommended_by_ai=True,
-                    widgets=[
-                        WidgetBlueprint(
-                            widget_id="sandbox-block",
-                            widget_type="SandboxIframeBlock",
-                            title_es="Widget HTML Aislado",
-                            title_en="Isolated HTML Widget",
-                            storage_strategy=StorageStrategy.STATIC_CDN,
-                            engine_type=InferenceEngineType.DATABASE_ONLY,
-                            binding_id=sandbox_binding_id,
-                            rationale="Renders custom HTML inside a strict CSP sandboxed iframe.",
-                        )
-                    ],
-                )
-            )
-
-        rationale = (
-            f"Hybrid $0/month architecture for '{body.site_title}' "
-            f"(target: {body.deployment_target.value}): "
-            f"Firestore collection '{collection_name}' handles filtering at 0 tokens, "
-            f"System 1 ({decision_provider.value}) handles closed-set scoring at 0 output tokens, "
-            f"and System 2 ({gen_provider.value}) powers open-ended RAG synthesis."
-        )
-        used_provider = gen_provider
-
-        if self.gateway.generative_gateway.is_configured(gen_provider) and (
-            self.settings.gemini_api_key or self.settings.use_vertex_ai
-        ):
-            try:
-                synth = await self.gateway.synthesize(
-                    GenerativeSynthesisRequest(
-                        site_id=body.site_id,
-                        widget_id="planner-harness",
-                        plane=InferencePlane.CONTROL_PLANE,
-                        provider=gen_provider,
-                        model_name=gen_model,
-                        model_tier=body.planner_model_tier,
-                        reasoning_effort=body.planner_effort,
-                        prompt=(
-                            "Summarize in 2 concise sentences why this architecture splits "
-                            f"Firestore (0-token), System 1 Decision Model, and System 2 RAG "
-                            f"for goal: {body.goal_prompt}"
-                        ),
-                        max_output_tokens=180,
-                    )
-                )
-                if synth.output_text.strip():
-                    rationale = synth.output_text.strip()
-                    used_provider = synth.provider_used
-            except ProviderExecutionError:
-                pass
+        ).strip()[:4000]
 
         blueprint = SiteBlueprint(
             blueprint_id=f"bp-{uuid.uuid4().hex[:12]}",
             site_id=body.site_id,
-            subdomain=body.subdomain,
+            subdomain=effective_subdomain,
             site_title=body.site_title,
-            site_description=body.goal_prompt[:1000],
+            site_description=site_description or body.goal_prompt[:1000],
             recommended_theme=body.preferred_theme,
             deployment_target=body.deployment_target,
             supported_locales=body.supported_locales,
@@ -437,7 +860,7 @@ class PlannerService:
             rag_indexes=rag_indexes,
             sections=sections,
             inference_bindings=inference_bindings,
-            planner_rationale=rationale,
+            planner_rationale=planner_rationale,
             estimated_monthly_cost_usd=0.0,
             created_at=now,
             updated_at=now,
@@ -446,7 +869,6 @@ class PlannerService:
 
         return PlanSiteResponse(
             blueprint=blueprint,
-            planner_provider_used=used_provider,
+            planner_provider_used=synth.provider_used,
             latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
         )
-

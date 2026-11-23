@@ -28,13 +28,9 @@ export function RagSynthesisBox({
   apiBaseUrl,
 }: RagSynthesisBoxProps) {
   const [prompt, setPrompt] = useState<string>("");
-  const [useByok, setUseByok] = useState<boolean>(false);
-  const [byokKey, setByokKey] = useState<string>("");
   const [result, setResult] = useState<VisitorAIActionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
-
-  const allowByok = binding?.allow_visitor_byok ?? false;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +43,6 @@ export function RagSynthesisBox({
         widget_id: widgetId,
         locale,
         input_text: prompt,
-        byok_api_key: useByok && byokKey.trim() ? byokKey.trim() : null,
       });
       setResult(res);
     } catch (err) {
@@ -76,30 +71,6 @@ export function RagSynthesisBox({
           className="w-full border border-refero-border bg-refero-bg p-3 text-sm text-refero-text placeholder:text-refero-muted focus:outline-none focus:ring-2 focus:ring-refero-primary"
           style={{ borderRadius: "var(--refero-radius)" }}
         />
-
-        {allowByok && (
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-xs text-refero-muted">
-              <input
-                type="checkbox"
-                checked={useByok}
-                onChange={(e) => setUseByok(e.target.checked)}
-              />
-              {t(spec, locale, "byok_toggle")}
-            </label>
-            {useByok && (
-              <input
-                type="password"
-                value={byokKey}
-                onChange={(e) => setByokKey(e.target.value)}
-                placeholder={t(spec, locale, "byok_placeholder")}
-                autoComplete="off"
-                className="w-full border border-refero-border bg-refero-bg px-3 py-1.5 text-xs text-refero-text"
-                style={{ borderRadius: "var(--refero-radius)" }}
-              />
-            )}
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button

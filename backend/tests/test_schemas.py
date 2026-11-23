@@ -23,6 +23,7 @@ from app.schemas import (
     PageSpec,
     RagIndexConfig,
     ReasoningEffort,
+    SecretStorageTarget,
     SectionBlueprint,
     SiteBlueprint,
     SiteSpec,
@@ -30,6 +31,7 @@ from app.schemas import (
     SourceType,
     StorageStrategy,
     StyleTheme,
+    VisitorAIActionRequest,
     WidgetBlueprint,
 )
 
@@ -156,7 +158,6 @@ def test_site_blueprint_and_site_spec_roundtrip_for_prd_use_cases() -> None:
             model_tier=ModelTier.LOW,
             reasoning_effort=ReasoningEffort.MEDIUM,
             use_vertex_ai=False,
-            allow_visitor_byok=True,
             rag_collection="cv_chunks",
         ),
     ]
@@ -253,11 +254,49 @@ def test_site_blueprint_and_site_spec_roundtrip_for_prd_use_cases() -> None:
         collections=blueprint.collections,
         rag_indexes=blueprint.rag_indexes,
         inference_bindings=blueprint.inference_bindings,
+        is_root_portfolio=True,
+        maintenance_mode=False,
+        live_urls=["https://flm33p.com"],
         published_at=now,
     )
 
     payload = spec.model_dump(mode="json")
     restored = SiteSpec.model_validate(payload)
     assert restored.site_id == "portfolio-main"
+    assert restored.is_root_portfolio is True
+    assert restored.maintenance_mode is False
+    assert restored.live_urls == ["https://flm33p.com"]
     assert len(restored.inference_bindings) == 3
     assert restored.rag_indexes[0].embedding_model == "gemini-embedding-001"
+
+
+def test_v2_removed_visitor_byok_and_sandbox_toggle_rejected() -> None:
+    """Verify removed v1 fields (visitor BYOK, section sandbox switch, legacy vault targets) are rejected."""
+    assert list(SecretStorageTarget) == [SecretStorageTarget.FIRESTORE_AES256_GCM]
+
+    with pytest.raises(ValidationError):
+        InferenceBinding(
+            binding_id="b-no-byok",
+            widget_id="w-1",
+            engine_type=InferenceEngineType.GENERATIVE_RAG,
+            primary_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+            model_name="gemini-4-hydrogen",
+            allow_visitor_byok=True,
+        )
+
+    with pytest.raises(ValidationError):
+        VisitorAIActionRequest(
+            widget_id="rag-assistant",
+            input_text="Test",
+            byok_api_key="sk-visitor",
+        )
+
+    with pytest.raises(ValidationError):
+        SectionBlueprint(
+            section_id="sec-sbx",
+            order=0,
+            title_es="Sandbox",
+            title_en="Sandbox",
+            storage_strategy=StorageStrategy.STATIC_CDN,
+            sandbox_html_allowed=True,
+        )

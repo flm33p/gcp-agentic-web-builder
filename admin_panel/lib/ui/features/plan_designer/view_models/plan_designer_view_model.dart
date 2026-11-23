@@ -137,15 +137,6 @@ class PlanDesignerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void updateSectionSandboxHtml(String sectionId, bool allowed) {
-    final SiteBlueprint? current = _blueprint;
-    if (current == null) {
-      return;
-    }
-    _blueprint = _useCase.updateSectionSandboxHtml(current, sectionId, allowed);
-    notifyListeners();
-  }
-
   void updateWidgetEngine(String widgetId, InferenceEngineType engineType) {
     final SiteBlueprint? current = _blueprint;
     if (current == null) {
@@ -284,18 +275,6 @@ class PlanDesignerViewModel extends ChangeNotifier {
       _probingProviders.remove(key);
       notifyListeners();
     }
-  }
-
-  void toggleBindingVisitorByok(InferenceBinding binding, bool allowed) {
-    final SiteBlueprint? current = _blueprint;
-    if (current == null) {
-      return;
-    }
-    _blueprint = _useCase.updateInferenceBinding(
-      current,
-      binding.copyWith(allowVisitorByok: allowed),
-    );
-    notifyListeners();
   }
 
   void toggleBindingVertexAi(InferenceBinding binding, bool useVertex) {

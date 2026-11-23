@@ -89,19 +89,7 @@ class _ConfigurationViewState extends State<ConfigurationView> {
 
   String _storageLabel(SecretStorageTarget target) {
     return switch (target) {
-      SecretStorageTarget.backendLocal => 'Bóveda Local Cifrada (AES-256-GCM)',
-      SecretStorageTarget.gcp => 'GCP Secret Manager / Firestore Vault',
-      SecretStorageTarget.cloudflare => 'Cloudflare Encrypted Secrets',
-      SecretStorageTarget.hybridSync => 'Sincronizado Híbrido (GCP + Cloudflare)',
-    };
-  }
-
-  String _deploymentLabel(DeploymentTarget target) {
-    return switch (target) {
-      DeploymentTarget.gcpPrimary => 'GCP Primary (Cloud Run + Firestore + GCS CDN)',
-      DeploymentTarget.cloudflareEdge => 'Cloudflare Edge (Pages + Workers AI)',
-      DeploymentTarget.hybridLoadBalanced =>
-        'Load Balancer Híbrido (GCP + Cloudflare Multi-Cloud)',
+      SecretStorageTarget.firestoreAes256Gcm => 'Firestore AES-256-GCM',
     };
   }
 
@@ -402,15 +390,13 @@ class _ConfigurationViewState extends State<ConfigurationView> {
   }
 
   Widget _buildTechnicalPresetsCard(ConfigurationViewModel vm) {
-    final String activeGeminiProvider = vm.useVertexAi
-        ? GenerativeProvider.vertexAi.value
-        : GenerativeProvider.geminiAiStudio.value;
     final List<ReasoningEffort> defaultEfforts = vm.supportedEffortsFor(
-      provider: activeGeminiProvider,
+      provider: vm.defaultCreationProvider.value,
+      modelName: vm.defaultCreationModel,
     );
     final ReasoningEffort safeDefaultEffort =
-        defaultEfforts.contains(vm.defaultReasoningEffort)
-            ? vm.defaultReasoningEffort
+        defaultEfforts.contains(vm.defaultCreationEffort)
+            ? vm.defaultCreationEffort
             : defaultEfforts.first;
 
     final List<DiscoveredModelInfo> ollamaCatalog = vm.catalogFor('ollama_local');
@@ -498,18 +484,18 @@ class _ConfigurationViewState extends State<ConfigurationView> {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                DropdownButton<ModelTier>(
-                  key: const Key('config_default_model_tier'),
-                  value: vm.defaultModelTier,
-                  onChanged: (ModelTier? tier) {
-                    if (tier != null) {
-                      vm.setDefaultModelTier(tier);
+                DropdownButton<GenerativeProvider>(
+                  key: const Key('config_default_creation_provider'),
+                  value: vm.defaultCreationProvider,
+                  onChanged: (GenerativeProvider? provider) {
+                    if (provider != null) {
+                      vm.setDefaultCreationProvider(provider);
                     }
                   },
-                  items: ModelTier.values.map((ModelTier t) {
-                    return DropdownMenuItem<ModelTier>(
-                      value: t,
-                      child: Text('Tier por defecto: ${t.value.toUpperCase()}'),
+                  items: GenerativeProvider.values.map((GenerativeProvider p) {
+                    return DropdownMenuItem<GenerativeProvider>(
+                      value: p,
+                      child: Text('Creación por defecto: ${p.value}'),
                     );
                   }).toList(),
                 ),
@@ -518,13 +504,43 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   value: safeDefaultEffort,
                   onChanged: (ReasoningEffort? eff) {
                     if (eff != null) {
-                      vm.setDefaultReasoningEffort(eff);
+                      vm.setDefaultCreationEffort(eff);
                     }
                   },
                   items: defaultEfforts.map((ReasoningEffort e) {
                     return DropdownMenuItem<ReasoningEffort>(
                       value: e,
-                      child: Text('Esfuerzo por defecto: ${e.value.toUpperCase()}'),
+                      child: Text('Esfuerzo Creación: ${e.value.toUpperCase()}'),
+                    );
+                  }).toList(),
+                ),
+                DropdownButton<GenerativeProvider>(
+                  key: const Key('config_default_rag_provider'),
+                  value: vm.defaultRagProvider,
+                  onChanged: (GenerativeProvider? provider) {
+                    if (provider != null) {
+                      vm.setDefaultRagProvider(provider);
+                    }
+                  },
+                  items: GenerativeProvider.values.map((GenerativeProvider p) {
+                    return DropdownMenuItem<GenerativeProvider>(
+                      value: p,
+                      child: Text('RAG por defecto: ${p.value}'),
+                    );
+                  }).toList(),
+                ),
+                DropdownButton<DecisionProvider>(
+                  key: const Key('config_default_decision_provider'),
+                  value: vm.defaultDecisionProvider,
+                  onChanged: (DecisionProvider? provider) {
+                    if (provider != null) {
+                      vm.setDefaultDecisionProvider(provider);
+                    }
+                  },
+                  items: DecisionProvider.values.map((DecisionProvider p) {
+                    return DropdownMenuItem<DecisionProvider>(
+                      value: p,
+                      child: Text('Decisión por defecto: ${p.value}'),
                     );
                   }).toList(),
                 ),
@@ -822,64 +838,9 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '3. Topología de Producción: GCP Host Principal, Load Balancer Portfolio y Red Demo Aislada',
+                    '3. Aislamiento del Panel Demo y Guardado Global',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 16,
-              runSpacing: 12,
-              children: <Widget>[
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    const Text(
-                      'Host Principal por defecto (Webs y Panel de Control):',
-                      style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
-                    ),
-                    DropdownButton<DeploymentTarget>(
-                      key: const Key('config_default_deployment_target'),
-                      value: vm.defaultDeploymentTarget,
-                      onChanged: (DeploymentTarget? next) {
-                        if (next != null) {
-                          vm.setDefaultDeploymentTarget(next);
-                        }
-                      },
-                      items: DeploymentTarget.values.map((DeploymentTarget t) {
-                        return DropdownMenuItem<DeploymentTarget>(
-                          value: t,
-                          child: Text(_deploymentLabel(t)),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    const Text(
-                      'Topología de Mi Portfolio (site_id = portfolio):',
-                      style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
-                    ),
-                    DropdownButton<DeploymentTarget>(
-                      key: const Key('config_portfolio_deployment_target'),
-                      value: vm.portfolioDeploymentTarget,
-                      onChanged: (DeploymentTarget? next) {
-                        if (next != null) {
-                          vm.setPortfolioDeploymentTarget(next);
-                        }
-                      },
-                      items: DeploymentTarget.values.map((DeploymentTarget t) {
-                        return DropdownMenuItem<DeploymentTarget>(
-                          value: t,
-                          child: Text(_deploymentLabel(t)),
-                        );
-                      }).toList(),
-                    ),
-                  ],
                 ),
               ],
             ),

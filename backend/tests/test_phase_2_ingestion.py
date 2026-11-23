@@ -34,6 +34,7 @@ from app.services.site_service import (
     SiteService,
 )
 from app.services.telegram_service import TelegramNotifier
+from tests.helpers import install_fake_creation_llm
 
 
 class _FakeFirestoreEmulator:
@@ -68,6 +69,9 @@ class _FakeFirestoreEmulator:
             if len(rel_path.split("/")) % 2 == 1:
                 return httpx.Response(200, json={"documents": []})
             return httpx.Response(404)
+        if request.method == "DELETE":
+            self.documents.pop(rel_path, None)
+            return httpx.Response(200, json={})
         return httpx.Response(405)
 
 
@@ -272,6 +276,7 @@ async def test_two_stage_etag_sha256_sync_and_selective_embedding_recompute() ->
     settings = Settings(
         gcp_project_id="phase2-test",
         firestore_emulator_host="localhost:8085",
+        gemini_api_key="phase2-gemini-key",
         telegram_bot_token="tg-token",
         telegram_chat_id="tg-chat",
     )
@@ -282,6 +287,7 @@ async def test_two_stage_etag_sha256_sync_and_selective_embedding_recompute() ->
         httpx.AsyncClient(transport=httpx.MockTransport(_tg_handler)) as tg_client,
     ):
         gateway = DualInferenceGateway(settings)
+        install_fake_creation_llm(gateway)
         tg = TelegramNotifier(settings, http_client=tg_client)
         fs_repo = FirestoreRepository(settings, http_client=fs_client)
         ingestion = IngestionService(settings, web_http_client=web_client)
@@ -377,7 +383,7 @@ async def test_two_stage_etag_sha256_sync_and_selective_embedding_recompute() ->
 
 
 def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
-    """Verify markdown.new URL formatting and GET /api/v1/sites/{site_id}/export.zip."""
+    """Verify markdown.new URL formatting and Admin-only GET /api/v1/admin/sites/{site_id}/export.zip."""
     extractor = MarkdownUrlExtractor(Settings())
     assert extractor.build_markdown_new_url("https://news.ycombinator.com") == (
         "https://markdown.new/https://news.ycombinator.com"
@@ -386,8 +392,12 @@ def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
         "https://markdown.new/https://example.com"
     )
 
-    settings = Settings(mcp_admin_token="zip-test-token")
+    settings = Settings(
+        mcp_admin_token="zip-test-token",
+        gemini_api_key="zip-gemini-key",
+    )
     app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
     client = TestClient(app)
     headers = {"Authorization": "Bearer zip-test-token"}
 
@@ -420,7 +430,17 @@ def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
     )
     assert build_resp.status_code == 200
 
-    zip_resp = client.get("/api/v1/sites/zip-portfolio/export.zip")
+    # Public export route was removed for security; admin route requires Bearer Auth
+    public_zip_resp = client.get("/api/v1/sites/zip-portfolio/export.zip")
+    assert public_zip_resp.status_code == 404
+
+    unauth_zip_resp = client.get("/api/v1/admin/sites/zip-portfolio/export.zip")
+    assert unauth_zip_resp.status_code == 401
+
+    zip_resp = client.get(
+        "/api/v1/admin/sites/zip-portfolio/export.zip",
+        headers=headers,
+    )
     assert zip_resp.status_code == 200
     assert zip_resp.headers["content-type"] == "application/zip"
 

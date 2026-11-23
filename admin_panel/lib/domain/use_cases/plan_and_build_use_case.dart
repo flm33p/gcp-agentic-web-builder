@@ -257,24 +257,6 @@ class PlanAndBuildUseCase {
     );
   }
 
-  /// Toggles sandboxed iframe permission for a planned section.
-  SiteBlueprint updateSectionSandboxHtml(
-    SiteBlueprint blueprint,
-    String sectionId,
-    bool allowed,
-  ) {
-    final List<SectionBlueprint> updatedSections = blueprint.sections.map((SectionBlueprint sec) {
-      if (sec.sectionId != sectionId) {
-        return sec;
-      }
-      return sec.copyWith(sandboxHtmlAllowed: allowed);
-    }).toList();
-    return blueprint.copyWith(
-      sections: updatedSections,
-      updatedAt: DateTime.now().toUtc(),
-    );
-  }
-
   /// Toggles whether a planned section is enabled in the final SiteSpec build.
   SiteBlueprint toggleSectionEnabled(
     SiteBlueprint blueprint,
@@ -399,7 +381,6 @@ class PlanAndBuildUseCase {
           engineType: InferenceEngineType.generativeRag,
           primaryProvider: GenerativeProvider.geminiAiStudio.value,
           modelName: 'gemini-4-hydrogen',
-          allowVisitorByok: true,
           ragCollection: 'rag_chunks',
         );
         newSection = SectionBlueprint(
@@ -475,7 +456,6 @@ class PlanAndBuildUseCase {
           titleEn: 'Interactive Sandbox HTML Block',
           layoutVariant: 'full-width',
           storageStrategy: StorageStrategy.staticCdn,
-          sandboxHtmlAllowed: true,
           enabled: true,
           recommendedByAi: false,
           widgets: <WidgetBlueprint>[

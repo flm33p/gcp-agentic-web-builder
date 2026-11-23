@@ -69,11 +69,15 @@ class SiteSummary(StrictBaseModel):
     """Compact site descriptor for Admin listings and MCP status queries."""
 
     site_id: str
+    blueprint_id: str | None = None
     subdomain: str
     site_title: str
     status: SiteStatus
     theme: StyleTheme
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
+    is_root_portfolio: bool = Field(default=False)
+    maintenance_mode: bool = Field(default=False)
+    live_urls: list[str] = Field(default_factory=list)
     last_synced_at: datetime | None = None
     published_version: int | None = None
     estimated_monthly_cost_usd: float = Field(default=0.0, ge=0.0)
@@ -86,13 +90,86 @@ class ListSitesResponse(StrictBaseModel):
     total: int = Field(..., ge=0)
 
 
+class PlanSummary(StrictBaseModel):
+    """Compact persisted SiteBlueprint descriptor for Revisar Planes listing."""
+
+    blueprint_id: str
+    site_id: str
+    subdomain: str
+    site_title: str
+    recommended_theme: StyleTheme
+    deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
+    sections_count: int = Field(default=0, ge=0)
+    sources_count: int = Field(default=0, ge=0)
+    has_published_site: bool = Field(default=False)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ListPlansResponse(StrictBaseModel):
+    """Persisted SiteBlueprint catalog stored in Firestore."""
+
+    plans: list[PlanSummary]
+    total: int = Field(..., ge=0)
+
+
+class DuplicatePlanRequest(StrictBaseModel):
+    """Optional overrides when duplicating a persisted SiteBlueprint."""
+
+    new_site_id: str | None = Field(default=None, min_length=1, max_length=128)
+    new_subdomain: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=63,
+        pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+    )
+    new_site_title: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class UpdateSiteStateRequest(StrictBaseModel):
+    """Toggle maintenance mode or assign the single root portfolio flag."""
+
+    maintenance_mode: bool | None = None
+    is_root_portfolio: bool | None = None
+
+
+class SiteStateUpdateResponse(StrictBaseModel):
+    """Result after updating site maintenance or root portfolio assignment."""
+
+    site_spec: SiteSpec
+    summary: SiteSummary
+    previous_root_site_id: str | None = None
+    cloudflare_republished: bool = Field(default=False)
+
+
+class DeleteResourceResponse(StrictBaseModel):
+    """Confirmation payload after deleting a persisted plan or published site."""
+
+    deleted: bool = Field(default=True)
+    resource_id: str
+    resource_type: str
+    message: str = Field(default="Resource deleted successfully.")
+
+
+class ResolveSiteResponse(StrictBaseModel):
+    """Public tenant resolution payload for Astro web_engine (root or subdomain)."""
+
+    found: bool = Field(default=False)
+    maintenance_mode: bool = Field(default=False)
+    is_root_portfolio: bool = Field(default=False)
+    reason: str = Field(default="ok")
+    site_id: str | None = None
+    subdomain: str | None = None
+    site_title: str | None = None
+    site_spec: SiteSpec | None = None
+
+
 class PlanSiteRequest(StrictBaseModel):
     """Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan."""
 
     site_id: str = Field(..., min_length=1, max_length=128)
-    subdomain: str = Field(
-        ...,
-        min_length=1,
+    subdomain: str | None = Field(
+        default=None,
         max_length=63,
         pattern=r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
     )
@@ -121,21 +198,40 @@ class PlanSiteRequest(StrictBaseModel):
     planner_model: str | None = Field(
         default=None,
         max_length=128,
-        description="Optional explicit model override from Admin panel (e.g. Ollama or BYOK model).",
+        description="Optional explicit Creation model override from Admin panel.",
     )
+    rag_provider: GenerativeProvider | None = Field(default=None)
+    rag_model: str | None = Field(default=None, max_length=128)
+    rag_effort: ReasoningEffort | None = Field(default=None)
     preferred_decision_provider: DecisionProvider = Field(
         default=DecisionProvider.GEMINI_DECISIONS
     )
+    decision_model: str | None = Field(default=None, max_length=128)
+
+    @field_validator("subdomain", mode="before")
+    @classmethod
+    def _normalize_optional_subdomain(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip().lower()
+        return cleaned or None
 
     @model_validator(mode="after")
     def validate_planner_model_and_effort(self) -> "PlanSiteRequest":
-        """Ensure planner_effort is valid for the chosen planner_model or tier."""
+        """Ensure planner_effort and optional rag_effort are valid for the chosen models/tiers."""
         validate_model_and_effort(
             self.planner_model,
             self.planner_model_tier,
             self.planner_effort,
             provider=self.planner_provider.value if self.planner_provider else None,
         )
+        if self.rag_effort is not None:
+            validate_model_and_effort(
+                self.rag_model,
+                self.planner_model_tier,
+                self.rag_effort,
+                provider=self.rag_provider.value if self.rag_provider else None,
+            )
         return self
 
 
@@ -238,7 +334,9 @@ class SecretStatusItem(StrictBaseModel):
     configured: bool = Field(default=False)
     masked_value: str = Field(default="")
     fingerprint_sha256: str = Field(default="")
-    storage_target: SecretStorageTarget = Field(default=SecretStorageTarget.GCP)
+    storage_target: SecretStorageTarget = Field(
+        default=SecretStorageTarget.FIRESTORE_AES256_GCM
+    )
     updated_at: datetime | None = None
     expires_at: datetime | None = None
     expired: bool = Field(default=False)
@@ -249,8 +347,35 @@ class UpsertSecretRequest(StrictBaseModel):
 
     secret_key: SecretProviderKey
     secret_value: str = Field(..., min_length=1, max_length=4096, repr=False)
-    storage_target: SecretStorageTarget = Field(default=SecretStorageTarget.GCP)
+    storage_target: SecretStorageTarget = Field(
+        default=SecretStorageTarget.FIRESTORE_AES256_GCM
+    )
     expires_at: datetime | None = None
+
+
+class CapabilityReadiness(StrictBaseModel):
+    """Real-time readiness summary for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram."""
+
+    creation_ready: bool = Field(default=False)
+    creation_provider: GenerativeProvider = Field(
+        default=GenerativeProvider.GEMINI_AI_STUDIO
+    )
+    creation_model: str = Field(default="gemini-4-hydrogen")
+    creation_missing: list[str] = Field(default_factory=list)
+    rag_ready: bool = Field(default=False)
+    rag_provider: GenerativeProvider = Field(default=GenerativeProvider.GEMINI_AI_STUDIO)
+    rag_model: str = Field(default="gemini-4-hydrogen")
+    rag_missing: list[str] = Field(default_factory=list)
+    decision_ready: bool = Field(default=False)
+    decision_provider: DecisionProvider = Field(default=DecisionProvider.GEMINI_DECISIONS)
+    decision_model: str = Field(default="gemini-decision-1")
+    decision_missing: list[str] = Field(default_factory=list)
+    cloudflare_ready: bool = Field(default=False)
+    cloudflare_missing: list[str] = Field(default_factory=list)
+    github_ready: bool = Field(default=False)
+    telegram_ready: bool = Field(default=False)
+    public_base_domain: str | None = Field(default=None)
+    web_engine_public_url: str | None = Field(default=None)
 
 
 class DiscoveredModelInfo(StrictBaseModel):
@@ -298,25 +423,33 @@ class EndpointProbeResponse(StrictBaseModel):
 
 
 class AdminSettingsPayload(StrictBaseModel):
-    """Pre-configured technical decisions and active providers managed in Configuration."""
+    """Pre-configured technical decisions and active 3-engine defaults managed in Configuration."""
 
-    default_secret_storage: SecretStorageTarget = Field(default=SecretStorageTarget.GCP)
-    default_deployment_target: DeploymentTarget = Field(
-        default=DeploymentTarget.GCP_PRIMARY
-    )
-    portfolio_deployment_target: DeploymentTarget = Field(
-        default=DeploymentTarget.HYBRID_LOAD_BALANCED
+    default_secret_storage: SecretStorageTarget = Field(
+        default=SecretStorageTarget.FIRESTORE_AES256_GCM
     )
     demo_panel_isolated_network: bool = Field(default=True)
     use_vertex_ai: bool = Field(default=False)
-    default_generative_provider: GenerativeProvider = Field(
+    default_creation_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
+    default_creation_model: str = Field(
+        default="gemini-4-hydrogen", min_length=1, max_length=128
+    )
+    default_creation_effort: ReasoningEffort = Field(default=ReasoningEffort.HIGH)
+    default_rag_provider: GenerativeProvider = Field(
+        default=GenerativeProvider.GEMINI_AI_STUDIO
+    )
+    default_rag_model: str = Field(
+        default="gemini-4-hydrogen", min_length=1, max_length=128
+    )
+    default_rag_effort: ReasoningEffort = Field(default=ReasoningEffort.MEDIUM)
     default_decision_provider: DecisionProvider = Field(
         default=DecisionProvider.GEMINI_DECISIONS
     )
-    default_model_tier: ModelTier = Field(default=ModelTier.LOW)
-    default_reasoning_effort: ReasoningEffort = Field(default=ReasoningEffort.HIGH)
+    default_decision_model: str = Field(
+        default="gemini-decision-1", min_length=1, max_length=128
+    )
     enabled_generative_providers: list[GenerativeProvider] = Field(
         default_factory=lambda: [
             GenerativeProvider.GEMINI_AI_STUDIO,
@@ -361,12 +494,30 @@ class AdminSettingsPayload(StrictBaseModel):
         """Demo Control Plane isolation is mandatory (2 separate Phase 4 deployment URLs)."""
         return True
 
+    @model_validator(mode="after")
+    def validate_default_engine_efforts(self) -> "AdminSettingsPayload":
+        """Validate default reasoning efforts for Creation and RAG engines."""
+        validate_model_and_effort(
+            self.default_creation_model,
+            ModelTier.LOW,
+            self.default_creation_effort,
+            provider=self.default_creation_provider.value,
+        )
+        validate_model_and_effort(
+            self.default_rag_model,
+            ModelTier.LOW,
+            self.default_rag_effort,
+            provider=self.default_rag_provider.value,
+        )
+        return self
+
 
 class AdminSettingsResponse(StrictBaseModel):
-    """Complete Control Plane configuration and masked secret vault state."""
+    """Complete Control Plane configuration, masked secret vault state, and capability readiness."""
 
     settings: AdminSettingsPayload
     secrets: list[SecretStatusItem]
+    readiness: CapabilityReadiness = Field(default_factory=CapabilityReadiness)
     purged_expired_keys: list[SecretProviderKey] = Field(default_factory=list)
     updated_at: datetime
 
@@ -389,7 +540,6 @@ class VisitorAIActionRequest(StrictBaseModel):
     input_text: str = Field(..., min_length=1, max_length=100000)
     decision_questions: list[DecisionQuestionSpec] | None = Field(default=None)
     filters: dict[str, str] = Field(default_factory=dict)
-    byok_api_key: str | None = Field(default=None, repr=False)
 
 
 class VisitorAIActionResponse(StrictBaseModel):

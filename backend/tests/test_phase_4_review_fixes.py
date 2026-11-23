@@ -45,6 +45,7 @@ from app.services.site_service import (
     to_firestore_fields,
 )
 from app.services.telegram_service import TelegramNotifier
+from tests.helpers import install_fake_creation_llm
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -97,11 +98,13 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
     backend_url = "https://awb-backend.run.app"
     settings = Settings(
         mcp_admin_token="test-admin-token-0123456789",  # nosec B106
+        gemini_api_key="scheduler-gemini-key",
         scheduler_service_account_email=scheduler_email,
         scheduler_oidc_audience=backend_url,
         google_oidc_certs_url="https://jwks.test/certs",
     )
     app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
 
     now = datetime.now(UTC)
     valid_claims = {
@@ -338,6 +341,7 @@ async def test_site_service_build_deploys_to_pages_when_hybrid_and_tolerates_cf_
         return httpx.Response(404)
 
     settings = Settings(
+        gemini_api_key="hybrid-gemini-key",
         cloudflare_account_id="cf-acct-001",
         cloudflare_api_token="cf-api-tok-123",  # nosec B106
         cloudflare_pages_project="awb-portfolio-edge",
@@ -345,6 +349,7 @@ async def test_site_service_build_deploys_to_pages_when_hybrid_and_tolerates_cf_
     )
     registry = InMemorySiteRegistry()
     gateway = DualInferenceGateway(settings)
+    install_fake_creation_llm(gateway)
     telegram = TelegramNotifier(settings)
     async with httpx.AsyncClient(transport=httpx.MockTransport(cf_handler)) as cf_client:
         deployer = CloudflarePagesDeployer(settings, http_client=cf_client)
@@ -445,14 +450,14 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
             UpsertSecretRequest(
                 secret_key=SecretProviderKey.CLOUDFLARE_API_TOKEN,
                 secret_value="cf-live-secret-9999",
-                storage_target=SecretStorageTarget.GCP,
+                storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
             )
         )
         await vault1.upsert_secret(
             UpsertSecretRequest(
                 secret_key=SecretProviderKey.GITHUB_TOKEN,
                 secret_value="ghp_deleted_token",
-                storage_target=SecretStorageTarget.GCP,
+                storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
             )
         )
         await vault1.delete_secret(SecretProviderKey.GITHUB_TOKEN)
@@ -460,7 +465,7 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
             AdminSettingsPayload(data_plane_rate_limit_per_min=75)
         )
 
-        # Manually insert an already-expired encrypted secret in Firestore
+        # Manually insert an already-expired encrypted secret with legacy v1 storage_target in Firestore
         ct_exp, nonce_exp = vault1._encrypt("expired-jev-key", SecretProviderKey.JEV_API_KEY.value)
         expired_doc = {
             "secret_key": SecretProviderKey.JEV_API_KEY.value,
@@ -468,7 +473,7 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
             "nonce_b64": nonce_exp,
             "masked_value": "expi••••-key",
             "fingerprint_sha256": "sha256:000000000000",
-            "storage_target": SecretStorageTarget.GCP.value,
+            "storage_target": "gcp",
             "updated_at": datetime.now(UTC).isoformat(),
             "expires_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
         }

@@ -131,12 +131,9 @@ class SourceType(StrEnum):
 
 
 class SecretStorageTarget(StrEnum):
-    """Selectable encrypted storage backend for Control Plane API keys and secrets."""
+    """Single encrypted storage backend: Firestore AES-256-GCM with GCP Secret Manager master key."""
 
-    BACKEND_LOCAL = "backend_local"
-    GCP = "gcp"
-    CLOUDFLARE = "cloudflare"
-    HYBRID_SYNC = "hybrid_sync"
+    FIRESTORE_AES256_GCM = "firestore_aes256_gcm"
 
 
 class SecretProviderKey(StrEnum):

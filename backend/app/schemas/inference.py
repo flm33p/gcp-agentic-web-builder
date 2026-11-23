@@ -222,10 +222,6 @@ class InferenceBinding(StrictBaseModel):
         default=False,
         description="Toggle between Vertex AI (true) and Google AI Studio Free Tier (false).",
     )
-    allow_visitor_byok: bool = Field(
-        default=False,
-        description="Whether public visitors can supply their own API key for this widget.",
-    )
     system_instructions: str | None = Field(default=None, max_length=4000)
     decision_questions: list[DecisionQuestionSpec] = Field(default_factory=list)
     rag_collection: str | None = Field(default=None, max_length=128)
@@ -352,7 +348,7 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     byok_api_key: str | None = Field(
         default=None,
         repr=False,
-        description="Optional visitor or admin BYOK key (never persisted or logged).",
+        description="Internal Control Plane BYOK key override (never accepted from public visitors or persisted).",
     )
     fallback_providers: list[GenerativeProvider] = Field(
         default_factory=lambda: [

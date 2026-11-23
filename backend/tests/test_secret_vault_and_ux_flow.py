@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
@@ -12,7 +13,9 @@ from app.schemas.common import (
     SecretProviderKey,
     SecretStorageTarget,
 )
+from app.services.cloudflare_pages_service import CloudflarePagesDeployer
 from app.services.secret_vault_service import SecretVaultService
+from tests.helpers import install_fake_creation_llm
 
 
 def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_purge() -> None:
@@ -36,8 +39,21 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
         )
         assert gemini_item["configured"] is False
         assert gemini_item["masked_value"] == ""
+        assert body_init["readiness"]["creation_ready"] is False
 
-        # 2. Upsert secret with hybrid_sync target and future expiration
+        # Legacy storage targets outside firestore_aes256_gcm are rejected with 422
+        res_legacy = client.post(
+            "/api/v1/admin/settings/secrets",
+            headers=headers,
+            json={
+                "secret_key": "gemini_api_key",
+                "secret_value": raw_secret,
+                "storage_target": "gcp",
+            },
+        )
+        assert res_legacy.status_code == 422
+
+        # 2. Upsert secret in single Firestore AES-256-GCM vault with future expiration
         future_exp = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
         res_upsert = client.post(
             "/api/v1/admin/settings/secrets",
@@ -45,7 +61,7 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
             json={
                 "secret_key": "gemini_api_key",
                 "secret_value": raw_secret,
-                "storage_target": "hybrid_sync",
+                "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
                 "expires_at": future_exp,
             },
         )
@@ -57,7 +73,9 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
             s for s in upsert_body["secrets"] if s["secret_key"] == "gemini_api_key"
         )
         assert status_payload["configured"] is True
-        assert status_payload["storage_target"] == "hybrid_sync"
+        assert status_payload["storage_target"] == "firestore_aes256_gcm"
+        assert upsert_body["readiness"]["creation_ready"] is True
+        assert upsert_body["readiness"]["rag_ready"] is True
         assert status_payload["masked_value"].startswith("AIza")
         assert status_payload["masked_value"].endswith("4321")
         assert status_payload["fingerprint_sha256"].startswith("sha256:")
@@ -87,7 +105,7 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
             json={
                 "secret_key": "jev_api_key",
                 "secret_value": "jev_secret_key_value",
-                "storage_target": "gcp",
+                "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
                 "expires_at": past_exp,
             },
         )
@@ -116,32 +134,36 @@ def test_admin_settings_update_and_delete_secret() -> None:
     headers = {"Authorization": "Bearer vault-admin-token-123"}
 
     with TestClient(app) as client:
-        # Upsert Cloudflare token
+        # Upsert Cloudflare token + account id
         res_cf = client.post(
             "/api/v1/admin/settings/secrets",
             headers=headers,
             json={
                 "secret_key": "cloudflare_api_token",
                 "secret_value": "cf_live_token_abcdef123456",
-                "storage_target": SecretStorageTarget.CLOUDFLARE.value,
+                "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
             },
         )
         assert res_cf.status_code == 200
         assert settings.cloudflare_api_token == "cf_live_token_abcdef123456"
 
-        # Update global settings
+        # Update global settings with 3 separate default engines (no deployment targets)
         res_put = client.put(
             "/api/v1/admin/settings",
             headers=headers,
             json={
-                "default_secret_storage": "gcp",
+                "default_secret_storage": "firestore_aes256_gcm",
                 "enabled_generative_providers": ["gemini_ai_studio", "ollama_local"],
                 "enabled_decision_providers": ["gemini_decisions", "cloudflare_clef"],
-                "default_model_tier": "high",
-                "default_reasoning_effort": "high",
+                "default_creation_provider": "gemini_ai_studio",
+                "default_creation_model": "gemini-4-carbon",
+                "default_creation_effort": "high",
+                "default_rag_provider": "ollama_local",
+                "default_rag_model": "qwen2.5-coder:7b",
+                "default_rag_effort": "medium",
+                "default_decision_provider": "cloudflare_clef",
+                "default_decision_model": "@cf/clef/clef-flash",
                 "use_vertex_ai": False,
-                "default_deployment_target": "gcp_primary",
-                "portfolio_deployment_target": "hybrid_load_balanced",
                 "demo_panel_isolated_network": False,
                 "data_plane_rate_limit_per_min": 25,
                 "ollama_base_url": "http://localhost:11434",
@@ -152,16 +174,24 @@ def test_admin_settings_update_and_delete_secret() -> None:
             },
         )
         assert res_put.status_code == 200
-        put_data = res_put.json()["settings"]
-        assert put_data["default_secret_storage"] == "gcp"
-        assert put_data["portfolio_deployment_target"] == "hybrid_load_balanced"
+        put_body = res_put.json()
+        put_data = put_body["settings"]
+        assert put_data["default_secret_storage"] == "firestore_aes256_gcm"
+        assert put_data["default_creation_model"] == "gemini-4-carbon"
+        assert put_data["default_rag_provider"] == "ollama_local"
+        assert put_data["default_decision_provider"] == "cloudflare_clef"
         assert put_data["demo_panel_isolated_network"] is True
+        assert put_body["readiness"]["rag_ready"] is True
+        assert put_body["readiness"]["decision_ready"] is False
+        assert "CLOUDFLARE_ACCOUNT_ID" in put_body["readiness"]["decision_missing"]
         assert (
             put_data["byok_openai_base_url"]
             == "https://openrouter.ai/api/v1/chat/completions"
         )
         assert put_data["jev_api_url"] == "https://jev.custom.example/v1/decide"
         assert settings.data_plane_rate_limit_per_min == 25
+        assert settings.creation_default_model == "gemini-4-carbon"
+        assert settings.rag_default_model == "qwen2.5-coder:7b"
         assert (
             settings.byok_openai_base_url
             == "https://openrouter.ai/api/v1/chat/completions"
@@ -185,8 +215,20 @@ def test_admin_settings_update_and_delete_secret() -> None:
 
 def test_plan_and_build_multimedia_integration_and_section_filtering() -> None:
     """Verify uploaded MEDIA_ASSET sources create sec-media and populate SiteSpec.media_catalogue."""
-    settings = Settings(mcp_admin_token="vault-admin-token-123")
+    settings = Settings(
+        mcp_admin_token="vault-admin-token-123",
+        gemini_api_key="test-gemini-key",
+        cloudflare_account_id="cf-acct-test",
+        cloudflare_api_token="cf-tok-test",
+    )
     app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
+    app.state.site_service.cloudflare_deployer = CloudflarePagesDeployer(
+        settings,
+        http_client=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(500))
+        ),
+    )
     headers = {"Authorization": "Bearer vault-admin-token-123"}
 
     with TestClient(app) as client:

@@ -117,7 +117,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     final PlanSiteRequest req = template.request;
     _selectedTemplateId = template.id;
     _siteId = req.siteId;
-    _subdomain = req.subdomain;
+    _subdomain = req.subdomain ?? '';
     _siteTitle = req.siteTitle;
     _goalPrompt = req.goalPrompt;
     _preferredTheme = req.preferredTheme;
@@ -158,7 +158,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     if (siteId != null) {
       _siteId = siteId.trim();
       if (_siteId == 'portfolio') {
-        _deploymentTarget = _repository.cachedSettings.portfolioDeploymentTarget;
+        _deploymentTarget = DeploymentTarget.hybridLoadBalanced;
       }
     }
     if (subdomain != null) {

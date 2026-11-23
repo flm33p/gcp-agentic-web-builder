@@ -71,18 +71,33 @@ class Settings(BaseSettings):
     decision_default_provider: DecisionProvider = Field(
         default=DecisionProvider.GEMINI_DECISIONS
     )
+    decision_default_model: str = Field(default="gemini-decision-1")
     cf_clef_model: str = Field(default="@cf/clef/clef-flash")
     jev_api_url: str = Field(default="https://api.jev.ai/v1/decide")
     jev_api_key: str | None = Field(default=None, repr=False)
     jev_default_model: str = Field(default="jev-decision-v1")
 
-    # System 2 Generative Providers & Dual Gateway Isolation
+    # Creation & System 2 RAG Providers & Dual Gateway Isolation
+    creation_default_provider: GenerativeProvider = Field(
+        default=GenerativeProvider.GEMINI_AI_STUDIO
+    )
+    creation_default_model: str = Field(default="gemini-4-hydrogen")
+    creation_default_effort: ReasoningEffort = Field(default=ReasoningEffort.HIGH)
+    rag_default_provider: GenerativeProvider = Field(
+        default=GenerativeProvider.GEMINI_AI_STUDIO
+    )
+    rag_default_model: str = Field(default="gemini-4-hydrogen")
+    rag_default_effort: ReasoningEffort = Field(default=ReasoningEffort.MEDIUM)
     generative_default_provider: GenerativeProvider = Field(
         default=GenerativeProvider.GEMINI_AI_STUDIO
     )
     data_plane_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
     decision_circuit_breaker_threshold: int = Field(default=3, ge=1, le=20)
     circuit_breaker_cooldown_seconds: int = Field(default=60, ge=5, le=3600)
+
+    # Public Domains (Cloudflare Wildcard & Cloud Run Web Engine)
+    public_base_domain: str | None = Field(default=None)
+    web_engine_public_url: str | None = Field(default=None)
 
     # Cloudflare
     cloudflare_account_id: str | None = Field(default=None)
