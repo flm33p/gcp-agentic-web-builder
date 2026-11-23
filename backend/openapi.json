@@ -6,13 +6,13 @@
         "description": "Pre-configured technical decisions and active 3-engine defaults managed in Configuration.",
         "properties": {
           "byok_default_model": {
-            "default": "gpt-6-luna",
+            "default": "",
             "maxLength": 128,
             "title": "Byok Default Model",
             "type": "string"
           },
           "byok_openai_base_url": {
-            "default": "https://api.openai.com/v1/chat/completions",
+            "default": "",
             "maxLength": 512,
             "title": "Byok Openai Base Url",
             "type": "string"
@@ -25,13 +25,18 @@
             "type": "integer"
           },
           "default_creation_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "high"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "default_creation_model": {
-            "default": "gemini-4-hydrogen",
+            "default": "",
             "maxLength": 128,
-            "minLength": 1,
             "title": "Default Creation Model",
             "type": "string"
           },
@@ -40,9 +45,8 @@
             "default": "gemini_ai_studio"
           },
           "default_decision_model": {
-            "default": "gemini-decision-1",
+            "default": "",
             "maxLength": 128,
-            "minLength": 1,
             "title": "Default Decision Model",
             "type": "string"
           },
@@ -51,13 +55,18 @@
             "default": "gemini_decisions"
           },
           "default_rag_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "medium"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "default_rag_model": {
-            "default": "gemini-4-hydrogen",
+            "default": "",
             "maxLength": 128,
-            "minLength": 1,
             "title": "Default Rag Model",
             "type": "string"
           },
@@ -96,19 +105,19 @@
             "type": "array"
           },
           "jev_api_url": {
-            "default": "https://api.jev.ai/v1/decide",
+            "default": "",
             "maxLength": 512,
             "title": "Jev Api Url",
             "type": "string"
           },
           "ollama_base_url": {
-            "default": "http://localhost:11434",
+            "default": "",
             "maxLength": 512,
             "title": "Ollama Base Url",
             "type": "string"
           },
           "ollama_default_model": {
-            "default": "gemma3:4b",
+            "default": "",
             "maxLength": 128,
             "title": "Ollama Default Model",
             "type": "string"
@@ -124,8 +133,15 @@
       },
       "AdminSettingsResponse": {
         "additionalProperties": false,
-        "description": "Complete Control Plane configuration, masked secret vault state, and capability readiness.",
+        "description": "Complete Control Plane configuration, named connections, secret statuses, and readiness.",
         "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceConnectionItem"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
           "purged_expired_keys": {
             "items": {
               "$ref": "#/components/schemas/SecretProviderKey"
@@ -254,19 +270,13 @@
       },
       "CapabilityReadiness": {
         "additionalProperties": false,
-        "description": "Real-time readiness summary for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram.",
+        "description": "Real-time readiness summary for Creation, Webs, Decision, GitHub, and Telegram.",
         "properties": {
-          "cloudflare_missing": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Cloudflare Missing",
-            "type": "array"
-          },
-          "cloudflare_ready": {
-            "default": false,
-            "title": "Cloudflare Ready",
-            "type": "boolean"
+          "creation_connections_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Creation Connections Count",
+            "type": "integer"
           },
           "creation_missing": {
             "items": {
@@ -276,7 +286,7 @@
             "type": "array"
           },
           "creation_model": {
-            "default": "gemini-4-hydrogen",
+            "default": "",
             "title": "Creation Model",
             "type": "string"
           },
@@ -289,6 +299,12 @@
             "title": "Creation Ready",
             "type": "boolean"
           },
+          "decision_connections_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Decision Connections Count",
+            "type": "integer"
+          },
           "decision_missing": {
             "items": {
               "type": "string"
@@ -297,7 +313,7 @@
             "type": "array"
           },
           "decision_model": {
-            "default": "gemini-decision-1",
+            "default": "",
             "title": "Decision Model",
             "type": "string"
           },
@@ -334,7 +350,7 @@
             "type": "array"
           },
           "rag_model": {
-            "default": "gemini-4-hydrogen",
+            "default": "",
             "title": "Rag Model",
             "type": "string"
           },
@@ -352,6 +368,12 @@
             "title": "Telegram Ready",
             "type": "boolean"
           },
+          "web_connections_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Web Connections Count",
+            "type": "integer"
+          },
           "web_engine_public_url": {
             "anyOf": [
               {
@@ -362,6 +384,11 @@
               }
             ],
             "title": "Web Engine Public Url"
+          },
+          "web_ready": {
+            "default": false,
+            "title": "Web Ready",
+            "type": "boolean"
           }
         },
         "title": "CapabilityReadiness",
@@ -574,6 +601,16 @@
         "title": "ComponentSpec",
         "type": "object"
       },
+      "ConnectionRole": {
+        "description": "Logical inference section owning an independent named connection.",
+        "enum": [
+          "creation",
+          "web",
+          "decision"
+        ],
+        "title": "ConnectionRole",
+        "type": "string"
+      },
       "ContextSource": {
         "additionalProperties": false,
         "description": "Heterogeneous source attached by Admin (GitHub repo, PDF, URL, media).",
@@ -735,6 +772,18 @@
             ],
             "title": "Client Ip"
           },
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
           "fallback_providers": {
             "items": {
               "$ref": "#/components/schemas/DecisionProvider"
@@ -784,6 +833,19 @@
             "minItems": 1,
             "title": "Questions",
             "type": "array"
+          },
+          "rate_limit_per_min_override": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Min Override"
           },
           "site_id": {
             "default": "global",
@@ -1133,8 +1195,14 @@
             "title": "Context Window"
           },
           "default_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "medium"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "display_name": {
             "maxLength": 256,
@@ -1237,6 +1305,18 @@
         "additionalProperties": false,
         "description": "Input payload for generating vector embeddings.",
         "properties": {
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
           "model_name": {
             "anyOf": [
               {
@@ -1354,6 +1434,30 @@
               }
             ],
             "title": "Api Key Override"
+          },
+          "cloudflare_account_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloudflare Account Id"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
           },
           "endpoint_url": {
             "anyOf": [
@@ -1629,6 +1733,18 @@
             ],
             "title": "Client Ip"
           },
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
           "fallback_providers": {
             "items": {
               "$ref": "#/components/schemas/GenerativeProvider"
@@ -1687,14 +1803,45 @@
             "title": "Rag Context",
             "type": "array"
           },
+          "rate_limit_per_min_override": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Min Override"
+          },
           "reasoning_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "medium",
-            "description": "Per-model ThinkingConfig effort (minimal, low, medium, high, xhigh)."
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-model ThinkingConfig effort applied only when supported."
           },
           "response_locale": {
             "$ref": "#/components/schemas/LocaleCode",
             "default": "es"
+          },
+          "response_mime_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Mime Type"
           },
           "site_id": {
             "default": "global",
@@ -1902,6 +2049,30 @@
           "cache": {
             "$ref": "#/components/schemas/CachePolicy"
           },
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Name"
+          },
           "decision_questions": {
             "items": {
               "$ref": "#/components/schemas/DecisionQuestionSpec"
@@ -1968,9 +2139,15 @@
             "$ref": "#/components/schemas/RateLimitPolicy"
           },
           "reasoning_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "medium",
-            "description": "Per-model thinking effort: minimal/low/medium/high/xhigh (xhigh & minimal only on hydrogen)."
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-model thinking effort applied only when the selected model supports it."
           },
           "system_instructions": {
             "anyOf": [
@@ -2019,6 +2196,141 @@
           "model_name"
         ],
         "title": "InferenceBinding",
+        "type": "object"
+      },
+      "InferenceConnectionItem": {
+        "additionalProperties": false,
+        "description": "Named independent connection encrypted at rest inside Firestore AES-256-GCM.",
+        "properties": {
+          "configured": {
+            "default": false,
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "connection_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "gcp_project_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcp Project Id"
+          },
+          "gcp_region": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcp Region"
+          },
+          "has_api_key": {
+            "default": false,
+            "title": "Has Api Key",
+            "type": "boolean"
+          },
+          "has_cloudflare_account_id": {
+            "default": false,
+            "title": "Has Cloudflare Account Id",
+            "type": "boolean"
+          },
+          "missing_requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Requirements",
+            "type": "array"
+          },
+          "model_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model Name",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/ConnectionRole"
+          },
+          "supported_efforts": {
+            "items": {
+              "$ref": "#/components/schemas/ReasoningEffort"
+            },
+            "title": "Supported Efforts",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "name",
+          "role",
+          "provider",
+          "model_name",
+          "updated_at"
+        ],
+        "title": "InferenceConnectionItem",
         "type": "object"
       },
       "InferenceEngineType": {
@@ -2259,6 +2571,30 @@
         "additionalProperties": false,
         "description": "Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan.",
         "properties": {
+          "creation_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creation Connection Id"
+          },
+          "decision_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Connection Id"
+          },
           "decision_model": {
             "anyOf": [
               {
@@ -2281,10 +2617,28 @@
             "title": "Goal Prompt",
             "type": "string"
           },
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
           "planner_effort": {
-            "$ref": "#/components/schemas/ReasoningEffort",
-            "default": "high",
-            "description": "Per-model thinking effort (low, medium, high; xhigh and minimal supported on hydrogen)."
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-model thinking effort when the selected model supports it."
           },
           "planner_model": {
             "anyOf": [
@@ -2315,8 +2669,14 @@
             ]
           },
           "preferred_decision_provider": {
-            "$ref": "#/components/schemas/DecisionProvider",
-            "default": "gemini_decisions"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "preferred_theme": {
             "$ref": "#/components/schemas/StyleTheme",
@@ -2401,6 +2761,31 @@
             "minItems": 1,
             "title": "Supported Locales",
             "type": "array"
+          },
+          "visitor_rate_limit_per_min": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visitor Rate Limit Per Min"
+          },
+          "web_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Connection Id"
           }
         },
         "required": [
@@ -2809,7 +3194,7 @@
       },
       "SecretStatusItem": {
         "additionalProperties": false,
-        "description": "Masked metadata of an encrypted API key stored in the Control Plane vault.",
+        "description": "Metadata of an encrypted credential stored in the Control Plane vault (never plaintext/masked).",
         "properties": {
           "configured": {
             "default": false,
@@ -2842,11 +3227,6 @@
             "maxLength": 128,
             "minLength": 1,
             "title": "Label",
-            "type": "string"
-          },
-          "masked_value": {
-            "default": "",
-            "title": "Masked Value",
             "type": "string"
           },
           "secret_key": {
@@ -3122,6 +3502,54 @@
             "title": "Created At",
             "type": "string"
           },
+          "creation_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creation Connection Id"
+          },
+          "creation_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creation Connection Name"
+          },
+          "decision_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Connection Id"
+          },
+          "decision_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Connection Name"
+          },
           "default_locale": {
             "$ref": "#/components/schemas/LocaleCode",
             "default": "es"
@@ -3135,6 +3563,30 @@
             "minimum": 0.0,
             "title": "Estimated Monthly Cost Usd",
             "type": "number"
+          },
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
+          "guardrail_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Name"
           },
           "inference_bindings": {
             "items": {
@@ -3211,6 +3663,37 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "visitor_rate_limit_per_min": {
+            "default": 30,
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Visitor Rate Limit Per Min",
+            "type": "integer"
+          },
+          "web_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Connection Id"
+          },
+          "web_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Connection Name"
           }
         },
         "required": [
@@ -3243,6 +3726,30 @@
             "title": "Collections",
             "type": "array"
           },
+          "creation_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creation Connection Id"
+          },
+          "creation_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creation Connection Name"
+          },
           "custom_domain": {
             "anyOf": [
               {
@@ -3254,6 +3761,30 @@
               }
             ],
             "title": "Custom Domain"
+          },
+          "decision_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Connection Id"
+          },
+          "decision_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Connection Name"
           },
           "default_locale": {
             "$ref": "#/components/schemas/LocaleCode",
@@ -3268,6 +3799,30 @@
           },
           "export_config": {
             "$ref": "#/components/schemas/ExportConfig"
+          },
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
+          "guardrail_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Name"
           },
           "i18n_dictionary": {
             "additionalProperties": {
@@ -3368,6 +3923,37 @@
             "minimum": 1.0,
             "title": "Version",
             "type": "integer"
+          },
+          "visitor_rate_limit_per_min": {
+            "default": 30,
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Visitor Rate Limit Per Min",
+            "type": "integer"
+          },
+          "web_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Connection Id"
+          },
+          "web_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Connection Name"
           }
         },
         "required": [
@@ -3649,6 +4235,123 @@
         "title": "UpdateSiteStateRequest",
         "type": "object"
       },
+      "UpsertConnectionRequest": {
+        "additionalProperties": false,
+        "description": "Create or update an independent named connection for Creation, Webs, or Decisions.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "cloudflare_account_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cloudflare Account Id"
+          },
+          "endpoint_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Url"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "gcp_project_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcp Project Id"
+          },
+          "gcp_region": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcp Region"
+          },
+          "model_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model Name",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningEffort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/ConnectionRole"
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "provider",
+          "model_name"
+        ],
+        "title": "UpsertConnectionRequest",
+        "type": "object"
+      },
       "UpsertSecretRequest": {
         "additionalProperties": false,
         "description": "Write-only payload to encrypt and persist an API key with optional auto-expiration.",
@@ -3684,6 +4387,50 @@
           "secret_value"
         ],
         "title": "UpsertSecretRequest",
+        "type": "object"
+      },
+      "UpsertTelegramRequest": {
+        "additionalProperties": false,
+        "description": "Unified write-only payload for Telegram Bot Token and Chat ID.",
+        "properties": {
+          "bot_token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Token"
+          },
+          "chat_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "title": "UpsertTelegramRequest",
         "type": "object"
       },
       "ValidationError": {
@@ -4374,7 +5121,7 @@
     },
     "/api/v1/admin/settings": {
       "get": {
-        "description": "Return global Control Plane settings and masked API key statuses (never plaintext).",
+        "description": "Return Control Plane settings, named connections, and non-secret vault statuses (never plaintext or masked).",
         "operationId": "get_admin_settings_api_v1_admin_settings_get",
         "responses": {
           "200": {
@@ -4393,7 +5140,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Get Control Plane Configuration & Masked Secret Vault",
+        "summary": "Get Control Plane Configuration, Connections & Secret Vault",
         "tags": [
           "Control Plane (Admin)"
         ]
@@ -4439,6 +5186,229 @@
           }
         ],
         "summary": "Update Control Plane Technical Configuration",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/settings/connections": {
+      "post": {
+        "description": "Encrypt and store a new independent named connection for Creation, Webs, or Decisions.",
+        "operationId": "create_connection_api_v1_admin_settings_connections_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertConnectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Independent Named Inference Connection",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/settings/connections/{connection_id}": {
+      "delete": {
+        "description": "Permanently delete a named inference connection and its encrypted credentials.",
+        "operationId": "delete_connection_api_v1_admin_settings_connections__connection_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Independent Named Inference Connection",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      },
+      "put": {
+        "description": "Update a saved named connection while preserving existing encrypted secrets if omitted.",
+        "operationId": "update_connection_api_v1_admin_settings_connections__connection_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertConnectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Independent Named Inference Connection",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/settings/integrations/telegram": {
+      "delete": {
+        "description": "Permanently remove Telegram credentials from the encrypted vault.",
+        "operationId": "delete_telegram_api_v1_admin_settings_integrations_telegram_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Telegram Bot Token and Chat ID",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      },
+      "post": {
+        "description": "Encrypt and save Telegram Bot Token and Chat ID together in one card action.",
+        "operationId": "upsert_telegram_api_v1_admin_settings_integrations_telegram_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertTelegramRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Unified Telegram Bot Token and Chat ID",
         "tags": [
           "Control Plane (Admin)"
         ]

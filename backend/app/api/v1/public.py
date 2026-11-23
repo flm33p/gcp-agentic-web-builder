@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.api.v1.dependencies import (
     get_dual_gateway,
     get_rag_service,
+    get_secret_vault_service,
     get_site_service,
 )
 from app.core.exceptions import DomainError, ResourceNotFoundError
@@ -32,6 +33,8 @@ from app.schemas.inference import (
     GenerativeSynthesisRequest,
 )
 from app.schemas.site_spec import SiteSpec
+from app.services.guardrail_service import DataPlaneGuardrailService
+from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
 
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
@@ -98,6 +101,9 @@ async def execute_visitor_ai_action(
     gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
     site_service: Annotated[SiteService, Depends(get_site_service)],
     rag_service: Annotated[RAGService, Depends(get_rag_service)],
+    vault_service: Annotated[
+        SecretVaultService | None, Depends(get_secret_vault_service)
+    ] = None,
 ) -> VisitorAIActionResponse:
     """Route visitor interaction strictly on Data Plane based on widget InferenceBinding."""
     spec = await site_service.get_published_spec(site_id)
@@ -118,9 +124,10 @@ async def execute_visitor_ai_action(
         )
 
     client_ip = extract_client_ip(http_request)
+    effective_vault = vault_service or getattr(gateway, "_vault_service", None)
+    started = time.perf_counter()
 
     if binding.engine_type == InferenceEngineType.DATABASE_ONLY:
-        started = time.perf_counter()
         collection_name = binding.rag_collection or (
             spec.collections[0].collection_name if spec.collections else "projects"
         )
@@ -144,6 +151,14 @@ async def execute_visitor_ai_action(
         )
 
     if binding.engine_type == InferenceEngineType.DECISION_MODEL:
+        det_decision = DataPlaneGuardrailService.screen_deterministic(body.input_text)
+        if det_decision.blocked:
+            raise DomainError(
+                "Visitor input blocked by deterministic guardrail.",
+                status_code=400,
+                error_code="guardrail_blocked",
+                details={"stage": det_decision.stage, "reason": det_decision.reason},
+            )
         questions = body.decision_questions or binding.decision_questions
         provider = (
             DecisionProvider(binding.primary_provider)
@@ -156,11 +171,13 @@ async def execute_visitor_ai_action(
                 widget_id=body.widget_id,
                 plane=InferencePlane.DATA_PLANE,
                 provider=provider,
+                connection_id=binding.connection_id or spec.decision_connection_id,
                 model_name=binding.model_name,
                 input_text=body.input_text,
                 questions=questions,
                 use_cache=binding.cache.enabled,
                 client_ip=client_ip,
+                rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
             )
         )
         return VisitorAIActionResponse(
@@ -177,15 +194,68 @@ async def execute_visitor_ai_action(
         )
 
     # GENERATIVE_RAG / SCHEDULED_EXTRACTOR
+    det_guardrail = DataPlaneGuardrailService.screen_deterministic(body.input_text)
+    if det_guardrail.blocked:
+        return VisitorAIActionResponse(
+            site_id=site_id,
+            widget_id=body.widget_id,
+            engine_used=binding.engine_type,
+            provider_used="guardrail_deterministic",
+            model_used="deterministic-pattern-guard-v1",
+            cached=False,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            input_tokens=0,
+            output_tokens=0,
+            generated_text=DataPlaneGuardrailService.safe_refusal_message(body.locale),
+        )
+
+    sys1_guardrail = await DataPlaneGuardrailService.screen_with_system1(
+        gateway,
+        effective_vault,
+        site_id=site_id,
+        guardrail_connection_id=spec.guardrail_connection_id,
+        visitor_text=body.input_text,
+    )
+    if sys1_guardrail.blocked:
+        return VisitorAIActionResponse(
+            site_id=site_id,
+            widget_id=body.widget_id,
+            engine_used=binding.engine_type,
+            provider_used="guardrail_system1",
+            model_used=spec.guardrail_connection_name or "system1-guardrail",
+            cached=False,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            input_tokens=0,
+            output_tokens=0,
+            generated_text=DataPlaneGuardrailService.safe_refusal_message(body.locale),
+        )
+
     gen_provider = (
         GenerativeProvider(binding.primary_provider)
         if binding.primary_provider in {p.value for p in GenerativeProvider}
         else None
     )
-    rag_context = (
-        await rag_service.query(site_id, body.input_text, top_k=binding.top_k)
+    web_connection_id = binding.connection_id or spec.web_connection_id
+    raw_rag_context = (
+        await rag_service.query(
+            site_id,
+            body.input_text,
+            top_k=binding.top_k,
+            connection_id=web_connection_id,
+        )
         if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
         else []
+    )
+    rag_context = DataPlaneGuardrailService.sanitize_rag_chunks(raw_rag_context)
+    hardened_system_instruction = DataPlaneGuardrailService.build_hardened_system_instruction(
+        binding.system_instructions,
+        site_id=site_id,
+        locale=body.locale,
+    )
+    isolated_prompt = DataPlaneGuardrailService.wrap_visitor_prompt(
+        body.input_text,
+        rag_context,
+        body.locale,
     )
     gen_resp = await gateway.synthesize(
         GenerativeSynthesisRequest(
@@ -193,18 +263,20 @@ async def execute_visitor_ai_action(
             widget_id=body.widget_id,
             plane=InferencePlane.DATA_PLANE,
             provider=gen_provider,
+            connection_id=web_connection_id,
             model_name=binding.model_name,
             model_tier=binding.model_tier,
             reasoning_effort=binding.reasoning_effort,
             use_vertex_ai=binding.use_vertex_ai,
-            system_instruction=binding.system_instructions,
-            prompt=body.input_text,
+            system_instruction=hardened_system_instruction,
+            prompt=isolated_prompt,
             rag_context=rag_context,
             response_locale=body.locale,
             temperature=binding.temperature,
             max_output_tokens=binding.max_output_tokens,
             use_cache=binding.cache.enabled,
             client_ip=client_ip,
+            rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
         )
     )
     return VisitorAIActionResponse(
@@ -217,5 +289,5 @@ async def execute_visitor_ai_action(
         latency_ms=gen_resp.latency_ms,
         input_tokens=gen_resp.input_tokens,
         output_tokens=gen_resp.output_tokens,
-        generated_text=gen_resp.output_text,
+        generated_text=DataPlaneGuardrailService.scrub_output(gen_resp.output_text),
     )

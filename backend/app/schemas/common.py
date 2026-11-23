@@ -56,6 +56,14 @@ class InferencePlane(StrEnum):
     DATA_PLANE = "data_plane"
 
 
+class ConnectionRole(StrEnum):
+    """Logical inference section owning an independent named connection."""
+
+    CREATION = "creation"
+    WEB = "web"
+    DECISION = "decision"
+
+
 class DecisionProvider(StrEnum):
     """Supported System 1 decision model providers (0 output tokens)."""
 

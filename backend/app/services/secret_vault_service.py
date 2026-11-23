@@ -1,13 +1,13 @@
-"""AES-256-GCM Secret Vault and Control Plane Configuration Service.
+"""AES-256-GCM Secret Vault and Independent Named Connections Manager.
 
 Security guarantees:
-- API keys entered from the Control Plane Admin are encrypted at rest using
-  authenticated AES-256-GCM with a PBKDF2-HMAC-SHA256 derived master key
+- API keys and connection credentials entered from the Control Plane Admin are encrypted
+  at rest using authenticated AES-256-GCM with a PBKDF2-HMAC-SHA256 derived master key
   (seeded from GCP Secret Manager) and a fresh 96-bit cryptographic nonce per encryption.
-- Plaintext API keys are NEVER returned in any REST/MCP response or written to logs.
-- Only masked previews (e.g. `AIza••••9f2a`) and a short SHA-256 fingerprint are exposed.
+- Plaintext API keys and masked previews are NEVER returned in any REST/MCP response or
+  written to logs.
 - Persisted exclusively in encrypted Firestore (`firestore_aes256_gcm`) with automatic
-  expiration (`expires_at`) purging expired secrets from runtime and storage.
+  expiration (`expires_at`) purging expired secrets and connections from runtime and storage.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import base64
 import hashlib
 import logging
 import os
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -25,19 +26,27 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from app.core.config import Settings
+from app.core.exceptions import DomainError, ResourceNotFoundError
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
     CapabilityReadiness,
+    InferenceConnectionItem,
     SecretStatusItem,
+    UpsertConnectionRequest,
     UpsertSecretRequest,
+    UpsertTelegramRequest,
 )
-from app.schemas.common import SecretProviderKey, SecretStorageTarget
-from app.services.readiness import (
-    check_cloudflare_ready,
-    check_decision_provider_ready,
-    check_generative_provider_ready,
+from app.schemas.common import (
+    ConnectionRole,
+    DecisionProvider,
+    GenerativeProvider,
+    ReasoningEffort,
+    SecretProviderKey,
+    SecretStorageTarget,
 )
+from app.schemas.inference import supported_efforts_for_model
+from app.services.readiness import check_connection_ready
 from app.services.site_service import FirestoreRepository
 
 logger = logging.getLogger(__name__)
@@ -45,31 +54,18 @@ logger = logging.getLogger(__name__)
 _VAULT_SALT_PREFIX = b"ai-web-portfolio-engine-vault-v1:"
 _FIRESTORE_CONFIG_DOC = "_admin_config/runtime_settings"
 _FIRESTORE_VAULT_COLLECTION = "_admin_vault"
+_FIRESTORE_CONNECTIONS_COLLECTION = "_admin_connections"
 
 SECRET_LABELS: dict[SecretProviderKey, str] = {
     SecretProviderKey.GEMINI_API_KEY: "Google AI Studio / Gemini API Key",
-    SecretProviderKey.CLOUDFLARE_ACCOUNT_ID: "Cloudflare Account ID (Workers AI / KV)",
-    SecretProviderKey.CLOUDFLARE_API_TOKEN: "Cloudflare API Token (Clef / Load Balancer)",
-    SecretProviderKey.JEV_API_KEY: "Jev Decision Model API Key (System 1)",
-    SecretProviderKey.BYOK_API_KEY: "BYOK OpenAI-Compatible API Key",
-    SecretProviderKey.GITHUB_TOKEN: "GitHub Personal Access Token (RAG ETag Sync)",
+    SecretProviderKey.CLOUDFLARE_ACCOUNT_ID: "Cloudflare Account ID (Workers AI Clef)",
+    SecretProviderKey.CLOUDFLARE_API_TOKEN: "Cloudflare API Token (Workers AI Clef)",
+    SecretProviderKey.JEV_API_KEY: "Jev Decision Model API Key",
+    SecretProviderKey.BYOK_API_KEY: "OpenAI-Compatible (BYOK) API Key",
+    SecretProviderKey.GITHUB_TOKEN: "GitHub Token (Opcional · Repos privados o >60 req/h)",
     SecretProviderKey.TELEGRAM_BOT_TOKEN: "Telegram Bot Token (Auditoría & Alertas)",
     SecretProviderKey.TELEGRAM_CHAT_ID: "Telegram Chat ID",
 }
-
-
-def mask_secret_value(raw: str | None) -> str:
-    """Return an irreversible masked preview of a secret value without leaking plaintext."""
-    if not raw:
-        return ""
-    cleaned = raw.strip()
-    if not cleaned:
-        return ""
-    if len(cleaned) <= 6:
-        return "•" * len(cleaned)
-    if len(cleaned) <= 10:
-        return f"{cleaned[:2]}{'•' * (len(cleaned) - 4)}{cleaned[-2:]}"
-    return f"{cleaned[:4]}••••••••{cleaned[-4:]}"
 
 
 def secret_fingerprint(raw: str | None) -> str:
@@ -85,15 +81,50 @@ class _EncryptedSecretEntry:
     secret_key: SecretProviderKey
     ciphertext_b64: str
     nonce_b64: str
-    masked_value: str
     fingerprint_sha256: str
     storage_target: SecretStorageTarget
     updated_at: datetime
     expires_at: datetime | None = None
 
 
+@dataclass
+class _EncryptedConnectionEntry:
+    connection_id: str
+    name: str
+    role: ConnectionRole
+    provider: str
+    endpoint_url: str | None
+    model_name: str
+    reasoning_effort: ReasoningEffort | None
+    api_key_ciphertext_b64: str
+    api_key_nonce_b64: str
+    cf_account_ciphertext_b64: str
+    cf_account_nonce_b64: str
+    gcp_project_id: str | None
+    gcp_region: str | None
+    updated_at: datetime
+    expires_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedConnectionCredentials:
+    """Internal-only decrypted connection configuration for Gateways and Probe Service."""
+
+    connection_id: str
+    name: str
+    role: ConnectionRole
+    provider: str
+    endpoint_url: str | None
+    model_name: str
+    reasoning_effort: ReasoningEffort | None
+    api_key: str | None
+    cloudflare_account_id: str | None
+    gcp_project_id: str | None
+    gcp_region: str | None
+
+
 class SecretVaultService:
-    """Encrypted API key vault and global technical configuration manager."""
+    """Encrypted API key vault, named connection store, and technical config manager."""
 
     def __init__(
         self,
@@ -104,24 +135,12 @@ class SecretVaultService:
         self.firestore = firestore or FirestoreRepository(settings)
         self._aes_key = self._derive_aes256_key(settings)
         self._entries: dict[SecretProviderKey, _EncryptedSecretEntry] = {}
+        self._connections: dict[str, _EncryptedConnectionEntry] = {}
         self._hydrated_from_firestore: bool = False
         self._admin_payload = AdminSettingsPayload(
             default_secret_storage=SecretStorageTarget.FIRESTORE_AES256_GCM,
             use_vertex_ai=settings.use_vertex_ai,
-            default_creation_provider=settings.creation_default_provider,
-            default_creation_model=settings.creation_default_model,
-            default_creation_effort=settings.creation_default_effort,
-            default_rag_provider=settings.rag_default_provider,
-            default_rag_model=settings.rag_default_model,
-            default_rag_effort=settings.rag_default_effort,
-            default_decision_provider=settings.decision_default_provider,
-            default_decision_model=settings.decision_default_model,
             data_plane_rate_limit_per_min=settings.data_plane_rate_limit_per_min,
-            ollama_base_url=settings.ollama_base_url,
-            ollama_default_model=settings.ollama_default_model,
-            byok_openai_base_url=settings.byok_openai_base_url,
-            byok_default_model=settings.byok_openai_model,
-            jev_api_url=settings.jev_api_url,
         )
         self._updated_at = datetime.now(UTC)
         self._seed_from_initial_settings()
@@ -173,7 +192,6 @@ class SecretVaultService:
                     secret_key=key,
                     ciphertext_b64=ct_b64,
                     nonce_b64=nonce_b64,
-                    masked_value=mask_secret_value(cleaned),
                     fingerprint_sha256=secret_fingerprint(cleaned),
                     storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                     updated_at=now,
@@ -183,31 +201,39 @@ class SecretVaultService:
     def _apply_secret_to_runtime_settings(
         self, secret_key: SecretProviderKey, value: str | None
     ) -> None:
-        """Update in-memory Settings singleton so Gateways and Services pick up live changes."""
+        """Update in-memory Settings singleton so Services pick up live integration changes."""
         setattr(self.settings, secret_key.value, value)
 
     def _apply_payload_to_runtime_settings(self, payload: AdminSettingsPayload) -> None:
-        """Sync non-secret technical presets into the live Settings instance."""
+        """Sync non-secret technical presets into the live Settings instance when explicitly set."""
         self.settings.use_vertex_ai = payload.use_vertex_ai
         self.settings.creation_default_provider = payload.default_creation_provider
-        self.settings.creation_default_model = payload.default_creation_model
+        if payload.default_creation_model.strip():
+            self.settings.creation_default_model = payload.default_creation_model.strip()
         self.settings.creation_default_effort = payload.default_creation_effort
         self.settings.rag_default_provider = payload.default_rag_provider
-        self.settings.rag_default_model = payload.default_rag_model
+        if payload.default_rag_model.strip():
+            self.settings.rag_default_model = payload.default_rag_model.strip()
         self.settings.rag_default_effort = payload.default_rag_effort
         self.settings.generative_default_provider = payload.default_rag_provider
         self.settings.decision_default_provider = payload.default_decision_provider
-        self.settings.decision_default_model = payload.default_decision_model
+        if payload.default_decision_model.strip():
+            self.settings.decision_default_model = payload.default_decision_model.strip()
         self.settings.data_plane_rate_limit_per_min = payload.data_plane_rate_limit_per_min
-        self.settings.ollama_base_url = payload.ollama_base_url
-        self.settings.ollama_default_model = payload.ollama_default_model
-        self.settings.byok_openai_base_url = payload.byok_openai_base_url
-        self.settings.byok_openai_model = payload.byok_default_model
-        self.settings.jev_api_url = payload.jev_api_url
+        if payload.ollama_base_url.strip():
+            self.settings.ollama_base_url = payload.ollama_base_url.strip()
+        if payload.ollama_default_model.strip():
+            self.settings.ollama_default_model = payload.ollama_default_model.strip()
+        if payload.byok_openai_base_url.strip():
+            self.settings.byok_openai_base_url = payload.byok_openai_base_url.strip()
+        if payload.byok_default_model.strip():
+            self.settings.byok_openai_model = payload.byok_default_model.strip()
+        if payload.jev_api_url.strip():
+            self.settings.jev_api_url = payload.jev_api_url.strip()
 
     @staticmethod
     def _sanitize_hydrated_settings(raw_settings: dict[str, Any]) -> dict[str, Any]:
-        """Migrate legacy v1 settings fields to v2 3-engine schema without validation failures."""
+        """Migrate legacy v1/v2 settings fields cleanly without validation failures."""
         cleaned = dict(raw_settings)
         legacy_provider = cleaned.get("default_generative_provider")
         if "default_rag_provider" not in cleaned and isinstance(legacy_provider, str):
@@ -226,8 +252,18 @@ class SecretVaultService:
         cleaned["demo_panel_isolated_network"] = True
         return cleaned
 
+    @staticmethod
+    def _parse_utc_iso(raw_val: Any) -> datetime | None:
+        if not isinstance(raw_val, str) or not raw_val.strip():
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw_val)
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            return None
+
     async def ensure_hydrated(self) -> None:
-        """Hydrate persisted admin settings and encrypted vault secrets from Firestore on cold start."""
+        """Hydrate admin settings, vault secrets, and encrypted connections from Firestore."""
         if self._hydrated_from_firestore or not self.firestore.is_remote_enabled():
             return
         self._hydrated_from_firestore = True
@@ -258,19 +294,7 @@ class SecretVaultService:
                 self._apply_secret_to_runtime_settings(key, None)
                 continue
 
-            expires_at: datetime | None = None
-            raw_exp = doc.get("expires_at")
-            if isinstance(raw_exp, str) and raw_exp.strip():
-                try:
-                    parsed_exp = datetime.fromisoformat(raw_exp)
-                    expires_at = (
-                        parsed_exp
-                        if parsed_exp.tzinfo is not None
-                        else parsed_exp.replace(tzinfo=UTC)
-                    )
-                except ValueError:
-                    expires_at = None
-
+            expires_at = self._parse_utc_iso(doc.get("expires_at"))
             if expires_at is not None and expires_at <= now:
                 continue
 
@@ -284,39 +308,94 @@ class SecretVaultService:
                 logger.warning("Failed to decrypt vaulted secret '%s': %s", key.value, exc)
                 continue
 
-            storage_target = SecretStorageTarget.FIRESTORE_AES256_GCM
-
-            updated_at = now
-            raw_updated = doc.get("updated_at")
-            if isinstance(raw_updated, str) and raw_updated.strip():
-                try:
-                    parsed_upd = datetime.fromisoformat(raw_updated)
-                    updated_at = (
-                        parsed_upd
-                        if parsed_upd.tzinfo is not None
-                        else parsed_upd.replace(tzinfo=UTC)
-                    )
-                except ValueError:
-                    updated_at = now
-
+            updated_at = self._parse_utc_iso(doc.get("updated_at")) or now
             self._entries[key] = _EncryptedSecretEntry(
                 secret_key=key,
                 ciphertext_b64=ciphertext_b64,
                 nonce_b64=nonce_b64,
-                masked_value=str(doc.get("masked_value") or mask_secret_value(plaintext)),
                 fingerprint_sha256=str(
                     doc.get("fingerprint_sha256") or secret_fingerprint(plaintext)
                 ),
-                storage_target=storage_target,
+                storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                 updated_at=updated_at,
                 expires_at=expires_at,
             )
             self._apply_secret_to_runtime_settings(key, plaintext)
 
+        conn_docs = await self.firestore.list_documents(_FIRESTORE_CONNECTIONS_COLLECTION)
+        for doc in conn_docs:
+            if not isinstance(doc, dict):
+                continue
+            cid = str(doc.get("connection_id") or "").strip()
+            if not cid:
+                continue
+            if doc.get("deleted"):
+                self._connections.pop(cid, None)
+                continue
+            expires_at = self._parse_utc_iso(doc.get("expires_at"))
+            if expires_at is not None and expires_at <= now:
+                continue
+            try:
+                role = ConnectionRole(str(doc.get("role") or "").strip())
+            except ValueError:
+                continue
+
+            raw_effort = doc.get("reasoning_effort")
+            effort: ReasoningEffort | None = None
+            if isinstance(raw_effort, str) and raw_effort.strip():
+                try:
+                    effort = ReasoningEffort(raw_effort.strip())
+                except ValueError:
+                    effort = None
+
+            api_ct = str(doc.get("api_key_ciphertext_b64") or "").strip()
+            api_nonce = str(doc.get("api_key_nonce_b64") or "").strip()
+            cf_ct = str(doc.get("cf_account_ciphertext_b64") or "").strip()
+            cf_nonce = str(doc.get("cf_account_nonce_b64") or "").strip()
+            if api_ct and api_nonce:
+                try:
+                    self._decrypt(api_ct, api_nonce, f"conn:{cid}:api_key")
+                except Exception as exc:
+                    logger.warning("Failed to decrypt API key for connection '%s': %s", cid, exc)
+                    continue
+            if cf_ct and cf_nonce:
+                try:
+                    self._decrypt(cf_ct, cf_nonce, f"conn:{cid}:cf_account_id")
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to decrypt Cloudflare account for connection '%s': %s", cid, exc
+                    )
+                    continue
+
+            updated_at = self._parse_utc_iso(doc.get("updated_at")) or now
+            self._connections[cid] = _EncryptedConnectionEntry(
+                connection_id=cid,
+                name=str(doc.get("name") or cid).strip(),
+                role=role,
+                provider=str(doc.get("provider") or "").strip(),
+                endpoint_url=(str(doc.get("endpoint_url")).strip() or None)
+                if doc.get("endpoint_url") is not None
+                else None,
+                model_name=str(doc.get("model_name") or "").strip(),
+                reasoning_effort=effort,
+                api_key_ciphertext_b64=api_ct,
+                api_key_nonce_b64=api_nonce,
+                cf_account_ciphertext_b64=cf_ct,
+                cf_account_nonce_b64=cf_nonce,
+                gcp_project_id=(str(doc.get("gcp_project_id")).strip() or None)
+                if doc.get("gcp_project_id") is not None
+                else None,
+                gcp_region=(str(doc.get("gcp_region")).strip() or None)
+                if doc.get("gcp_region") is not None
+                else None,
+                updated_at=updated_at,
+                expires_at=expires_at,
+            )
+
     async def purge_expired_secrets(
         self, *, now: datetime | None = None
     ) -> list[SecretProviderKey]:
-        """Automatically purge any API key whose `expires_at` timestamp has passed."""
+        """Automatically purge any API key or connection whose `expires_at` timestamp has passed."""
         await self.ensure_hydrated()
         current = now or datetime.now(UTC)
         purged: list[SecretProviderKey] = []
@@ -335,12 +414,40 @@ class SecretVaultService:
                         key.value,
                         exp.isoformat(),
                     )
+
+        for cid, conn in list(self._connections.items()):
+            if conn.expires_at is not None:
+                exp = (
+                    conn.expires_at
+                    if conn.expires_at.tzinfo is not None
+                    else conn.expires_at.replace(tzinfo=UTC)
+                )
+                if exp <= current:
+                    await self._remove_connection_record(cid)
+                    logger.info(
+                        "Purged expired connection '%s' (%s)",
+                        conn.name,
+                        cid,
+                    )
         return purged
+
+    async def _remove_connection_record(self, connection_id: str) -> None:
+        self._connections.pop(connection_id, None)
+        self._updated_at = datetime.now(UTC)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_FIRESTORE_CONNECTIONS_COLLECTION}/{connection_id}",
+                {
+                    "connection_id": connection_id,
+                    "deleted": True,
+                    "updated_at": self._updated_at.isoformat(),
+                },
+            )
 
     async def upsert_secret(
         self, body: UpsertSecretRequest
     ) -> AdminSettingsResponse:
-        """Encrypt and store an API key in the selected backend target with optional expiration."""
+        """Encrypt and store an API key in Firestore AES-256-GCM with optional expiration."""
         await self.purge_expired_secrets()
         cleaned = body.secret_value.strip()
         now = datetime.now(UTC)
@@ -348,7 +455,6 @@ class SecretVaultService:
         if expires_at is not None and expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=UTC)
 
-        # If already expired on submission, purge immediately and do not activate
         if expires_at is not None and expires_at <= now:
             await self.delete_secret(body.secret_key)
             return await self.get_admin_settings(already_purged=[body.secret_key])
@@ -358,7 +464,6 @@ class SecretVaultService:
             secret_key=body.secret_key,
             ciphertext_b64=ct_b64,
             nonce_b64=nonce_b64,
-            masked_value=mask_secret_value(cleaned),
             fingerprint_sha256=secret_fingerprint(cleaned),
             storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
             updated_at=now,
@@ -372,7 +477,6 @@ class SecretVaultService:
             "secret_key": entry.secret_key.value,
             "ciphertext_b64": entry.ciphertext_b64,
             "nonce_b64": entry.nonce_b64,
-            "masked_value": entry.masked_value,
             "fingerprint_sha256": entry.fingerprint_sha256,
             "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
             "updated_at": entry.updated_at.isoformat(),
@@ -405,10 +509,290 @@ class SecretVaultService:
             )
         return await self.get_admin_settings()
 
+    async def upsert_telegram(self, body: UpsertTelegramRequest) -> AdminSettingsResponse:
+        """Encrypt and persist Telegram Bot Token and Chat ID together in one operation."""
+        await self.purge_expired_secrets()
+        bot_token = (body.bot_token or "").strip()
+        chat_id = (body.chat_id or "").strip()
+        has_existing_token = SecretProviderKey.TELEGRAM_BOT_TOKEN in self._entries or bool(
+            (self.settings.telegram_bot_token or "").strip()
+        )
+        has_existing_chat = SecretProviderKey.TELEGRAM_CHAT_ID in self._entries or bool(
+            (self.settings.telegram_chat_id or "").strip()
+        )
+        if not bot_token and not chat_id and not (has_existing_token or has_existing_chat):
+            raise DomainError(
+                "Introduce al menos Telegram Bot Token o Chat ID.",
+                status_code=422,
+                error_code="telegram_credentials_required",
+            )
+        if bot_token:
+            await self.upsert_secret(
+                UpsertSecretRequest(
+                    secret_key=SecretProviderKey.TELEGRAM_BOT_TOKEN,
+                    secret_value=bot_token,
+                    expires_at=body.expires_at,
+                )
+            )
+        if chat_id:
+            await self.upsert_secret(
+                UpsertSecretRequest(
+                    secret_key=SecretProviderKey.TELEGRAM_CHAT_ID,
+                    secret_value=chat_id,
+                    expires_at=body.expires_at,
+                )
+            )
+        return await self.get_admin_settings()
+
+    async def delete_telegram(self) -> AdminSettingsResponse:
+        """Delete both Telegram Bot Token and Chat ID atomically."""
+        await self.delete_secret(SecretProviderKey.TELEGRAM_BOT_TOKEN)
+        return await self.delete_secret(SecretProviderKey.TELEGRAM_CHAT_ID)
+
+    async def upsert_connection(
+        self,
+        body: UpsertConnectionRequest,
+        *,
+        connection_id: str | None = None,
+    ) -> AdminSettingsResponse:
+        """Create or update an independent named connection encrypted at rest."""
+        await self.purge_expired_secrets()
+        clean_name = body.name.strip()
+        existing: _EncryptedConnectionEntry | None = None
+        if connection_id is not None:
+            existing = self._connections.get(connection_id)
+            if existing is None:
+                raise ResourceNotFoundError(
+                    f"Connection '{connection_id}' was not found."
+                )
+
+        # Enforce global unique connection name (case-insensitive)
+        lowered_name = clean_name.lower()
+        for cid, other in self._connections.items():
+            if cid != connection_id and other.name.strip().lower() == lowered_name:
+                raise DomainError(
+                    f"Ya existe una conexión con el nombre '{clean_name}'.",
+                    status_code=409,
+                    error_code="duplicate_connection_name",
+                )
+
+        now = datetime.now(UTC)
+        expires_at = body.expires_at
+        if expires_at is not None and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+
+        target_id = connection_id or f"conn-{uuid.uuid4().hex[:12]}"
+        if expires_at is not None and expires_at <= now:
+            if existing is not None:
+                await self._remove_connection_record(target_id)
+            return await self.get_admin_settings()
+
+        raw_api_key = (body.api_key or "").strip()
+        if raw_api_key:
+            api_ct, cipher_nonce_b64 = self._encrypt(raw_api_key, f"conn:{target_id}:api_key")
+        elif existing is not None and existing.provider == body.provider:
+            api_ct = existing.api_key_ciphertext_b64
+            cipher_nonce_b64 = existing.api_key_nonce_b64  # gitleaks:allow
+        else:
+            api_ct = ""
+            cipher_nonce_b64 = ""
+
+        raw_cf_acct = (body.cloudflare_account_id or "").strip()
+        if raw_cf_acct:
+            cf_ct, cf_nonce = self._encrypt(raw_cf_acct, f"conn:{target_id}:cf_account_id")
+        elif existing is not None and existing.provider == body.provider:
+            cf_ct = existing.cf_account_ciphertext_b64
+            cf_nonce = existing.cf_account_nonce_b64
+        else:
+            cf_ct = ""
+            cf_nonce = ""
+
+        endpoint_url = (body.endpoint_url or "").strip() or None
+        gcp_project = (body.gcp_project_id or "").strip() or None
+        gcp_region = (body.gcp_region or "").strip() or None
+
+        entry = _EncryptedConnectionEntry(
+            connection_id=target_id,
+            name=clean_name,
+            role=body.role,
+            provider=body.provider,
+            endpoint_url=endpoint_url,
+            model_name=body.model_name.strip(),
+            reasoning_effort=body.reasoning_effort,
+            api_key_ciphertext_b64=api_ct,
+            api_key_nonce_b64=cipher_nonce_b64,
+            cf_account_ciphertext_b64=cf_ct,
+            cf_account_nonce_b64=cf_nonce,
+            gcp_project_id=gcp_project,
+            gcp_region=gcp_region,
+            updated_at=now,
+            expires_at=expires_at,
+        )
+        self._connections[target_id] = entry
+        self._updated_at = now
+
+        if self.firestore.is_remote_enabled():
+            record = {
+                "connection_id": entry.connection_id,
+                "name": entry.name,
+                "role": entry.role.value,
+                "provider": entry.provider,
+                "endpoint_url": entry.endpoint_url,
+                "model_name": entry.model_name,
+                "reasoning_effort": (
+                    entry.reasoning_effort.value if entry.reasoning_effort else None
+                ),
+                "api_key_ciphertext_b64": entry.api_key_ciphertext_b64,
+                "api_key_nonce_b64": entry.api_key_nonce_b64,
+                "cf_account_ciphertext_b64": entry.cf_account_ciphertext_b64,
+                "cf_account_nonce_b64": entry.cf_account_nonce_b64,
+                "gcp_project_id": entry.gcp_project_id,
+                "gcp_region": entry.gcp_region,
+                "updated_at": entry.updated_at.isoformat(),
+                "expires_at": entry.expires_at.isoformat() if entry.expires_at else None,
+                "deleted": False,
+            }
+            await self.firestore.upsert_document(
+                f"{_FIRESTORE_CONNECTIONS_COLLECTION}/{target_id}",
+                record,
+            )
+
+        return await self.get_admin_settings()
+
+    async def delete_connection(self, connection_id: str) -> AdminSettingsResponse:
+        """Delete an independent named connection permanently."""
+        await self.ensure_hydrated()
+        if connection_id not in self._connections:
+            raise ResourceNotFoundError(f"Connection '{connection_id}' was not found.")
+        await self._remove_connection_record(connection_id)
+        return await self.get_admin_settings()
+
+    def resolve_connection(self, connection_id: str) -> ResolvedConnectionCredentials | None:
+        """Internal-only decryption returning credentials for a saved connection ID."""
+        entry = self._connections.get(connection_id)
+        if entry is None:
+            return None
+        if entry.expires_at is not None:
+            now = datetime.now(UTC)
+            exp = (
+                entry.expires_at
+                if entry.expires_at.tzinfo is not None
+                else entry.expires_at.replace(tzinfo=UTC)
+            )
+            if exp <= now:
+                self._connections.pop(connection_id, None)
+                return None
+        api_key: str | None = None
+        if entry.api_key_ciphertext_b64 and entry.api_key_nonce_b64:
+            api_key = self._decrypt(
+                entry.api_key_ciphertext_b64,
+                entry.api_key_nonce_b64,
+                f"conn:{entry.connection_id}:api_key",
+            )
+        cf_account_id: str | None = None
+        if entry.cf_account_ciphertext_b64 and entry.cf_account_nonce_b64:
+            cf_account_id = self._decrypt(
+                entry.cf_account_ciphertext_b64,
+                entry.cf_account_nonce_b64,
+                f"conn:{entry.connection_id}:cf_account_id",
+            )
+        return ResolvedConnectionCredentials(
+            connection_id=entry.connection_id,
+            name=entry.name,
+            role=entry.role,
+            provider=entry.provider,
+            endpoint_url=entry.endpoint_url,
+            model_name=entry.model_name,
+            reasoning_effort=entry.reasoning_effort,
+            api_key=api_key,
+            cloudflare_account_id=cf_account_id,
+            gcp_project_id=entry.gcp_project_id,
+            gcp_region=entry.gcp_region,
+        )
+
+    def resolve_connection_by_name(
+        self,
+        name: str,
+        *,
+        role: ConnectionRole | None = None,
+    ) -> ResolvedConnectionCredentials | None:
+        """Resolve decrypted connection credentials by unique connection name."""
+        lowered = name.strip().lower()
+        for cid, entry in self._connections.items():
+            if role is not None and entry.role != role:
+                continue
+            if entry.name.strip().lower() == lowered:
+                return self.resolve_connection(cid)
+        return None
+
+    def list_connections(
+        self, *, role: ConnectionRole | None = None
+    ) -> list[InferenceConnectionItem]:
+        """Return safe non-secret descriptors for all named connections."""
+        items: list[InferenceConnectionItem] = []
+        now = datetime.now(UTC)
+        for cid, entry in self._connections.items():
+            if role is not None and entry.role != role:
+                continue
+            if entry.expires_at is not None:
+                exp = (
+                    entry.expires_at
+                    if entry.expires_at.tzinfo is not None
+                    else entry.expires_at.replace(tzinfo=UTC)
+                )
+                if exp <= now:
+                    continue
+            resolved = self.resolve_connection(cid)
+            if resolved is None:
+                continue
+            configured, missing = check_connection_ready(
+                resolved.provider,
+                endpoint_url=resolved.endpoint_url,
+                model_name=resolved.model_name,
+                api_key=resolved.api_key,
+                cloudflare_account_id=resolved.cloudflare_account_id,
+                gcp_project_id=resolved.gcp_project_id,
+                settings=self.settings,
+            )
+            efforts = supported_efforts_for_model(
+                entry.model_name, provider=entry.provider
+            )
+            items.append(
+                InferenceConnectionItem(
+                    connection_id=entry.connection_id,
+                    name=entry.name,
+                    role=entry.role,
+                    provider=entry.provider,
+                    endpoint_url=entry.endpoint_url,
+                    model_name=entry.model_name,
+                    reasoning_effort=(
+                        entry.reasoning_effort
+                        if entry.reasoning_effort in efforts
+                        else None
+                    ),
+                    supported_efforts=efforts,
+                    has_api_key=bool(entry.api_key_ciphertext_b64),
+                    has_cloudflare_account_id=bool(entry.cf_account_ciphertext_b64),
+                    gcp_project_id=entry.gcp_project_id,
+                    gcp_region=entry.gcp_region,
+                    configured=configured,
+                    missing_requirements=missing,
+                    updated_at=entry.updated_at,
+                    expires_at=entry.expires_at,
+                )
+            )
+        role_order = {
+            ConnectionRole.CREATION: 0,
+            ConnectionRole.WEB: 1,
+            ConnectionRole.DECISION: 2,
+        }
+        items.sort(key=lambda item: (role_order[item.role], item.name.lower()))
+        return items
+
     async def update_admin_settings(
         self, payload: AdminSettingsPayload
     ) -> AdminSettingsResponse:
-        """Update global Control Plane technical presets and 3-engine defaults."""
+        """Update global Control Plane technical presets."""
         await self.purge_expired_secrets()
         enforced_payload = payload.model_copy(
             update={
@@ -462,23 +846,123 @@ class SecretVaultService:
         return {
             "ciphertext_b64": entry.ciphertext_b64,
             "nonce_b64": entry.nonce_b64,
-            "masked_value": entry.masked_value,
             "fingerprint_sha256": entry.fingerprint_sha256,
             "storage_target": entry.storage_target.value,
         }
 
+    def _has_legacy_generative_env(self) -> bool:
+        return bool(
+            (self.settings.gemini_api_key or "").strip()
+            or (
+                self.settings.use_vertex_ai
+                and (self.settings.gcp_project_id or "").strip()
+                not in {"", "local-dev-project"}
+            )
+        )
+
+    def _has_legacy_decision_env(self) -> bool:
+        return bool(
+            (self.settings.gemini_api_key or "").strip()
+            or (
+                (self.settings.cloudflare_account_id or "").strip()
+                and (self.settings.cloudflare_api_token or "").strip()
+            )
+            or (self.settings.jev_api_key or "").strip()
+        )
+
     def compute_readiness(self) -> CapabilityReadiness:
-        """Compute live readiness flags for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram."""
-        creation_ready, creation_missing = check_generative_provider_ready(
-            self.settings, self._admin_payload.default_creation_provider
-        )
-        rag_ready, rag_missing = check_generative_provider_ready(
-            self.settings, self._admin_payload.default_rag_provider
-        )
-        decision_ready, decision_missing = check_decision_provider_ready(
-            self.settings, self._admin_payload.default_decision_provider
-        )
-        cf_ready, cf_missing = check_cloudflare_ready(self.settings)
+        """Compute live readiness flags from independent connections and integrations."""
+        conns = self.list_connections()
+        creation_conns = [c for c in conns if c.role == ConnectionRole.CREATION]
+        web_conns = [c for c in conns if c.role == ConnectionRole.WEB]
+        dec_conns = [c for c in conns if c.role == ConnectionRole.DECISION]
+
+        ready_creation = [c for c in creation_conns if c.configured]
+        if ready_creation:
+            first_c = ready_creation[0]
+            creation_ready = True
+            creation_provider = GenerativeProvider(first_c.provider)
+            creation_model = first_c.model_name
+            creation_missing: list[str] = []
+        elif creation_conns:
+            creation_ready = False
+            creation_provider = GenerativeProvider(creation_conns[0].provider)
+            creation_model = creation_conns[0].model_name
+            creation_missing = list(creation_conns[0].missing_requirements)
+        elif self._has_legacy_generative_env():
+            creation_ready = True
+            creation_provider = (
+                GenerativeProvider.VERTEX_AI
+                if self.settings.use_vertex_ai
+                else self._admin_payload.default_creation_provider
+            )
+            creation_model = (
+                self._admin_payload.default_creation_model
+                or self.settings.creation_default_model
+            )
+            creation_missing = []
+        else:
+            creation_ready = False
+            creation_provider = self._admin_payload.default_creation_provider
+            creation_model = ""
+            creation_missing = ["CONNECTION_CREATION"]
+
+        ready_web = [c for c in web_conns if c.configured]
+        if ready_web:
+            first_w = ready_web[0]
+            web_ready = True
+            rag_provider = GenerativeProvider(first_w.provider)
+            rag_model = first_w.model_name
+            rag_missing: list[str] = []
+        elif web_conns:
+            web_ready = False
+            rag_provider = GenerativeProvider(web_conns[0].provider)
+            rag_model = web_conns[0].model_name
+            rag_missing = list(web_conns[0].missing_requirements)
+        elif self._has_legacy_generative_env():
+            web_ready = True
+            rag_provider = (
+                GenerativeProvider.VERTEX_AI
+                if self.settings.use_vertex_ai
+                else self._admin_payload.default_rag_provider
+            )
+            rag_model = (
+                self._admin_payload.default_rag_model
+                or self.settings.rag_default_model
+            )
+            rag_missing = []
+        else:
+            web_ready = False
+            rag_provider = self._admin_payload.default_rag_provider
+            rag_model = ""
+            rag_missing = ["CONNECTION_WEB"]
+
+        ready_dec = [c for c in dec_conns if c.configured]
+        if ready_dec:
+            first_d = ready_dec[0]
+            decision_ready = True
+            decision_provider = DecisionProvider(first_d.provider)
+            decision_model = first_d.model_name
+            decision_missing: list[str] = []
+        elif dec_conns:
+            decision_ready = False
+            decision_provider = DecisionProvider(dec_conns[0].provider)
+            decision_model = dec_conns[0].model_name
+            decision_missing = list(dec_conns[0].missing_requirements)
+        elif self._has_legacy_decision_env():
+            decision_ready = True
+            decision_provider = self._admin_payload.default_decision_provider
+            decision_model = (
+                self._admin_payload.default_decision_model
+                or self.settings.decision_default_model
+            )
+            decision_missing = []
+        else:
+            decision_ready = False
+            decision_provider = self._admin_payload.default_decision_provider
+            decision_model = ""
+            decision_missing = ["CONNECTION_DECISION"]
+
         github_ready = bool((self.settings.github_token or "").strip())
         telegram_ready = bool(
             (self.settings.telegram_bot_token or "").strip()
@@ -486,19 +970,21 @@ class SecretVaultService:
         )
         return CapabilityReadiness(
             creation_ready=creation_ready,
-            creation_provider=self._admin_payload.default_creation_provider,
-            creation_model=self._admin_payload.default_creation_model,
+            creation_connections_count=len(creation_conns),
+            creation_provider=creation_provider,
+            creation_model=creation_model,
             creation_missing=creation_missing,
-            rag_ready=rag_ready,
-            rag_provider=self._admin_payload.default_rag_provider,
-            rag_model=self._admin_payload.default_rag_model,
+            web_ready=web_ready,
+            web_connections_count=len(web_conns),
+            rag_ready=web_ready,
+            rag_provider=rag_provider,
+            rag_model=rag_model,
             rag_missing=rag_missing,
             decision_ready=decision_ready,
-            decision_provider=self._admin_payload.default_decision_provider,
-            decision_model=self._admin_payload.default_decision_model,
+            decision_connections_count=len(dec_conns),
+            decision_provider=decision_provider,
+            decision_model=decision_model,
             decision_missing=decision_missing,
-            cloudflare_ready=cf_ready,
-            cloudflare_missing=cf_missing,
             github_ready=github_ready,
             telegram_ready=telegram_ready,
             public_base_domain=(self.settings.public_base_domain or "").strip() or None,
@@ -508,7 +994,7 @@ class SecretVaultService:
     async def get_admin_settings(
         self, *, already_purged: list[SecretProviderKey] | None = None
     ) -> AdminSettingsResponse:
-        """Return current technical settings, readiness, and masked status of all managed secrets."""
+        """Return technical settings, named connections, readiness, and non-plaintext vault status."""
         await self.ensure_hydrated()
         purged = list(already_purged or [])
         newly_purged = await self.purge_expired_secrets()
@@ -525,7 +1011,6 @@ class SecretVaultService:
                         secret_key=key,
                         label=SECRET_LABELS[key],
                         configured=True,
-                        masked_value=entry.masked_value,
                         fingerprint_sha256=entry.fingerprint_sha256,
                         storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                         updated_at=entry.updated_at,
@@ -539,7 +1024,6 @@ class SecretVaultService:
                         secret_key=key,
                         label=SECRET_LABELS[key],
                         configured=False,
-                        masked_value="",
                         fingerprint_sha256="",
                         storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                         updated_at=None,
@@ -550,6 +1034,7 @@ class SecretVaultService:
 
         return AdminSettingsResponse(
             settings=self._admin_payload,
+            connections=self.list_connections(),
             secrets=statuses,
             readiness=self.compute_readiness(),
             purged_expired_keys=purged,

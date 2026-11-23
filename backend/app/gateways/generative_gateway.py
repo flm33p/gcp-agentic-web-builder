@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from google import genai
@@ -21,7 +21,14 @@ from app.schemas.common import (
 from app.schemas.inference import (
     EmbeddingRequest,
     GenerativeSynthesisRequest,
+    supported_efforts_for_model,
 )
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
 
 
 def _deterministic_unit_embedding(text: str, dimensions: int = 768) -> list[float]:
@@ -41,6 +48,25 @@ def _deterministic_unit_embedding(text: str, dimensions: int = 768) -> list[floa
     return [round(v / norm, 6) for v in values]
 
 
+def _resolve_openai_chat_url(raw_url: str) -> str:
+    cleaned = raw_url.strip().rstrip("/")
+    if cleaned.endswith(("/chat/completions", "/completions", "/responses", "/messages")):
+        return cleaned
+    if cleaned.endswith("/v1"):
+        return f"{cleaned}/chat/completions"
+    return cleaned
+
+
+def _resolve_openai_embeddings_url(raw_url: str) -> str:
+    cleaned = raw_url.strip().rstrip("/")
+    for suffix in ("/chat/completions", "/completions", "/responses", "/messages"):
+        if cleaned.endswith(suffix):
+            return cleaned[: -len(suffix)] + "/embeddings"
+    if cleaned.endswith("/v1"):
+        return f"{cleaned}/embeddings"
+    return f"{cleaned}/v1/embeddings"
+
+
 class GenerativeGateway:
     """Executes System 2 text synthesis and RAG vector embeddings."""
 
@@ -48,9 +74,11 @@ class GenerativeGateway:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._vault_service = vault_service
 
     def resolve_default_provider(
         self,
@@ -98,13 +126,15 @@ class GenerativeGateway:
             return bool(self._settings.use_vertex_ai and self._settings.gcp_project_id)
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return bool(self._settings.ollama_base_url)
-        return True  # BYOK depends on per-request visitor/admin key
+        return True
 
     async def synthesize(
         self,
         request: GenerativeSynthesisRequest,
         provider: GenerativeProvider,
         model_name: str,
+        *,
+        connection: ResolvedConnectionCredentials | None = None,
     ) -> tuple[str, int, int]:
         """Generate open-ended text or RAG synthesis.
 
@@ -116,22 +146,32 @@ class GenerativeGateway:
                 full_prompt,
                 model_name=model_name,
                 use_vertex_ai=False,
+                plane=request.plane,
                 system_instruction=request.system_instruction,
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
                 reasoning_effort=request.reasoning_effort,
-                api_key=request.byok_api_key or self._settings.gemini_api_key,
+                response_mime_type=request.response_mime_type,
+                api_key=(
+                    request.byok_api_key
+                    or (connection.api_key if connection else None)
+                    or self._settings.gemini_api_key
+                ),
             )
         if provider == GenerativeProvider.VERTEX_AI:
             return await self._synthesize_google_genai(
                 full_prompt,
                 model_name=model_name,
                 use_vertex_ai=True,
+                plane=request.plane,
                 system_instruction=request.system_instruction,
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
                 reasoning_effort=request.reasoning_effort,
+                response_mime_type=request.response_mime_type,
                 api_key=None,
+                gcp_project_id=connection.gcp_project_id if connection else None,
+                gcp_region=connection.gcp_region if connection else None,
             )
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return await self._synthesize_ollama(
@@ -141,6 +181,8 @@ class GenerativeGateway:
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
                 reasoning_effort=request.reasoning_effort,
+                response_mime_type=request.response_mime_type,
+                base_url=connection.endpoint_url if connection else None,
             )
         return await self._synthesize_byok_openai(
             full_prompt,
@@ -149,13 +191,71 @@ class GenerativeGateway:
             temperature=request.temperature,
             max_output_tokens=request.max_output_tokens,
             reasoning_effort=request.reasoning_effort,
-            byok_api_key=request.byok_api_key,
+            response_mime_type=request.response_mime_type,
+            byok_api_key=request.byok_api_key or (connection.api_key if connection else None),
+            base_url=connection.endpoint_url if connection else None,
         )
 
     async def embed_texts(
         self, request: EmbeddingRequest
     ) -> tuple[GenerativeProvider, str, list[list[float]]]:
-        """Generate dense embedding vectors via Gemini, Ollama, or deterministic fallback."""
+        """Generate dense embedding vectors via connection credentials, Gemini, Ollama, or deterministic fallback."""
+        conn: ResolvedConnectionCredentials | None = None
+        if request.connection_id and self._vault_service is not None:
+            conn = self._vault_service.resolve_connection(request.connection_id)
+
+        if conn is not None:
+            provider = GenerativeProvider(conn.provider)
+            if provider in {
+                GenerativeProvider.GEMINI_AI_STUDIO,
+                GenerativeProvider.VERTEX_AI,
+            }:
+                model_name = request.model_name or self._settings.gemini_embedding_model
+                try:
+                    client = self._build_genai_client(
+                        use_vertex_ai=(provider == GenerativeProvider.VERTEX_AI),
+                        api_key=conn.api_key,
+                        gcp_project_id=conn.gcp_project_id,
+                        gcp_region=conn.gcp_region,
+                    )
+                    result = await client.aio.models.embed_content(
+                        model=model_name,
+                        contents=request.texts,
+                    )
+                    vectors = [list(e.values) for e in (result.embeddings or [])]
+                    if len(vectors) == len(request.texts):
+                        return provider, model_name, vectors
+                except Exception as exc:
+                    raise ProviderExecutionError(
+                        f"Embedding call failed on {provider.value}: {exc}",
+                        details={"provider": provider.value},
+                    ) from exc
+            elif provider == GenerativeProvider.OLLAMA_LOCAL:
+                emb_model = request.model_name or conn.model_name
+                vecs = await self._embed_ollama(
+                    request.texts,
+                    model_name=emb_model,
+                    base_url=conn.endpoint_url,
+                )
+                return provider, emb_model, vecs
+            elif provider == GenerativeProvider.BYOK_OPENAI_COMPATIBLE:
+                if conn.api_key and conn.endpoint_url:
+                    try:
+                        vecs = await self._embed_byok_openai(
+                            request.texts,
+                            endpoint_url=conn.endpoint_url,
+                            api_key=conn.api_key,
+                            model_name=request.model_name or conn.model_name,
+                        )
+                        return provider, request.model_name or conn.model_name, vecs
+                    except ProviderExecutionError:
+                        pass
+                return (
+                    provider,
+                    request.model_name or conn.model_name,
+                    [_deterministic_unit_embedding(t) for t in request.texts],
+                )
+
         use_vertex = (
             self._settings.use_vertex_ai
             if request.use_vertex_ai is None
@@ -173,7 +273,6 @@ class GenerativeGateway:
             GenerativeProvider.VERTEX_AI,
         }:
             if provider == GenerativeProvider.GEMINI_AI_STUDIO and not self._settings.gemini_api_key:
-                # Try Ollama before deterministic dev fallback
                 if self._settings.ollama_base_url:
                     try:
                         vecs = await self._embed_ollama(request.texts)
@@ -225,6 +324,8 @@ class GenerativeGateway:
     def _compose_prompt(request: GenerativeSynthesisRequest) -> str:
         if not request.rag_context:
             return request.prompt
+        if "<visitor_input>" in request.prompt and "<rag_context>" in request.prompt:
+            return request.prompt
         context_block = "\n\n---\n\n".join(request.rag_context)
         return (
             f"RAG Context:\n{context_block}\n\n"
@@ -233,13 +334,18 @@ class GenerativeGateway:
         )
 
     def _build_genai_client(
-        self, *, use_vertex_ai: bool, api_key: str | None
+        self,
+        *,
+        use_vertex_ai: bool,
+        api_key: str | None,
+        gcp_project_id: str | None = None,
+        gcp_region: str | None = None,
     ) -> genai.Client:
         if use_vertex_ai:
             return genai.Client(
                 vertexai=True,
-                project=self._settings.gcp_project_id,
-                location=self._settings.gcp_region,
+                project=(gcp_project_id or self._settings.gcp_project_id),
+                location=(gcp_region or self._settings.gcp_region),
             )
         if not api_key:
             raise ProviderExecutionError(
@@ -254,29 +360,69 @@ class GenerativeGateway:
         *,
         model_name: str,
         use_vertex_ai: bool,
+        plane: InferencePlane,
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
-        reasoning_effort: ReasoningEffort,
+        reasoning_effort: ReasoningEffort | None,
+        response_mime_type: str | None,
         api_key: str | None,
+        gcp_project_id: str | None = None,
+        gcp_region: str | None = None,
     ) -> tuple[str, int, int]:
         provider = (
             GenerativeProvider.VERTEX_AI
             if use_vertex_ai
             else GenerativeProvider.GEMINI_AI_STUDIO
         )
-        client = self._build_genai_client(use_vertex_ai=use_vertex_ai, api_key=api_key)
-        thinking_level = getattr(
-            genai_types.ThinkingLevel,
-            reasoning_effort.name,
-            genai_types.ThinkingLevel.MEDIUM,
+        client = self._build_genai_client(
+            use_vertex_ai=use_vertex_ai,
+            api_key=api_key,
+            gcp_project_id=gcp_project_id,
+            gcp_region=gcp_region,
         )
-        config = genai_types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=temperature,
-            max_output_tokens=max_output_tokens,
-            thinking_config=genai_types.ThinkingConfig(thinking_level=thinking_level),
-        )
+        allowed_efforts = supported_efforts_for_model(model_name, provider=provider.value)
+        thinking_config: genai_types.ThinkingConfig | None = None
+        if (
+            reasoning_effort is not None
+            and allowed_efforts
+            and reasoning_effort in allowed_efforts
+        ):
+            thinking_level = getattr(
+                genai_types.ThinkingLevel,
+                reasoning_effort.name,
+                genai_types.ThinkingLevel.MEDIUM,
+            )
+            thinking_config = genai_types.ThinkingConfig(thinking_level=thinking_level)
+
+        safety_settings: list[genai_types.SafetySetting] | None = None
+        if plane == InferencePlane.DATA_PLANE:
+            safety_settings = [
+                genai_types.SafetySetting(
+                    category=cat,
+                    threshold=genai_types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
+                )
+                for cat in (
+                    genai_types.HarmCategory.HARM_CATEGORY_HARASSMENT,
+                    genai_types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+                    genai_types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+                    genai_types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+                )
+            ]
+
+        config_kwargs: dict[str, Any] = {
+            "system_instruction": system_instruction,
+            "temperature": temperature,
+            "max_output_tokens": max_output_tokens,
+        }
+        if thinking_config is not None:
+            config_kwargs["thinking_config"] = thinking_config
+        if response_mime_type:
+            config_kwargs["response_mime_type"] = response_mime_type
+        if safety_settings is not None:
+            config_kwargs["safety_settings"] = safety_settings
+        config = genai_types.GenerateContentConfig(**config_kwargs)
+
         try:
             response = await client.aio.models.generate_content(
                 model=model_name,
@@ -303,9 +449,17 @@ class GenerativeGateway:
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
-        reasoning_effort: ReasoningEffort = ReasoningEffort.MEDIUM,
+        reasoning_effort: ReasoningEffort | None = None,
+        response_mime_type: str | None = None,
+        base_url: str | None = None,
     ) -> tuple[str, int, int]:
-        url = f"{self._settings.ollama_base_url.rstrip('/')}/api/generate"
+        effective_base = (base_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        if not effective_base:
+            raise ProviderExecutionError(
+                "Ollama endpoint URL is not configured.",
+                details={"provider": GenerativeProvider.OLLAMA_LOCAL.value},
+            )
+        url = f"{effective_base}/api/generate"
         payload: dict[str, Any] = {
             "model": model_name,
             "prompt": prompt,
@@ -315,8 +469,16 @@ class GenerativeGateway:
                 "num_predict": max_output_tokens,
             },
         }
-        lower_model = model_name.lower()
-        if any(kw in lower_model for kw in ("qwen3", "deepseek-r1", "qwq", "gpt-oss", "thinking")):
+        if response_mime_type == "application/json":
+            payload["format"] = "json"
+        allowed_efforts = supported_efforts_for_model(
+            model_name, provider=GenerativeProvider.OLLAMA_LOCAL.value
+        )
+        if (
+            reasoning_effort is not None
+            and allowed_efforts
+            and reasoning_effort in allowed_efforts
+        ):
             payload["think"] = reasoning_effort != ReasoningEffort.MINIMAL
         if system_instruction:
             payload["system"] = system_instruction
@@ -328,9 +490,19 @@ class GenerativeGateway:
         return text, input_tokens, output_tokens
 
     async def _embed_ollama(
-        self, texts: list[str], *, model_name: str | None = None
+        self,
+        texts: list[str],
+        *,
+        model_name: str | None = None,
+        base_url: str | None = None,
     ) -> list[list[float]]:
-        url = f"{self._settings.ollama_base_url.rstrip('/')}/api/embeddings"
+        effective_base = (base_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        if not effective_base:
+            raise ProviderExecutionError(
+                "Ollama endpoint URL is not configured for embeddings.",
+                details={"provider": GenerativeProvider.OLLAMA_LOCAL.value},
+            )
+        url = f"{effective_base}/api/embeddings"
         model = model_name or self._settings.ollama_default_model
         vectors: list[list[float]] = []
         for text in texts:
@@ -349,6 +521,39 @@ class GenerativeGateway:
             vectors.append([float(v) for v in emb])
         return vectors
 
+    async def _embed_byok_openai(
+        self,
+        texts: list[str],
+        *,
+        endpoint_url: str,
+        api_key: str,
+        model_name: str,
+    ) -> list[list[float]]:
+        emb_url = _resolve_openai_embeddings_url(endpoint_url)
+        headers = {"Authorization": f"Bearer {api_key}"}
+        data = await self._post_json(
+            emb_url,
+            headers,
+            {"model": model_name, "input": texts},
+            GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        )
+        rows = data.get("data")
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            raise ProviderExecutionError(
+                "BYOK embeddings response malformed.",
+                details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+            )
+        vectors: list[list[float]] = []
+        for row in rows:
+            emb = row.get("embedding") if isinstance(row, dict) else None
+            if not isinstance(emb, list) or not emb:
+                raise ProviderExecutionError(
+                    "BYOK embeddings entry missing vector.",
+                    details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                )
+            vectors.append([float(v) for v in emb])
+        return vectors
+
     async def _synthesize_byok_openai(
         self,
         prompt: str,
@@ -357,8 +562,10 @@ class GenerativeGateway:
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
-        reasoning_effort: ReasoningEffort = ReasoningEffort.MEDIUM,
+        reasoning_effort: ReasoningEffort | None = None,
+        response_mime_type: str | None = None,
         byok_api_key: str | None,
+        base_url: str | None = None,
     ) -> tuple[str, int, int]:
         effective_key = byok_api_key or self._settings.byok_api_key
         if not effective_key:
@@ -366,6 +573,13 @@ class GenerativeGateway:
                 "BYOK provider selected without a user-supplied API key.",
                 details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
             )
+        raw_url = (base_url or self._settings.byok_openai_base_url or "").strip()
+        if not raw_url:
+            raise ProviderExecutionError(
+                "OpenAI-compatible endpoint URL is not configured.",
+                details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+            )
+        chat_url = _resolve_openai_chat_url(raw_url)
         messages: list[dict[str, str]] = []
         if system_instruction:
             messages.append({"role": "system", "content": system_instruction})
@@ -377,19 +591,37 @@ class GenerativeGateway:
             "temperature": temperature,
             "max_tokens": max_output_tokens,
         }
-        lower_model = model_name.lower()
-        if any(
-            kw in lower_model
-            for kw in ("gpt-5", "gpt-6", "o1", "o3", "o4", "deepseek-r1", "qwq", "thinking")
+        if response_mime_type == "application/json":
+            payload["response_format"] = {"type": "json_object"}
+        allowed_efforts = supported_efforts_for_model(
+            model_name, provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value
+        )
+        if (
+            reasoning_effort is not None
+            and allowed_efforts
+            and reasoning_effort in allowed_efforts
         ):
             payload["reasoning_effort"] = reasoning_effort.value
+
         headers = {"Authorization": f"Bearer {effective_key}"}
-        data = await self._post_json(
-            self._settings.byok_openai_base_url,
-            headers,
-            payload,
-            GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
-        )
+        try:
+            data = await self._post_json(
+                chat_url,
+                headers,
+                payload,
+                GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            )
+        except ProviderExecutionError as exc:
+            if "response_format" in payload and "400" in str(exc):
+                payload.pop("response_format", None)
+                data = await self._post_json(
+                    chat_url,
+                    headers,
+                    payload,
+                    GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                )
+            else:
+                raise
         choices = data.get("choices") or []
         if not choices:
             raise ProviderExecutionError(

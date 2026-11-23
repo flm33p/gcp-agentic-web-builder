@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import httpx
@@ -22,7 +22,6 @@ from app.schemas.common import (
     DecisionQuestionType,
     GenerativeProvider,
     InferencePlane,
-    ModelTier,
     ReasoningEffort,
 )
 from app.schemas.inference import (
@@ -32,14 +31,22 @@ from app.schemas.inference import (
     supported_efforts_for_model,
 )
 
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
+
 
 def _derive_openai_models_url(endpoint_url: str) -> str:
     cleaned = endpoint_url.strip().rstrip("/")
     for suffix in ("/chat/completions", "/completions", "/responses", "/messages"):
         if cleaned.endswith(suffix):
             return cleaned[: -len(suffix)] + "/models"
-    if cleaned.endswith("/v1") or cleaned.endswith("/models"):
-        return cleaned if cleaned.endswith("/models") else f"{cleaned}/models"
+    if cleaned.endswith("/models"):
+        return cleaned
+    if cleaned.endswith("/v1"):
+        return f"{cleaned}/models"
     return f"{cleaned}/v1/models"
 
 
@@ -55,12 +62,27 @@ def _is_valid_http_url(url: str) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
-def _pick_default_effort(efforts: list[ReasoningEffort]) -> ReasoningEffort:
+def _pick_default_effort(efforts: list[ReasoningEffort]) -> ReasoningEffort | None:
+    if not efforts:
+        return None
     if ReasoningEffort.MEDIUM in efforts:
         return ReasoningEffort.MEDIUM
     if ReasoningEffort.LOW in efforts:
         return ReasoningEffort.LOW
-    return efforts[0] if efforts else ReasoningEffort.MEDIUM
+    return efforts[0]
+
+
+def _resolve_smoke_effort(
+    requested: ReasoningEffort | None,
+    model_name: str,
+    provider: str,
+) -> ReasoningEffort | None:
+    allowed = supported_efforts_for_model(model_name, provider=provider)
+    if not allowed:
+        return None
+    if requested is not None and requested in allowed:
+        return requested
+    return _pick_default_effort(allowed)
 
 
 class EndpointCatalogService:
@@ -70,32 +92,38 @@ class EndpointCatalogService:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._vault_service = vault_service
 
     async def probe_endpoint(self, req: EndpointProbeRequest) -> EndpointProbeResponse:
         """Probe connectivity, discover models, and optionally run a quick smoke test."""
-        provider = req.provider.strip().lower()
+        conn: ResolvedConnectionCredentials | None = None
+        if req.connection_id and self._vault_service is not None:
+            conn = self._vault_service.resolve_connection(req.connection_id)
+
+        provider = (req.provider or (conn.provider if conn else "")).strip().lower()
         started = time.perf_counter()
 
         if provider == DecisionProvider.CALIBRATED_FALLBACK.value:
             return self._probe_calibrated_fallback(req, started)
         if provider == GenerativeProvider.OLLAMA_LOCAL.value:
-            return await self._probe_ollama(req, started)
+            return await self._probe_ollama(req, conn, started)
         if provider == GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value:
-            return await self._probe_byok_openai(req, started)
+            return await self._probe_byok_openai(req, conn, started)
         if provider in {
             GenerativeProvider.GEMINI_AI_STUDIO.value,
             DecisionProvider.GEMINI_DECISIONS.value,
         }:
-            return await self._probe_gemini_api(req, provider, started)
+            return await self._probe_gemini_api(req, conn, provider, started)
         if provider == GenerativeProvider.VERTEX_AI.value:
-            return await self._probe_vertex_ai(req, started)
+            return await self._probe_vertex_ai(req, conn, started)
         if provider == DecisionProvider.CLOUDFLARE_CLEF.value:
-            return await self._probe_cloudflare_clef(req, started)
+            return await self._probe_cloudflare_clef(req, conn, started)
         if provider == DecisionProvider.JEV_API.value:
-            return await self._probe_jev_api(req, started)
+            return await self._probe_jev_api(req, conn, started)
 
         return EndpointProbeResponse(
             provider=provider,
@@ -152,7 +180,7 @@ class EndpointCatalogService:
             models=[
                 DiscoveredModelInfo(
                     model_id=model_id,
-                    display_name="Calibrated Rubric Heuristic v1 (Local 0 Tokens)",
+                    display_name="Heurístico Calibrado (Local · 0 Tokens)",
                     supports_generative=False,
                     supports_decision=True,
                     supported_efforts=efforts,
@@ -162,9 +190,16 @@ class EndpointCatalogService:
         )
 
     async def _probe_ollama(
-        self, req: EndpointProbeRequest, started: float
+        self,
+        req: EndpointProbeRequest,
+        conn: ResolvedConnectionCredentials | None,
+        started: float,
     ) -> EndpointProbeResponse:
-        base_url = (req.endpoint_url or self._settings.ollama_base_url or "").strip().rstrip("/")
+        base_url = (
+            req.endpoint_url
+            or (conn.endpoint_url if conn else None)
+            or ""
+        ).strip().rstrip("/")
         if not _is_valid_http_url(base_url):
             return EndpointProbeResponse(
                 provider=GenerativeProvider.OLLAMA_LOCAL.value,
@@ -172,7 +207,7 @@ class EndpointCatalogService:
                 reachable=False,
                 configured=False,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message="URL de Ollama inválida. Usa http://... o https://...",
+                message="Introduce una URL válida de Ollama (ej. https://ollama.tu-dominio.com).",
                 models=[],
             )
 
@@ -217,29 +252,38 @@ class EndpointCatalogService:
 
         smoke_output: str | None = None
         if req.test_prompt and req.test_prompt.strip():
-            chosen_model = req.model_name or (
-                models[0].model_id if models else self._settings.ollama_default_model
+            chosen_model = (
+                (req.model_name or "").strip()
+                or (conn.model_name if conn else "").strip()
+                or (models[0].model_id if models else "")
             )
-            chosen_effort = req.reasoning_effort or ReasoningEffort.LOW
-            gen_settings = self._settings.model_copy(update={"ollama_base_url": base_url})
-            gw = GenerativeGateway(gen_settings, http_client=self._http_client)
-            try:
-                text, in_tok, out_tok = await gw.synthesize(
-                    GenerativeSynthesisRequest(
-                        plane=InferencePlane.CONTROL_PLANE,
-                        provider=GenerativeProvider.OLLAMA_LOCAL,
-                        model_name=chosen_model,
-                        reasoning_effort=chosen_effort,
-                        prompt=req.test_prompt.strip(),
-                        max_output_tokens=64,
-                        use_cache=False,
-                    ),
-                    GenerativeProvider.OLLAMA_LOCAL,
+            if not chosen_model:
+                smoke_output = "Selecciona o introduce un modelo de Ollama para probar inferencia."
+            else:
+                chosen_effort = _resolve_smoke_effort(
+                    req.reasoning_effort,
                     chosen_model,
+                    GenerativeProvider.OLLAMA_LOCAL.value,
                 )
-                smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
-            except ProviderExecutionError as smoke_exc:
-                smoke_output = f"Smoke test error: {smoke_exc}"
+                gen_settings = self._settings.model_copy(update={"ollama_base_url": base_url})
+                gw = GenerativeGateway(gen_settings, http_client=self._http_client)
+                try:
+                    text, in_tok, out_tok = await gw.synthesize(
+                        GenerativeSynthesisRequest(
+                            plane=InferencePlane.CONTROL_PLANE,
+                            provider=GenerativeProvider.OLLAMA_LOCAL,
+                            model_name=chosen_model,
+                            reasoning_effort=chosen_effort,
+                            prompt=req.test_prompt.strip(),
+                            max_output_tokens=64,
+                            use_cache=False,
+                        ),
+                        GenerativeProvider.OLLAMA_LOCAL,
+                        chosen_model,
+                    )
+                    smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
+                except ProviderExecutionError as smoke_exc:
+                    smoke_output = f"Smoke test error: {smoke_exc}"
 
         return EndpointProbeResponse(
             provider=GenerativeProvider.OLLAMA_LOCAL.value,
@@ -248,15 +292,22 @@ class EndpointCatalogService:
             configured=True,
             status_code=status_code or 200,
             latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-            message=f"Ollama accesible · {len(models)} modelo(s) detectado(s) para System 1 y System 2.",
+            message=f"Ollama accesible · {len(models)} modelo(s) detectado(s).",
             smoke_test_output=smoke_output,
             models=models,
         )
 
     async def _probe_byok_openai(
-        self, req: EndpointProbeRequest, started: float
+        self,
+        req: EndpointProbeRequest,
+        conn: ResolvedConnectionCredentials | None,
+        started: float,
     ) -> EndpointProbeResponse:
-        endpoint_url = (req.endpoint_url or self._settings.byok_openai_base_url or "").strip()
+        endpoint_url = (
+            req.endpoint_url
+            or (conn.endpoint_url if conn else None)
+            or ""
+        ).strip()
         if not _is_valid_http_url(endpoint_url):
             return EndpointProbeResponse(
                 provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
@@ -264,11 +315,15 @@ class EndpointCatalogService:
                 reachable=False,
                 configured=False,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message="URL BYOK inválida. Usa https://... o http://...",
+                message="Introduce la URL del endpoint OpenAI-Compatible (https://...).",
                 models=[],
             )
 
-        effective_key = (req.api_key_override or self._settings.byok_api_key or "").strip()
+        effective_key = (
+            req.api_key_override
+            or (conn.api_key if conn else None)
+            or ""
+        ).strip()
         models_url = _derive_openai_models_url(endpoint_url)
         headers = {"Authorization": f"Bearer {effective_key}"} if effective_key else {}
 
@@ -311,16 +366,20 @@ class EndpointCatalogService:
 
         smoke_output: str | None = None
         if req.test_prompt and req.test_prompt.strip():
+            chosen_model = (
+                (req.model_name or "").strip()
+                or (conn.model_name if conn else "").strip()
+                or (models[0].model_id if models else "")
+            )
             if not effective_key:
-                smoke_output = "Omite smoke test: introduce o guarda BYOK API Key en la bóveda."
+                smoke_output = "Introduce la API Key para ejecutar el smoke test."
+            elif not chosen_model:
+                smoke_output = "Selecciona o introduce un modelo para ejecutar el smoke test."
             else:
-                chosen_model = req.model_name or (
-                    models[0].model_id if models else self._settings.byok_openai_model
-                )
-                chosen_effort = req.reasoning_effort or _pick_default_effort(
-                    supported_efforts_for_model(
-                        chosen_model, provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value
-                    )
+                chosen_effort = _resolve_smoke_effort(
+                    req.reasoning_effort,
+                    chosen_model,
+                    GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
                 )
                 temp_settings = self._settings.model_copy(
                     update={"byok_openai_base_url": endpoint_url, "byok_api_key": effective_key}
@@ -357,22 +416,32 @@ class EndpointCatalogService:
         )
 
     async def _probe_gemini_api(
-        self, req: EndpointProbeRequest, provider: str, started: float
+        self,
+        req: EndpointProbeRequest,
+        conn: ResolvedConnectionCredentials | None,
+        provider: str,
+        started: float,
     ) -> EndpointProbeResponse:
-        effective_key = (req.api_key_override or self._settings.gemini_api_key or "").strip()
+        effective_key = (
+            req.api_key_override
+            or (conn.api_key if conn else None)
+            or self._settings.gemini_api_key
+            or ""
+        ).strip()
         base_models_url = (
-            req.endpoint_url or "https://generativelanguage.googleapis.com/v1beta/models"
+            req.endpoint_url
+            or (conn.endpoint_url if conn else None)
+            or "https://generativelanguage.googleapis.com/v1beta/models"
         ).strip()
         if not effective_key:
-            fallback_models = self._default_gemini_catalog(provider)
             return EndpointProbeResponse(
                 provider=provider,
                 endpoint_url=base_models_url,
                 reachable=False,
                 configured=False,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message="Falta GEMINI_API_KEY en la bóveda (mostrando catálogo preconfigurado).",
-                models=fallback_models,
+                message="Introduce una Google Gemini API Key para consultar modelos disponibles.",
+                models=[],
             )
 
         sep = "&" if "?" in base_models_url else "?"
@@ -387,7 +456,7 @@ class EndpointCatalogService:
                 status_code=status_code,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
                 message=f"Error al probar Gemini API: {err}",
-                models=self._default_gemini_catalog(provider),
+                models=[],
             )
 
         models: list[DiscoveredModelInfo] = []
@@ -421,8 +490,6 @@ class EndpointCatalogService:
                     ),
                 )
             )
-        if not models:
-            models = self._default_gemini_catalog(provider)
 
         return EndpointProbeResponse(
             provider=provider,
@@ -435,82 +502,101 @@ class EndpointCatalogService:
             models=models,
         )
 
-    def _default_gemini_catalog(self, provider: str) -> list[DiscoveredModelInfo]:
-        if provider == DecisionProvider.GEMINI_DECISIONS.value:
-            m = self._settings.gemini_decision_model
-            eff = supported_efforts_for_model(m, provider=provider)
-            return [
-                DiscoveredModelInfo(
-                    model_id=m,
-                    display_name=f"{m} (System 1 · 0 Output Tokens)",
-                    supports_generative=False,
-                    supports_decision=True,
-                    supported_efforts=eff,
-                    default_effort=_pick_default_effort(eff),
-                )
-            ]
-        return [
-            DiscoveredModelInfo(
-                model_id=model_id,
-                display_name=f"{model_id} (Tier {tier.value})",
-                supports_generative=True,
-                supports_decision=False,
-                supported_efforts=supported_efforts_for_model(model_id, tier, provider=provider),
-                default_effort=_pick_default_effort(
-                    supported_efforts_for_model(model_id, tier, provider=provider)
-                ),
-            )
-            for tier, model_id in (
-                (ModelTier.LOW, self._settings.gemini_model_low),
-                (ModelTier.MID, self._settings.gemini_model_mid),
-                (ModelTier.HIGH, self._settings.gemini_model_high),
-            )
-        ]
-
     async def _probe_vertex_ai(
-        self, req: EndpointProbeRequest, started: float
+        self,
+        req: EndpointProbeRequest,
+        conn: ResolvedConnectionCredentials | None,
+        started: float,
     ) -> EndpointProbeResponse:
-        endpoint = f"https://{self._settings.gcp_region}-aiplatform.googleapis.com"
-        configured = bool(self._settings.gcp_project_id and self._settings.gcp_project_id != "local-dev-project")
-        models = self._default_gemini_catalog(GenerativeProvider.VERTEX_AI.value)
+        project_id = (
+            (conn.gcp_project_id if conn else None)
+            or self._settings.gcp_project_id
+            or ""
+        ).strip()
+        region = (
+            (conn.gcp_region if conn else None)
+            or self._settings.gcp_region
+            or "us-central1"
+        ).strip()
+        endpoint = f"https://{region}-aiplatform.googleapis.com"
+        configured = bool(project_id and project_id != "local-dev-project")
+
+        smoke_output: str | None = None
+        chosen_model = (
+            (req.model_name or "").strip()
+            or (conn.model_name if conn else "").strip()
+        )
+        if req.test_prompt and req.test_prompt.strip():
+            if not configured:
+                smoke_output = "Falta GCP_PROJECT_ID válido para probar Vertex AI IAM."
+            elif not chosen_model:
+                smoke_output = "Introduce el ID de modelo de Vertex AI (ej. gemini-2.5-flash) para probar inferencia."
+            else:
+                temp_settings = self._settings.model_copy(
+                    update={"gcp_project_id": project_id, "gcp_region": region}
+                )
+                gw = GenerativeGateway(temp_settings, http_client=self._http_client)
+                chosen_effort = _resolve_smoke_effort(
+                    req.reasoning_effort,
+                    chosen_model,
+                    GenerativeProvider.VERTEX_AI.value,
+                )
+                try:
+                    text, in_tok, out_tok = await gw.synthesize(
+                        GenerativeSynthesisRequest(
+                            plane=InferencePlane.CONTROL_PLANE,
+                            provider=GenerativeProvider.VERTEX_AI,
+                            model_name=chosen_model,
+                            reasoning_effort=chosen_effort,
+                            prompt=req.test_prompt.strip(),
+                            max_output_tokens=64,
+                            use_cache=False,
+                        ),
+                        GenerativeProvider.VERTEX_AI,
+                        chosen_model,
+                    )
+                    smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
+                except ProviderExecutionError as smoke_exc:
+                    smoke_output = f"Smoke test error: {smoke_exc}"
+
         return EndpointProbeResponse(
             provider=GenerativeProvider.VERTEX_AI.value,
             endpoint_url=endpoint,
-            reachable=self._settings.use_vertex_ai and bool(self._settings.gcp_project_id),
-            configured=configured or self._settings.use_vertex_ai,
-            status_code=200 if self._settings.use_vertex_ai else None,
+            reachable=configured,
+            configured=configured,
+            status_code=200 if configured else None,
             latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
             message=(
-                f"Vertex AI IAM ({self._settings.gcp_project_id} · {self._settings.gcp_region}) activo."
-                if self._settings.use_vertex_ai
-                else "USE_VERTEX_AI está desactivado (usando AI Studio Free Tier)."
+                f"Vertex AI IAM listo ({project_id} · {region}). Introduce el ID de modelo manualmente."
+                if configured
+                else "Falta GCP_PROJECT_ID válido para usar Vertex AI IAM Keyless."
             ),
-            models=models,
+            smoke_test_output=smoke_output,
+            models=[],
         )
 
     async def _probe_cloudflare_clef(
-        self, req: EndpointProbeRequest, started: float
+        self,
+        req: EndpointProbeRequest,
+        conn: ResolvedConnectionCredentials | None,
+        started: float,
     ) -> EndpointProbeResponse:
-        account_id = (self._settings.cloudflare_account_id or "").strip()
-        token = (req.api_key_override or self._settings.cloudflare_api_token or "").strip()
+        account_id = (
+            req.cloudflare_account_id
+            or (conn.cloudflare_account_id if conn else None)
+            or self._settings.cloudflare_account_id
+            or ""
+        ).strip()
+        token = (
+            req.api_key_override
+            or (conn.api_key if conn else None)
+            or self._settings.cloudflare_api_token
+            or ""
+        ).strip()
         default_url = (
             f"https://api.cloudflare.com/client/v4/accounts/{account_id or '<account_id>'}/ai/models/search"
         )
         probe_url = (req.endpoint_url or default_url).strip()
-
-        clef_efforts = supported_efforts_for_model(
-            self._settings.cf_clef_model, provider=DecisionProvider.CLOUDFLARE_CLEF.value
-        )
-        default_models = [
-            DiscoveredModelInfo(
-                model_id=self._settings.cf_clef_model,
-                display_name=f"{self._settings.cf_clef_model} (Workers AI System 1)",
-                supports_generative=False,
-                supports_decision=True,
-                supported_efforts=clef_efforts,
-                default_effort=_pick_default_effort(clef_efforts),
-            )
-        ]
 
         if not (account_id and token):
             return EndpointProbeResponse(
@@ -519,8 +605,8 @@ class EndpointCatalogService:
                 reachable=False,
                 configured=False,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message="Faltan CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_API_TOKEN en la bóveda.",
-                models=default_models,
+                message="Introduce Cloudflare Account ID y Cloudflare API Token en esta conexión Clef.",
+                models=[],
             )
 
         status_code, data, err = await self._http_get_json(
@@ -534,8 +620,8 @@ class EndpointCatalogService:
                 configured=True,
                 status_code=status_code,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message=f"Error al probar Cloudflare Workers AI: {err}",
-                models=default_models,
+                message=f"Error al probar Cloudflare Workers AI (Clef): {err}",
+                models=[],
             )
 
         raw_results = data.get("result") if isinstance(data.get("result"), list) else []
@@ -561,8 +647,6 @@ class EndpointCatalogService:
                     default_effort=_pick_default_effort(eff),
                 )
             )
-        if self._settings.cf_clef_model not in seen:
-            discovered = [*default_models, *discovered]
 
         return EndpointProbeResponse(
             provider=DecisionProvider.CLOUDFLARE_CLEF.value,
@@ -576,9 +660,16 @@ class EndpointCatalogService:
         )
 
     async def _probe_jev_api(
-        self, req: EndpointProbeRequest, started: float
+        self,
+        req: EndpointProbeRequest,
+        conn: ResolvedConnectionCredentials | None,
+        started: float,
     ) -> EndpointProbeResponse:
-        jev_url = (req.endpoint_url or self._settings.jev_api_url or "").strip()
+        jev_url = (
+            req.endpoint_url
+            or (conn.endpoint_url if conn else None)
+            or ""
+        ).strip()
         if not _is_valid_http_url(jev_url):
             return EndpointProbeResponse(
                 provider=DecisionProvider.JEV_API.value,
@@ -586,23 +677,15 @@ class EndpointCatalogService:
                 reachable=False,
                 configured=False,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message="URL de Jev API inválida.",
+                message="Introduce una URL válida para Jev Decision API.",
                 models=[],
             )
-        token = (req.api_key_override or self._settings.jev_api_key or "").strip()
-        jev_eff = supported_efforts_for_model(
-            self._settings.jev_default_model, provider=DecisionProvider.JEV_API.value
-        )
-        default_models = [
-            DiscoveredModelInfo(
-                model_id=self._settings.jev_default_model,
-                display_name=f"{self._settings.jev_default_model} (Jev System 1)",
-                supports_generative=False,
-                supports_decision=True,
-                supported_efforts=jev_eff,
-                default_effort=_pick_default_effort(jev_eff),
-            )
-        ]
+        token = (
+            req.api_key_override
+            or (conn.api_key if conn else None)
+            or self._settings.jev_api_key
+            or ""
+        ).strip()
         if not token:
             return EndpointProbeResponse(
                 provider=DecisionProvider.JEV_API.value,
@@ -610,8 +693,8 @@ class EndpointCatalogService:
                 reachable=False,
                 configured=False,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                message="Falta JEV_API_KEY en la bóveda.",
-                models=default_models,
+                message="Introduce JEV_API_KEY para probar el endpoint.",
+                models=[],
             )
 
         models_url = _derive_jev_models_url(jev_url)
@@ -627,7 +710,7 @@ class EndpointCatalogService:
                 status_code=status_code,
                 latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
                 message=f"No se pudo conectar con Jev ({models_url}): {err}",
-                models=default_models,
+                models=[],
             )
 
         raw_list = data.get("data") or data.get("models") or []
@@ -662,8 +745,8 @@ class EndpointCatalogService:
             configured=True,
             status_code=status_code or 200,
             latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
-            message=f"Jev Decision API conectado ({len(discovered or default_models)} modelo(s)).",
-            models=discovered or default_models,
+            message=f"Jev Decision API conectado ({len(discovered)} modelo(s)).",
+            models=discovered,
         )
 
     async def _http_get_json(

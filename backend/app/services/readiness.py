@@ -35,18 +35,70 @@ def is_valid_ollama_url(url: str | None) -> bool:
     return True
 
 
+def check_connection_ready(
+    provider: str,
+    *,
+    endpoint_url: str | None = None,
+    model_name: str | None = None,
+    api_key: str | None = None,
+    cloudflare_account_id: str | None = None,
+    gcp_project_id: str | None = None,
+    settings: Settings | None = None,
+) -> tuple[bool, list[str]]:
+    """Return (ready, missing_requirements) for an independent named connection."""
+    missing: list[str] = []
+    prov = provider.strip().lower()
+    if not (model_name or "").strip():
+        missing.append("MODEL_NAME")
+
+    if prov in {
+        GenerativeProvider.GEMINI_AI_STUDIO.value,
+        DecisionProvider.GEMINI_DECISIONS.value,
+    }:
+        if not (api_key or "").strip():
+            missing.append("GEMINI_API_KEY")
+    elif prov == GenerativeProvider.VERTEX_AI.value:
+        project_id = (
+            (gcp_project_id or "").strip()
+            or ((settings.gcp_project_id if settings else "") or "").strip()
+        )
+        if not project_id or project_id == "local-dev-project":
+            missing.append("GCP_PROJECT_ID")
+    elif prov in {
+        GenerativeProvider.OLLAMA_LOCAL.value,
+        DecisionProvider.OLLAMA_LOCAL.value,
+    }:
+        if not is_valid_ollama_url(endpoint_url):
+            missing.append("OLLAMA_BASE_URL")
+    elif prov == GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value:
+        if not (api_key or "").strip():
+            missing.append("BYOK_API_KEY")
+        if not is_valid_http_url(endpoint_url):
+            missing.append("BYOK_OPENAI_BASE_URL")
+    elif prov == DecisionProvider.CLOUDFLARE_CLEF.value:
+        if not (cloudflare_account_id or "").strip():
+            missing.append("CLOUDFLARE_ACCOUNT_ID")
+        if not (api_key or "").strip():
+            missing.append("CLOUDFLARE_API_TOKEN")
+    elif prov == DecisionProvider.JEV_API.value:
+        if not (api_key or "").strip():
+            missing.append("JEV_API_KEY")
+        if not is_valid_http_url(endpoint_url):
+            missing.append("JEV_API_URL")
+
+    return len(missing) == 0, missing
+
+
 def check_generative_provider_ready(
     settings: Settings,
     provider: GenerativeProvider,
 ) -> tuple[bool, list[str]]:
-    """Return (ready, missing_keys) for a Creation or RAG generative provider."""
+    """Return (ready, missing_keys) for a legacy/fallback Creation or Web generative provider."""
     missing: list[str] = []
     if provider == GenerativeProvider.GEMINI_AI_STUDIO:
         if not (settings.gemini_api_key or "").strip():
             missing.append("GEMINI_API_KEY")
     elif provider == GenerativeProvider.VERTEX_AI:
-        if not settings.use_vertex_ai:
-            missing.append("USE_VERTEX_AI")
         project_id = (settings.gcp_project_id or "").strip()
         if not project_id or project_id == "local-dev-project":
             missing.append("GCP_PROJECT_ID")
@@ -84,15 +136,4 @@ def check_decision_provider_ready(
         settings.ollama_base_url
     ):
         missing.append("OLLAMA_BASE_URL")
-    # CALIBRATED_FALLBACK requires zero external credentials
-    return len(missing) == 0, missing
-
-
-def check_cloudflare_ready(settings: Settings) -> tuple[bool, list[str]]:
-    """Return (ready, missing_keys) for Cloudflare Pages/Worker deployment."""
-    missing: list[str] = []
-    if not (settings.cloudflare_account_id or "").strip():
-        missing.append("CLOUDFLARE_ACCOUNT_ID")
-    if not (settings.cloudflare_api_token or "").strip():
-        missing.append("CLOUDFLARE_API_TOKEN")
     return len(missing) == 0, missing

@@ -31,6 +31,27 @@ enum CollectionFieldType {
   }
 }
 
+/// Logical inference section owning an independent named connection.
+enum ConnectionRole {
+  creation('creation'),
+  web('web'),
+  decision('decision');
+
+  const ConnectionRole(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static ConnectionRole fromJson(String raw) {
+    for (final ConnectionRole item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'ConnectionRole', 'Unknown ConnectionRole value: $raw');
+  }
+}
+
 /// Supported System 1 decision model providers (0 output tokens).
 enum DecisionProvider {
   geminiDecisions('gemini_decisions'),
@@ -471,34 +492,27 @@ List<ReasoningEffort> allowedEffortsForModel({
       providerLower == 'cloudflare_clef' ||
       providerLower == 'jev_api' ||
       providerLower == 'calibrated_fallback') {
-    return const <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low];
+    return const <ReasoningEffort>[];
   }
-  if (isArgonOrCarbonModel(modelName: modelName, modelTier: modelTier) ||
-      lower.contains('o1')) {
-    return const <ReasoningEffort>[
-      ReasoningEffort.low,
-      ReasoningEffort.medium,
-      ReasoningEffort.high,
-    ];
+  if (lower.isEmpty) {
+    return const <ReasoningEffort>[];
   }
-  if (providerLower == 'ollama_local' || lower.contains(':')) {
+  if (lower.contains('argon') || lower.contains('carbon')) {
     return const <ReasoningEffort>[
-      ReasoningEffort.minimal,
       ReasoningEffort.low,
       ReasoningEffort.medium,
       ReasoningEffort.high,
     ];
   }
   if (lower.contains('hydrogen') ||
-      lower.contains('flash') ||
-      lower.contains('lite') ||
-      lower.contains('gpt-5') ||
-      lower.contains('gpt-6') ||
-      lower.contains('o3') ||
-      lower.contains('o4') ||
-      lower.contains('deepseek-r1') ||
-      lower.contains('qwq') ||
-      lower.contains('thinking')) {
+      ((providerLower.isEmpty ||
+              providerLower == 'gemini_ai_studio' ||
+              providerLower == 'vertex_ai') &&
+          (lower.contains('gemini-2.5') ||
+              lower.contains('gemini-3') ||
+              lower.contains('gemini-4') ||
+              lower.contains('flash-thinking') ||
+              lower.contains('thinking')))) {
     return const <ReasoningEffort>[
       ReasoningEffort.minimal,
       ReasoningEffort.low,
@@ -507,24 +521,44 @@ List<ReasoningEffort> allowedEffortsForModel({
       ReasoningEffort.xhigh,
     ];
   }
-  if (lower.startsWith('gpt-4') ||
-      lower.startsWith('claude') ||
-      lower.startsWith('llama') ||
-      lower.startsWith('mistral') ||
-      lower.startsWith('mixtral')) {
-    return const <ReasoningEffort>[
-      ReasoningEffort.low,
-      ReasoningEffort.medium,
-      ReasoningEffort.high,
-    ];
+  if (providerLower == 'ollama_local' || lower.contains(':')) {
+    if (lower.contains('qwen3') ||
+        lower.contains('deepseek-r1') ||
+        lower.contains('qwq') ||
+        lower.contains('gpt-oss') ||
+        lower.contains('thinking')) {
+      return const <ReasoningEffort>[
+        ReasoningEffort.minimal,
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ];
+    }
+    return const <ReasoningEffort>[];
   }
-  return const <ReasoningEffort>[
-    ReasoningEffort.minimal,
-    ReasoningEffort.low,
-    ReasoningEffort.medium,
-    ReasoningEffort.high,
-    ReasoningEffort.xhigh,
-  ];
+  if (providerLower.isEmpty || providerLower == 'byok_openai_compatible') {
+    if (lower.contains('o1') ||
+        lower.contains('o3') ||
+        lower.contains('o4') ||
+        lower.contains('deepseek-r1') ||
+        lower.contains('qwq')) {
+      return const <ReasoningEffort>[
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ];
+    }
+    if (lower.contains('gpt-5') || lower.contains('gpt-6')) {
+      return const <ReasoningEffort>[
+        ReasoningEffort.minimal,
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+        ReasoningEffort.xhigh,
+      ];
+    }
+  }
+  return const <ReasoningEffort>[];
 }
 
 /// Validates that [reasoningEffort] is supported by [modelName] / [modelTier].
@@ -532,19 +566,52 @@ List<ReasoningEffort> allowedEffortsForModel({
 void validateModelAndEffort({
   String? modelName,
   required ModelTier modelTier,
-  required ReasoningEffort reasoningEffort,
+  ReasoningEffort? reasoningEffort,
   String? provider,
 }) {
-  final List<ReasoningEffort> allowed = allowedEffortsForModel(
-    modelName: modelName,
-    modelTier: modelTier,
-    provider: provider,
-  );
+  if (reasoningEffort == null) {
+    return;
+  }
+  final String cleanModel = (modelName ?? '').trim();
+  final String providerLower = (provider ?? '').trim().toLowerCase();
+  final List<ReasoningEffort> allowed;
+  final String target;
+  final bool argonOrCarbon;
+  if (cleanModel.isNotEmpty) {
+    allowed = allowedEffortsForModel(
+      modelName: cleanModel,
+      modelTier: modelTier,
+      provider: provider,
+    );
+    target = cleanModel;
+    final String lower = cleanModel.toLowerCase();
+    argonOrCarbon = lower.contains('argon') || lower.contains('carbon');
+  } else {
+    if (providerLower == 'gemini_decisions' ||
+        providerLower == 'cloudflare_clef' ||
+        providerLower == 'jev_api' ||
+        providerLower == 'calibrated_fallback') {
+      allowed = const <ReasoningEffort>[];
+    } else if (modelTier == ModelTier.mid || modelTier == ModelTier.high) {
+      allowed = const <ReasoningEffort>[
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ];
+    } else {
+      allowed = const <ReasoningEffort>[
+        ReasoningEffort.minimal,
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+        ReasoningEffort.xhigh,
+      ];
+    }
+    target = 'tier:${modelTier.value}';
+    argonOrCarbon = modelTier == ModelTier.mid || modelTier == ModelTier.high;
+  }
   if (!allowed.contains(reasoningEffort)) {
-    final String target = (modelName != null && modelName.trim().isNotEmpty)
-        ? modelName
-        : 'tier:${modelTier.value}';
-    if (isArgonOrCarbonModel(modelName: modelName, modelTier: modelTier)) {
+    if (argonOrCarbon) {
       throw ArgumentError.value(
         reasoningEffort.value,
         'reasoningEffort',
@@ -563,37 +630,37 @@ void validateModelAndEffort({
 /// Pre-configured technical decisions and active 3-engine defaults managed in Configuration.
 class AdminSettingsPayload {
   const AdminSettingsPayload({
-    this.byokDefaultModel = 'gpt-6-luna',
-    this.byokOpenaiBaseUrl = 'https://api.openai.com/v1/chat/completions',
+    this.byokDefaultModel = '',
+    this.byokOpenaiBaseUrl = '',
     this.dataPlaneRateLimitPerMin = 30,
-    this.defaultCreationEffort = ReasoningEffort.high,
-    this.defaultCreationModel = 'gemini-4-hydrogen',
+    this.defaultCreationEffort,
+    this.defaultCreationModel = '',
     this.defaultCreationProvider = GenerativeProvider.geminiAiStudio,
-    this.defaultDecisionModel = 'gemini-decision-1',
+    this.defaultDecisionModel = '',
     this.defaultDecisionProvider = DecisionProvider.geminiDecisions,
-    this.defaultRagEffort = ReasoningEffort.medium,
-    this.defaultRagModel = 'gemini-4-hydrogen',
+    this.defaultRagEffort,
+    this.defaultRagModel = '',
     this.defaultRagProvider = GenerativeProvider.geminiAiStudio,
     this.defaultSecretStorage = SecretStorageTarget.firestoreAes256Gcm,
     this.demoPanelIsolatedNetwork = true,
     this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
     this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
     this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist],
-    this.jevApiUrl = 'https://api.jev.ai/v1/decide',
-    this.ollamaBaseUrl = 'http://localhost:11434',
-    this.ollamaDefaultModel = 'gemma3:4b',
+    this.jevApiUrl = '',
+    this.ollamaBaseUrl = '',
+    this.ollamaDefaultModel = '',
     this.useVertexAi = false,
   });
 
   final String byokDefaultModel;
   final String byokOpenaiBaseUrl;
   final int dataPlaneRateLimitPerMin;
-  final ReasoningEffort defaultCreationEffort;
+  final ReasoningEffort? defaultCreationEffort;
   final String defaultCreationModel;
   final GenerativeProvider defaultCreationProvider;
   final String defaultDecisionModel;
   final DecisionProvider defaultDecisionProvider;
-  final ReasoningEffort defaultRagEffort;
+  final ReasoningEffort? defaultRagEffort;
   final String defaultRagModel;
   final GenerativeProvider defaultRagProvider;
   final SecretStorageTarget defaultSecretStorage;
@@ -608,25 +675,25 @@ class AdminSettingsPayload {
 
   factory AdminSettingsPayload.fromJson(Map<String, dynamic> json) {
     return AdminSettingsPayload(
-      byokDefaultModel: json['byok_default_model'] as String? ?? 'gpt-6-luna',
-      byokOpenaiBaseUrl: json['byok_openai_base_url'] as String? ?? 'https://api.openai.com/v1/chat/completions',
+      byokDefaultModel: json['byok_default_model'] as String? ?? '',
+      byokOpenaiBaseUrl: json['byok_openai_base_url'] as String? ?? '',
       dataPlaneRateLimitPerMin: (json['data_plane_rate_limit_per_min'] as num?)?.toInt() ?? 30,
-      defaultCreationEffort: json['default_creation_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['default_creation_effort'] as String),
-      defaultCreationModel: json['default_creation_model'] as String? ?? 'gemini-4-hydrogen',
+      defaultCreationEffort: json['default_creation_effort'] == null ? null : ReasoningEffort.fromJson(json['default_creation_effort'] as String),
+      defaultCreationModel: json['default_creation_model'] as String? ?? '',
       defaultCreationProvider: json['default_creation_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['default_creation_provider'] as String),
-      defaultDecisionModel: json['default_decision_model'] as String? ?? 'gemini-decision-1',
+      defaultDecisionModel: json['default_decision_model'] as String? ?? '',
       defaultDecisionProvider: json['default_decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['default_decision_provider'] as String),
-      defaultRagEffort: json['default_rag_effort'] == null ? ReasoningEffort.medium : ReasoningEffort.fromJson(json['default_rag_effort'] as String),
-      defaultRagModel: json['default_rag_model'] as String? ?? 'gemini-4-hydrogen',
+      defaultRagEffort: json['default_rag_effort'] == null ? null : ReasoningEffort.fromJson(json['default_rag_effort'] as String),
+      defaultRagModel: json['default_rag_model'] as String? ?? '',
       defaultRagProvider: json['default_rag_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['default_rag_provider'] as String),
       defaultSecretStorage: json['default_secret_storage'] == null ? SecretStorageTarget.firestoreAes256Gcm : SecretStorageTarget.fromJson(json['default_secret_storage'] as String),
       demoPanelIsolatedNetwork: json['demo_panel_isolated_network'] as bool? ?? true,
       enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
       enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
-      jevApiUrl: json['jev_api_url'] as String? ?? 'https://api.jev.ai/v1/decide',
-      ollamaBaseUrl: json['ollama_base_url'] as String? ?? 'http://localhost:11434',
-      ollamaDefaultModel: json['ollama_default_model'] as String? ?? 'gemma3:4b',
+      jevApiUrl: json['jev_api_url'] as String? ?? '',
+      ollamaBaseUrl: json['ollama_base_url'] as String? ?? '',
+      ollamaDefaultModel: json['ollama_default_model'] as String? ?? '',
       useVertexAi: json['use_vertex_ai'] as bool? ?? false,
     );
   }
@@ -636,12 +703,12 @@ class AdminSettingsPayload {
       'byok_default_model': byokDefaultModel,
       'byok_openai_base_url': byokOpenaiBaseUrl,
       'data_plane_rate_limit_per_min': dataPlaneRateLimitPerMin,
-      'default_creation_effort': defaultCreationEffort.toJson(),
+      if (defaultCreationEffort case final v?) 'default_creation_effort': v.toJson(),
       'default_creation_model': defaultCreationModel,
       'default_creation_provider': defaultCreationProvider.toJson(),
       'default_decision_model': defaultDecisionModel,
       'default_decision_provider': defaultDecisionProvider.toJson(),
-      'default_rag_effort': defaultRagEffort.toJson(),
+      if (defaultRagEffort case final v?) 'default_rag_effort': v.toJson(),
       'default_rag_model': defaultRagModel,
       'default_rag_provider': defaultRagProvider.toJson(),
       'default_secret_storage': defaultSecretStorage.toJson(),
@@ -660,12 +727,12 @@ class AdminSettingsPayload {
     String? byokDefaultModel,
     String? byokOpenaiBaseUrl,
     int? dataPlaneRateLimitPerMin,
-    ReasoningEffort? defaultCreationEffort,
+    Object? defaultCreationEffort = _unset,
     String? defaultCreationModel,
     GenerativeProvider? defaultCreationProvider,
     String? defaultDecisionModel,
     DecisionProvider? defaultDecisionProvider,
-    ReasoningEffort? defaultRagEffort,
+    Object? defaultRagEffort = _unset,
     String? defaultRagModel,
     GenerativeProvider? defaultRagProvider,
     SecretStorageTarget? defaultSecretStorage,
@@ -682,12 +749,12 @@ class AdminSettingsPayload {
       byokDefaultModel: byokDefaultModel ?? this.byokDefaultModel,
       byokOpenaiBaseUrl: byokOpenaiBaseUrl ?? this.byokOpenaiBaseUrl,
       dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin ?? this.dataPlaneRateLimitPerMin,
-      defaultCreationEffort: defaultCreationEffort ?? this.defaultCreationEffort,
+      defaultCreationEffort: identical(defaultCreationEffort, _unset) ? this.defaultCreationEffort : defaultCreationEffort as ReasoningEffort?,
       defaultCreationModel: defaultCreationModel ?? this.defaultCreationModel,
       defaultCreationProvider: defaultCreationProvider ?? this.defaultCreationProvider,
       defaultDecisionModel: defaultDecisionModel ?? this.defaultDecisionModel,
       defaultDecisionProvider: defaultDecisionProvider ?? this.defaultDecisionProvider,
-      defaultRagEffort: defaultRagEffort ?? this.defaultRagEffort,
+      defaultRagEffort: identical(defaultRagEffort, _unset) ? this.defaultRagEffort : defaultRagEffort as ReasoningEffort?,
       defaultRagModel: defaultRagModel ?? this.defaultRagModel,
       defaultRagProvider: defaultRagProvider ?? this.defaultRagProvider,
       defaultSecretStorage: defaultSecretStorage ?? this.defaultSecretStorage,
@@ -703,9 +770,10 @@ class AdminSettingsPayload {
   }
 }
 
-/// Complete Control Plane configuration, masked secret vault state, and capability readiness.
+/// Complete Control Plane configuration, named connections, secret statuses, and readiness.
 class AdminSettingsResponse {
   const AdminSettingsResponse({
+    this.connections = const <InferenceConnectionItem>[],
     this.purgedExpiredKeys = const <SecretProviderKey>[],
     this.readiness = const CapabilityReadiness(),
     required this.secrets,
@@ -713,6 +781,7 @@ class AdminSettingsResponse {
     required this.updatedAt,
   });
 
+  final List<InferenceConnectionItem> connections;
   final List<SecretProviderKey> purgedExpiredKeys;
   final CapabilityReadiness readiness;
   final List<SecretStatusItem> secrets;
@@ -721,6 +790,7 @@ class AdminSettingsResponse {
 
   factory AdminSettingsResponse.fromJson(Map<String, dynamic> json) {
     return AdminSettingsResponse(
+      connections: json['connections'] == null ? const <InferenceConnectionItem>[] : (json['connections'] as List<dynamic>).map<InferenceConnectionItem>((dynamic e) => InferenceConnectionItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       purgedExpiredKeys: json['purged_expired_keys'] == null ? const <SecretProviderKey>[] : (json['purged_expired_keys'] as List<dynamic>).map<SecretProviderKey>((dynamic e) => SecretProviderKey.fromJson(e as String)).toList(),
       readiness: json['readiness'] == null ? const CapabilityReadiness() : CapabilityReadiness.fromJson(Map<String, dynamic>.from(json['readiness'] as Map<dynamic, dynamic>)),
       secrets: (json['secrets'] as List<dynamic>).map<SecretStatusItem>((dynamic e) => SecretStatusItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -731,6 +801,7 @@ class AdminSettingsResponse {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'connections': connections.map((InferenceConnectionItem e) => e.toJson()).toList(),
       'purged_expired_keys': purgedExpiredKeys.map((SecretProviderKey e) => e.toJson()).toList(),
       'readiness': readiness.toJson(),
       'secrets': secrets.map((SecretStatusItem e) => e.toJson()).toList(),
@@ -740,6 +811,7 @@ class AdminSettingsResponse {
   }
 
   AdminSettingsResponse copyWith({
+    List<InferenceConnectionItem>? connections,
     List<SecretProviderKey>? purgedExpiredKeys,
     CapabilityReadiness? readiness,
     List<SecretStatusItem>? secrets,
@@ -747,6 +819,7 @@ class AdminSettingsResponse {
     DateTime? updatedAt,
   }) {
     return AdminSettingsResponse(
+      connections: connections ?? this.connections,
       purgedExpiredKeys: purgedExpiredKeys ?? this.purgedExpiredKeys,
       readiness: readiness ?? this.readiness,
       secrets: secrets ?? this.secrets,
@@ -885,35 +958,37 @@ class CachePolicy {
   }
 }
 
-/// Real-time readiness summary for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram.
+/// Real-time readiness summary for Creation, Webs, Decision, GitHub, and Telegram.
 class CapabilityReadiness {
   const CapabilityReadiness({
-    this.cloudflareMissing = const <String>[],
-    this.cloudflareReady = false,
+    this.creationConnectionsCount = 0,
     this.creationMissing = const <String>[],
-    this.creationModel = 'gemini-4-hydrogen',
+    this.creationModel = '',
     this.creationProvider = GenerativeProvider.geminiAiStudio,
     this.creationReady = false,
+    this.decisionConnectionsCount = 0,
     this.decisionMissing = const <String>[],
-    this.decisionModel = 'gemini-decision-1',
+    this.decisionModel = '',
     this.decisionProvider = DecisionProvider.geminiDecisions,
     this.decisionReady = false,
     this.githubReady = false,
     this.publicBaseDomain,
     this.ragMissing = const <String>[],
-    this.ragModel = 'gemini-4-hydrogen',
+    this.ragModel = '',
     this.ragProvider = GenerativeProvider.geminiAiStudio,
     this.ragReady = false,
     this.telegramReady = false,
+    this.webConnectionsCount = 0,
     this.webEnginePublicUrl,
+    this.webReady = false,
   });
 
-  final List<String> cloudflareMissing;
-  final bool cloudflareReady;
+  final int creationConnectionsCount;
   final List<String> creationMissing;
   final String creationModel;
   final GenerativeProvider creationProvider;
   final bool creationReady;
+  final int decisionConnectionsCount;
   final List<String> decisionMissing;
   final String decisionModel;
   final DecisionProvider decisionProvider;
@@ -925,39 +1000,43 @@ class CapabilityReadiness {
   final GenerativeProvider ragProvider;
   final bool ragReady;
   final bool telegramReady;
+  final int webConnectionsCount;
   final String? webEnginePublicUrl;
+  final bool webReady;
 
   factory CapabilityReadiness.fromJson(Map<String, dynamic> json) {
     return CapabilityReadiness(
-      cloudflareMissing: json['cloudflare_missing'] == null ? const <String>[] : (json['cloudflare_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
-      cloudflareReady: json['cloudflare_ready'] as bool? ?? false,
+      creationConnectionsCount: (json['creation_connections_count'] as num?)?.toInt() ?? 0,
       creationMissing: json['creation_missing'] == null ? const <String>[] : (json['creation_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
-      creationModel: json['creation_model'] as String? ?? 'gemini-4-hydrogen',
+      creationModel: json['creation_model'] as String? ?? '',
       creationProvider: json['creation_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['creation_provider'] as String),
       creationReady: json['creation_ready'] as bool? ?? false,
+      decisionConnectionsCount: (json['decision_connections_count'] as num?)?.toInt() ?? 0,
       decisionMissing: json['decision_missing'] == null ? const <String>[] : (json['decision_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
-      decisionModel: json['decision_model'] as String? ?? 'gemini-decision-1',
+      decisionModel: json['decision_model'] as String? ?? '',
       decisionProvider: json['decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['decision_provider'] as String),
       decisionReady: json['decision_ready'] as bool? ?? false,
       githubReady: json['github_ready'] as bool? ?? false,
       publicBaseDomain: json['public_base_domain'] as String?,
       ragMissing: json['rag_missing'] == null ? const <String>[] : (json['rag_missing'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
-      ragModel: json['rag_model'] as String? ?? 'gemini-4-hydrogen',
+      ragModel: json['rag_model'] as String? ?? '',
       ragProvider: json['rag_provider'] == null ? GenerativeProvider.geminiAiStudio : GenerativeProvider.fromJson(json['rag_provider'] as String),
       ragReady: json['rag_ready'] as bool? ?? false,
       telegramReady: json['telegram_ready'] as bool? ?? false,
+      webConnectionsCount: (json['web_connections_count'] as num?)?.toInt() ?? 0,
       webEnginePublicUrl: json['web_engine_public_url'] as String?,
+      webReady: json['web_ready'] as bool? ?? false,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'cloudflare_missing': cloudflareMissing,
-      'cloudflare_ready': cloudflareReady,
+      'creation_connections_count': creationConnectionsCount,
       'creation_missing': creationMissing,
       'creation_model': creationModel,
       'creation_provider': creationProvider.toJson(),
       'creation_ready': creationReady,
+      'decision_connections_count': decisionConnectionsCount,
       'decision_missing': decisionMissing,
       'decision_model': decisionModel,
       'decision_provider': decisionProvider.toJson(),
@@ -969,17 +1048,19 @@ class CapabilityReadiness {
       'rag_provider': ragProvider.toJson(),
       'rag_ready': ragReady,
       'telegram_ready': telegramReady,
+      'web_connections_count': webConnectionsCount,
       if (webEnginePublicUrl case final v?) 'web_engine_public_url': v,
+      'web_ready': webReady,
     };
   }
 
   CapabilityReadiness copyWith({
-    List<String>? cloudflareMissing,
-    bool? cloudflareReady,
+    int? creationConnectionsCount,
     List<String>? creationMissing,
     String? creationModel,
     GenerativeProvider? creationProvider,
     bool? creationReady,
+    int? decisionConnectionsCount,
     List<String>? decisionMissing,
     String? decisionModel,
     DecisionProvider? decisionProvider,
@@ -991,15 +1072,17 @@ class CapabilityReadiness {
     GenerativeProvider? ragProvider,
     bool? ragReady,
     bool? telegramReady,
+    int? webConnectionsCount,
     Object? webEnginePublicUrl = _unset,
+    bool? webReady,
   }) {
     return CapabilityReadiness(
-      cloudflareMissing: cloudflareMissing ?? this.cloudflareMissing,
-      cloudflareReady: cloudflareReady ?? this.cloudflareReady,
+      creationConnectionsCount: creationConnectionsCount ?? this.creationConnectionsCount,
       creationMissing: creationMissing ?? this.creationMissing,
       creationModel: creationModel ?? this.creationModel,
       creationProvider: creationProvider ?? this.creationProvider,
       creationReady: creationReady ?? this.creationReady,
+      decisionConnectionsCount: decisionConnectionsCount ?? this.decisionConnectionsCount,
       decisionMissing: decisionMissing ?? this.decisionMissing,
       decisionModel: decisionModel ?? this.decisionModel,
       decisionProvider: decisionProvider ?? this.decisionProvider,
@@ -1011,7 +1094,9 @@ class CapabilityReadiness {
       ragProvider: ragProvider ?? this.ragProvider,
       ragReady: ragReady ?? this.ragReady,
       telegramReady: telegramReady ?? this.telegramReady,
+      webConnectionsCount: webConnectionsCount ?? this.webConnectionsCount,
       webEnginePublicUrl: identical(webEnginePublicUrl, _unset) ? this.webEnginePublicUrl : webEnginePublicUrl as String?,
+      webReady: webReady ?? this.webReady,
     );
   }
 }
@@ -1421,24 +1506,28 @@ class DecisionAnswerResult {
 class DecisionEvaluationRequest {
   const DecisionEvaluationRequest({
     this.clientIp,
+    this.connectionId,
     this.fallbackProviders = const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback],
     required this.inputText,
     this.modelName,
     this.plane = InferencePlane.dataPlane,
     this.provider,
     required this.questions,
+    this.rateLimitPerMinOverride,
     this.siteId = 'global',
     this.useCache = true,
     this.widgetId = 'decision-widget',
   });
 
   final String? clientIp;
+  final String? connectionId;
   final List<DecisionProvider> fallbackProviders;
   final String inputText;
   final String? modelName;
   final InferencePlane plane;
   final DecisionProvider? provider;
   final List<DecisionQuestionSpec> questions;
+  final int? rateLimitPerMinOverride;
   final String siteId;
   final bool useCache;
   final String widgetId;
@@ -1446,12 +1535,14 @@ class DecisionEvaluationRequest {
   factory DecisionEvaluationRequest.fromJson(Map<String, dynamic> json) {
     return DecisionEvaluationRequest(
       clientIp: json['client_ip'] as String?,
+      connectionId: json['connection_id'] as String?,
       fallbackProviders: json['fallback_providers'] == null ? const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback] : (json['fallback_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       inputText: json['input_text'] as String,
       modelName: json['model_name'] as String?,
       plane: json['plane'] == null ? InferencePlane.dataPlane : InferencePlane.fromJson(json['plane'] as String),
       provider: json['provider'] == null ? null : DecisionProvider.fromJson(json['provider'] as String),
       questions: (json['questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      rateLimitPerMinOverride: (json['rate_limit_per_min_override'] as num?)?.toInt(),
       siteId: json['site_id'] as String? ?? 'global',
       useCache: json['use_cache'] as bool? ?? true,
       widgetId: json['widget_id'] as String? ?? 'decision-widget',
@@ -1461,12 +1552,14 @@ class DecisionEvaluationRequest {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       if (clientIp case final v?) 'client_ip': v,
+      if (connectionId case final v?) 'connection_id': v,
       'fallback_providers': fallbackProviders.map((DecisionProvider e) => e.toJson()).toList(),
       'input_text': inputText,
       if (modelName case final v?) 'model_name': v,
       'plane': plane.toJson(),
       if (provider case final v?) 'provider': v.toJson(),
       'questions': questions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
+      if (rateLimitPerMinOverride case final v?) 'rate_limit_per_min_override': v,
       'site_id': siteId,
       'use_cache': useCache,
       'widget_id': widgetId,
@@ -1475,24 +1568,28 @@ class DecisionEvaluationRequest {
 
   DecisionEvaluationRequest copyWith({
     Object? clientIp = _unset,
+    Object? connectionId = _unset,
     List<DecisionProvider>? fallbackProviders,
     String? inputText,
     Object? modelName = _unset,
     InferencePlane? plane,
     Object? provider = _unset,
     List<DecisionQuestionSpec>? questions,
+    Object? rateLimitPerMinOverride = _unset,
     String? siteId,
     bool? useCache,
     String? widgetId,
   }) {
     return DecisionEvaluationRequest(
       clientIp: identical(clientIp, _unset) ? this.clientIp : clientIp as String?,
+      connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       fallbackProviders: fallbackProviders ?? this.fallbackProviders,
       inputText: inputText ?? this.inputText,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       plane: plane ?? this.plane,
       provider: identical(provider, _unset) ? this.provider : provider as DecisionProvider?,
       questions: questions ?? this.questions,
+      rateLimitPerMinOverride: identical(rateLimitPerMinOverride, _unset) ? this.rateLimitPerMinOverride : rateLimitPerMinOverride as int?,
       siteId: siteId ?? this.siteId,
       useCache: useCache ?? this.useCache,
       widgetId: widgetId ?? this.widgetId,
@@ -1817,17 +1914,17 @@ class DesignTokens {
 class DiscoveredModelInfo {
   const DiscoveredModelInfo({
     this.contextWindow,
-    this.defaultEffort = ReasoningEffort.medium,
+    this.defaultEffort,
     required this.displayName,
     required this.modelId,
     this.parameterSize,
-    this.supportedEfforts = const <ReasoningEffort>[ReasoningEffort.low, ReasoningEffort.medium, ReasoningEffort.high],
+    this.supportedEfforts = const <ReasoningEffort>[],
     this.supportsDecision = false,
     this.supportsGenerative = true,
   });
 
   final int? contextWindow;
-  final ReasoningEffort defaultEffort;
+  final ReasoningEffort? defaultEffort;
   final String displayName;
   final String modelId;
   final String? parameterSize;
@@ -1838,11 +1935,11 @@ class DiscoveredModelInfo {
   factory DiscoveredModelInfo.fromJson(Map<String, dynamic> json) {
     return DiscoveredModelInfo(
       contextWindow: (json['context_window'] as num?)?.toInt(),
-      defaultEffort: json['default_effort'] == null ? ReasoningEffort.medium : ReasoningEffort.fromJson(json['default_effort'] as String),
+      defaultEffort: json['default_effort'] == null ? null : ReasoningEffort.fromJson(json['default_effort'] as String),
       displayName: json['display_name'] as String,
       modelId: json['model_id'] as String,
       parameterSize: json['parameter_size'] as String?,
-      supportedEfforts: json['supported_efforts'] == null ? const <ReasoningEffort>[ReasoningEffort.low, ReasoningEffort.medium, ReasoningEffort.high] : (json['supported_efforts'] as List<dynamic>).map<ReasoningEffort>((dynamic e) => ReasoningEffort.fromJson(e as String)).toList(),
+      supportedEfforts: json['supported_efforts'] == null ? const <ReasoningEffort>[] : (json['supported_efforts'] as List<dynamic>).map<ReasoningEffort>((dynamic e) => ReasoningEffort.fromJson(e as String)).toList(),
       supportsDecision: json['supports_decision'] as bool? ?? false,
       supportsGenerative: json['supports_generative'] as bool? ?? true,
     );
@@ -1851,7 +1948,7 @@ class DiscoveredModelInfo {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       if (contextWindow case final v?) 'context_window': v,
-      'default_effort': defaultEffort.toJson(),
+      if (defaultEffort case final v?) 'default_effort': v.toJson(),
       'display_name': displayName,
       'model_id': modelId,
       if (parameterSize case final v?) 'parameter_size': v,
@@ -1863,7 +1960,7 @@ class DiscoveredModelInfo {
 
   DiscoveredModelInfo copyWith({
     Object? contextWindow = _unset,
-    ReasoningEffort? defaultEffort,
+    Object? defaultEffort = _unset,
     String? displayName,
     String? modelId,
     Object? parameterSize = _unset,
@@ -1873,7 +1970,7 @@ class DiscoveredModelInfo {
   }) {
     return DiscoveredModelInfo(
       contextWindow: identical(contextWindow, _unset) ? this.contextWindow : contextWindow as int?,
-      defaultEffort: defaultEffort ?? this.defaultEffort,
+      defaultEffort: identical(defaultEffort, _unset) ? this.defaultEffort : defaultEffort as ReasoningEffort?,
       displayName: displayName ?? this.displayName,
       modelId: modelId ?? this.modelId,
       parameterSize: identical(parameterSize, _unset) ? this.parameterSize : parameterSize as String?,
@@ -1928,6 +2025,7 @@ class DuplicatePlanRequest {
 /// Input payload for generating vector embeddings.
 class EmbeddingRequest {
   const EmbeddingRequest({
+    this.connectionId,
     this.modelName,
     this.plane = InferencePlane.controlPlane,
     this.provider,
@@ -1936,6 +2034,7 @@ class EmbeddingRequest {
     this.useVertexAi,
   });
 
+  final String? connectionId;
   final String? modelName;
   final InferencePlane plane;
   final GenerativeProvider? provider;
@@ -1945,6 +2044,7 @@ class EmbeddingRequest {
 
   factory EmbeddingRequest.fromJson(Map<String, dynamic> json) {
     return EmbeddingRequest(
+      connectionId: json['connection_id'] as String?,
       modelName: json['model_name'] as String?,
       plane: json['plane'] == null ? InferencePlane.controlPlane : InferencePlane.fromJson(json['plane'] as String),
       provider: json['provider'] == null ? null : GenerativeProvider.fromJson(json['provider'] as String),
@@ -1956,6 +2056,7 @@ class EmbeddingRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (connectionId case final v?) 'connection_id': v,
       if (modelName case final v?) 'model_name': v,
       'plane': plane.toJson(),
       if (provider case final v?) 'provider': v.toJson(),
@@ -1966,6 +2067,7 @@ class EmbeddingRequest {
   }
 
   EmbeddingRequest copyWith({
+    Object? connectionId = _unset,
     Object? modelName = _unset,
     InferencePlane? plane,
     Object? provider = _unset,
@@ -1974,6 +2076,7 @@ class EmbeddingRequest {
     Object? useVertexAi = _unset,
   }) {
     return EmbeddingRequest(
+      connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       plane: plane ?? this.plane,
       provider: identical(provider, _unset) ? this.provider : provider as GenerativeProvider?,
@@ -2041,6 +2144,8 @@ class EmbeddingResponse {
 class EndpointProbeRequest {
   const EndpointProbeRequest({
     this.apiKeyOverride,
+    this.cloudflareAccountId,
+    this.connectionId,
     this.endpointUrl,
     this.modelName,
     required this.provider,
@@ -2049,6 +2154,8 @@ class EndpointProbeRequest {
   });
 
   final String? apiKeyOverride;
+  final String? cloudflareAccountId;
+  final String? connectionId;
   final String? endpointUrl;
   final String? modelName;
   final String provider;
@@ -2058,6 +2165,8 @@ class EndpointProbeRequest {
   factory EndpointProbeRequest.fromJson(Map<String, dynamic> json) {
     return EndpointProbeRequest(
       apiKeyOverride: json['api_key_override'] as String?,
+      cloudflareAccountId: json['cloudflare_account_id'] as String?,
+      connectionId: json['connection_id'] as String?,
       endpointUrl: json['endpoint_url'] as String?,
       modelName: json['model_name'] as String?,
       provider: json['provider'] as String,
@@ -2069,6 +2178,8 @@ class EndpointProbeRequest {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       if (apiKeyOverride case final v?) 'api_key_override': v,
+      if (cloudflareAccountId case final v?) 'cloudflare_account_id': v,
+      if (connectionId case final v?) 'connection_id': v,
       if (endpointUrl case final v?) 'endpoint_url': v,
       if (modelName case final v?) 'model_name': v,
       'provider': provider,
@@ -2079,6 +2190,8 @@ class EndpointProbeRequest {
 
   EndpointProbeRequest copyWith({
     Object? apiKeyOverride = _unset,
+    Object? cloudflareAccountId = _unset,
+    Object? connectionId = _unset,
     Object? endpointUrl = _unset,
     Object? modelName = _unset,
     String? provider,
@@ -2087,6 +2200,8 @@ class EndpointProbeRequest {
   }) {
     return EndpointProbeRequest(
       apiKeyOverride: identical(apiKeyOverride, _unset) ? this.apiKeyOverride : apiKeyOverride as String?,
+      cloudflareAccountId: identical(cloudflareAccountId, _unset) ? this.cloudflareAccountId : cloudflareAccountId as String?,
+      connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       endpointUrl: identical(endpointUrl, _unset) ? this.endpointUrl : endpointUrl as String?,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       provider: provider ?? this.provider,
@@ -2325,6 +2440,7 @@ class GenerativeSynthesisRequest {
   const GenerativeSynthesisRequest({
     this.byokApiKey,
     this.clientIp,
+    this.connectionId,
     this.fallbackProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.ollamaLocal],
     this.maxOutputTokens = 1024,
     this.modelName,
@@ -2333,8 +2449,10 @@ class GenerativeSynthesisRequest {
     required this.prompt,
     this.provider,
     this.ragContext = const <String>[],
-    this.reasoningEffort = ReasoningEffort.medium,
+    this.rateLimitPerMinOverride,
+    this.reasoningEffort,
     this.responseLocale = LocaleCode.es,
+    this.responseMimeType,
     this.siteId = 'global',
     this.systemInstruction,
     this.temperature = 0.2,
@@ -2345,6 +2463,7 @@ class GenerativeSynthesisRequest {
 
   final String? byokApiKey;
   final String? clientIp;
+  final String? connectionId;
   final List<GenerativeProvider> fallbackProviders;
   final int maxOutputTokens;
   final String? modelName;
@@ -2353,8 +2472,10 @@ class GenerativeSynthesisRequest {
   final String prompt;
   final GenerativeProvider? provider;
   final List<String> ragContext;
-  final ReasoningEffort reasoningEffort;
+  final int? rateLimitPerMinOverride;
+  final ReasoningEffort? reasoningEffort;
   final LocaleCode responseLocale;
+  final String? responseMimeType;
   final String siteId;
   final String? systemInstruction;
   final double temperature;
@@ -2366,6 +2487,7 @@ class GenerativeSynthesisRequest {
     return GenerativeSynthesisRequest(
       byokApiKey: json['byok_api_key'] as String?,
       clientIp: json['client_ip'] as String?,
+      connectionId: json['connection_id'] as String?,
       fallbackProviders: json['fallback_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.ollamaLocal] : (json['fallback_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
       modelName: json['model_name'] as String?,
@@ -2374,8 +2496,10 @@ class GenerativeSynthesisRequest {
       prompt: json['prompt'] as String,
       provider: json['provider'] == null ? null : GenerativeProvider.fromJson(json['provider'] as String),
       ragContext: json['rag_context'] == null ? const <String>[] : (json['rag_context'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
-      reasoningEffort: json['reasoning_effort'] == null ? ReasoningEffort.medium : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
+      rateLimitPerMinOverride: (json['rate_limit_per_min_override'] as num?)?.toInt(),
+      reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
       responseLocale: json['response_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['response_locale'] as String),
+      responseMimeType: json['response_mime_type'] as String?,
       siteId: json['site_id'] as String? ?? 'global',
       systemInstruction: json['system_instruction'] as String?,
       temperature: (json['temperature'] as num?)?.toDouble() ?? 0.2,
@@ -2389,6 +2513,7 @@ class GenerativeSynthesisRequest {
     return <String, dynamic>{
       if (byokApiKey case final v?) 'byok_api_key': v,
       if (clientIp case final v?) 'client_ip': v,
+      if (connectionId case final v?) 'connection_id': v,
       'fallback_providers': fallbackProviders.map((GenerativeProvider e) => e.toJson()).toList(),
       'max_output_tokens': maxOutputTokens,
       if (modelName case final v?) 'model_name': v,
@@ -2397,8 +2522,10 @@ class GenerativeSynthesisRequest {
       'prompt': prompt,
       if (provider case final v?) 'provider': v.toJson(),
       'rag_context': ragContext,
-      'reasoning_effort': reasoningEffort.toJson(),
+      if (rateLimitPerMinOverride case final v?) 'rate_limit_per_min_override': v,
+      if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
       'response_locale': responseLocale.toJson(),
+      if (responseMimeType case final v?) 'response_mime_type': v,
       'site_id': siteId,
       if (systemInstruction case final v?) 'system_instruction': v,
       'temperature': temperature,
@@ -2411,6 +2538,7 @@ class GenerativeSynthesisRequest {
   GenerativeSynthesisRequest copyWith({
     Object? byokApiKey = _unset,
     Object? clientIp = _unset,
+    Object? connectionId = _unset,
     List<GenerativeProvider>? fallbackProviders,
     int? maxOutputTokens,
     Object? modelName = _unset,
@@ -2419,8 +2547,10 @@ class GenerativeSynthesisRequest {
     String? prompt,
     Object? provider = _unset,
     List<String>? ragContext,
-    ReasoningEffort? reasoningEffort,
+    Object? rateLimitPerMinOverride = _unset,
+    Object? reasoningEffort = _unset,
     LocaleCode? responseLocale,
+    Object? responseMimeType = _unset,
     String? siteId,
     Object? systemInstruction = _unset,
     double? temperature,
@@ -2431,6 +2561,7 @@ class GenerativeSynthesisRequest {
     return GenerativeSynthesisRequest(
       byokApiKey: identical(byokApiKey, _unset) ? this.byokApiKey : byokApiKey as String?,
       clientIp: identical(clientIp, _unset) ? this.clientIp : clientIp as String?,
+      connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       fallbackProviders: fallbackProviders ?? this.fallbackProviders,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
@@ -2439,8 +2570,10 @@ class GenerativeSynthesisRequest {
       prompt: prompt ?? this.prompt,
       provider: identical(provider, _unset) ? this.provider : provider as GenerativeProvider?,
       ragContext: ragContext ?? this.ragContext,
-      reasoningEffort: reasoningEffort ?? this.reasoningEffort,
+      rateLimitPerMinOverride: identical(rateLimitPerMinOverride, _unset) ? this.rateLimitPerMinOverride : rateLimitPerMinOverride as int?,
+      reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
       responseLocale: responseLocale ?? this.responseLocale,
+      responseMimeType: identical(responseMimeType, _unset) ? this.responseMimeType : responseMimeType as String?,
       siteId: siteId ?? this.siteId,
       systemInstruction: identical(systemInstruction, _unset) ? this.systemInstruction : systemInstruction as String?,
       temperature: temperature ?? this.temperature,
@@ -2650,6 +2783,8 @@ class InferenceBinding {
   const InferenceBinding({
     required this.bindingId,
     this.cache = const CachePolicy(),
+    this.connectionId,
+    this.connectionName,
     this.decisionQuestions = const <DecisionQuestionSpec>[],
     required this.engineType,
     this.fallback = const FallbackPolicy(),
@@ -2660,7 +2795,7 @@ class InferenceBinding {
     required this.primaryProvider,
     this.ragCollection,
     this.rateLimit = const RateLimitPolicy(),
-    this.reasoningEffort = ReasoningEffort.medium,
+    this.reasoningEffort,
     this.systemInstructions,
     this.temperature = 0.2,
     this.topK = 4,
@@ -2670,6 +2805,8 @@ class InferenceBinding {
 
   final String bindingId;
   final CachePolicy cache;
+  final String? connectionId;
+  final String? connectionName;
   final List<DecisionQuestionSpec> decisionQuestions;
   final InferenceEngineType engineType;
   final FallbackPolicy fallback;
@@ -2680,7 +2817,7 @@ class InferenceBinding {
   final String primaryProvider;
   final String? ragCollection;
   final RateLimitPolicy rateLimit;
-  final ReasoningEffort reasoningEffort;
+  final ReasoningEffort? reasoningEffort;
   final String? systemInstructions;
   final double temperature;
   final int topK;
@@ -2691,6 +2828,8 @@ class InferenceBinding {
     return InferenceBinding(
       bindingId: json['binding_id'] as String,
       cache: json['cache'] == null ? const CachePolicy() : CachePolicy.fromJson(Map<String, dynamic>.from(json['cache'] as Map<dynamic, dynamic>)),
+      connectionId: json['connection_id'] as String?,
+      connectionName: json['connection_name'] as String?,
       decisionQuestions: json['decision_questions'] == null ? const <DecisionQuestionSpec>[] : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
       fallback: json['fallback'] == null ? const FallbackPolicy() : FallbackPolicy.fromJson(Map<String, dynamic>.from(json['fallback'] as Map<dynamic, dynamic>)),
@@ -2701,7 +2840,7 @@ class InferenceBinding {
       primaryProvider: json['primary_provider'] as String,
       ragCollection: json['rag_collection'] as String?,
       rateLimit: json['rate_limit'] == null ? const RateLimitPolicy() : RateLimitPolicy.fromJson(Map<String, dynamic>.from(json['rate_limit'] as Map<dynamic, dynamic>)),
-      reasoningEffort: json['reasoning_effort'] == null ? ReasoningEffort.medium : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
+      reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
       systemInstructions: json['system_instructions'] as String?,
       temperature: (json['temperature'] as num?)?.toDouble() ?? 0.2,
       topK: (json['top_k'] as num?)?.toInt() ?? 4,
@@ -2714,6 +2853,8 @@ class InferenceBinding {
     return <String, dynamic>{
       'binding_id': bindingId,
       'cache': cache.toJson(),
+      if (connectionId case final v?) 'connection_id': v,
+      if (connectionName case final v?) 'connection_name': v,
       'decision_questions': decisionQuestions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'engine_type': engineType.toJson(),
       'fallback': fallback.toJson(),
@@ -2724,7 +2865,7 @@ class InferenceBinding {
       'primary_provider': primaryProvider,
       if (ragCollection case final v?) 'rag_collection': v,
       'rate_limit': rateLimit.toJson(),
-      'reasoning_effort': reasoningEffort.toJson(),
+      if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
       if (systemInstructions case final v?) 'system_instructions': v,
       'temperature': temperature,
       'top_k': topK,
@@ -2736,6 +2877,8 @@ class InferenceBinding {
   InferenceBinding copyWith({
     String? bindingId,
     CachePolicy? cache,
+    Object? connectionId = _unset,
+    Object? connectionName = _unset,
     List<DecisionQuestionSpec>? decisionQuestions,
     InferenceEngineType? engineType,
     FallbackPolicy? fallback,
@@ -2746,7 +2889,7 @@ class InferenceBinding {
     String? primaryProvider,
     Object? ragCollection = _unset,
     RateLimitPolicy? rateLimit,
-    ReasoningEffort? reasoningEffort,
+    Object? reasoningEffort = _unset,
     Object? systemInstructions = _unset,
     double? temperature,
     int? topK,
@@ -2756,6 +2899,8 @@ class InferenceBinding {
     return InferenceBinding(
       bindingId: bindingId ?? this.bindingId,
       cache: cache ?? this.cache,
+      connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
+      connectionName: identical(connectionName, _unset) ? this.connectionName : connectionName as String?,
       decisionQuestions: decisionQuestions ?? this.decisionQuestions,
       engineType: engineType ?? this.engineType,
       fallback: fallback ?? this.fallback,
@@ -2766,12 +2911,131 @@ class InferenceBinding {
       primaryProvider: primaryProvider ?? this.primaryProvider,
       ragCollection: identical(ragCollection, _unset) ? this.ragCollection : ragCollection as String?,
       rateLimit: rateLimit ?? this.rateLimit,
-      reasoningEffort: reasoningEffort ?? this.reasoningEffort,
+      reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
       systemInstructions: identical(systemInstructions, _unset) ? this.systemInstructions : systemInstructions as String?,
       temperature: temperature ?? this.temperature,
       topK: topK ?? this.topK,
       useVertexAi: useVertexAi ?? this.useVertexAi,
       widgetId: widgetId ?? this.widgetId,
+    );
+  }
+}
+
+/// Named independent connection encrypted at rest inside Firestore AES-256-GCM.
+class InferenceConnectionItem {
+  const InferenceConnectionItem({
+    this.configured = false,
+    required this.connectionId,
+    this.endpointUrl,
+    this.expiresAt,
+    this.gcpProjectId,
+    this.gcpRegion,
+    this.hasApiKey = false,
+    this.hasCloudflareAccountId = false,
+    this.missingRequirements = const <String>[],
+    required this.modelName,
+    required this.name,
+    required this.provider,
+    this.reasoningEffort,
+    required this.role,
+    this.supportedEfforts = const <ReasoningEffort>[],
+    required this.updatedAt,
+  });
+
+  final bool configured;
+  final String connectionId;
+  final String? endpointUrl;
+  final DateTime? expiresAt;
+  final String? gcpProjectId;
+  final String? gcpRegion;
+  final bool hasApiKey;
+  final bool hasCloudflareAccountId;
+  final List<String> missingRequirements;
+  final String modelName;
+  final String name;
+  final String provider;
+  final ReasoningEffort? reasoningEffort;
+  final ConnectionRole role;
+  final List<ReasoningEffort> supportedEfforts;
+  final DateTime updatedAt;
+
+  factory InferenceConnectionItem.fromJson(Map<String, dynamic> json) {
+    return InferenceConnectionItem(
+      configured: json['configured'] as bool? ?? false,
+      connectionId: json['connection_id'] as String,
+      endpointUrl: json['endpoint_url'] as String?,
+      expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
+      gcpProjectId: json['gcp_project_id'] as String?,
+      gcpRegion: json['gcp_region'] as String?,
+      hasApiKey: json['has_api_key'] as bool? ?? false,
+      hasCloudflareAccountId: json['has_cloudflare_account_id'] as bool? ?? false,
+      missingRequirements: json['missing_requirements'] == null ? const <String>[] : (json['missing_requirements'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      modelName: json['model_name'] as String,
+      name: json['name'] as String,
+      provider: json['provider'] as String,
+      reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
+      role: ConnectionRole.fromJson(json['role'] as String),
+      supportedEfforts: json['supported_efforts'] == null ? const <ReasoningEffort>[] : (json['supported_efforts'] as List<dynamic>).map<ReasoningEffort>((dynamic e) => ReasoningEffort.fromJson(e as String)).toList(),
+      updatedAt: DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'configured': configured,
+      'connection_id': connectionId,
+      if (endpointUrl case final v?) 'endpoint_url': v,
+      if (expiresAt case final v?) 'expires_at': v.toUtc().toIso8601String(),
+      if (gcpProjectId case final v?) 'gcp_project_id': v,
+      if (gcpRegion case final v?) 'gcp_region': v,
+      'has_api_key': hasApiKey,
+      'has_cloudflare_account_id': hasCloudflareAccountId,
+      'missing_requirements': missingRequirements,
+      'model_name': modelName,
+      'name': name,
+      'provider': provider,
+      if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
+      'role': role.toJson(),
+      'supported_efforts': supportedEfforts.map((ReasoningEffort e) => e.toJson()).toList(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
+  InferenceConnectionItem copyWith({
+    bool? configured,
+    String? connectionId,
+    Object? endpointUrl = _unset,
+    Object? expiresAt = _unset,
+    Object? gcpProjectId = _unset,
+    Object? gcpRegion = _unset,
+    bool? hasApiKey,
+    bool? hasCloudflareAccountId,
+    List<String>? missingRequirements,
+    String? modelName,
+    String? name,
+    String? provider,
+    Object? reasoningEffort = _unset,
+    ConnectionRole? role,
+    List<ReasoningEffort>? supportedEfforts,
+    DateTime? updatedAt,
+  }) {
+    return InferenceConnectionItem(
+      configured: configured ?? this.configured,
+      connectionId: connectionId ?? this.connectionId,
+      endpointUrl: identical(endpointUrl, _unset) ? this.endpointUrl : endpointUrl as String?,
+      expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
+      gcpProjectId: identical(gcpProjectId, _unset) ? this.gcpProjectId : gcpProjectId as String?,
+      gcpRegion: identical(gcpRegion, _unset) ? this.gcpRegion : gcpRegion as String?,
+      hasApiKey: hasApiKey ?? this.hasApiKey,
+      hasCloudflareAccountId: hasCloudflareAccountId ?? this.hasCloudflareAccountId,
+      missingRequirements: missingRequirements ?? this.missingRequirements,
+      modelName: modelName ?? this.modelName,
+      name: name ?? this.name,
+      provider: provider ?? this.provider,
+      reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
+      role: role ?? this.role,
+      supportedEfforts: supportedEfforts ?? this.supportedEfforts,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }
@@ -3020,14 +3284,17 @@ class PageSpec {
 /// Input sent by Admin Flutter Web to generate a SiteBlueprint via /plan.
 class PlanSiteRequest {
   const PlanSiteRequest({
+    this.creationConnectionId,
+    this.decisionConnectionId,
     this.decisionModel,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     required this.goalPrompt,
-    this.plannerEffort = ReasoningEffort.high,
+    this.guardrailConnectionId,
+    this.plannerEffort,
     this.plannerModel,
     this.plannerModelTier = ModelTier.low,
     this.plannerProvider,
-    this.preferredDecisionProvider = DecisionProvider.geminiDecisions,
+    this.preferredDecisionProvider,
     this.preferredTheme = StyleTheme.bento,
     this.ragEffort,
     this.ragModel,
@@ -3038,16 +3305,21 @@ class PlanSiteRequest {
     this.sources = const <ContextSource>[],
     this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
+    this.visitorRateLimitPerMin,
+    this.webConnectionId,
   });
 
+  final String? creationConnectionId;
+  final String? decisionConnectionId;
   final String? decisionModel;
   final DeploymentTarget deploymentTarget;
   final String goalPrompt;
-  final ReasoningEffort plannerEffort;
+  final String? guardrailConnectionId;
+  final ReasoningEffort? plannerEffort;
   final String? plannerModel;
   final ModelTier plannerModelTier;
   final GenerativeProvider? plannerProvider;
-  final DecisionProvider preferredDecisionProvider;
+  final DecisionProvider? preferredDecisionProvider;
   final StyleTheme preferredTheme;
   final ReasoningEffort? ragEffort;
   final String? ragModel;
@@ -3058,17 +3330,22 @@ class PlanSiteRequest {
   final List<ContextSource> sources;
   final String? subdomain;
   final List<LocaleCode> supportedLocales;
+  final int? visitorRateLimitPerMin;
+  final String? webConnectionId;
 
   factory PlanSiteRequest.fromJson(Map<String, dynamic> json) {
     return PlanSiteRequest(
+      creationConnectionId: json['creation_connection_id'] as String?,
+      decisionConnectionId: json['decision_connection_id'] as String?,
       decisionModel: json['decision_model'] as String?,
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       goalPrompt: json['goal_prompt'] as String,
-      plannerEffort: json['planner_effort'] == null ? ReasoningEffort.high : ReasoningEffort.fromJson(json['planner_effort'] as String),
+      guardrailConnectionId: json['guardrail_connection_id'] as String?,
+      plannerEffort: json['planner_effort'] == null ? null : ReasoningEffort.fromJson(json['planner_effort'] as String),
       plannerModel: json['planner_model'] as String?,
       plannerModelTier: json['planner_model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['planner_model_tier'] as String),
       plannerProvider: json['planner_provider'] == null ? null : GenerativeProvider.fromJson(json['planner_provider'] as String),
-      preferredDecisionProvider: json['preferred_decision_provider'] == null ? DecisionProvider.geminiDecisions : DecisionProvider.fromJson(json['preferred_decision_provider'] as String),
+      preferredDecisionProvider: json['preferred_decision_provider'] == null ? null : DecisionProvider.fromJson(json['preferred_decision_provider'] as String),
       preferredTheme: json['preferred_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['preferred_theme'] as String),
       ragEffort: json['rag_effort'] == null ? null : ReasoningEffort.fromJson(json['rag_effort'] as String),
       ragModel: json['rag_model'] as String?,
@@ -3079,19 +3356,24 @@ class PlanSiteRequest {
       sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       subdomain: json['subdomain'] as String?,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
+      visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt(),
+      webConnectionId: json['web_connection_id'] as String?,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (creationConnectionId case final v?) 'creation_connection_id': v,
+      if (decisionConnectionId case final v?) 'decision_connection_id': v,
       if (decisionModel case final v?) 'decision_model': v,
       'deployment_target': deploymentTarget.toJson(),
       'goal_prompt': goalPrompt,
-      'planner_effort': plannerEffort.toJson(),
+      if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
+      if (plannerEffort case final v?) 'planner_effort': v.toJson(),
       if (plannerModel case final v?) 'planner_model': v,
       'planner_model_tier': plannerModelTier.toJson(),
       if (plannerProvider case final v?) 'planner_provider': v.toJson(),
-      'preferred_decision_provider': preferredDecisionProvider.toJson(),
+      if (preferredDecisionProvider case final v?) 'preferred_decision_provider': v.toJson(),
       'preferred_theme': preferredTheme.toJson(),
       if (ragEffort case final v?) 'rag_effort': v.toJson(),
       if (ragModel case final v?) 'rag_model': v,
@@ -3102,18 +3384,23 @@ class PlanSiteRequest {
       'sources': sources.map((ContextSource e) => e.toJson()).toList(),
       if (subdomain case final v?) 'subdomain': v,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
+      if (visitorRateLimitPerMin case final v?) 'visitor_rate_limit_per_min': v,
+      if (webConnectionId case final v?) 'web_connection_id': v,
     };
   }
 
   PlanSiteRequest copyWith({
+    Object? creationConnectionId = _unset,
+    Object? decisionConnectionId = _unset,
     Object? decisionModel = _unset,
     DeploymentTarget? deploymentTarget,
     String? goalPrompt,
-    ReasoningEffort? plannerEffort,
+    Object? guardrailConnectionId = _unset,
+    Object? plannerEffort = _unset,
     Object? plannerModel = _unset,
     ModelTier? plannerModelTier,
     Object? plannerProvider = _unset,
-    DecisionProvider? preferredDecisionProvider,
+    Object? preferredDecisionProvider = _unset,
     StyleTheme? preferredTheme,
     Object? ragEffort = _unset,
     Object? ragModel = _unset,
@@ -3124,16 +3411,21 @@ class PlanSiteRequest {
     List<ContextSource>? sources,
     Object? subdomain = _unset,
     List<LocaleCode>? supportedLocales,
+    Object? visitorRateLimitPerMin = _unset,
+    Object? webConnectionId = _unset,
   }) {
     return PlanSiteRequest(
+      creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
+      decisionConnectionId: identical(decisionConnectionId, _unset) ? this.decisionConnectionId : decisionConnectionId as String?,
       decisionModel: identical(decisionModel, _unset) ? this.decisionModel : decisionModel as String?,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       goalPrompt: goalPrompt ?? this.goalPrompt,
-      plannerEffort: plannerEffort ?? this.plannerEffort,
+      guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
+      plannerEffort: identical(plannerEffort, _unset) ? this.plannerEffort : plannerEffort as ReasoningEffort?,
       plannerModel: identical(plannerModel, _unset) ? this.plannerModel : plannerModel as String?,
       plannerModelTier: plannerModelTier ?? this.plannerModelTier,
       plannerProvider: identical(plannerProvider, _unset) ? this.plannerProvider : plannerProvider as GenerativeProvider?,
-      preferredDecisionProvider: preferredDecisionProvider ?? this.preferredDecisionProvider,
+      preferredDecisionProvider: identical(preferredDecisionProvider, _unset) ? this.preferredDecisionProvider : preferredDecisionProvider as DecisionProvider?,
       preferredTheme: preferredTheme ?? this.preferredTheme,
       ragEffort: identical(ragEffort, _unset) ? this.ragEffort : ragEffort as ReasoningEffort?,
       ragModel: identical(ragModel, _unset) ? this.ragModel : ragModel as String?,
@@ -3144,6 +3436,8 @@ class PlanSiteRequest {
       sources: sources ?? this.sources,
       subdomain: identical(subdomain, _unset) ? this.subdomain : subdomain as String?,
       supportedLocales: supportedLocales ?? this.supportedLocales,
+      visitorRateLimitPerMin: identical(visitorRateLimitPerMin, _unset) ? this.visitorRateLimitPerMin : visitorRateLimitPerMin as int?,
+      webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
     );
   }
 }
@@ -3608,7 +3902,7 @@ class SandboxIframeConfig {
   }
 }
 
-/// Masked metadata of an encrypted API key stored in the Control Plane vault.
+/// Metadata of an encrypted credential stored in the Control Plane vault (never plaintext/masked).
 class SecretStatusItem {
   const SecretStatusItem({
     this.configured = false,
@@ -3616,7 +3910,6 @@ class SecretStatusItem {
     this.expiresAt,
     this.fingerprintSha256 = '',
     required this.label,
-    this.maskedValue = '',
     required this.secretKey,
     this.storageTarget = SecretStorageTarget.firestoreAes256Gcm,
     this.updatedAt,
@@ -3627,7 +3920,6 @@ class SecretStatusItem {
   final DateTime? expiresAt;
   final String fingerprintSha256;
   final String label;
-  final String maskedValue;
   final SecretProviderKey secretKey;
   final SecretStorageTarget storageTarget;
   final DateTime? updatedAt;
@@ -3639,7 +3931,6 @@ class SecretStatusItem {
       expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
       fingerprintSha256: json['fingerprint_sha256'] as String? ?? '',
       label: json['label'] as String,
-      maskedValue: json['masked_value'] as String? ?? '',
       secretKey: SecretProviderKey.fromJson(json['secret_key'] as String),
       storageTarget: json['storage_target'] == null ? SecretStorageTarget.firestoreAes256Gcm : SecretStorageTarget.fromJson(json['storage_target'] as String),
       updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
@@ -3653,7 +3944,6 @@ class SecretStatusItem {
       if (expiresAt case final v?) 'expires_at': v.toUtc().toIso8601String(),
       'fingerprint_sha256': fingerprintSha256,
       'label': label,
-      'masked_value': maskedValue,
       'secret_key': secretKey.toJson(),
       'storage_target': storageTarget.toJson(),
       if (updatedAt case final v?) 'updated_at': v.toUtc().toIso8601String(),
@@ -3666,7 +3956,6 @@ class SecretStatusItem {
     Object? expiresAt = _unset,
     String? fingerprintSha256,
     String? label,
-    String? maskedValue,
     SecretProviderKey? secretKey,
     SecretStorageTarget? storageTarget,
     Object? updatedAt = _unset,
@@ -3677,7 +3966,6 @@ class SecretStatusItem {
       expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
       fingerprintSha256: fingerprintSha256 ?? this.fingerprintSha256,
       label: label ?? this.label,
-      maskedValue: maskedValue ?? this.maskedValue,
       secretKey: secretKey ?? this.secretKey,
       storageTarget: storageTarget ?? this.storageTarget,
       updatedAt: identical(updatedAt, _unset) ? this.updatedAt : updatedAt as DateTime?,
@@ -3956,9 +4244,15 @@ class SiteBlueprint {
     required this.blueprintId,
     this.collections = const <FirestoreCollectionSchema>[],
     required this.createdAt,
+    this.creationConnectionId,
+    this.creationConnectionName,
+    this.decisionConnectionId,
+    this.decisionConnectionName,
     this.defaultLocale = LocaleCode.es,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.estimatedMonthlyCostUsd = 0.0,
+    this.guardrailConnectionId,
+    this.guardrailConnectionName,
     this.inferenceBindings = const <InferenceBinding>[],
     required this.plannerRationale,
     this.ragIndexes = const <RagIndexConfig>[],
@@ -3971,14 +4265,23 @@ class SiteBlueprint {
     required this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     required this.updatedAt,
+    this.visitorRateLimitPerMin = 30,
+    this.webConnectionId,
+    this.webConnectionName,
   });
 
   final String blueprintId;
   final List<FirestoreCollectionSchema> collections;
   final DateTime createdAt;
+  final String? creationConnectionId;
+  final String? creationConnectionName;
+  final String? decisionConnectionId;
+  final String? decisionConnectionName;
   final LocaleCode defaultLocale;
   final DeploymentTarget deploymentTarget;
   final double estimatedMonthlyCostUsd;
+  final String? guardrailConnectionId;
+  final String? guardrailConnectionName;
   final List<InferenceBinding> inferenceBindings;
   final String plannerRationale;
   final List<RagIndexConfig> ragIndexes;
@@ -3991,15 +4294,24 @@ class SiteBlueprint {
   final String subdomain;
   final List<LocaleCode> supportedLocales;
   final DateTime updatedAt;
+  final int visitorRateLimitPerMin;
+  final String? webConnectionId;
+  final String? webConnectionName;
 
   factory SiteBlueprint.fromJson(Map<String, dynamic> json) {
     return SiteBlueprint(
       blueprintId: json['blueprint_id'] as String,
       collections: json['collections'] == null ? const <FirestoreCollectionSchema>[] : (json['collections'] as List<dynamic>).map<FirestoreCollectionSchema>((dynamic e) => FirestoreCollectionSchema.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       createdAt: DateTime.parse(json['created_at'] as String),
+      creationConnectionId: json['creation_connection_id'] as String?,
+      creationConnectionName: json['creation_connection_name'] as String?,
+      decisionConnectionId: json['decision_connection_id'] as String?,
+      decisionConnectionName: json['decision_connection_name'] as String?,
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       estimatedMonthlyCostUsd: (json['estimated_monthly_cost_usd'] as num?)?.toDouble() ?? 0.0,
+      guardrailConnectionId: json['guardrail_connection_id'] as String?,
+      guardrailConnectionName: json['guardrail_connection_name'] as String?,
       inferenceBindings: json['inference_bindings'] == null ? const <InferenceBinding>[] : (json['inference_bindings'] as List<dynamic>).map<InferenceBinding>((dynamic e) => InferenceBinding.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       plannerRationale: json['planner_rationale'] as String,
       ragIndexes: json['rag_indexes'] == null ? const <RagIndexConfig>[] : (json['rag_indexes'] as List<dynamic>).map<RagIndexConfig>((dynamic e) => RagIndexConfig.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -4012,6 +4324,9 @@ class SiteBlueprint {
       subdomain: json['subdomain'] as String,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       updatedAt: DateTime.parse(json['updated_at'] as String),
+      visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      webConnectionId: json['web_connection_id'] as String?,
+      webConnectionName: json['web_connection_name'] as String?,
     );
   }
 
@@ -4020,9 +4335,15 @@ class SiteBlueprint {
       'blueprint_id': blueprintId,
       'collections': collections.map((FirestoreCollectionSchema e) => e.toJson()).toList(),
       'created_at': createdAt.toUtc().toIso8601String(),
+      if (creationConnectionId case final v?) 'creation_connection_id': v,
+      if (creationConnectionName case final v?) 'creation_connection_name': v,
+      if (decisionConnectionId case final v?) 'decision_connection_id': v,
+      if (decisionConnectionName case final v?) 'decision_connection_name': v,
       'default_locale': defaultLocale.toJson(),
       'deployment_target': deploymentTarget.toJson(),
       'estimated_monthly_cost_usd': estimatedMonthlyCostUsd,
+      if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
+      if (guardrailConnectionName case final v?) 'guardrail_connection_name': v,
       'inference_bindings': inferenceBindings.map((InferenceBinding e) => e.toJson()).toList(),
       'planner_rationale': plannerRationale,
       'rag_indexes': ragIndexes.map((RagIndexConfig e) => e.toJson()).toList(),
@@ -4035,6 +4356,9 @@ class SiteBlueprint {
       'subdomain': subdomain,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
+      'visitor_rate_limit_per_min': visitorRateLimitPerMin,
+      if (webConnectionId case final v?) 'web_connection_id': v,
+      if (webConnectionName case final v?) 'web_connection_name': v,
     };
   }
 
@@ -4042,9 +4366,15 @@ class SiteBlueprint {
     String? blueprintId,
     List<FirestoreCollectionSchema>? collections,
     DateTime? createdAt,
+    Object? creationConnectionId = _unset,
+    Object? creationConnectionName = _unset,
+    Object? decisionConnectionId = _unset,
+    Object? decisionConnectionName = _unset,
     LocaleCode? defaultLocale,
     DeploymentTarget? deploymentTarget,
     double? estimatedMonthlyCostUsd,
+    Object? guardrailConnectionId = _unset,
+    Object? guardrailConnectionName = _unset,
     List<InferenceBinding>? inferenceBindings,
     String? plannerRationale,
     List<RagIndexConfig>? ragIndexes,
@@ -4057,14 +4387,23 @@ class SiteBlueprint {
     String? subdomain,
     List<LocaleCode>? supportedLocales,
     DateTime? updatedAt,
+    int? visitorRateLimitPerMin,
+    Object? webConnectionId = _unset,
+    Object? webConnectionName = _unset,
   }) {
     return SiteBlueprint(
       blueprintId: blueprintId ?? this.blueprintId,
       collections: collections ?? this.collections,
       createdAt: createdAt ?? this.createdAt,
+      creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
+      creationConnectionName: identical(creationConnectionName, _unset) ? this.creationConnectionName : creationConnectionName as String?,
+      decisionConnectionId: identical(decisionConnectionId, _unset) ? this.decisionConnectionId : decisionConnectionId as String?,
+      decisionConnectionName: identical(decisionConnectionName, _unset) ? this.decisionConnectionName : decisionConnectionName as String?,
       defaultLocale: defaultLocale ?? this.defaultLocale,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       estimatedMonthlyCostUsd: estimatedMonthlyCostUsd ?? this.estimatedMonthlyCostUsd,
+      guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
+      guardrailConnectionName: identical(guardrailConnectionName, _unset) ? this.guardrailConnectionName : guardrailConnectionName as String?,
       inferenceBindings: inferenceBindings ?? this.inferenceBindings,
       plannerRationale: plannerRationale ?? this.plannerRationale,
       ragIndexes: ragIndexes ?? this.ragIndexes,
@@ -4077,6 +4416,9 @@ class SiteBlueprint {
       subdomain: subdomain ?? this.subdomain,
       supportedLocales: supportedLocales ?? this.supportedLocales,
       updatedAt: updatedAt ?? this.updatedAt,
+      visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
+      webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
+      webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
     );
   }
 }
@@ -4086,11 +4428,17 @@ class SiteSpec {
   const SiteSpec({
     required this.blueprintId,
     this.collections = const <FirestoreCollectionSchema>[],
+    this.creationConnectionId,
+    this.creationConnectionName,
     this.customDomain,
+    this.decisionConnectionId,
+    this.decisionConnectionName,
     this.defaultLocale = LocaleCode.es,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.designTokens = const DesignTokens(),
     this.exportConfig = const ExportConfig(),
+    this.guardrailConnectionId,
+    this.guardrailConnectionName,
     this.i18nDictionary = const <String, Map<String, String>>{},
     this.inferenceBindings = const <InferenceBinding>[],
     this.isRootPortfolio = false,
@@ -4106,15 +4454,24 @@ class SiteSpec {
     required this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     this.version = 1,
+    this.visitorRateLimitPerMin = 30,
+    this.webConnectionId,
+    this.webConnectionName,
   });
 
   final String blueprintId;
   final List<FirestoreCollectionSchema> collections;
+  final String? creationConnectionId;
+  final String? creationConnectionName;
   final String? customDomain;
+  final String? decisionConnectionId;
+  final String? decisionConnectionName;
   final LocaleCode defaultLocale;
   final DeploymentTarget deploymentTarget;
   final DesignTokens designTokens;
   final ExportConfig exportConfig;
+  final String? guardrailConnectionId;
+  final String? guardrailConnectionName;
   final Map<String, Map<String, String>> i18nDictionary;
   final List<InferenceBinding> inferenceBindings;
   final bool isRootPortfolio;
@@ -4130,16 +4487,25 @@ class SiteSpec {
   final String subdomain;
   final List<LocaleCode> supportedLocales;
   final int version;
+  final int visitorRateLimitPerMin;
+  final String? webConnectionId;
+  final String? webConnectionName;
 
   factory SiteSpec.fromJson(Map<String, dynamic> json) {
     return SiteSpec(
       blueprintId: json['blueprint_id'] as String,
       collections: json['collections'] == null ? const <FirestoreCollectionSchema>[] : (json['collections'] as List<dynamic>).map<FirestoreCollectionSchema>((dynamic e) => FirestoreCollectionSchema.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      creationConnectionId: json['creation_connection_id'] as String?,
+      creationConnectionName: json['creation_connection_name'] as String?,
       customDomain: json['custom_domain'] as String?,
+      decisionConnectionId: json['decision_connection_id'] as String?,
+      decisionConnectionName: json['decision_connection_name'] as String?,
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
       exportConfig: json['export_config'] == null ? const ExportConfig() : ExportConfig.fromJson(Map<String, dynamic>.from(json['export_config'] as Map<dynamic, dynamic>)),
+      guardrailConnectionId: json['guardrail_connection_id'] as String?,
+      guardrailConnectionName: json['guardrail_connection_name'] as String?,
       i18nDictionary: json['i18n_dictionary'] == null ? const <String, Map<String, String>>{} : (json['i18n_dictionary'] as Map<dynamic, dynamic>).map<String, Map<String, String>>((dynamic k, dynamic v) => MapEntry<String, Map<String, String>>(k as String, (v as Map<dynamic, dynamic>).map<String, String>((dynamic ik, dynamic iv) => MapEntry<String, String>(ik as String, iv as String)))),
       inferenceBindings: json['inference_bindings'] == null ? const <InferenceBinding>[] : (json['inference_bindings'] as List<dynamic>).map<InferenceBinding>((dynamic e) => InferenceBinding.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       isRootPortfolio: json['is_root_portfolio'] as bool? ?? false,
@@ -4155,6 +4521,9 @@ class SiteSpec {
       subdomain: json['subdomain'] as String,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       version: (json['version'] as num?)?.toInt() ?? 1,
+      visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      webConnectionId: json['web_connection_id'] as String?,
+      webConnectionName: json['web_connection_name'] as String?,
     );
   }
 
@@ -4162,11 +4531,17 @@ class SiteSpec {
     return <String, dynamic>{
       'blueprint_id': blueprintId,
       'collections': collections.map((FirestoreCollectionSchema e) => e.toJson()).toList(),
+      if (creationConnectionId case final v?) 'creation_connection_id': v,
+      if (creationConnectionName case final v?) 'creation_connection_name': v,
       if (customDomain case final v?) 'custom_domain': v,
+      if (decisionConnectionId case final v?) 'decision_connection_id': v,
+      if (decisionConnectionName case final v?) 'decision_connection_name': v,
       'default_locale': defaultLocale.toJson(),
       'deployment_target': deploymentTarget.toJson(),
       'design_tokens': designTokens.toJson(),
       'export_config': exportConfig.toJson(),
+      if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
+      if (guardrailConnectionName case final v?) 'guardrail_connection_name': v,
       'i18n_dictionary': i18nDictionary,
       'inference_bindings': inferenceBindings.map((InferenceBinding e) => e.toJson()).toList(),
       'is_root_portfolio': isRootPortfolio,
@@ -4182,17 +4557,26 @@ class SiteSpec {
       'subdomain': subdomain,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'version': version,
+      'visitor_rate_limit_per_min': visitorRateLimitPerMin,
+      if (webConnectionId case final v?) 'web_connection_id': v,
+      if (webConnectionName case final v?) 'web_connection_name': v,
     };
   }
 
   SiteSpec copyWith({
     String? blueprintId,
     List<FirestoreCollectionSchema>? collections,
+    Object? creationConnectionId = _unset,
+    Object? creationConnectionName = _unset,
     Object? customDomain = _unset,
+    Object? decisionConnectionId = _unset,
+    Object? decisionConnectionName = _unset,
     LocaleCode? defaultLocale,
     DeploymentTarget? deploymentTarget,
     DesignTokens? designTokens,
     ExportConfig? exportConfig,
+    Object? guardrailConnectionId = _unset,
+    Object? guardrailConnectionName = _unset,
     Map<String, Map<String, String>>? i18nDictionary,
     List<InferenceBinding>? inferenceBindings,
     bool? isRootPortfolio,
@@ -4208,15 +4592,24 @@ class SiteSpec {
     String? subdomain,
     List<LocaleCode>? supportedLocales,
     int? version,
+    int? visitorRateLimitPerMin,
+    Object? webConnectionId = _unset,
+    Object? webConnectionName = _unset,
   }) {
     return SiteSpec(
       blueprintId: blueprintId ?? this.blueprintId,
       collections: collections ?? this.collections,
+      creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
+      creationConnectionName: identical(creationConnectionName, _unset) ? this.creationConnectionName : creationConnectionName as String?,
       customDomain: identical(customDomain, _unset) ? this.customDomain : customDomain as String?,
+      decisionConnectionId: identical(decisionConnectionId, _unset) ? this.decisionConnectionId : decisionConnectionId as String?,
+      decisionConnectionName: identical(decisionConnectionName, _unset) ? this.decisionConnectionName : decisionConnectionName as String?,
       defaultLocale: defaultLocale ?? this.defaultLocale,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       designTokens: designTokens ?? this.designTokens,
       exportConfig: exportConfig ?? this.exportConfig,
+      guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
+      guardrailConnectionName: identical(guardrailConnectionName, _unset) ? this.guardrailConnectionName : guardrailConnectionName as String?,
       i18nDictionary: i18nDictionary ?? this.i18nDictionary,
       inferenceBindings: inferenceBindings ?? this.inferenceBindings,
       isRootPortfolio: isRootPortfolio ?? this.isRootPortfolio,
@@ -4232,6 +4625,9 @@ class SiteSpec {
       subdomain: subdomain ?? this.subdomain,
       supportedLocales: supportedLocales ?? this.supportedLocales,
       version: version ?? this.version,
+      visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
+      webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
+      webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
     );
   }
 }
@@ -4513,6 +4909,95 @@ class UpdateSiteStateRequest {
   }
 }
 
+/// Create or update an independent named connection for Creation, Webs, or Decisions.
+class UpsertConnectionRequest {
+  const UpsertConnectionRequest({
+    this.apiKey,
+    this.cloudflareAccountId,
+    this.endpointUrl,
+    this.expiresAt,
+    this.gcpProjectId,
+    this.gcpRegion,
+    required this.modelName,
+    required this.name,
+    required this.provider,
+    this.reasoningEffort,
+    required this.role,
+  });
+
+  final String? apiKey;
+  final String? cloudflareAccountId;
+  final String? endpointUrl;
+  final DateTime? expiresAt;
+  final String? gcpProjectId;
+  final String? gcpRegion;
+  final String modelName;
+  final String name;
+  final String provider;
+  final ReasoningEffort? reasoningEffort;
+  final ConnectionRole role;
+
+  factory UpsertConnectionRequest.fromJson(Map<String, dynamic> json) {
+    return UpsertConnectionRequest(
+      apiKey: json['api_key'] as String?,
+      cloudflareAccountId: json['cloudflare_account_id'] as String?,
+      endpointUrl: json['endpoint_url'] as String?,
+      expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
+      gcpProjectId: json['gcp_project_id'] as String?,
+      gcpRegion: json['gcp_region'] as String?,
+      modelName: json['model_name'] as String,
+      name: json['name'] as String,
+      provider: json['provider'] as String,
+      reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
+      role: ConnectionRole.fromJson(json['role'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (apiKey case final v?) 'api_key': v,
+      if (cloudflareAccountId case final v?) 'cloudflare_account_id': v,
+      if (endpointUrl case final v?) 'endpoint_url': v,
+      if (expiresAt case final v?) 'expires_at': v.toUtc().toIso8601String(),
+      if (gcpProjectId case final v?) 'gcp_project_id': v,
+      if (gcpRegion case final v?) 'gcp_region': v,
+      'model_name': modelName,
+      'name': name,
+      'provider': provider,
+      if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
+      'role': role.toJson(),
+    };
+  }
+
+  UpsertConnectionRequest copyWith({
+    Object? apiKey = _unset,
+    Object? cloudflareAccountId = _unset,
+    Object? endpointUrl = _unset,
+    Object? expiresAt = _unset,
+    Object? gcpProjectId = _unset,
+    Object? gcpRegion = _unset,
+    String? modelName,
+    String? name,
+    String? provider,
+    Object? reasoningEffort = _unset,
+    ConnectionRole? role,
+  }) {
+    return UpsertConnectionRequest(
+      apiKey: identical(apiKey, _unset) ? this.apiKey : apiKey as String?,
+      cloudflareAccountId: identical(cloudflareAccountId, _unset) ? this.cloudflareAccountId : cloudflareAccountId as String?,
+      endpointUrl: identical(endpointUrl, _unset) ? this.endpointUrl : endpointUrl as String?,
+      expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
+      gcpProjectId: identical(gcpProjectId, _unset) ? this.gcpProjectId : gcpProjectId as String?,
+      gcpRegion: identical(gcpRegion, _unset) ? this.gcpRegion : gcpRegion as String?,
+      modelName: modelName ?? this.modelName,
+      name: name ?? this.name,
+      provider: provider ?? this.provider,
+      reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
+      role: role ?? this.role,
+    );
+  }
+}
+
 /// Write-only payload to encrypt and persist an API key with optional auto-expiration.
 class UpsertSecretRequest {
   const UpsertSecretRequest({
@@ -4556,6 +5041,47 @@ class UpsertSecretRequest {
       secretKey: secretKey ?? this.secretKey,
       secretValue: secretValue ?? this.secretValue,
       storageTarget: storageTarget ?? this.storageTarget,
+    );
+  }
+}
+
+/// Unified write-only payload for Telegram Bot Token and Chat ID.
+class UpsertTelegramRequest {
+  const UpsertTelegramRequest({
+    this.botToken,
+    this.chatId,
+    this.expiresAt,
+  });
+
+  final String? botToken;
+  final String? chatId;
+  final DateTime? expiresAt;
+
+  factory UpsertTelegramRequest.fromJson(Map<String, dynamic> json) {
+    return UpsertTelegramRequest(
+      botToken: json['bot_token'] as String?,
+      chatId: json['chat_id'] as String?,
+      expiresAt: json['expires_at'] == null ? null : DateTime.parse(json['expires_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (botToken case final v?) 'bot_token': v,
+      if (chatId case final v?) 'chat_id': v,
+      if (expiresAt case final v?) 'expires_at': v.toUtc().toIso8601String(),
+    };
+  }
+
+  UpsertTelegramRequest copyWith({
+    Object? botToken = _unset,
+    Object? chatId = _unset,
+    Object? expiresAt = _unset,
+  }) {
+    return UpsertTelegramRequest(
+      botToken: identical(botToken, _unset) ? this.botToken : botToken as String?,
+      chatId: identical(chatId, _unset) ? this.chatId : chatId as String?,
+      expiresAt: identical(expiresAt, _unset) ? this.expiresAt : expiresAt as DateTime?,
     );
   }
 }

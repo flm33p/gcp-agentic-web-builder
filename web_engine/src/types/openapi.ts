@@ -210,9 +210,11 @@ export interface InferenceBinding {
   plane: InferencePlane;
   engine_type: InferenceEngineType;
   primary_provider: DecisionProvider | GenerativeProvider | "firestore_native";
+  connection_id?: string | null;
+  connection_name?: string | null;
   model_name: string;
   model_tier: ModelTier;
-  reasoning_effort: ReasoningEffort;
+  reasoning_effort: ReasoningEffort | null;
   use_vertex_ai: boolean;
   system_instructions: string | null;
   decision_questions: DecisionQuestionSpec[];
@@ -244,6 +246,15 @@ export interface SiteSpec {
   collections: FirestoreCollectionSchema[];
   rag_indexes: RagIndexConfig[];
   inference_bindings: InferenceBinding[];
+  creation_connection_id: string | null;
+  creation_connection_name: string | null;
+  web_connection_id: string | null;
+  web_connection_name: string | null;
+  decision_connection_id: string | null;
+  decision_connection_name: string | null;
+  guardrail_connection_id: string | null;
+  guardrail_connection_name: string | null;
+  visitor_rate_limit_per_min: number;
   media_catalogue: MediaAssetRef[];
   i18n_dictionary: Record<string, Record<string, string>>;
   export_config: ExportConfig;

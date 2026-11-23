@@ -173,7 +173,7 @@ class _SitesViewState extends State<SitesView> {
                     label: hasRoot
                         ? (rootSite.maintenanceMode
                             ? 'En Mantenimiento (503)'
-                            : 'Híbrido GCP ↔ Pages')
+                            : 'Híbrido GCP ↔ Edge')
                         : 'HTTP 503 Mantenimiento',
                     color: hasRoot && !rootSite.maintenanceMode
                         ? AdminColors.accent

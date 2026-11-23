@@ -51,7 +51,10 @@ def get_dual_gateway(request: Request) -> DualInferenceGateway:
     """Retrieve shared DualInferenceGateway singleton from app.state."""
     gateway = getattr(request.app.state, "dual_gateway", None)
     if gateway is None:
-        gateway = DualInferenceGateway(get_app_settings(request))
+        gateway = DualInferenceGateway(
+            get_app_settings(request),
+            vault_service=get_secret_vault_service(request),
+        )
         request.app.state.dual_gateway = gateway
     return gateway
 
@@ -115,6 +118,7 @@ def get_site_service(request: Request) -> SiteService:
             telegram=get_telegram_notifier(request),
             firestore=get_firestore_repository(request),
             ingestion_service=get_ingestion_service(request),
+            vault_service=get_secret_vault_service(request),
         )
         request.app.state.site_service = service
     return service
@@ -146,6 +150,7 @@ def get_planner_service(request: Request) -> PlannerService:
             settings=get_app_settings(request),
             gateway=get_dual_gateway(request),
             site_service=get_site_service(request),
+            vault_service=get_secret_vault_service(request),
         )
         request.app.state.planner_service = service
     return service
@@ -164,7 +169,10 @@ def get_endpoint_catalog_service(request: Request) -> EndpointCatalogService:
     """Retrieve shared EndpointCatalogService singleton from app.state."""
     service = getattr(request.app.state, "endpoint_catalog_service", None)
     if service is None:
-        service = EndpointCatalogService(get_app_settings(request))
+        service = EndpointCatalogService(
+            get_app_settings(request),
+            vault_service=get_secret_vault_service(request),
+        )
         request.app.state.endpoint_catalog_service = service
     return service
 

@@ -97,12 +97,16 @@ void main() {
           return http.Response(
             jsonEncode(<String, dynamic>{
               'settings': const AdminSettingsPayload().toJson(),
+              'connections': <Map<String, dynamic>>[],
               'secrets': <Map<String, dynamic>>[],
               'readiness': <String, dynamic>{
                 'creation_ready': true,
+                'creation_connections_count': 1,
+                'web_ready': true,
+                'web_connections_count': 1,
                 'rag_ready': true,
                 'decision_ready': true,
-                'cloudflare_ready': true,
+                'decision_connections_count': 1,
                 'public_base_domain': 'flm33p.com',
               },
               'purged_expired_keys': <String>[],
@@ -241,7 +245,7 @@ void main() {
                 'maintenance_mode': true,
                 'live_urls': <String>['https://flm33p.com'],
               },
-              'cloudflare_republished': true,
+              'cloudflare_republished': false,
             }),
             200,
           );
@@ -391,7 +395,7 @@ void main() {
         const UpdateSiteStateRequest(maintenanceMode: true),
       );
       expect(stateResp.summary.maintenanceMode, isTrue);
-      expect(stateResp.cloudflareRepublished, isTrue);
+      expect(stateResp.cloudflareRepublished, isFalse);
 
       final SyncSiteResponse syncResp = await repo.syncSite('portfolio');
       expect(syncResp.updatedSources, equals(1));
@@ -445,13 +449,18 @@ void main() {
       expect(oldRoot.isRootPortfolio, isFalse);
     });
 
-    test('probes endpoints and resolves models and efforts per endpoint in Demo mode',
+    test('probes endpoints, manages named connections, and resolves efforts dynamically',
         () async {
       final AuthService demoAuth = AuthService();
       demoAuth.signInDemo();
       final AdminRepository repo = AdminRepository(
         apiClient: AdminApiClient(),
         authService: demoAuth,
+      );
+
+      expect(
+        AdminRepository.providerDisplayName('ollama_local'),
+        equals('Ollama'),
       );
 
       final EndpointProbeResponse ollamaProbe = await repo.probeEndpoint(
@@ -469,13 +478,59 @@ void main() {
       );
       expect(
         repo.supportedEffortsFor(
-            provider: 'gemini_decisions', modelName: 'gemini-decision-1'),
-        equals(
-            const <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low]),
+            provider: 'ollama_local', modelName: 'gemma3:4b'),
+        isEmpty,
       );
       expect(
-        repo.cachedSettings.enabledDecisionProviders,
-        contains(DecisionProvider.ollamaLocal),
+        repo.supportedEffortsFor(
+            provider: 'gemini_decisions', modelName: 'gemini-decision-1'),
+        isEmpty,
+      );
+
+      final AdminSettingsResponse added = await repo.createConnection(
+        const UpsertConnectionRequest(
+          name: 'Ollama Web Custom',
+          role: ConnectionRole.web,
+          provider: 'ollama_local',
+          endpointUrl: 'https://ollama.example.test',
+          modelName: 'qwen3:8b',
+          reasoningEffort: ReasoningEffort.medium,
+        ),
+      );
+      final InferenceConnectionItem created = added.connections.firstWhere(
+        (InferenceConnectionItem c) => c.name == 'Ollama Web Custom',
+      );
+      expect(created.configured, isTrue);
+      expect(created.reasoningEffort, equals(ReasoningEffort.medium));
+
+      await expectLater(
+        repo.createConnection(
+          const UpsertConnectionRequest(
+            name: 'ollama web custom',
+            role: ConnectionRole.creation,
+            provider: 'ollama_local',
+            endpointUrl: 'https://ollama.example.test',
+            modelName: 'qwen3:8b',
+          ),
+        ),
+        throwsA(isA<AdminApiException>()),
+      );
+
+      final AdminSettingsResponse tgResp = await repo.upsertTelegram(
+        const UpsertTelegramRequest(
+          botToken: '123456:ABC-DEF',
+          chatId: '-100123456789',
+        ),
+      );
+      expect(tgResp.readiness.telegramReady, isTrue);
+      final AdminSettingsResponse tgDel = await repo.deleteTelegram();
+      expect(tgDel.readiness.telegramReady, isFalse);
+
+      await repo.deleteConnection(created.connectionId);
+      expect(
+        repo.connectionsForRole(ConnectionRole.web)
+            .any((InferenceConnectionItem c) => c.connectionId == created.connectionId),
+        isFalse,
       );
     });
 
