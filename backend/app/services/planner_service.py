@@ -581,6 +581,8 @@ class PlannerService:
             "    }\n"
             "  ]\n"
             "}\n\n"
+            "Keep all strings concise (<= 120 chars), define 1 collection with up to 3 fields, "
+            "and 1-2 evaluator_criteria items so JSON generation is fast.\n\n"
             f"Input specification:\n"
             f"- site_id: {body.site_id}\n"
             f"- subdomain: {effective_subdomain}\n"
@@ -794,6 +796,9 @@ class PlannerService:
         planner_prompt = self._build_planner_prompt(body, effective_subdomain)
 
         # Real Creation LLM invocation: explicit failure if LLM fails or returns invalid JSON
+        plan_max_tokens = (
+            1024 if creation_provider == GenerativeProvider.OLLAMA_LOCAL else 2048
+        )
         synth_req = GenerativeSynthesisRequest(
             site_id=body.site_id,
             widget_id="planner-harness",
@@ -809,7 +814,7 @@ class PlannerService:
             ),
             prompt=planner_prompt,
             temperature=0.2,
-            max_output_tokens=1200,
+            max_output_tokens=plan_max_tokens,
             fallback_providers=[],
             use_cache=False,
         )

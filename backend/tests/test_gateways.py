@@ -904,12 +904,12 @@ async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diag
     monkeypatch.setattr("app.gateways.generative_gateway.httpx.AsyncClient", _TunnelAsyncClient)
 
     tunnel_url = "https://ollama-tunnel.example.trycloudflare.com/api"
-    settings = Settings(ollama_base_url=tunnel_url, request_timeout_seconds=120.0)
-    assert settings.request_timeout_seconds == 120.0
+    settings = Settings(ollama_base_url=tunnel_url)
+    assert settings.request_timeout_seconds == 50.0
 
     gw = DualInferenceGateway(settings)
 
-    # 1. JSON mode on thinking model qwen3:8b sets think=False and normalizes /api suffix
+    # 1. JSON mode on thinking model qwen3:8b AND non-keyword model gemma3:4b sets think=False, num_ctx=4096, keep_alive=10m
     resp = await gw.synthesize(
         GenerativeSynthesisRequest(
             prompt="plan json",
@@ -927,7 +927,25 @@ async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diag
         == "https://ollama-tunnel.example.trycloudflare.com/api/generate"
     )
     assert captured[0]["json"]["think"] is False
+    assert captured[0]["json"]["keep_alive"] == "10m"
+    assert captured[0]["json"]["options"]["num_ctx"] == 4096
     assert captured[0]["json"]["format"] == "json"
+
+    resp_gemma = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="plan json gemma",
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="gemma3:4b",
+            reasoning_effort=None,
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        )
+    )
+    assert resp_gemma.output_text == '{"ok": true}'
+    assert captured[1]["json"]["think"] is False
+    assert captured[1]["json"]["keep_alive"] == "10m"
+    assert captured[1]["json"]["options"]["num_ctx"] == 4096
 
     # 2. ReadTimeout("") produces informative diagnostic containing 'ReadTimeout'
     with pytest.raises(ProviderExecutionError) as exc_info:
@@ -955,5 +973,69 @@ async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diag
     assert emb_resp.provider_used == GenerativeProvider.OLLAMA_LOCAL
     assert emb_resp.dimensions == 768
     assert len(emb_resp.vectors) == 1
+
+
+@pytest.mark.asyncio
+async def test_ollama_empty_generate_response_falls_back_to_chat_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When Ollama /api/generate returns empty response (format/think quirk), retry cleanly via /api/chat."""
+    calls: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, body: dict) -> None:
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._body
+
+    class _FallbackChatClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            calls.append({"url": url, "json": json})
+            if url.endswith("/api/generate"):
+                return _FakeResp({"response": "", "done_reason": "stop", "eval_count": 0})
+            if url.endswith("/api/chat"):
+                return _FakeResp(
+                    {
+                        "message": {"role": "assistant", "content": '{"site_description": "OK"}'},
+                        "prompt_eval_count": 12,
+                        "eval_count": 8,
+                    }
+                )
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr("app.gateways.generative_gateway.httpx.AsyncClient", _FallbackChatClient)
+
+    gw = DualInferenceGateway(Settings(ollama_base_url="https://tunnel.example.com"))
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="Design a portfolio blueprint JSON",
+            system_instruction="Respond in JSON only.",
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        )
+    )
+    assert resp.output_text == '{"site_description": "OK"}'
+    assert len(calls) == 2
+    assert calls[0]["url"] == "https://tunnel.example.com/api/generate"
+    assert calls[1]["url"] == "https://tunnel.example.com/api/chat"
+    assert "format" not in calls[1]["json"]
+    assert "think" not in calls[1]["json"]
+
 
 

@@ -785,6 +785,13 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
 
   bool get _isVertex => _provider == 'vertex_ai';
 
+  bool get _usesFixedAutomaticModel =>
+      _provider == 'gemini_decisions' || _provider == 'calibrated_fallback';
+
+  String get _fixedAutomaticModelId => _provider == 'gemini_decisions'
+      ? 'gemini-decision-1'
+      : 'calibrated-rubric-heuristic-v1';
+
   List<DiscoveredModelInfo> get _probedModels =>
       _probeResult?.models ?? const <DiscoveredModelInfo>[];
 
@@ -839,7 +846,10 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
 
   Future<void> _submit() async {
     final String name = _nameController.text.trim();
-    final String model = _modelController.text.trim();
+    final String rawModel = _modelController.text.trim();
+    final String model = _usesFixedAutomaticModel
+        ? (rawModel.isEmpty ? _fixedAutomaticModelId : rawModel)
+        : rawModel;
     if (name.isEmpty) {
       setState(() => _localError = 'Introduce un nombre único para la conexión.');
       return;
@@ -964,12 +974,17 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                     return;
                   }
                   setState(() {
+                    final String prev = _provider;
                     _provider = next;
                     _probeResult = null;
                     _effort = null;
-                    if (next == 'calibrated_fallback' &&
-                        _modelController.text.trim().isEmpty) {
-                      _modelController.text = 'calibrated-rubric-heuristic-v1';
+                    if (prev == 'gemini_decisions' ||
+                        prev == 'calibrated_fallback') {
+                      if (_modelController.text.trim() == 'gemini-decision-1' ||
+                          _modelController.text.trim() ==
+                              'calibrated-rubric-heuristic-v1') {
+                        _modelController.clear();
+                      }
                     }
                     _syncEffortWithSupported();
                   });
@@ -1071,13 +1086,19 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                           )
                         : const Icon(Icons.radar_outlined, size: 16),
                     label: Text(
-                      _probing ? 'Probando...' : 'Probar y cargar modelos',
+                      _probing
+                          ? 'Probando...'
+                          : (_usesFixedAutomaticModel
+                              ? 'Probar conexión'
+                              : 'Probar y cargar modelos'),
                     ),
                   ),
                   if (_probeResult != null)
                     AdminTagChip(
                       label: _probeResult!.reachable
-                          ? 'OK · ${discovered.length} modelo(s)'
+                          ? (_usesFixedAutomaticModel
+                              ? 'OK · Conectado'
+                              : 'OK · ${discovered.length} modelo(s)')
                           : 'Sin catálogo automático',
                       color: _probeResult!.reachable
                           ? AdminColors.accent
@@ -1097,42 +1118,52 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                   ),
                 ),
               ],
-              if (discoveredIds.isNotEmpty) ...<Widget>[
+              if (_usesFixedAutomaticModel) ...<Widget>[
                 const SizedBox(height: 12),
-                AdminLabeledDropdown<String>(
-                  key: const Key('connection_discovered_model_dropdown'),
-                  labelText: 'Modelos detectados en el endpoint',
-                  value: discoveredIds.contains(_modelController.text.trim())
-                      ? _modelController.text.trim()
-                      : discoveredIds.first,
-                  items: discovered.map((DiscoveredModelInfo m) {
-                    return DropdownMenuItem<String>(
-                      value: m.modelId,
-                      child: Text(m.displayName),
-                    );
-                  }).toList(),
-                  onChanged: (String? selected) {
-                    if (selected == null) {
-                      return;
-                    }
-                    setState(() {
-                      _modelController.text = selected;
-                      _syncEffortWithSupported();
-                    });
-                  },
+                AdminStatusBanner(
+                  message:
+                      'Modelo asignado automáticamente: $_fixedAutomaticModelId (no requiere especificar nombre de modelo).',
+                  color: AdminColors.accent,
+                  icon: Icons.auto_awesome_outlined,
+                ),
+              ] else ...<Widget>[
+                if (discoveredIds.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 12),
+                  AdminLabeledDropdown<String>(
+                    key: const Key('connection_discovered_model_dropdown'),
+                    labelText: 'Modelos detectados en el endpoint',
+                    value: discoveredIds.contains(_modelController.text.trim())
+                        ? _modelController.text.trim()
+                        : discoveredIds.first,
+                    items: discovered.map((DiscoveredModelInfo m) {
+                      return DropdownMenuItem<String>(
+                        value: m.modelId,
+                        child: Text(m.displayName),
+                      );
+                    }).toList(),
+                    onChanged: (String? selected) {
+                      if (selected == null) {
+                        return;
+                      }
+                      setState(() {
+                        _modelController.text = selected;
+                        _syncEffortWithSupported();
+                      });
+                    },
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  key: const Key('connection_model_input'),
+                  controller: _modelController,
+                  onChanged: (_) => setState(_syncEffortWithSupported),
+                  decoration: const InputDecoration(
+                    labelText: 'ID de Modelo (manual o seleccionado) *',
+                    hintText:
+                        'Escribe el modelo exacto si el endpoint no lista catálogo',
+                  ),
                 ),
               ],
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('connection_model_input'),
-                controller: _modelController,
-                onChanged: (_) => setState(_syncEffortWithSupported),
-                decoration: const InputDecoration(
-                  labelText: 'ID de Modelo (manual o seleccionado) *',
-                  hintText:
-                      'Escribe el modelo exacto si el endpoint no lista catálogo',
-                ),
-              ),
               if (allowedEfforts.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 12),
                 AdminLabeledDropdown<ReasoningEffort?>(

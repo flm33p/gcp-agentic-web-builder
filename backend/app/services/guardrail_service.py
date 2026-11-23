@@ -372,6 +372,15 @@ class ControlPlaneStructuredHarness:
         try:
             return extract_json_object(synth.output_text), synth
         except ValueError as first_exc:
+            if synth.latency_ms >= 20000.0:
+                raise ProviderExecutionError(
+                    f"Creation LLM did not return valid JSON (repair skipped after {synth.latency_ms:.0f}ms): {first_exc}",
+                    details={
+                        "provider": synth.provider_used.value,
+                        "model": synth.model_used,
+                        "widget_id": request.widget_id,
+                    },
+                ) from first_exc
             last_error: ValueError = first_exc
             last_synth = synth
             for _attempt in range(max_repair_attempts):

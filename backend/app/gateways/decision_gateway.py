@@ -23,7 +23,6 @@ from app.schemas.inference import (
     DecisionEvaluationRequest,
     DecisionOptionProbability,
     DecisionQuestionSpec,
-    supported_efforts_for_model,
 )
 
 if TYPE_CHECKING:
@@ -409,13 +408,14 @@ class DecisionGateway:
             "prompt": prompt,
             "format": "json",
             "stream": False,
+            "keep_alive": "10m",
+            "think": False,
             "options": {
                 "temperature": 0.0,
                 "num_predict": 512,
+                "num_ctx": 4096,
             },
         }
-        if supported_efforts_for_model(model_name, provider=DecisionProvider.OLLAMA_LOCAL.value):
-            payload["think"] = False
         try:
             data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
