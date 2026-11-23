@@ -85,6 +85,7 @@ void main() {
     expect(find.byKey(const Key('wizard_subdomain')), findsNothing);
 
     await tester.ensureVisible(find.byKey(const Key('pick_files_button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('pick_files_button')));
     await tester.pumpAndSettle();
     expect(
@@ -98,10 +99,12 @@ void main() {
     expect(find.byKey(const Key('wizard_planner_model_dropdown')), findsOneWidget);
     expect(find.byKey(const Key('wizard_planner_effort_dropdown')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('wizard_probe_planner_button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('wizard_probe_planner_button')));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.byKey(const Key('generate_plan_button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('generate_plan_button')));
     await tester.pumpAndSettle();
 
@@ -118,11 +121,14 @@ void main() {
     await tester.ensureVisible(
       find.byKey(const Key('section_purpose_sec-decision')),
     );
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('section_purpose_sec-decision')),
       'Evaluar portátiles por GPU, RAM y pantalla OLED.',
     );
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('attach_ref_files_sec-decision')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('attach_ref_files_sec-decision')));
     await tester.pumpAndSettle();
     expect(find.text('rubrica-portatiles.csv'), findsOneWidget);
@@ -130,16 +136,19 @@ void main() {
     // Collapsed "Avanzado" accordion expands on tap to reveal decision questions
     expect(find.text('overall_fit'), findsNothing);
     await tester.ensureVisible(find.byKey(const Key('evaluator_advanced_sec-decision')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('evaluator_advanced_sec-decision')));
     await tester.pumpAndSettle();
     expect(find.text('overall_fit'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('theme_chip_terminal')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('theme_chip_terminal')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('theme_live_canvas_terminal')), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('approve_and_build_button')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('approve_and_build_button')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Publicado: spec-laptop-comparator-v1'), findsOneWidget);
@@ -154,11 +163,13 @@ void main() {
     expect(find.byKey(const Key('site_url_portfolio_0')), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('export_zip_laptop-comparator')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('export_zip_laptop-comparator')));
     await tester.pumpAndSettle();
     expect(find.textContaining('laptop-comparator-site.zip'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('site_root_tick_repo-landing')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('site_root_tick_repo-landing')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Portfolio raíz en https://flm33p.com'), findsOneWidget);
@@ -188,13 +199,16 @@ void main() {
     await tester.ensureVisible(
       find.byKey(const Key('secret_input_gemini_api_key')),
     );
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('secret_input_gemini_api_key')),
       'AIzaSySecretKey987654321',
     );
+    await tester.pumpAndSettle();
     await tester.ensureVisible(
       find.byKey(const Key('save_secret_gemini_api_key')),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('save_secret_gemini_api_key')));
     await tester.pumpAndSettle();
 
@@ -205,6 +219,7 @@ void main() {
     expect(find.textContaining('Cifrada: AIz••••••••4321'), findsOneWidget);
 
     await tester.ensureVisible(find.byKey(const Key('probe_endpoint_ollama_local')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('probe_endpoint_ollama_local')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Endpoint ollama_local OK'), findsWidgets);
