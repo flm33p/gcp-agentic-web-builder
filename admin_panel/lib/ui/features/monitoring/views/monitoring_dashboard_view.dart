@@ -5,7 +5,8 @@ import '../../../core/theme/admin_theme.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../view_models/monitoring_view_model.dart';
 
-/// View 3: Isolated Control/Data plane quotas, provider health, ETag/SHA-256 sync, ZIP export, and Chaos testing.
+/// View 4 (`Monitor`): Isolated Control/Data plane quotas, provider health, and Chaos testing.
+/// Site management lives in the dedicated `Mis Sitios Web` tab.
 class MonitoringDashboardView extends StatefulWidget {
   const MonitoringDashboardView({
     super.key,
@@ -15,7 +16,8 @@ class MonitoringDashboardView extends StatefulWidget {
   final MonitoringViewModel viewModel;
 
   @override
-  State<MonitoringDashboardView> createState() => _MonitoringDashboardViewState();
+  State<MonitoringDashboardView> createState() =>
+      _MonitoringDashboardViewState();
 }
 
 class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
@@ -37,6 +39,17 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
     super.dispose();
   }
 
+  String _tierLabel(String rawTier) {
+    final String lower = rawTier.trim().toLowerCase();
+    if (lower.contains('1') || lower.contains('decision')) {
+      return 'Decisión';
+    }
+    if (lower.contains('2') || lower.contains('gen')) {
+      return 'Generativo / RAG';
+    }
+    return rawTier;
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -46,39 +59,22 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
         final HealthResponse? health = vm.health;
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(24),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1240),
+              constraints: const BoxConstraints(maxWidth: 1180),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            'Dashboard Operativo, Cuotas y Exportación',
-                            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Monitorización estricta de Control Plane vs. Data Plane, Circuit Breakers, Sync ETag/SHA-256 y exportación .zip.',
-                            style: TextStyle(color: AdminColors.textMuted),
-                          ),
-                        ],
-                      ),
+                  AdminPageHeader(
+                    title: 'Monitor Operativo y Resiliencia',
+                    subtitle:
+                        'Telemetría estrictamente aislada entre Plano de Control (Admin) y Plano de Datos (Visitantes), estado de Circuit Breakers y Chaos Engineering.',
+                    actions: <Widget>[
                       FilledButton.tonalIcon(
                         key: const Key('refresh_dashboard_button'),
                         onPressed: vm.isLoading ? null : vm.refreshDashboard,
-                        icon: const Icon(Icons.refresh),
+                        icon: const Icon(Icons.refresh, size: 16),
                         label: const Text('Actualizar Métricas'),
                       ),
                     ],
@@ -101,18 +97,12 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                     const SizedBox(height: 12),
                   ],
                   if (health != null) ...<Widget>[
-                    _buildQuotaCards(context, health),
+                    _buildQuotaCards(health),
                     const SizedBox(height: 16),
-                    _buildProvidersCard(context, health),
-                    const SizedBox(height: 16),
-                  ],
-                  _buildManagedSitesCard(context, vm),
-                  const SizedBox(height: 16),
-                  if (vm.inspectedSpec != null) ...<Widget>[
-                    _buildSpecPreviewCard(context, vm),
+                    _buildProvidersCard(health),
                     const SizedBox(height: 16),
                   ],
-                  _buildChaosCard(context, vm),
+                  _buildChaosCard(vm),
                 ],
               ),
             ),
@@ -122,15 +112,15 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
     );
   }
 
-  Widget _buildQuotaCards(BuildContext context, HealthResponse health) {
+  Widget _buildQuotaCards(HealthResponse health) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
         final bool wide = box.maxWidth >= 760;
         final Widget controlCard = _QuotaPlaneCard(
-          title: 'Plano de Control (Admin Flutter)',
+          title: 'Plano de Control (Admin Studio)',
           subtitle: 'Cuota privada · /plan, /build, /sync',
           snapshot: health.controlPlaneQuota,
-          accent: AdminColors.primary,
+          accent: AdminColors.primarySoft,
         );
         final Widget dataCard = _QuotaPlaneCard(
           title: 'Plano de Datos (Visitantes Públicos)',
@@ -158,291 +148,112 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
     );
   }
 
-  Widget _buildProvidersCard(BuildContext context, HealthResponse health) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                const Text(
-                  'Proveedores IA & Estado Circuit Breaker',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                AdminTagChip(
-                  label: health.useVertexAi
-                      ? 'Vertex AI Activo'
-                      : 'Google AI Studio Free Tier',
-                  color: AdminColors.primary,
-                ),
-                AdminTagChip(
-                  label: 'Entorno: ${health.environment}',
-                  color: AdminColors.accent,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: health.providers.map((ProviderHealthStatus p) {
-                final Color statusColor = p.circuitOpen
-                    ? AdminColors.danger
-                    : (p.configured ? AdminColors.accent : AdminColors.warning);
-                return Container(
-                  width: 225,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AdminColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: statusColor.withValues(alpha: 0.45)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        p.providerId,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${p.systemTier} · ${p.configured ? "Configurado" : "Sin clave / Fallback"}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AdminColors.textMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        p.circuitOpen
-                            ? 'CIRCUITO ABIERTO (${p.consecutiveFailures} fallos)'
-                            : 'Circuito Cerrado (${p.consecutiveFailures} fallos)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: statusColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
-        ),
+  Widget _buildProvidersCard(HealthResponse health) {
+    return AdminSectionCard(
+      title: 'Salud de Motores IA y Circuit Breakers',
+      icon: Icons.memory_outlined,
+      headerTrailing: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: <Widget>[
+          AdminTagChip(
+            label: health.useVertexAi
+                ? 'Vertex AI Activo'
+                : 'Google AI Studio Free Tier',
+            color: AdminColors.primarySoft,
+          ),
+          AdminTagChip(
+            label: 'Entorno: ${health.environment}',
+            color: AdminColors.accent,
+          ),
+        ],
       ),
-    );
-  }
-
-  Widget _buildManagedSitesCard(BuildContext context, MonitoringViewModel vm) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              'Sitios Gestionados (${vm.sites.length})',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: health.providers.map((ProviderHealthStatus p) {
+          final Color statusColor = p.circuitOpen
+              ? AdminColors.danger
+              : (p.configured ? AdminColors.accent : AdminColors.warning);
+          return Container(
+            width: 225,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AdminColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: statusColor.withValues(alpha: 0.45)),
             ),
-            const SizedBox(height: 10),
-            if (vm.sites.isEmpty)
-              const Text(
-                'Aún no hay sitios registrados.',
-                style: TextStyle(color: AdminColors.textMuted),
-              )
-            else
-              ...vm.sites.map((SiteSummary site) {
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AdminColors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AdminColors.border),
-                  ),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            site.siteTitle,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: <Widget>[
-                              AdminTagChip(
-                                label: site.status.value,
-                                color: site.status == SiteStatus.published
-                                    ? AdminColors.accent
-                                    : AdminColors.warning,
-                              ),
-                              AdminTagChip(
-                                label: 'tema: ${site.theme.value}',
-                                color: AdminColors.primary,
-                              ),
-                              AdminTagChip(
-                                label:
-                                    '${site.subdomain}.tudominio.com · \$${site.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
-                                color: AdminColors.textMuted,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          OutlinedButton.icon(
-                            key: Key('sync_site_${site.siteId}'),
-                            onPressed: vm.isLoading
-                                ? null
-                                : () => vm.syncSite(site.siteId),
-                            icon: const Icon(Icons.sync, size: 16),
-                            label: const Text('Sync ETag/SHA-256'),
-                          ),
-                          OutlinedButton.icon(
-                            key: Key('spec_site_${site.siteId}'),
-                            onPressed: () => vm.inspectSpec(site.siteId),
-                            icon: const Icon(Icons.code, size: 16),
-                            label: const Text('Ver SiteSpec'),
-                          ),
-                          FilledButton.tonalIcon(
-                            key: Key('export_zip_${site.siteId}'),
-                            onPressed: () => vm.exportSiteZip(site.siteId),
-                            icon: const Icon(Icons.archive_outlined, size: 16),
-                            label: const Text('Exportar .zip'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSpecPreviewCard(BuildContext context, MonitoringViewModel vm) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Expanded(
-                  child: Text(
-                    'Inspector SiteSpec JSON · ${vm.inspectedSpec!.siteId}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                IconButton(
-                  onPressed: vm.clearInspectedSpec,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              constraints: const BoxConstraints(maxHeight: 280),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AdminColors.background,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AdminColors.border),
-              ),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  vm.formattedInspectedSpec,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildChaosCard(BuildContext context, MonitoringViewModel vm) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            const Row(
-              children: <Widget>[
-                Icon(Icons.warning_amber_rounded, color: AdminColors.danger),
-                SizedBox(width: 8),
                 Text(
-                  'Chaos Engineering & Verificación de Alertas Telegram',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  p.providerId,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${_tierLabel(p.systemTier)} · ${p.configured ? "Configurado" : "Sin clave / Fallback"}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AdminColors.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                AdminTagChip(
+                  label: p.circuitOpen
+                      ? 'CIRCUITO ABIERTO (${p.consecutiveFailures})'
+                      : 'Cerrado (${p.consecutiveFailures} fallos)',
+                  color: statusColor,
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'Dispara un error HTTP 500 controlado en /api/v1/admin/chaos/trigger-500 para validar Cloud Monitoring y el envío inmediato al bot de Telegram.',
-              style: TextStyle(color: AdminColors.textMuted, fontSize: 13),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildChaosCard(MonitoringViewModel vm) {
+    return AdminSectionCard(
+      title: 'Chaos Engineering & Verificación de Alertas Telegram',
+      subtitle:
+          'Dispara un error HTTP 500 controlado en /api/v1/admin/chaos/trigger-500 para validar Cloud Monitoring y el envío al bot de Telegram.',
+      icon: Icons.warning_amber_rounded,
+      iconColor: AdminColors.danger,
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          SizedBox(
+            width: 340,
+            child: TextField(
+              key: const Key('chaos_reason_field'),
+              controller: _chaosReasonController,
+              decoration: const InputDecoration(labelText: 'Motivo de prueba'),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                SizedBox(
-                  width: 340,
-                  child: TextField(
-                    key: const Key('chaos_reason_field'),
-                    controller: _chaosReasonController,
-                    decoration: const InputDecoration(labelText: 'Motivo de prueba'),
-                  ),
-                ),
-                FilterChip(
-                  label: const Text('Notificar a Telegram'),
-                  selected: _notifyTelegram,
-                  onSelected: (bool v) => setState(() => _notifyTelegram = v),
-                ),
-                FilledButton.icon(
-                  key: const Key('chaos_trigger_button'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AdminColors.danger,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: vm.isLoading
-                      ? null
-                      : () => vm.triggerChaosAlert(
-                            reason: _chaosReasonController.text,
-                            notifyTelegram: _notifyTelegram,
-                          ),
-                  icon: const Icon(Icons.bolt),
-                  label: const Text('Probar Alerta Telegram (HTTP 500)'),
-                ),
-              ],
+          ),
+          FilterChip(
+            label: const Text('Notificar a Telegram'),
+            selected: _notifyTelegram,
+            onSelected: (bool v) => setState(() => _notifyTelegram = v),
+          ),
+          FilledButton.icon(
+            key: const Key('chaos_trigger_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AdminColors.danger,
+              foregroundColor: Colors.white,
             ),
-          ],
-        ),
+            onPressed: vm.isLoading
+                ? null
+                : () => vm.triggerChaosAlert(
+                      reason: _chaosReasonController.text,
+                      notifyTelegram: _notifyTelegram,
+                    ),
+            icon: const Icon(Icons.bolt),
+            label: const Text('Probar Alerta Telegram (HTTP 500)'),
+          ),
+        ],
       ),
     );
   }
@@ -488,13 +299,16 @@ class _QuotaPlaneCard extends StatelessWidget {
               runSpacing: 10,
               children: <Widget>[
                 _MetricPill(label: 'Peticiones', value: '${snapshot.totalRequests}'),
-                _MetricPill(label: 'Cache Hits (0 tok)', value: '${snapshot.cacheHits}'),
+                _MetricPill(
+                    label: 'Cache Hits (0 tok)', value: '${snapshot.cacheHits}'),
                 _MetricPill(
                   label: 'HTTP 429 Bloqueadas',
                   value: '${snapshot.rateLimitedRequests}',
                 ),
-                _MetricPill(label: 'Input Tokens', value: '${snapshot.totalInputTokens}'),
-                _MetricPill(label: 'Output Tokens', value: '${snapshot.totalOutputTokens}'),
+                _MetricPill(
+                    label: 'Input Tokens', value: '${snapshot.totalInputTokens}'),
+                _MetricPill(
+                    label: 'Output Tokens', value: '${snapshot.totalOutputTokens}'),
               ],
             ),
           ],
@@ -520,7 +334,7 @@ class _MetricPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: AdminColors.surfaceElevated,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
