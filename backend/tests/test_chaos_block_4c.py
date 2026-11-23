@@ -37,6 +37,7 @@ from app.schemas.inference import DecisionEvaluationRequest, DecisionQuestionSpe
 from app.services.planner_service import PlannerService
 from app.services.site_service import InMemorySiteRegistry, RAGService, SiteService
 from app.services.telegram_service import TelegramNotifier
+from tests.helpers import install_fake_creation_llm
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CHAOS_DIR = REPO_ROOT / "chaos"
@@ -127,10 +128,12 @@ def test_experiment_1_data_plane_rate_limit_429_preserves_control_plane() -> Non
     settings = Settings(
         environment="test",
         mcp_admin_token="exp1-admin-token",
+        gemini_api_key="chaos-exp1-gemini-key",
         data_plane_rate_limit_per_min=5,
         gcp_use_metadata_auth=False,
     )
     gateway = DualInferenceGateway(settings)
+    install_fake_creation_llm(gateway)
     registry = InMemorySiteRegistry()
     telegram = TelegramNotifier(settings)
     site_service = SiteService(settings, registry, gateway, telegram)

@@ -6,7 +6,8 @@ import 'picked_local_file.dart';
 bool get isWebFilePickerSupported => false;
 
 Future<List<PickedLocalFile>> pickLocalFiles({
-  String accept = '.pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mov,image/*,video/*,application/pdf',
+  String accept =
+      '.pdf,.md,.txt,.csv,.json,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mov,image/*,video/*,application/pdf,text/csv,application/json',
   bool multiple = true,
 }) async {
   return const <PickedLocalFile>[];

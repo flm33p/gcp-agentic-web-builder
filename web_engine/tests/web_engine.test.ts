@@ -27,6 +27,7 @@ import {
   DataPlaneClient,
   FALLBACK_COLLECTIONS,
   FALLBACK_SITE_SPECS,
+  isProductionRuntime,
   resolveMediaCdnUrl,
 } from "../src/lib/api-client.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
@@ -98,7 +99,9 @@ Deno.test("OpenAPI 3.1 contract parity between backend/openapi.json and web_engi
   assert.ok("/api/v1/sites/{site_id}/spec" in schema.paths);
   assert.ok("/api/v1/sites/{site_id}/collections/{name}" in schema.paths);
   assert.ok("/api/v1/sites/{site_id}/ai-action" in schema.paths);
-  assert.ok("/api/v1/sites/{site_id}/export.zip" in schema.paths);
+  assert.ok("/api/v1/sites/resolve" in schema.paths);
+  assert.ok("/api/v1/admin/sites/{site_id}/export.zip" in schema.paths);
+  assert.ok(!("/api/v1/sites/{site_id}/export.zip" in schema.paths));
 
   const openApiThemes = schema.components.schemas.StyleTheme.enum ?? [];
   assert.deepEqual([...openApiThemes].sort(), [...ALL_STYLE_THEMES].sort());
@@ -110,16 +113,38 @@ Deno.test("OpenAPI 3.1 contract parity between backend/openapi.json and web_engi
   for (const prop of siteSpecProps) {
     assert.ok(prop in sampleSpec, `Missing SiteSpec property '${prop}'`);
   }
+
+  const resolveProps = Object.keys(
+    schema.components.schemas.ResolveSiteResponse.properties ?? {},
+  );
+  for (const prop of [
+    "found",
+    "maintenance_mode",
+    "is_root_portfolio",
+    "reason",
+    "site_id",
+    "subdomain",
+    "site_title",
+    "site_spec",
+  ]) {
+    assert.ok(
+      resolveProps.includes(prop),
+      `Missing ResolveSiteResponse property '${prop}'`,
+    );
+  }
 });
 
-Deno.test("Multisite tenant resolution handles subdomains, paths, queries, and i18n", () => {
+Deno.test("Multisite tenant resolution handles wildcard subdomains, studio/builder, root, paths, and i18n", () => {
   const sub = resolveTenantFromRequest(
-    "laptop-comparator.tudominio.com",
+    "mi-proyecto.flm33p.com",
     "/",
     new URLSearchParams(),
     "en-US,en;q=0.9",
+    "flm33p.com",
   );
-  assert.equal(sub.siteId, "laptop-comparator");
+  assert.equal(sub.siteId, null);
+  assert.equal(sub.subdomain, "mi-proyecto");
+  assert.equal(sub.isRoot, false);
   assert.equal(sub.source, "subdomain");
   assert.equal(sub.locale, "en");
 
@@ -128,42 +153,51 @@ Deno.test("Multisite tenant resolution handles subdomains, paths, queries, and i
     "/",
     new URLSearchParams("lang=es"),
   );
-  assert.equal(localSub.siteId, "portfolio");
+  assert.equal(localSub.siteId, null);
+  assert.equal(localSub.subdomain, "portfolio");
+  assert.equal(localSub.isRoot, false);
   assert.equal(localSub.source, "subdomain");
   assert.equal(localSub.locale, "es");
 
   const pathTenant = resolveTenantFromRequest(
-    "localhost:4321",
+    "awb-web-engine-abc123-uc.a.run.app",
     "/en/sites/ai-news",
     new URLSearchParams(),
   );
   assert.equal(pathTenant.siteId, "ai-news");
+  assert.equal(pathTenant.isRoot, false);
   assert.equal(pathTenant.source, "path");
   assert.equal(pathTenant.locale, "en");
 
-  const hub = resolveTenantFromRequest(
-    "www.tudominio.com",
+  const queryTenant = resolveTenantFromRequest(
+    "localhost:4321",
     "/",
-    new URLSearchParams(),
+    new URLSearchParams("site=demo-site"),
   );
-  assert.equal(hub.siteId, null);
-  assert.equal(hub.source, "hub");
+  assert.equal(queryTenant.siteId, "demo-site");
+  assert.equal(queryTenant.isRoot, false);
+  assert.equal(queryTenant.source, "query");
 
-  const cloudRunHost = resolveTenantFromRequest(
+  for (const rootHost of [
+    "flm33p.com",
+    "www.flm33p.com",
+    "studio.flm33p.com",
+    "builder.flm33p.com",
     "awb-web-engine-abc123-uc.a.run.app",
-    "/",
-    new URLSearchParams(),
-  );
-  assert.equal(cloudRunHost.siteId, null);
-  assert.equal(cloudRunHost.source, "hub");
-
-  const pagesDevHost = resolveTenantFromRequest(
     "awb-portfolio-edge.pages.dev",
-    "/",
-    new URLSearchParams(),
-  );
-  assert.equal(pagesDevHost.siteId, null);
-  assert.equal(pagesDevHost.source, "hub");
+  ]) {
+    const resolved = resolveTenantFromRequest(
+      rootHost,
+      "/",
+      new URLSearchParams(),
+      null,
+      "flm33p.com",
+    );
+    assert.equal(resolved.siteId, null, `${rootHost} should have null siteId`);
+    assert.equal(resolved.subdomain, null, `${rootHost} should have null subdomain`);
+    assert.equal(resolved.isRoot, true, `${rootHost} should resolve as root`);
+    assert.equal(resolved.source, "root", `${rootHost} should resolve source=root`);
+  }
 });
 
 Deno.test("Styles Refero design tokens and CSS custom property generation", () => {
@@ -334,4 +368,197 @@ Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and
     decoder.decode(entries.get("data/site-spec.json")),
   ) as SiteSpec;
   assert.equal(exportedSpec.site_id, "repo-landing");
+});
+
+Deno.test("Production mode disables fallback specs and returns maintenance states", async () => {
+  assert.equal(isProductionRuntime({ NODE_ENV: "production" }), true);
+  assert.equal(isProductionRuntime({ NODE_ENV: "development" }), false);
+  assert.equal(isProductionRuntime({ NODE_ENV: "test" }), false);
+
+  const clientUnassigned = new DataPlaneClient({
+    baseUrl: "https://api.example.test",
+    allowFallback: false,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          found: false,
+          maintenance_mode: true,
+          is_root_portfolio: false,
+          reason: "root_unassigned",
+          site_id: null,
+          subdomain: null,
+          site_title: null,
+          site_spec: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  const rootRes = await clientUnassigned.resolvePublicSite({ root: true });
+  assert.equal(rootRes.found, false);
+  assert.equal(rootRes.maintenance_mode, true);
+  assert.equal(rootRes.reason, "root_unassigned");
+  assert.equal(rootRes.site_spec, null);
+
+  const clientNetworkError = new DataPlaneClient({
+    baseUrl: "https://api.example.test",
+    allowFallback: false,
+    fetchImpl: async () => {
+      throw new Error("Connection refused");
+    },
+  });
+  const failedResolve = await clientNetworkError.resolvePublicSite({
+    subdomain: "portfolio",
+  });
+  assert.equal(failedResolve.found, false);
+  assert.equal(failedResolve.maintenance_mode, true);
+  assert.equal(failedResolve.reason, "backend_unreachable");
+  assert.equal(failedResolve.site_spec, null);
+  assert.equal(await clientNetworkError.fetchSiteSpec("portfolio"), null);
+  const emptyCol = await clientNetworkError.fetchSiteCollection("portfolio", "projects");
+  assert.equal(emptyCol.items.length, 0);
+});
+
+Deno.test("Public security guardrails remove ZIP export and visitor BYOK from web_engine", async () => {
+  let zipRouteExists = true;
+  try {
+    await Deno.readTextFile("src/pages/api/export/[site_id].zip.ts");
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) {
+      zipRouteExists = false;
+    } else {
+      throw err;
+    }
+  }
+  assert.equal(zipRouteExists, false, "Public ZIP export route must be deleted");
+
+  const healthzSrc = await Deno.readTextFile("src/pages/healthz.ts");
+  assert.ok(healthzSrc.includes("web_engine"));
+
+  const toolbarSrc = await Deno.readTextFile(
+    "src/components/islands/ThemeLocaleToolbar.tsx",
+  );
+  assert.ok(!toolbarSrc.includes("exportSiteToZip"));
+  assert.ok(!toolbarSrc.includes("export_zip"));
+
+  const ragSrc = await Deno.readTextFile("src/components/islands/RagSynthesisBox.tsx");
+  assert.ok(!ragSrc.toLowerCase().includes("byok"));
+
+  const indexSrc = await Deno.readTextFile("src/pages/index.astro");
+  assert.ok(!indexSrc.includes("FALLBACK_SITE_SPECS"));
+  assert.ok(!indexSrc.includes("/api/export/"));
+  assert.ok(indexSrc.includes("MaintenanceScreen"));
+  assert.ok(indexSrc.includes("X-AWB-Maintenance"));
+});
+
+Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomains, and respects maintenance 503", async () => {
+  const workerUrl = new URL(
+    "../../infra/modules/cloudflare_edge/worker/hybrid_lb.js",
+    import.meta.url,
+  ).href;
+  const workerMod = (await import(workerUrl)) as {
+    default: {
+      fetch: (request: Request, env: Record<string, string>) => Promise<Response>;
+    };
+  };
+
+  const baseEnv: Record<string, string> = {
+    PUBLIC_BASE_DOMAIN: "flm33p.com",
+    GCP_ORIGIN: "https://awb-web-engine.run.app",
+    ADMIN_PANEL_ORIGIN: "https://awb-admin-panel.run.app",
+    DEMO_PANEL_ORIGIN: "https://awb-demo-admin-panel.run.app",
+    CLOUDFLARE_PAGES_ORIGIN: "https://awb-portfolio-edge.pages.dev",
+    PORTFOLIO_GCP_WEIGHT: "100",
+  };
+
+  const originalFetch = globalThis.fetch;
+  try {
+    const calls: Array<{ url: string; forwardedHost: string | null }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      calls.push({
+        url: req.url,
+        forwardedHost: req.headers.get("X-Forwarded-Host"),
+      });
+
+      if (req.url.startsWith(baseEnv.ADMIN_PANEL_ORIGIN)) {
+        return new Response("studio-ok", { status: 200 });
+      }
+      if (req.url.startsWith(baseEnv.DEMO_PANEL_ORIGIN)) {
+        return new Response("builder-ok", { status: 200 });
+      }
+      if (req.url.startsWith(baseEnv.CLOUDFLARE_PAGES_ORIGIN)) {
+        if (req.url.includes("/pages-404")) {
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response("pages-ok", { status: 200 });
+      }
+      if (req.headers.get("X-Forwarded-Host") === "flm33p.com" && req.url.includes("/maint")) {
+        return new Response("maintenance", {
+          status: 503,
+          headers: { "X-AWB-Maintenance": "true" },
+        });
+      }
+      if (req.headers.get("X-Forwarded-Host") === "flm33p.com" && req.url.includes("/crash")) {
+        return new Response("bad-gateway", { status: 502 });
+      }
+      return new Response("gcp-ok", { status: 200 });
+    }) as typeof fetch;
+
+    const studioResp = await workerMod.default.fetch(
+      new Request("https://studio.flm33p.com/"),
+      baseEnv,
+    );
+    assert.equal(await studioResp.text(), "studio-ok");
+    assert.equal(studioResp.headers.get("X-Served-By"), "gcp-cloud-run-admin");
+
+    const builderResp = await workerMod.default.fetch(
+      new Request("https://builder.flm33p.com/"),
+      baseEnv,
+    );
+    assert.equal(await builderResp.text(), "builder-ok");
+    assert.equal(builderResp.headers.get("X-Served-By"), "gcp-cloud-run-demo-isolated");
+
+    const wildResp = await workerMod.default.fetch(
+      new Request("https://mi-proyecto.flm33p.com/docs"),
+      baseEnv,
+    );
+    assert.equal(await wildResp.text(), "gcp-ok");
+    assert.equal(wildResp.headers.get("X-Served-By"), "gcp-cloud-run");
+    assert.equal(wildResp.headers.get("X-LB-Strategy"), "wildcard-subdomain");
+    const lastWildCall = calls[calls.length - 1];
+    assert.equal(lastWildCall.url, "https://awb-web-engine.run.app/docs");
+    assert.equal(lastWildCall.forwardedHost, "mi-proyecto.flm33p.com");
+
+    // Intentional 503 maintenance from GCP must NOT fail over to stale Cloudflare Pages
+    const maintResp = await workerMod.default.fetch(
+      new Request("https://flm33p.com/maint"),
+      baseEnv,
+    );
+    assert.equal(maintResp.status, 503);
+    assert.equal(await maintResp.text(), "maintenance");
+    assert.equal(maintResp.headers.get("X-Served-By"), "gcp-cloud-run");
+    assert.equal(maintResp.headers.get("X-Failover-Triggered"), "false");
+
+    // Real 502 outage from GCP MUST fail over to Cloudflare Pages
+    const crashResp = await workerMod.default.fetch(
+      new Request("https://flm33p.com/crash"),
+      baseEnv,
+    );
+    assert.equal(crashResp.status, 200);
+    assert.equal(await crashResp.text(), "pages-ok");
+    assert.equal(crashResp.headers.get("X-Served-By"), "cloudflare-pages");
+    assert.equal(crashResp.headers.get("X-Failover-Triggered"), "true");
+
+    // Pages 404 when weighted to Pages MUST fail over to GCP
+    const pages404Resp = await workerMod.default.fetch(
+      new Request("https://www.flm33p.com/pages-404"),
+      { ...baseEnv, PORTFOLIO_GCP_WEIGHT: "0" },
+    );
+    assert.equal(pages404Resp.status, 200);
+    assert.equal(await pages404Resp.text(), "gcp-ok");
+    assert.equal(pages404Resp.headers.get("X-Served-By"), "gcp-cloud-run");
+    assert.equal(pages404Resp.headers.get("X-Failover-Triggered"), "true");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

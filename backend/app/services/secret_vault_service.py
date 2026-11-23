@@ -2,12 +2,12 @@
 
 Security guarantees:
 - API keys entered from the Control Plane Admin are encrypted at rest using
-  authenticated AES-256-GCM with a PBKDF2-HMAC-SHA256 derived master key and
-  a fresh 96-bit cryptographic nonce per encryption.
+  authenticated AES-256-GCM with a PBKDF2-HMAC-SHA256 derived master key
+  (seeded from GCP Secret Manager) and a fresh 96-bit cryptographic nonce per encryption.
 - Plaintext API keys are NEVER returned in any REST/MCP response or written to logs.
 - Only masked previews (e.g. `AIza••••9f2a`) and a short SHA-256 fingerprint are exposed.
-- Supports selectable storage backend (`backend_local`, `gcp`, `cloudflare`, `hybrid_sync`)
-  and automatic expiration (`expires_at`) purging expired secrets from runtime and storage.
+- Persisted exclusively in encrypted Firestore (`firestore_aes256_gcm`) with automatic
+  expiration (`expires_at`) purging expired secrets from runtime and storage.
 """
 
 from __future__ import annotations
@@ -28,10 +28,16 @@ from app.core.config import Settings
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
+    CapabilityReadiness,
     SecretStatusItem,
     UpsertSecretRequest,
 )
 from app.schemas.common import SecretProviderKey, SecretStorageTarget
+from app.services.readiness import (
+    check_cloudflare_ready,
+    check_decision_provider_ready,
+    check_generative_provider_ready,
+)
 from app.services.site_service import FirestoreRepository
 
 logger = logging.getLogger(__name__)
@@ -98,12 +104,18 @@ class SecretVaultService:
         self.firestore = firestore or FirestoreRepository(settings)
         self._aes_key = self._derive_aes256_key(settings)
         self._entries: dict[SecretProviderKey, _EncryptedSecretEntry] = {}
-        self._cloudflare_kv_mirror: dict[SecretProviderKey, dict[str, Any]] = {}
         self._hydrated_from_firestore: bool = False
         self._admin_payload = AdminSettingsPayload(
+            default_secret_storage=SecretStorageTarget.FIRESTORE_AES256_GCM,
             use_vertex_ai=settings.use_vertex_ai,
-            default_generative_provider=settings.generative_default_provider,
+            default_creation_provider=settings.creation_default_provider,
+            default_creation_model=settings.creation_default_model,
+            default_creation_effort=settings.creation_default_effort,
+            default_rag_provider=settings.rag_default_provider,
+            default_rag_model=settings.rag_default_model,
+            default_rag_effort=settings.rag_default_effort,
             default_decision_provider=settings.decision_default_provider,
+            default_decision_model=settings.decision_default_model,
             data_plane_rate_limit_per_min=settings.data_plane_rate_limit_per_min,
             ollama_base_url=settings.ollama_base_url,
             ollama_default_model=settings.ollama_default_model,
@@ -163,7 +175,7 @@ class SecretVaultService:
                     nonce_b64=nonce_b64,
                     masked_value=mask_secret_value(cleaned),
                     fingerprint_sha256=secret_fingerprint(cleaned),
-                    storage_target=self._admin_payload.default_secret_storage,
+                    storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                     updated_at=now,
                     expires_at=None,
                 )
@@ -177,14 +189,42 @@ class SecretVaultService:
     def _apply_payload_to_runtime_settings(self, payload: AdminSettingsPayload) -> None:
         """Sync non-secret technical presets into the live Settings instance."""
         self.settings.use_vertex_ai = payload.use_vertex_ai
-        self.settings.generative_default_provider = payload.default_generative_provider
+        self.settings.creation_default_provider = payload.default_creation_provider
+        self.settings.creation_default_model = payload.default_creation_model
+        self.settings.creation_default_effort = payload.default_creation_effort
+        self.settings.rag_default_provider = payload.default_rag_provider
+        self.settings.rag_default_model = payload.default_rag_model
+        self.settings.rag_default_effort = payload.default_rag_effort
+        self.settings.generative_default_provider = payload.default_rag_provider
         self.settings.decision_default_provider = payload.default_decision_provider
+        self.settings.decision_default_model = payload.default_decision_model
         self.settings.data_plane_rate_limit_per_min = payload.data_plane_rate_limit_per_min
         self.settings.ollama_base_url = payload.ollama_base_url
         self.settings.ollama_default_model = payload.ollama_default_model
         self.settings.byok_openai_base_url = payload.byok_openai_base_url
         self.settings.byok_openai_model = payload.byok_default_model
         self.settings.jev_api_url = payload.jev_api_url
+
+    @staticmethod
+    def _sanitize_hydrated_settings(raw_settings: dict[str, Any]) -> dict[str, Any]:
+        """Migrate legacy v1 settings fields to v2 3-engine schema without validation failures."""
+        cleaned = dict(raw_settings)
+        legacy_provider = cleaned.get("default_generative_provider")
+        if "default_rag_provider" not in cleaned and isinstance(legacy_provider, str):
+            cleaned["default_rag_provider"] = legacy_provider
+        if "default_creation_provider" not in cleaned and isinstance(legacy_provider, str):
+            cleaned["default_creation_provider"] = legacy_provider
+        for legacy_key in (
+            "default_deployment_target",
+            "portfolio_deployment_target",
+            "default_generative_provider",
+            "default_model_tier",
+            "default_reasoning_effort",
+        ):
+            cleaned.pop(legacy_key, None)
+        cleaned["default_secret_storage"] = SecretStorageTarget.FIRESTORE_AES256_GCM.value
+        cleaned["demo_panel_isolated_network"] = True
+        return cleaned
 
     async def ensure_hydrated(self) -> None:
         """Hydrate persisted admin settings and encrypted vault secrets from Firestore on cold start."""
@@ -195,9 +235,8 @@ class SecretVaultService:
         cfg_doc = await self.firestore.get_document(_FIRESTORE_CONFIG_DOC)
         if isinstance(cfg_doc, dict) and isinstance(cfg_doc.get("settings"), dict):
             try:
-                loaded_payload = AdminSettingsPayload.model_validate(
-                    cfg_doc["settings"]
-                ).model_copy(update={"demo_panel_isolated_network": True})
+                sanitized = self._sanitize_hydrated_settings(cfg_doc["settings"])
+                loaded_payload = AdminSettingsPayload.model_validate(sanitized)
                 self._admin_payload = loaded_payload
                 self._apply_payload_to_runtime_settings(loaded_payload)
             except Exception as exc:
@@ -216,7 +255,6 @@ class SecretVaultService:
 
             if doc.get("deleted"):
                 self._entries.pop(key, None)
-                self._cloudflare_kv_mirror.pop(key, None)
                 self._apply_secret_to_runtime_settings(key, None)
                 continue
 
@@ -246,12 +284,7 @@ class SecretVaultService:
                 logger.warning("Failed to decrypt vaulted secret '%s': %s", key.value, exc)
                 continue
 
-            try:
-                storage_target = SecretStorageTarget(
-                    str(doc.get("storage_target") or SecretStorageTarget.GCP.value)
-                )
-            except ValueError:
-                storage_target = SecretStorageTarget.GCP
+            storage_target = SecretStorageTarget.FIRESTORE_AES256_GCM
 
             updated_at = now
             raw_updated = doc.get("updated_at")
@@ -327,7 +360,7 @@ class SecretVaultService:
             nonce_b64=nonce_b64,
             masked_value=mask_secret_value(cleaned),
             fingerprint_sha256=secret_fingerprint(cleaned),
-            storage_target=body.storage_target,
+            storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
             updated_at=now,
             expires_at=expires_at,
         )
@@ -341,33 +374,23 @@ class SecretVaultService:
             "nonce_b64": entry.nonce_b64,
             "masked_value": entry.masked_value,
             "fingerprint_sha256": entry.fingerprint_sha256,
-            "storage_target": entry.storage_target.value,
+            "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
             "updated_at": entry.updated_at.isoformat(),
             "expires_at": entry.expires_at.isoformat() if entry.expires_at else None,
         }
 
-        if body.storage_target in {
-            SecretStorageTarget.GCP,
-            SecretStorageTarget.HYBRID_SYNC,
-        } and self.firestore.is_remote_enabled():
+        if self.firestore.is_remote_enabled():
             await self.firestore.upsert_document(
                 f"{_FIRESTORE_VAULT_COLLECTION}/{body.secret_key.value}",
                 encrypted_record,
             )
 
-        if body.storage_target in {
-            SecretStorageTarget.CLOUDFLARE,
-            SecretStorageTarget.HYBRID_SYNC,
-        }:
-            self._cloudflare_kv_mirror[body.secret_key] = encrypted_record
-
         return await self.get_admin_settings()
 
     async def delete_secret(self, secret_key: SecretProviderKey) -> AdminSettingsResponse:
-        """Delete an API key from runtime memory, GCP Firestore vault, and Cloudflare mirror."""
+        """Delete an API key from runtime memory and GCP Firestore vault."""
         await self.ensure_hydrated()
         self._entries.pop(secret_key, None)
-        self._cloudflare_kv_mirror.pop(secret_key, None)
         self._apply_secret_to_runtime_settings(secret_key, None)
         self._updated_at = datetime.now(UTC)
 
@@ -385,9 +408,14 @@ class SecretVaultService:
     async def update_admin_settings(
         self, payload: AdminSettingsPayload
     ) -> AdminSettingsResponse:
-        """Update global Control Plane technical presets and provider toggles."""
+        """Update global Control Plane technical presets and 3-engine defaults."""
         await self.purge_expired_secrets()
-        enforced_payload = payload.model_copy(update={"demo_panel_isolated_network": True})
+        enforced_payload = payload.model_copy(
+            update={
+                "demo_panel_isolated_network": True,
+                "default_secret_storage": SecretStorageTarget.FIRESTORE_AES256_GCM,
+            }
+        )
         self._admin_payload = enforced_payload
         self._apply_payload_to_runtime_settings(enforced_payload)
         self._updated_at = datetime.now(UTC)
@@ -416,7 +444,6 @@ class SecretVaultService:
             )
             if exp <= now:
                 self._entries.pop(secret_key, None)
-                self._cloudflare_kv_mirror.pop(secret_key, None)
                 self._apply_secret_to_runtime_settings(secret_key, None)
                 return None
         return self._decrypt(
@@ -440,10 +467,48 @@ class SecretVaultService:
             "storage_target": entry.storage_target.value,
         }
 
+    def compute_readiness(self) -> CapabilityReadiness:
+        """Compute live readiness flags for Creation, RAG, Decision, Cloudflare, GitHub, and Telegram."""
+        creation_ready, creation_missing = check_generative_provider_ready(
+            self.settings, self._admin_payload.default_creation_provider
+        )
+        rag_ready, rag_missing = check_generative_provider_ready(
+            self.settings, self._admin_payload.default_rag_provider
+        )
+        decision_ready, decision_missing = check_decision_provider_ready(
+            self.settings, self._admin_payload.default_decision_provider
+        )
+        cf_ready, cf_missing = check_cloudflare_ready(self.settings)
+        github_ready = bool((self.settings.github_token or "").strip())
+        telegram_ready = bool(
+            (self.settings.telegram_bot_token or "").strip()
+            and (self.settings.telegram_chat_id or "").strip()
+        )
+        return CapabilityReadiness(
+            creation_ready=creation_ready,
+            creation_provider=self._admin_payload.default_creation_provider,
+            creation_model=self._admin_payload.default_creation_model,
+            creation_missing=creation_missing,
+            rag_ready=rag_ready,
+            rag_provider=self._admin_payload.default_rag_provider,
+            rag_model=self._admin_payload.default_rag_model,
+            rag_missing=rag_missing,
+            decision_ready=decision_ready,
+            decision_provider=self._admin_payload.default_decision_provider,
+            decision_model=self._admin_payload.default_decision_model,
+            decision_missing=decision_missing,
+            cloudflare_ready=cf_ready,
+            cloudflare_missing=cf_missing,
+            github_ready=github_ready,
+            telegram_ready=telegram_ready,
+            public_base_domain=(self.settings.public_base_domain or "").strip() or None,
+            web_engine_public_url=(self.settings.web_engine_public_url or "").strip() or None,
+        )
+
     async def get_admin_settings(
         self, *, already_purged: list[SecretProviderKey] | None = None
     ) -> AdminSettingsResponse:
-        """Return current technical settings and masked status of all managed secrets."""
+        """Return current technical settings, readiness, and masked status of all managed secrets."""
         await self.ensure_hydrated()
         purged = list(already_purged or [])
         newly_purged = await self.purge_expired_secrets()
@@ -462,7 +527,7 @@ class SecretVaultService:
                         configured=True,
                         masked_value=entry.masked_value,
                         fingerprint_sha256=entry.fingerprint_sha256,
-                        storage_target=entry.storage_target,
+                        storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                         updated_at=entry.updated_at,
                         expires_at=entry.expires_at,
                         expired=False,
@@ -476,7 +541,7 @@ class SecretVaultService:
                         configured=False,
                         masked_value="",
                         fingerprint_sha256="",
-                        storage_target=self._admin_payload.default_secret_storage,
+                        storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                         updated_at=None,
                         expires_at=None,
                         expired=key in purged,
@@ -486,6 +551,7 @@ class SecretVaultService:
         return AdminSettingsResponse(
             settings=self._admin_payload,
             secrets=statuses,
+            readiness=self.compute_readiness(),
             purged_expired_keys=purged,
             updated_at=self._updated_at,
         )

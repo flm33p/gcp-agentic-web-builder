@@ -14,7 +14,7 @@ Módulos declarativos en **Terraform** (>= 1.8) para desplegar **AI Web & Portfo
 | [`gcp_secrets_registry`](modules/gcp_secrets_registry/main.tf) | Artifact Registry Docker + Secret Manager (`mcp-admin-token`, `secret-vault-key`) | Retención de últimas 3 imágenes (< 0.5 GB Always Free); secretos sin valores en texto plano en Terraform |
 | [`gcp_cloud_run`](modules/gcp_cloud_run/main.tf) | **4 servicios Cloud Run v2**: `backend`, `web-engine`, `admin-panel` (URL #1 privada) y `demo-admin-panel` (URL #2 aislada) | `min_instance_count = 0`, `cpu_idle = true`; `demo-admin-panel` corre con **Direct VPC Egress** en `demo-isolated-vpc` sin conector Serverless de pago y sin secretos |
 | [`gcp_ops`](modules/gcp_ops/main.tf) | Pub/Sub, Cloud Scheduler diario (ETag/SHA-256), alerta HTTP 500 y Billing Budget condicional | Máx. 3 jobs gratuitos/mes; métricas basadas en logs hacia webhook de Telegram |
-| [`cloudflare_edge`](modules/cloudflare_edge/main.tf) | Cloudflare Pages (espejo portfolio) + **Worker Load Balancer ($0/mes)** + DNS + Zero Trust Access | Activable con `enable_cloudflare = true`; protege `admin.<dominio>` con Zero Trust Access gratuito |
+| [`cloudflare_edge`](modules/cloudflare_edge/main.tf) | Cloudflare Pages (espejo portfolio) + **Worker Load Balancer ($0/mes)** + DNS wildcard (`*`) + Zero Trust Access | Activable con `enable_cloudflare = true`; protege `studio.<dominio>` con Zero Trust Access gratuito, aísla el demo en `builder.<dominio>` y enruta dinámicamente `*.<dominio>` |
 
 ### Defensa "Cloud Council": ¿Por qué Cloudflare Worker Load Balancer para `portfolio`?
 * **GCP External Application Load Balancer**: ~$18/mes fijos por la regla de reenvío (*forwarding rule*) incluso con 0 visitas.

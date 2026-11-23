@@ -86,7 +86,15 @@ def test_infra_modules_and_balanced_hcl_syntax() -> None:
 
 
 def test_infra_free_tier_security_and_isolation_guardrails() -> None:
-    """Verify $0/month scaling, keyless IAM/OIDC, VPC demo isolation, and GCS hardening."""
+    """Verify $0/month scaling, keyless IAM/OIDC, VPC demo isolation, GCS hardening, and Lote 2 edge routing."""
+    root_main_tf = (INFRA_DIR / "main.tf").read_text(encoding="utf-8")
+    assert "https://studio.${var.cloudflare_domain}" in root_main_tf
+    assert "https://builder.${var.cloudflare_domain}" in root_main_tf
+    assert "https://admin." not in root_main_tf
+    assert "https://demo-admin." not in root_main_tf
+    assert "public_base_domain" in root_main_tf
+    assert "web_engine_public_url" in root_main_tf
+
     cloud_run_tf = (INFRA_DIR / "modules" / "gcp_cloud_run" / "main.tf").read_text(encoding="utf-8")
     for svc in ('"backend"', '"web_engine"', '"admin_panel"', '"demo_admin_panel"'):
         assert f'resource "google_cloud_run_v2_service" {svc}' in cloud_run_tf
@@ -97,6 +105,14 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert 'name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
     assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' in cloud_run_tf
     assert 'name  = "GCP_USE_METADATA_AUTH"' in cloud_run_tf
+    assert 'data "google_project" "current"' in cloud_run_tf
+    assert 'name  = "PUBLIC_BASE_DOMAIN"' in cloud_run_tf
+    assert 'name  = "WEB_ENGINE_PUBLIC_URL"' in cloud_run_tf
+    assert "tcp_socket" in cloud_run_tf
+    backend_section = cloud_run_tf.split('resource "google_cloud_run_v2_service" "backend"')[1].split(
+        'resource "google_cloud_run_v2_service" "web_engine"'
+    )[0]
+    assert "google_cloud_run_v2_service.web_engine" not in backend_section
     assert "demo_vpc" in cloud_run_tf
     assert "demo_deny_egress" in cloud_run_tf
     assert "vpc_access" in cloud_run_tf
@@ -121,16 +137,53 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "cloudflare_pages_project" in cf_tf
     assert "cloudflare_workers_script" in cf_tf
     assert "cloudflare_zero_trust_access_application" in cf_tf
+    assert "content    = local.hybrid_lb_worker_script" in cf_tf
+    assert "file(" not in cf_tf
+    assert "studio  = local.admin_panel_host" in cf_tf
+    assert "builder = local.demo_panel_host" in cf_tf
+    assert '"*"     = local.web_engine_host' in cf_tf
+    assert 'pattern     = "*.${var.cloudflare_domain}/*"' in cf_tf
+    assert 'domain           = "studio.${var.cloudflare_domain}"' in cf_tf
+    assert 'name = "PUBLIC_BASE_DOMAIN"' in cf_tf
+    for legacy in (
+        '"admin"',
+        '"demo-admin"',
+        '"repo"',
+        '"comparador"',
+        '"noticias"',
+        "admin.${var.cloudflare_domain}",
+        "demo-admin.${var.cloudflare_domain}",
+    ):
+        assert legacy not in cf_tf
+
+    cf_outputs = (INFRA_DIR / "modules" / "cloudflare_edge" / "outputs.tf").read_text(encoding="utf-8")
+    assert "studio_admin_url" in cf_outputs
+    assert "builder_demo_url" in cf_outputs
+    assert "wildcard_sites_pattern" in cf_outputs
 
     worker_js = (INFRA_DIR / "modules" / "cloudflare_edge" / "worker" / "hybrid_lb.js").read_text(
         encoding="utf-8"
     )
+    heredoc_body = (
+        cf_tf.split("hybrid_lb_worker_script = <<-EOT\n", 1)[1]
+        .split("\nEOT\n", 1)[0]
+        .replace("$${", "${")
+        + "\n"
+    )
+    assert heredoc_body == worker_js
     assert "X-Served-By" in worker_js
     assert "X-Failover-Triggered" in worker_js
     assert "GCP_ORIGIN" in worker_js
     assert "CLOUDFLARE_PAGES_ORIGIN" in worker_js
+    assert "PUBLIC_BASE_DOMAIN" in worker_js
+    assert 'subLabel === "studio"' in worker_js
+    assert 'subLabel === "builder"' in worker_js
+    assert '"wildcard-subdomain"' in worker_js
+    assert "X-AWB-Maintenance" in worker_js
     assert "primaryResp.status === 404" in worker_js
     assert 'request.method === "GET" || request.method === "HEAD"' in worker_js
+    for legacy_site in ("repo-landing", "laptop-comparator", "ai-news", "defaultSiteId"):
+        assert legacy_site not in worker_js
     # Error JSON returned to visitors must not leak upstream detail strings
     error_resp_section = worker_js.split("buildErrorResponse")[1].split("proxyDirect")[0]
     assert "JSON.stringify" in error_resp_section
@@ -143,6 +196,7 @@ def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
     assert "USER node" in web_df
     assert "EXPOSE 8080" in web_df
     assert "HEALTHCHECK" in web_df
+    assert "/healthz" in web_df
     assert "./dist/server/entry.mjs" in web_df
 
     admin_df = (REPO_ROOT / "admin_panel" / "Dockerfile").read_text(encoding="utf-8")

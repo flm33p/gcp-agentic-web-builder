@@ -32,8 +32,8 @@ locals {
     var.enable_cloudflare && var.cloudflare_domain != "" ? [
       "https://${var.cloudflare_domain}",
       "https://www.${var.cloudflare_domain}",
-      "https://admin.${var.cloudflare_domain}",
-      "https://demo-admin.${var.cloudflare_domain}",
+      "https://studio.${var.cloudflare_domain}",
+      "https://builder.${var.cloudflare_domain}",
     ] : []
   ))
 }
@@ -116,6 +116,8 @@ module "gcp_cloud_run" {
   web_engine_image            = var.web_engine_image
   admin_panel_image           = var.admin_panel_image
   demo_panel_image            = var.demo_panel_image
+  public_base_domain          = var.enable_cloudflare ? var.cloudflare_domain : ""
+  web_engine_public_url       = var.web_engine_public_url
 
   depends_on = [
     module.gcp_iam_oidc,

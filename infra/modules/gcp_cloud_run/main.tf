@@ -1,4 +1,19 @@
 # ==============================================================================
+# Project Metadata & Deterministic Public URLs (avoids backend <-> web_engine cycle)
+# ==============================================================================
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
+locals {
+  web_engine_public_url_effective = (
+    trimspace(var.web_engine_public_url) != ""
+    ? trimspace(var.web_engine_public_url)
+    : "https://${var.project_prefix}-web-engine-${data.google_project.current.number}.${var.region}.run.app"
+  )
+}
+
+# ==============================================================================
 # Isolated VPC Network for Demo Admin Panel (Direct VPC Egress = $0/month)
 # ==============================================================================
 resource "google_compute_network" "demo_vpc" {
@@ -121,6 +136,14 @@ resource "google_cloud_run_v2_service" "backend" {
         name  = "CLOUDFLARE_PAGES_PROJECT"
         value = "${var.project_prefix}-portfolio-edge"
       }
+      env {
+        name  = "PUBLIC_BASE_DOMAIN"
+        value = var.public_base_domain
+      }
+      env {
+        name  = "WEB_ENGINE_PUBLIC_URL"
+        value = local.web_engine_public_url_effective
+      }
 
       dynamic "env" {
         for_each = var.enable_secret_env_injection ? [1] : []
@@ -234,10 +257,13 @@ resource "google_cloud_run_v2_service" "web_engine" {
         name  = "PUBLIC_API_BASE_URL"
         value = google_cloud_run_v2_service.backend.uri
       }
+      env {
+        name  = "PUBLIC_BASE_DOMAIN"
+        value = var.public_base_domain
+      }
 
       startup_probe {
-        http_get {
-          path = "/"
+        tcp_socket {
           port = 8080
         }
         initial_delay_seconds = 2

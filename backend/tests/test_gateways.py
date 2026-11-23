@@ -31,6 +31,7 @@ from app.schemas.inference import (
     EmbeddingRequest,
     GenerativeSynthesisRequest,
 )
+from tests.helpers import install_fake_creation_llm
 
 
 def _sample_decision_questions() -> list[DecisionQuestionSpec]:
@@ -551,8 +552,12 @@ async def test_generative_vertex_switch_and_embeddings(
 
 def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
     """Verify Control Plane Bearer auth and full /plan -> /build -> public /ai-action flow."""
-    settings = Settings(mcp_admin_token="secret-admin-token")
+    settings = Settings(
+        mcp_admin_token="secret-admin-token",
+        gemini_api_key="test-gemini-key",
+    )
     app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
     client = TestClient(app)
 
     # Public healthcheck
@@ -592,6 +597,7 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
             "goal_prompt": "Compare laptops using calibrated semaphore ratings.",
             "planner_model_tier": "low",
             "planner_effort": "xhigh",
+            "rag_effort": "xhigh",
             "preferred_decision_provider": "calibrated_fallback",
         },
     )

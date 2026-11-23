@@ -43,6 +43,7 @@ from app.services.site_service import (
     to_firestore_fields,
 )
 from app.services.telegram_service import TelegramNotifier
+from tests.helpers import install_fake_creation_llm
 
 
 class _FakeFirestoreEmulator:
@@ -83,6 +84,10 @@ class _FakeFirestoreEmulator:
             if len(rel_path.split("/")) % 2 == 1:
                 return httpx.Response(200, json={"documents": []})
             return httpx.Response(404, json={"error": "not found"})
+
+        if request.method == "DELETE":
+            self.documents.pop(rel_path, None)
+            return httpx.Response(200, json={})
 
         return httpx.Response(405)
 
@@ -280,6 +285,7 @@ async def test_firestore_persistence_cold_hydration_rag_and_conditional_sync() -
     settings = Settings(
         gcp_project_id="test-project",
         firestore_emulator_host="localhost:8085",
+        gemini_api_key="phase1b-gemini-key",
         telegram_bot_token="tg-bot",
         telegram_chat_id="tg-chat",
     )
@@ -289,6 +295,7 @@ async def test_firestore_persistence_cold_hydration_rag_and_conditional_sync() -
         httpx.AsyncClient(transport=httpx.MockTransport(_tg_handler)) as tg_client,
     ):
         gateway = DualInferenceGateway(settings)
+        install_fake_creation_llm(gateway)
         tg = TelegramNotifier(settings, http_client=tg_client)
         fs_repo = FirestoreRepository(settings, http_client=fs_client)
 
@@ -402,8 +409,12 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
 
     assert FastMCP is not None
 
-    settings = Settings(mcp_admin_token="phase1b-mcp-secret")
+    settings = Settings(
+        mcp_admin_token="phase1b-mcp-secret",
+        gemini_api_key="phase1b-mcp-gemini-key",
+    )
     app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
     client = TestClient(app)
 
     # 1. MCP endpoint rejects unauthenticated or invalid Bearer requests
@@ -563,8 +574,12 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
 @pytest.mark.asyncio
 async def test_fastmcp_live_sse_transport_end_to_end() -> None:
     """Verify real MCP SSE handshake (GET /mcp/sse + POST /mcp/messages/) via mcp.client.sse."""
-    settings = Settings(mcp_admin_token="live-sse-token")
+    settings = Settings(
+        mcp_admin_token="live-sse-token",
+        gemini_api_key="live-sse-gemini-key",
+    )
     app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
 
     # Seed one site into shared state before opening SSE connection
     await app.state.planner_service.plan_site(

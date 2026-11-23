@@ -2,10 +2,36 @@ import type {
   CollectionQueryResponse,
   LocaleCode,
   MediaAssetRef,
+  ResolveSiteResponse,
   SiteSpec,
   VisitorAIActionRequest,
   VisitorAIActionResponse,
 } from "../types/openapi.ts";
+
+export function isProductionRuntime(
+  envOverride?: Record<string, string | undefined>,
+): boolean {
+  const procEnv =
+    envOverride ??
+    (
+      globalThis as {
+        process?: { env?: Record<string, string | undefined> };
+      }
+    ).process?.env;
+  const nodeEnv = procEnv?.NODE_ENV?.trim().toLowerCase();
+  if (nodeEnv === "production") return true;
+  if (nodeEnv === "development" || nodeEnv === "test") return false;
+
+  const metaEnv = (
+    import.meta as unknown as { env?: { PROD?: boolean; MODE?: string } }
+  )?.env;
+  if (metaEnv) {
+    if (metaEnv.MODE === "production" || metaEnv.PROD === true) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
   portfolio: {
@@ -17,6 +43,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "portfolio",
     custom_domain: null,
     deployment_target: "hybrid_load_balanced",
+    is_root_portfolio: true,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -149,7 +178,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "projects",
@@ -175,7 +203,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: true,
         system_instructions:
           "Adapt the candidate's verified experience from RAG context to match the recruiter's job offer cleanly.",
         decision_questions: [],
@@ -214,6 +241,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "repo-landing",
     custom_domain: null,
     deployment_target: "gcp_primary",
+    is_root_portfolio: false,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -340,7 +370,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "projects",
@@ -366,7 +395,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: true,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "rag_chunks",
@@ -411,6 +439,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "laptop-comparator",
     custom_domain: null,
     deployment_target: "gcp_primary",
+    is_root_portfolio: false,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -480,7 +511,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [
           {
@@ -533,6 +563,9 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     subdomain: "ai-news",
     custom_domain: null,
     deployment_target: "gcp_primary",
+    is_root_portfolio: false,
+    maintenance_mode: false,
+    live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
     design_tokens: {
@@ -606,7 +639,6 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         model_tier: "low",
         reasoning_effort: "medium",
         use_vertex_ai: false,
-        allow_visitor_byok: false,
         system_instructions: null,
         decision_questions: [],
         rag_collection: "news",
@@ -725,8 +757,98 @@ export class DataPlaneClient {
       /\/+$/,
       "",
     );
-    this.allowFallback = options?.allowFallback ?? true;
+    this.allowFallback = options?.allowFallback ?? !isProductionRuntime();
     this.fetchImpl = options?.fetchImpl ?? fetch;
+  }
+
+  async resolvePublicSite(query: {
+    root?: boolean;
+    subdomain?: string | null;
+    siteId?: string | null;
+  }): Promise<ResolveSiteResponse> {
+    const params = new URLSearchParams();
+    if (query.root) {
+      params.set("root", "true");
+    } else if (query.subdomain?.trim()) {
+      params.set("subdomain", query.subdomain.trim().toLowerCase());
+    } else if (query.siteId?.trim()) {
+      params.set("site_id", query.siteId.trim().toLowerCase());
+    } else {
+      params.set("root", "true");
+    }
+
+    const url = `${this.baseUrl}/api/v1/sites/resolve?${params.toString()}`;
+    try {
+      const resp = await this.fetchImpl(url, {
+        headers: { Accept: "application/json" },
+      });
+      if (resp.ok) {
+        return (await resp.json()) as ResolveSiteResponse;
+      }
+      if (!this.allowFallback) {
+        return {
+          found: false,
+          maintenance_mode: true,
+          is_root_portfolio: false,
+          reason: resp.status === 404 ? "not_found" : "backend_unreachable",
+          site_id: query.siteId?.trim().toLowerCase() ?? null,
+          subdomain: query.subdomain?.trim().toLowerCase() ?? null,
+          site_title: null,
+          site_spec: null,
+        };
+      }
+    } catch {
+      if (!this.allowFallback) {
+        return {
+          found: false,
+          maintenance_mode: true,
+          is_root_portfolio: false,
+          reason: "backend_unreachable",
+          site_id: query.siteId?.trim().toLowerCase() ?? null,
+          subdomain: query.subdomain?.trim().toLowerCase() ?? null,
+          site_title: null,
+          site_spec: null,
+        };
+      }
+    }
+
+    const fallbackSpecs = Object.values(FALLBACK_SITE_SPECS);
+    let match: SiteSpec | undefined;
+    if (query.root) {
+      match = fallbackSpecs.find((s) => s.is_root_portfolio);
+    } else if (query.subdomain?.trim()) {
+      const needle = query.subdomain.trim().toLowerCase();
+      match = fallbackSpecs.find((s) => s.subdomain.toLowerCase() === needle);
+    } else if (query.siteId?.trim()) {
+      const needle = query.siteId.trim().toLowerCase();
+      match = fallbackSpecs.find((s) => s.site_id.toLowerCase() === needle);
+    }
+
+    if (!match) {
+      return {
+        found: false,
+        maintenance_mode: true,
+        is_root_portfolio: false,
+        reason: query.root ? "root_unassigned" : "not_found",
+        site_id: query.siteId?.trim().toLowerCase() ?? null,
+        subdomain: query.subdomain?.trim().toLowerCase() ?? null,
+        site_title: null,
+        site_spec: null,
+      };
+    }
+
+    const title =
+      match.i18n_dictionary[match.default_locale]?.site_title ?? match.subdomain;
+    return {
+      found: true,
+      maintenance_mode: match.maintenance_mode,
+      is_root_portfolio: match.is_root_portfolio,
+      reason: match.maintenance_mode ? "maintenance" : "ok",
+      site_id: match.site_id,
+      subdomain: match.subdomain,
+      site_title: title,
+      site_spec: match.maintenance_mode ? null : match,
+    };
   }
 
   async fetchSiteSpec(siteId: string): Promise<SiteSpec | null> {
@@ -738,15 +860,15 @@ export class DataPlaneClient {
       if (resp.ok) {
         return (await resp.json()) as SiteSpec;
       }
-      if (resp.status === 404 && !this.allowFallback) {
+      if (!this.allowFallback) {
         return null;
       }
     } catch {
       if (!this.allowFallback) {
-        throw new Error(`Failed to fetch SiteSpec from ${url}`);
+        return null;
       }
     }
-    return FALLBACK_SITE_SPECS[siteId] ?? null;
+    return this.allowFallback ? (FALLBACK_SITE_SPECS[siteId] ?? null) : null;
   }
 
   async fetchSiteCollection(
@@ -767,9 +889,24 @@ export class DataPlaneClient {
       if (resp.ok) {
         return (await resp.json()) as CollectionQueryResponse;
       }
+      if (!this.allowFallback) {
+        return {
+          site_id: siteId,
+          collection_name: collectionName,
+          items: [],
+          total: 0,
+          tokens_consumed: 0,
+        };
+      }
     } catch {
       if (!this.allowFallback) {
-        throw new Error(`Failed to query collection from ${url}`);
+        return {
+          site_id: siteId,
+          collection_name: collectionName,
+          items: [],
+          total: 0,
+          tokens_consumed: 0,
+        };
       }
     }
 

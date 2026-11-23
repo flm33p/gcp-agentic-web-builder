@@ -5,18 +5,19 @@ from __future__ import annotations
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.v1.dependencies import (
     get_dual_gateway,
     get_rag_service,
     get_site_service,
 )
-from app.core.exceptions import ResourceNotFoundError
+from app.core.exceptions import DomainError, ResourceNotFoundError
 from app.core.security import extract_client_ip
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     CollectionQueryResponse,
+    ResolveSiteResponse,
     VisitorAIActionRequest,
     VisitorAIActionResponse,
 )
@@ -36,6 +37,25 @@ from app.services.site_service import RAGService, SiteService
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
 
 
+@router.get(
+    "/resolve",
+    response_model=ResolveSiteResponse,
+    summary="Resolve Public Site by Root or Subdomain",
+)
+async def resolve_public_site(
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    subdomain: Annotated[str | None, Query(max_length=63)] = None,
+    root: Annotated[bool, Query()] = False,
+    site_id: Annotated[str | None, Query(max_length=128)] = None,
+) -> ResolveSiteResponse:
+    """Resolve active or maintenance status for apex root portfolio or dynamic subdomain."""
+    return await site_service.resolve_public_site(
+        subdomain=subdomain,
+        root=root,
+        site_id=site_id,
+    )
+
+
 @router.get("/{site_id}/spec", response_model=SiteSpec, summary="Get Published SiteSpec")
 async def get_published_site_spec(
     site_id: str,
@@ -43,26 +63,6 @@ async def get_published_site_spec(
 ) -> SiteSpec:
     """Return immutable published SiteSpec consumed by Astro + React multisite engine."""
     return await site_service.get_published_spec(site_id)
-
-
-@router.get(
-    "/{site_id}/export.zip",
-    summary="Export Published Site as Portable ZIP",
-    responses={200: {"content": {"application/zip": {}}}},
-    response_class=Response,
-)
-async def export_published_site_zip(
-    site_id: str,
-    site_service: Annotated[SiteService, Depends(get_site_service)],
-) -> Response:
-    """Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip."""
-    zip_bytes = await site_service.export_site_zip(site_id)
-    safe_name = "".join(ch for ch in site_id if ch.isalnum() or ch in {"-", "_"}) or "site"
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}-site.zip"'},
-    )
 
 
 @router.get(
@@ -101,6 +101,12 @@ async def execute_visitor_ai_action(
 ) -> VisitorAIActionResponse:
     """Route visitor interaction strictly on Data Plane based on widget InferenceBinding."""
     spec = await site_service.get_published_spec(site_id)
+    if spec.maintenance_mode:
+        raise DomainError(
+            f"Site '{site_id}' is currently in maintenance mode.",
+            status_code=503,
+            error_code="site_in_maintenance",
+        )
 
     binding = next(
         (b for b in spec.inference_bindings if b.widget_id == body.widget_id),
@@ -176,7 +182,6 @@ async def execute_visitor_ai_action(
         if binding.primary_provider in {p.value for p in GenerativeProvider}
         else None
     )
-    byok_key = body.byok_api_key if binding.allow_visitor_byok else None
     rag_context = (
         await rag_service.query(site_id, body.input_text, top_k=binding.top_k)
         if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
@@ -198,7 +203,6 @@ async def execute_visitor_ai_action(
             response_locale=body.locale,
             temperature=binding.temperature,
             max_output_tokens=binding.max_output_tokens,
-            byok_api_key=byok_key,
             use_cache=binding.cache.enabled,
             client_ip=client_ip,
         )

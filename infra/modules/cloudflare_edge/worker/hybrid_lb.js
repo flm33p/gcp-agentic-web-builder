@@ -1,10 +1,10 @@
 /**
  * $0/month Multi-Cloud Edge Router & Hybrid Load Balancer (Cloudflare Worker)
  * - Root `<domain>` & `www.<domain>`: weighted LB + failover across GCP Cloud Run
- *   (`GCP_ORIGIN`) and Cloudflare Pages (`CLOUDFLARE_PAGES_ORIGIN`) for `portfolio`.
- * - `admin.<domain>`: proxies to Private Admin Panel Cloud Run with proper Host header.
- * - `demo-admin.<domain>`: proxies to Isolated Demo Panel Cloud Run with proper Host header.
- * - `repo.`, `comparador.`, `noticias.`: proxies to `GCP_ORIGIN` with target `site_id`.
+ *   (`GCP_ORIGIN`) and Cloudflare Pages (`CLOUDFLARE_PAGES_ORIGIN`) for the active root site.
+ * - `studio.<domain>`: proxies to Private Admin Panel Cloud Run with proper Host header.
+ * - `builder.<domain>`: proxies to Isolated Demo Panel Cloud Run with proper Host header.
+ * - `*.<domain>`: dynamic wildcard proxy to `GCP_ORIGIN` forwarding `X-Forwarded-Host`.
  */
 const DIRECT_PROXY_TIMEOUT_MS = 15000;
 const PORTFOLIO_PRIMARY_TIMEOUT_MS = 8000;
@@ -14,12 +14,22 @@ export default {
   async fetch(request, env) {
     const incomingUrl = new URL(request.url);
     const hostname = incomingUrl.hostname.toLowerCase();
-    const firstLabel = hostname.split(".")[0];
+    const parts = hostname.split(".").filter(Boolean);
+    const baseDomain = (env.PUBLIC_BASE_DOMAIN || "").trim().toLowerCase();
+
+    const isRootHost = baseDomain
+      ? hostname === baseDomain || hostname === `www.${baseDomain}`
+      : parts.length <= 2 || parts[0] === "www";
+
+    const subLabel = isRootHost
+      ? ""
+      : baseDomain && hostname.endsWith(`.${baseDomain}`)
+        ? hostname.slice(0, -(baseDomain.length + 1))
+        : (parts[0] || "");
 
     const forwardToOrigin = async (
       baseOrigin,
       originKind,
-      defaultSiteId = null,
       timeoutMs = DIRECT_PROXY_TIMEOUT_MS,
     ) => {
       if (!baseOrigin) {
@@ -30,12 +40,6 @@ export default {
         incomingUrl.pathname + incomingUrl.search,
         baseOrigin,
       );
-      if (
-        defaultSiteId &&
-        ["/", "/es", "/es/", "/en", "/en/"].includes(targetUrl.pathname)
-      ) {
-        targetUrl.searchParams.set("site", defaultSiteId);
-      }
 
       const headers = new Headers(request.headers);
       headers.delete("host");
@@ -101,17 +105,11 @@ export default {
       });
     };
 
-    const proxyDirect = async (
-      baseOrigin,
-      servedBy,
-      strategy,
-      defaultSiteId = null,
-    ) => {
+    const proxyDirect = async (baseOrigin, servedBy, strategy) => {
       try {
         const resp = await forwardToOrigin(
           baseOrigin,
           servedBy,
-          defaultSiteId,
           DIRECT_PROXY_TIMEOUT_MS,
         );
         return decorateResponse(resp, servedBy, strategy, false);
@@ -120,33 +118,27 @@ export default {
       }
     };
 
-    if (firstLabel === "admin") {
-      return proxyDirect(
-        env.ADMIN_PANEL_ORIGIN,
-        "gcp-cloud-run-admin",
-        "direct-edge-proxy",
-      );
-    }
+    if (!isRootHost) {
+      if (subLabel === "studio") {
+        return proxyDirect(
+          env.ADMIN_PANEL_ORIGIN,
+          "gcp-cloud-run-admin",
+          "direct-edge-proxy",
+        );
+      }
 
-    if (firstLabel === "demo-admin") {
-      return proxyDirect(
-        env.DEMO_PANEL_ORIGIN,
-        "gcp-cloud-run-demo-isolated",
-        "direct-edge-proxy",
-      );
-    }
+      if (subLabel === "builder") {
+        return proxyDirect(
+          env.DEMO_PANEL_ORIGIN,
+          "gcp-cloud-run-demo-isolated",
+          "direct-edge-proxy",
+        );
+      }
 
-    const siteMap = {
-      repo: "repo-landing",
-      comparador: "laptop-comparator",
-      noticias: "ai-news",
-    };
-    if (Object.prototype.hasOwnProperty.call(siteMap, firstLabel)) {
       return proxyDirect(
         env.GCP_ORIGIN,
         "gcp-cloud-run",
-        "multisite-subdomain",
-        siteMap[firstLabel],
+        "wildcard-subdomain",
       );
     }
 
@@ -164,17 +156,25 @@ export default {
 
     const tryPortfolioOrigin = (originKind, timeoutMs) =>
       originKind === "gcp-cloud-run"
-        ? forwardToOrigin(env.GCP_ORIGIN, originKind, "portfolio", timeoutMs)
-        : forwardToOrigin(env.CLOUDFLARE_PAGES_ORIGIN, originKind, null, timeoutMs);
+        ? forwardToOrigin(env.GCP_ORIGIN, originKind, timeoutMs)
+        : forwardToOrigin(env.CLOUDFLARE_PAGES_ORIGIN, originKind, timeoutMs);
 
     try {
       const primaryResp = await tryPortfolioOrigin(
         primaryOrigin,
         PORTFOLIO_PRIMARY_TIMEOUT_MS,
       );
+      const intentionalMaintenance =
+        primaryOrigin === "gcp-cloud-run" &&
+        primaryResp.status === 503 &&
+        primaryResp.headers.get("X-AWB-Maintenance") === "true";
       const pagesEmpty404 =
         primaryOrigin === "cloudflare-pages" && primaryResp.status === 404;
-      if ((primaryResp.status < 500 && !pagesEmpty404) || !canFailover) {
+      if (
+        intentionalMaintenance ||
+        (primaryResp.status < 500 && !pagesEmpty404) ||
+        !canFailover
+      ) {
         return decorateResponse(primaryResp, primaryOrigin, strategy, false);
       }
       await primaryResp.body?.cancel?.();

@@ -23,11 +23,37 @@ void main() {
       );
     });
 
-    test('Full REST lifecycle: health, listSites, plan, build, sync, signedUrl PUT, zip, chaos',
+    test(
+        'Full REST lifecycle: health, settings, plans CRUD, sites state/delete, plan, build, sync, signedUrl PUT, zip, chaos',
         () async {
       final List<String> seenCalls = <String>[];
       String? capturedUploadContentType;
       String? capturedAuthHeader;
+
+      final Map<String, dynamic> sampleBlueprintJson = <String, dynamic>{
+        'blueprint_id': 'bp-001',
+        'site_id': 'portfolio',
+        'subdomain': 'portfolio',
+        'site_title': 'Portfolio Test',
+        'site_description': 'Goal',
+        'recommended_theme': 'bento',
+        'deployment_target': 'hybrid_load_balanced',
+        'planner_rationale': 'Hybrid Firestore + Decision + RAG',
+        'created_at': '2026-11-17T12:00:00Z',
+        'updated_at': '2026-11-17T12:00:00Z',
+      };
+
+      final Map<String, dynamic> sampleSiteSpecJson = <String, dynamic>{
+        'spec_id': 'spec-portfolio-v1',
+        'site_id': 'portfolio',
+        'blueprint_id': 'bp-001',
+        'subdomain': 'portfolio',
+        'deployment_target': 'hybrid_load_balanced',
+        'is_root_portfolio': true,
+        'maintenance_mode': false,
+        'live_urls': <String>['https://flm33p.com'],
+        'published_at': '2026-11-17T12:01:00Z',
+      };
 
       final MockClient mockHttp = MockClient((http.Request request) async {
         seenCalls.add('${request.method} ${request.url}');
@@ -66,16 +92,42 @@ void main() {
           );
         }
 
-        if (request.url.path == '/api/v1/admin/sites') {
+        if (request.url.path == '/api/v1/admin/settings' &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'settings': const AdminSettingsPayload().toJson(),
+              'secrets': <Map<String, dynamic>>[],
+              'readiness': <String, dynamic>{
+                'creation_ready': true,
+                'rag_ready': true,
+                'decision_ready': true,
+                'cloudflare_ready': true,
+                'public_base_domain': 'flm33p.com',
+              },
+              'purged_expired_keys': <String>[],
+              'updated_at': '2026-11-17T12:00:00Z',
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/sites' &&
+            request.method == 'GET') {
           return http.Response(
             jsonEncode(<String, dynamic>{
               'sites': <Map<String, dynamic>>[
                 <String, dynamic>{
                   'site_id': 'portfolio',
+                  'blueprint_id': 'bp-001',
                   'subdomain': 'portfolio',
                   'site_title': 'Portfolio Test',
                   'status': 'published',
                   'theme': 'bento',
+                  'deployment_target': 'hybrid_load_balanced',
+                  'is_root_portfolio': true,
+                  'maintenance_mode': false,
+                  'live_urls': <String>['https://flm33p.com'],
                 },
               ],
               'total': 1,
@@ -84,19 +136,72 @@ void main() {
           );
         }
 
+        if (request.url.path == '/api/v1/admin/plans' &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'plans': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'blueprint_id': 'bp-001',
+                  'site_id': 'portfolio',
+                  'subdomain': 'portfolio',
+                  'site_title': 'Portfolio Test',
+                  'recommended_theme': 'bento',
+                  'deployment_target': 'hybrid_load_balanced',
+                  'sections_count': 3,
+                  'sources_count': 1,
+                  'has_published_site': true,
+                  'created_at': '2026-11-17T12:00:00Z',
+                  'updated_at': '2026-11-17T12:00:00Z',
+                },
+              ],
+              'total': 1,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/plans/bp-001' &&
+            request.method == 'GET') {
+          return http.Response(jsonEncode(sampleBlueprintJson), 200);
+        }
+
+        if (request.url.path == '/api/v1/admin/plans/bp-001' &&
+            request.method == 'PUT') {
+          return http.Response(jsonEncode(sampleBlueprintJson), 200);
+        }
+
+        if (request.url.path == '/api/v1/admin/plans/bp-001/duplicate' &&
+            request.method == 'POST') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              ...sampleBlueprintJson,
+              'blueprint_id': 'bp-002',
+              'site_id': 'portfolio-copy',
+              'subdomain': 'portfolio-copy',
+              'site_title': 'Portfolio Test (Copia)',
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/plans/bp-002' &&
+            request.method == 'DELETE') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'deleted': true,
+              'resource_id': 'bp-002',
+              'resource_type': 'plan',
+              'message': 'Deleted',
+            }),
+            200,
+          );
+        }
+
         if (request.url.path == '/api/v1/admin/sites/plan') {
           return http.Response(
             jsonEncode(<String, dynamic>{
-              'blueprint': <String, dynamic>{
-                'blueprint_id': 'bp-001',
-                'site_id': 'portfolio',
-                'subdomain': 'portfolio',
-                'site_title': 'Portfolio Test',
-                'site_description': 'Goal',
-                'planner_rationale': 'Hybrid Firestore + System 1 + System 2',
-                'created_at': '2026-11-17T12:00:00Z',
-                'updated_at': '2026-11-17T12:00:00Z',
-              },
+              'blueprint': sampleBlueprintJson,
               'planner_provider_used': 'gemini_ai_studio',
               'latency_ms': 42.5,
             }),
@@ -107,16 +212,49 @@ void main() {
         if (request.url.path == '/api/v1/admin/sites/build') {
           return http.Response(
             jsonEncode(<String, dynamic>{
-              'site_spec': <String, dynamic>{
-                'spec_id': 'spec-portfolio-v1',
-                'site_id': 'portfolio',
-                'blueprint_id': 'bp-001',
-                'subdomain': 'portfolio',
-                'published_at': '2026-11-17T12:01:00Z',
-              },
+              'site_spec': sampleSiteSpecJson,
               'collections_provisioned': <String>['projects'],
               'rag_indexes_configured': <String>['portfolio-rag'],
               'telegram_notified': true,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/sites/portfolio/state' &&
+            request.method == 'PATCH') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'site_spec': <String, dynamic>{
+                ...sampleSiteSpecJson,
+                'maintenance_mode': true,
+              },
+              'summary': <String, dynamic>{
+                'site_id': 'portfolio',
+                'blueprint_id': 'bp-001',
+                'subdomain': 'portfolio',
+                'site_title': 'Portfolio Test',
+                'status': 'published',
+                'theme': 'bento',
+                'deployment_target': 'hybrid_load_balanced',
+                'is_root_portfolio': true,
+                'maintenance_mode': true,
+                'live_urls': <String>['https://flm33p.com'],
+              },
+              'cloudflare_republished': true,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/sites/portfolio' &&
+            request.method == 'DELETE') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'deleted': true,
+              'resource_id': 'portfolio',
+              'resource_type': 'site',
+              'message': 'Deleted',
             }),
             200,
           );
@@ -131,8 +269,10 @@ void main() {
                   'asset_id': 'asset-123',
                   'filename': 'demo.mp4',
                   'gcs_object_path': 'sites/portfolio/media/asset-123-demo.mp4',
-                  'upload_url': 'https://storage.googleapis.com/bucket/sites/portfolio/media/asset-123-demo.mp4?X-Goog-Signature=abc',
-                  'public_cdn_url': 'https://cdn.example.test/sites/portfolio/media/asset-123-demo.mp4',
+                  'upload_url':
+                      'https://storage.googleapis.com/bucket/sites/portfolio/media/asset-123-demo.mp4?X-Goog-Signature=abc',
+                  'public_cdn_url':
+                      'https://cdn.example.test/sites/portfolio/media/asset-123-demo.mp4',
                   'expires_in_seconds': 900,
                 },
               ],
@@ -141,7 +281,8 @@ void main() {
           );
         }
 
-        if (request.method == 'PUT' && request.url.host == 'storage.googleapis.com') {
+        if (request.method == 'PUT' &&
+            request.url.host == 'storage.googleapis.com') {
           capturedUploadContentType = request.headers['Content-Type'];
           expect(request.headers.containsKey('Authorization'), isFalse);
           return http.Response('', 200);
@@ -161,7 +302,11 @@ void main() {
           );
         }
 
-        if (request.url.path == '/api/v1/sites/portfolio/export.zip') {
+        if (request.url.path == '/api/v1/admin/sites/portfolio/export.zip') {
+          expect(
+            request.headers['Authorization'],
+            equals('Bearer secret-admin-token'),
+          );
           return http.Response.bytes(
             <int>[0x50, 0x4B, 0x03, 0x04],
             200,
@@ -192,13 +337,30 @@ void main() {
         authService: authService,
       );
 
+      final AdminSettingsResponse settingsResp = await repo.getAdminSettings();
+      expect(settingsResp.readiness.creationReady, isTrue);
+      expect(repo.cachedReadiness.publicBaseDomain, equals('flm33p.com'));
+
       final HealthResponse health = await repo.getHealth();
       expect(health.controlPlaneQuota.totalRequests, equals(5));
       expect(health.dataPlaneQuota.rateLimitedRequests, equals(2));
 
       final ListSitesResponse listResp = await repo.listSites();
       expect(listResp.sites.single.siteId, equals('portfolio'));
+      expect(listResp.sites.single.isRootPortfolio, isTrue);
       expect(capturedAuthHeader, equals('Bearer secret-admin-token'));
+
+      final ListPlansResponse plansResp = await repo.listPlans();
+      expect(plansResp.plans.single.blueprintId, equals('bp-001'));
+
+      final SiteBlueprint loadedPlan = await repo.getPlan('bp-001');
+      final SiteBlueprint savedPlan = await repo.updatePlan('bp-001', loadedPlan);
+      expect(savedPlan.blueprintId, equals('bp-001'));
+
+      final SiteBlueprint clonedPlan = await repo.duplicatePlan('bp-001');
+      expect(clonedPlan.blueprintId, equals('bp-002'));
+      final DeleteResourceResponse delPlanResp = await repo.deletePlan('bp-002');
+      expect(delPlanResp.deleted, isTrue);
 
       final PlanSiteResponse planResp = await repo.planSite(
         const PlanSiteRequest(
@@ -224,6 +386,13 @@ void main() {
       );
       expect(buildResp.telegramNotified, isTrue);
 
+      final SiteStateUpdateResponse stateResp = await repo.updateSiteState(
+        'portfolio',
+        const UpdateSiteStateRequest(maintenanceMode: true),
+      );
+      expect(stateResp.summary.maintenanceMode, isTrue);
+      expect(stateResp.cloudflareRepublished, isTrue);
+
       final SyncSiteResponse syncResp = await repo.syncSite('portfolio');
       expect(syncResp.updatedSources, equals(1));
 
@@ -235,15 +404,54 @@ void main() {
       );
       expect(chaosResp.triggered, isTrue);
       expect(chaosResp.reason, equals('chaos-panel-verify'));
-      expect(seenCalls.length, equals(9));
+
+      final DeleteResourceResponse delSiteResp = await repo.deleteSite('portfolio');
+      expect(delSiteResp.deleted, isTrue);
+      expect(seenCalls.length, equals(17));
     });
 
-    test('probes endpoints and resolves models and efforts per endpoint in Demo mode', () async {
-      final AuthService authService = AuthService();
-      authService.signInDemo();
+    test(
+        'Demo mode manages persisted plans lifecycle and atomic root portfolio transfer',
+        () async {
+      final AuthService demoAuth = AuthService();
+      demoAuth.signInDemo();
       final AdminRepository repo = AdminRepository(
         apiClient: AdminApiClient(),
-        authService: authService,
+        authService: demoAuth,
+      );
+
+      final ListPlansResponse initialPlans = await repo.listPlans();
+      expect(initialPlans.total, greaterThanOrEqualTo(4));
+
+      final SiteBlueprint cloned = await repo.duplicatePlan('bp-portfolio-demo');
+      expect(cloned.siteTitle, contains('(Copia)'));
+      await repo.deletePlan(cloned.blueprintId);
+
+      final SiteStateUpdateResponse rootTransfer = await repo.updateSiteState(
+        'repo-landing',
+        const UpdateSiteStateRequest(isRootPortfolio: true),
+      );
+      expect(rootTransfer.previousRootSiteId, equals('portfolio'));
+      expect(rootTransfer.summary.isRootPortfolio, isTrue);
+      expect(
+        rootTransfer.summary.deploymentTarget,
+        equals(DeploymentTarget.hybridLoadBalanced),
+      );
+      expect(rootTransfer.summary.liveUrls, contains('https://flm33p.com'));
+
+      final ListSitesResponse sitesAfter = await repo.listSites();
+      final SiteSummary oldRoot = sitesAfter.sites
+          .firstWhere((SiteSummary s) => s.siteId == 'portfolio');
+      expect(oldRoot.isRootPortfolio, isFalse);
+    });
+
+    test('probes endpoints and resolves models and efforts per endpoint in Demo mode',
+        () async {
+      final AuthService demoAuth = AuthService();
+      demoAuth.signInDemo();
+      final AdminRepository repo = AdminRepository(
+        apiClient: AdminApiClient(),
+        authService: demoAuth,
       );
 
       final EndpointProbeResponse ollamaProbe = await repo.probeEndpoint(
@@ -260,13 +468,26 @@ void main() {
         isNot(contains(ReasoningEffort.xhigh)),
       );
       expect(
-        repo.supportedEffortsFor(provider: 'gemini_decisions', modelName: 'gemini-decision-1'),
-        equals(const <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low]),
+        repo.supportedEffortsFor(
+            provider: 'gemini_decisions', modelName: 'gemini-decision-1'),
+        equals(
+            const <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low]),
       );
       expect(
         repo.cachedSettings.enabledDecisionProviders,
         contains(DecisionProvider.ollamaLocal),
       );
+    });
+
+    test('AuthService.isDemoHost detects builder. and demo fallback hosts', () {
+      expect(AuthService.isDemoHost('builder.flm33p.com'), isTrue);
+      expect(AuthService.isDemoHost('demo-admin.flm33p.com'), isTrue);
+      expect(
+        AuthService.isDemoHost('awb-demo-admin-panel-123.run.app'),
+        isTrue,
+      );
+      expect(AuthService.isDemoHost('studio.flm33p.com'), isFalse);
+      expect(AuthService.isDemoHost('flm33p.com'), isFalse);
     });
 
     test('detectDefaultBackendBaseUrl prefers configured BACKEND_API_URL override',

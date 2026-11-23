@@ -7,12 +7,13 @@ import '../../../../data/repositories/admin_repository.dart';
 import '../../../../domain/use_cases/plan_and_build_use_case.dart';
 import '../../../core/utils/picked_local_file.dart';
 
-/// ViewModel for View 1 (`Crear Proyecto`): Project Creation, Auto-Detected Context Sources & GCS Signed URL Media Uploads.
+/// ViewModel for View 1 (`Crear Proyecto`): Smart capability blocking, conditional subdomain,
+/// 3 separated inference engines (Creation, RAG, Decision), and Signed URL media uploads.
 class ProjectWizardViewModel extends ChangeNotifier {
   ProjectWizardViewModel({
     required AdminRepository repository,
   }) : _repository = repository {
-    // Default template is 0. Vacío
+    _repository.settingsVersion.addListener(_onRepositorySettingsChanged);
     applyTemplate(PlanAndBuildUseCase.prdTemplates.first);
   }
 
@@ -30,10 +31,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
     LocaleCode.en,
   ];
   GenerativeProvider? _plannerProvider;
-  ModelTier _plannerModelTier = ModelTier.mid;
-  ReasoningEffort _plannerEffort = ReasoningEffort.medium;
+  ModelTier _plannerModelTier = ModelTier.low;
+  ReasoningEffort _plannerEffort = ReasoningEffort.high;
   String _plannerModelOverride = '';
+
+  GenerativeProvider? _ragProvider;
+  String _ragModelOverride = '';
+  ReasoningEffort _ragEffort = ReasoningEffort.medium;
+
   DecisionProvider _preferredDecisionProvider = DecisionProvider.geminiDecisions;
+  String _decisionModelOverride = '';
 
   bool _autoDetectSections = true;
   final List<PlannedSectionType> _manualSections = <PlannedSectionType>[
@@ -53,6 +60,25 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String? _errorMessage;
   PlanSiteResponse? _lastPlanResponse;
 
+  @override
+  void dispose() {
+    _repository.settingsVersion.removeListener(_onRepositorySettingsChanged);
+    super.dispose();
+  }
+
+  void _onRepositorySettingsChanged() {
+    notifyListeners();
+  }
+
+  Future<void> refreshReadiness() async {
+    try {
+      await _repository.getAdminSettings();
+    } catch (_) {
+      // Keep current cached readiness if backend is unreachable during pre-fetch.
+    }
+    notifyListeners();
+  }
+
   String get selectedTemplateId => _selectedTemplateId;
   String get siteId => _siteId;
   String get subdomain => _subdomain;
@@ -60,12 +86,17 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String get goalPrompt => _goalPrompt;
   StyleTheme get preferredTheme => _preferredTheme;
   DeploymentTarget get deploymentTarget => _deploymentTarget;
-  List<LocaleCode> get supportedLocales => List<LocaleCode>.unmodifiable(_supportedLocales);
+  List<LocaleCode> get supportedLocales =>
+      List<LocaleCode>.unmodifiable(_supportedLocales);
   GenerativeProvider? get plannerProvider => _plannerProvider;
   ModelTier get plannerModelTier => _plannerModelTier;
   ReasoningEffort get plannerEffort => _plannerEffort;
   String get plannerModelOverride => _plannerModelOverride;
+  GenerativeProvider? get ragProvider => _ragProvider;
+  String get ragModelOverride => _ragModelOverride;
+  ReasoningEffort get ragEffort => _ragEffort;
   DecisionProvider get preferredDecisionProvider => _preferredDecisionProvider;
+  String get decisionModelOverride => _decisionModelOverride;
   bool get autoDetectSections => _autoDetectSections;
   List<PlannedSectionType> get manualSections =>
       List<PlannedSectionType>.unmodifiable(_manualSections);
@@ -86,17 +117,28 @@ class ProjectWizardViewModel extends ChangeNotifier {
   List<DecisionProvider> get availableDecisionProviders =>
       _repository.cachedSettings.enabledDecisionProviders;
 
-  String get effectivePlannerProviderId {
-    if (_plannerProvider != null) {
-      return _plannerProvider!.value;
-    }
-    return _repository.cachedSettings.useVertexAi
-        ? GenerativeProvider.vertexAi.value
-        : GenerativeProvider.geminiAiStudio.value;
-  }
+  bool get requiresSubdomain =>
+      _deploymentTarget == DeploymentTarget.cloudflareEdge ||
+      _deploymentTarget == DeploymentTarget.hybridLoadBalanced;
+
+  String get publicBaseDomain =>
+      _repository.cachedReadiness.publicBaseDomain ?? 'flm33p.com';
+
+  GenerativeProvider get effectiveCreationProvider =>
+      _plannerProvider ?? _repository.cachedSettings.defaultCreationProvider;
+
+  String get effectivePlannerProviderId => effectiveCreationProvider.value;
+
+  GenerativeProvider get effectiveRagProvider =>
+      _ragProvider ?? _repository.cachedSettings.defaultRagProvider;
+
+  String get effectiveRagProviderId => effectiveRagProvider.value;
 
   List<DiscoveredModelInfo> get plannerCatalog =>
       _repository.catalogForProvider(effectivePlannerProviderId);
+
+  List<DiscoveredModelInfo> get ragCatalog =>
+      _repository.catalogForProvider(effectiveRagProviderId);
 
   List<DiscoveredModelInfo> get decisionCatalog =>
       _repository.catalogForProvider(_preferredDecisionProvider.value);
@@ -109,15 +151,134 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   List<ReasoningEffort> get allowedEfforts => _repository.supportedEffortsFor(
         provider: effectivePlannerProviderId,
-        modelName: _plannerModelOverride.trim().isEmpty ? null : _plannerModelOverride.trim(),
+        modelName: _plannerModelOverride.trim().isEmpty
+            ? null
+            : _plannerModelOverride.trim(),
         modelTier: _plannerModelTier,
       );
+
+  List<ReasoningEffort> get allowedRagEfforts =>
+      _repository.supportedEffortsFor(
+        provider: effectiveRagProviderId,
+        modelName: _ragModelOverride.trim().isEmpty
+            ? _repository.cachedSettings.defaultRagModel
+            : _ragModelOverride.trim(),
+      );
+
+  static bool _isValidHttpUrl(String raw) {
+    final Uri? parsed = Uri.tryParse(raw.trim());
+    return parsed != null &&
+        (parsed.isScheme('http') || parsed.isScheme('https')) &&
+        parsed.host.isNotEmpty;
+  }
+
+  bool _isGenerativeReady(GenerativeProvider provider, {required bool isCreation}) {
+    if (_repository.isDemoSession) {
+      if (provider == GenerativeProvider.byokOpenaiCompatible) {
+        return _repository.isSecretConfigured(SecretProviderKey.byokApiKey) &&
+            _isValidHttpUrl(_repository.cachedSettings.byokOpenaiBaseUrl);
+      }
+      return true;
+    }
+
+    final CapabilityReadiness r = _repository.cachedReadiness;
+    if (isCreation && provider == r.creationProvider && r.creationReady) {
+      return true;
+    }
+    if (!isCreation && provider == r.ragProvider && r.ragReady) {
+      return true;
+    }
+
+    return switch (provider) {
+      GenerativeProvider.geminiAiStudio =>
+        _repository.isSecretConfigured(SecretProviderKey.geminiApiKey),
+      GenerativeProvider.vertexAi => _repository.cachedSettings.useVertexAi,
+      GenerativeProvider.ollamaLocal =>
+        _isValidHttpUrl(_repository.cachedSettings.ollamaBaseUrl),
+      GenerativeProvider.byokOpenaiCompatible =>
+        _repository.isSecretConfigured(SecretProviderKey.byokApiKey) &&
+            _isValidHttpUrl(_repository.cachedSettings.byokOpenaiBaseUrl),
+    };
+  }
+
+  bool _isCloudflareReady() {
+    if (_repository.isDemoSession) {
+      return true;
+    }
+    return _repository.cachedReadiness.cloudflareReady ||
+        (_repository.isSecretConfigured(SecretProviderKey.cloudflareAccountId) &&
+            _repository.isSecretConfigured(SecretProviderKey.cloudflareApiToken));
+  }
+
+  bool _isDecisionReady(DecisionProvider provider) {
+    if (_repository.isDemoSession) {
+      if (provider == DecisionProvider.jevApi) {
+        return _repository.isSecretConfigured(SecretProviderKey.jevApiKey) &&
+            _isValidHttpUrl(_repository.cachedSettings.jevApiUrl);
+      }
+      return true;
+    }
+
+    final CapabilityReadiness r = _repository.cachedReadiness;
+    if (provider == r.decisionProvider && r.decisionReady) {
+      return true;
+    }
+
+    return switch (provider) {
+      DecisionProvider.geminiDecisions =>
+        _repository.isSecretConfigured(SecretProviderKey.geminiApiKey),
+      DecisionProvider.cloudflareClef => _isCloudflareReady(),
+      DecisionProvider.jevApi =>
+        _repository.isSecretConfigured(SecretProviderKey.jevApiKey) &&
+            _isValidHttpUrl(_repository.cachedSettings.jevApiUrl),
+      DecisionProvider.ollamaLocal =>
+        _isValidHttpUrl(_repository.cachedSettings.ollamaBaseUrl),
+      DecisionProvider.calibratedFallback => true,
+    };
+  }
+
+  /// Smart capability blocking evaluating Creation, Cloudflare, RAG, and Decision readiness.
+  List<String> get missingConfigPrerequisites {
+    final List<String> missing = <String>[];
+    if (!_isGenerativeReady(effectiveCreationProvider, isCreation: true)) {
+      missing.add(
+        'Inferencia para Creación (${effectiveCreationProvider.value}) sin API key o endpoint válido',
+      );
+    }
+    if (requiresSubdomain && !_isCloudflareReady()) {
+      missing.add(
+        'Cloudflare Account ID / API Token requerido para ${_deploymentTarget.value}',
+      );
+    }
+    final bool ragExplicit =
+        !_autoDetectSections && _manualSections.contains(PlannedSectionType.ragAssistant);
+    if (ragExplicit && !_isGenerativeReady(effectiveRagProvider, isCreation: false)) {
+      missing.add(
+        'Inferencia de RAG (${effectiveRagProvider.value}) sin configurar',
+      );
+    }
+    final bool decExplicit = !_autoDetectSections &&
+        _manualSections.contains(PlannedSectionType.decisionEvaluator);
+    if (decExplicit && !_isDecisionReady(_preferredDecisionProvider)) {
+      missing.add(
+        'Motor de Decisión (${_preferredDecisionProvider.value}) sin configurar',
+      );
+    }
+    return missing;
+  }
+
+  bool get isBlockedByConfig => missingConfigPrerequisites.isNotEmpty;
+
+  bool get isMissingRequiredSubdomain =>
+      requiresSubdomain && _subdomain.trim().isEmpty;
+
+  bool get canGeneratePlan => !isBlockedByConfig && !_isGeneratingPlan;
 
   void applyTemplate(PrdSiteTemplate template) {
     final PlanSiteRequest req = template.request;
     _selectedTemplateId = template.id;
     _siteId = req.siteId;
-    _subdomain = req.subdomain;
+    _subdomain = req.subdomain ?? '';
     _siteTitle = req.siteTitle;
     _goalPrompt = req.goalPrompt;
     _preferredTheme = req.preferredTheme;
@@ -129,7 +290,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _plannerModelTier = req.plannerModelTier;
     _plannerEffort = req.plannerEffort;
     _plannerModelOverride = req.plannerModel ?? '';
+    _ragProvider = req.ragProvider;
+    _ragModelOverride = req.ragModel ?? '';
+    _ragEffort = req.ragEffort ?? _repository.cachedSettings.defaultRagEffort;
     _preferredDecisionProvider = req.preferredDecisionProvider;
+    _decisionModelOverride = req.decisionModel ?? '';
     if (req.requestedSections.isNotEmpty) {
       _autoDetectSections = false;
       _manualSections
@@ -143,7 +308,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
       ..addAll(req.sources);
     _uploadedMedia
       ..clear()
-      ..addAll(_siteId.isEmpty ? const <UploadedMediaRecord>[] : _repository.mediaForSite(_siteId));
+      ..addAll(
+        _siteId.isEmpty
+            ? const <UploadedMediaRecord>[]
+            : _repository.mediaForSite(_siteId),
+      );
     _statusMessage = 'Plantilla "${template.label}" cargada.';
     _errorMessage = null;
     notifyListeners();
@@ -158,7 +327,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     if (siteId != null) {
       _siteId = siteId.trim();
       if (_siteId == 'portfolio') {
-        _deploymentTarget = _repository.cachedSettings.portfolioDeploymentTarget;
+        _deploymentTarget = DeploymentTarget.hybridLoadBalanced;
       }
     }
     if (subdomain != null) {
@@ -180,6 +349,13 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setDeploymentTarget(DeploymentTarget target) {
     _deploymentTarget = target;
+    if (requiresSubdomain && _subdomain.trim().isEmpty && _siteId.trim().isNotEmpty) {
+      _subdomain = _siteId
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
+          .replaceAll(RegExp(r'^-+|-+$'), '');
+    }
     notifyListeners();
   }
 
@@ -210,9 +386,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setPlannerProvider(GenerativeProvider? provider) {
     _plannerProvider = provider;
-    final List<DiscoveredModelInfo> catalog = plannerCatalog;
     final List<String> catalogIds =
-        catalog.map((DiscoveredModelInfo m) => m.modelId).toList();
+        plannerCatalog.map((DiscoveredModelInfo m) => m.modelId).toList();
     if (_plannerModelOverride.trim().isNotEmpty &&
         !catalogIds.contains(_plannerModelOverride.trim())) {
       _plannerModelOverride = catalogIds.isNotEmpty ? catalogIds.first : '';
@@ -222,12 +397,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
         catalogIds.isNotEmpty) {
       _plannerModelOverride = catalogIds.first;
     }
-    _clampPlannerEffort();
-    notifyListeners();
-  }
-
-  void setPlannerModelTier(ModelTier tier) {
-    _plannerModelTier = tier;
     _clampPlannerEffort();
     notifyListeners();
   }
@@ -262,8 +431,46 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
   }
 
+  void setRagProvider(GenerativeProvider? provider) {
+    _ragProvider = provider;
+    final List<String> ids =
+        ragCatalog.map((DiscoveredModelInfo m) => m.modelId).toList();
+    if (_ragModelOverride.trim().isNotEmpty && !ids.contains(_ragModelOverride.trim())) {
+      _ragModelOverride = ids.isNotEmpty ? ids.first : '';
+    }
+    final List<ReasoningEffort> allowed = allowedRagEfforts;
+    if (!allowed.contains(_ragEffort)) {
+      _ragEffort = allowed.contains(ReasoningEffort.medium)
+          ? ReasoningEffort.medium
+          : allowed.first;
+    }
+    notifyListeners();
+  }
+
+  void setRagModelOverride(String modelName) {
+    _ragModelOverride = modelName;
+    final List<ReasoningEffort> allowed = allowedRagEfforts;
+    if (!allowed.contains(_ragEffort)) {
+      _ragEffort = allowed.contains(ReasoningEffort.medium)
+          ? ReasoningEffort.medium
+          : allowed.first;
+    }
+    notifyListeners();
+  }
+
+  void setRagEffort(ReasoningEffort effort) {
+    _ragEffort = effort;
+    notifyListeners();
+  }
+
   void setPreferredDecisionProvider(DecisionProvider provider) {
     _preferredDecisionProvider = provider;
+    final List<String> ids =
+        decisionCatalog.map((DiscoveredModelInfo m) => m.modelId).toList();
+    if (_decisionModelOverride.trim().isNotEmpty &&
+        !ids.contains(_decisionModelOverride.trim())) {
+      _decisionModelOverride = ids.isNotEmpty ? ids.first : '';
+    }
     notifyListeners();
   }
 
@@ -336,8 +543,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
         ),
       );
       _statusMessage = resp.reachable
-          ? 'Motor System 1 ($providerKey) verificado: ${resp.message}'
-          : 'Motor System 1 ($providerKey) no disponible: ${resp.message}';
+          ? 'Motor de Decisión ($providerKey) verificado: ${resp.message}'
+          : 'Motor de Decisión ($providerKey) no disponible: ${resp.message}';
       return resp;
     } catch (e) {
       _errorMessage = e.toString();
@@ -352,11 +559,13 @@ class ProjectWizardViewModel extends ChangeNotifier {
   void addAutoDetectedSource(String rawInput, {String? title}) {
     final String trimmed = rawInput.trim();
     if (trimmed.isEmpty) {
-      _errorMessage = 'Introduce o arrastra una URL, repositorio GitHub, PDF o texto Markdown.';
+      _errorMessage =
+          'Introduce o arrastra una URL, repositorio GitHub, PDF o texto Markdown.';
       notifyListeners();
       return;
     }
-    final SourceType detectedType = PlanAndBuildUseCase.autoDetectContextSourceType(trimmed);
+    final SourceType detectedType =
+        PlanAndBuildUseCase.autoDetectContextSourceType(trimmed);
     addContextSource(
       sourceType: detectedType,
       uriOrRef: trimmed,
@@ -365,7 +574,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     );
   }
 
-  /// Processes one or more real files selected via the OS file picker or browser drag-and-drop.
+  /// Processes real files selected via the OS file picker or browser drag-and-drop.
   Future<void> ingestLocalFiles(List<PickedLocalFile> files) async {
     if (files.isEmpty) {
       return;
@@ -404,42 +613,23 @@ class ProjectWizardViewModel extends ChangeNotifier {
           bytes: file.bytes,
         );
       } else {
-        final String decoded = utf8.decode(file.bytes, allowMalformed: true).trim();
+        final String decoded =
+            utf8.decode(file.bytes, allowMalformed: true).trim();
+        final String resolvedMime = mime.isNotEmpty
+            ? mime
+            : PlanAndBuildUseCase.inferMediaMimeType(filename);
         addContextSource(
           sourceType: SourceType.rawText,
           uriOrRef: filename.isEmpty ? 'documento.md' : filename,
           title: filename.isEmpty ? 'Documento local' : filename,
           rawContent: decoded.isEmpty ? filename : decoded,
+          extraMetadata: <String, String>{
+            'filename': filename,
+            'mime_type': resolvedMime,
+          },
         );
       }
     }
-  }
-
-  /// Handles dropping or selecting a context file (PDF, Markdown, or Repo reference).
-  Future<void> dropOrSelectContextFile({
-    required String filename,
-    String? contentPreview,
-    Uint8List? bytes,
-  }) async {
-    final String lower = filename.trim().toLowerCase();
-    if (lower.endsWith('.pdf')) {
-      await uploadMediaFile(
-        filename: filename,
-        contentType: 'application/pdf',
-        bytes: bytes,
-      );
-      return;
-    }
-    final String payload = contentPreview?.trim().isNotEmpty == true
-        ? contentPreview!.trim()
-        : filename.trim();
-    final SourceType detectedType = PlanAndBuildUseCase.autoDetectContextSourceType(payload);
-    addContextSource(
-      sourceType: detectedType,
-      uriOrRef: payload,
-      title: filename,
-      rawContent: detectedType == SourceType.rawText ? payload : null,
-    );
   }
 
   void addContextSource({
@@ -447,6 +637,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     required String uriOrRef,
     String? title,
     String? rawContent,
+    Map<String, String> extraMetadata = const <String, String>{},
   }) {
     final String trimmedUri = uriOrRef.trim();
     if (trimmedUri.isEmpty) {
@@ -455,16 +646,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
       return;
     }
     _errorMessage = null;
-    final String sourceId = 'src_${DateTime.now().millisecondsSinceEpoch}_${_sources.length}';
+    final String sourceId =
+        'src_${DateTime.now().millisecondsSinceEpoch}_${_sources.length}';
     final Map<String, String> metadata = <String, String>{
       'auto_detected': 'true',
+      ...extraMetadata,
     };
     if (rawContent != null && rawContent.trim().isNotEmpty) {
       metadata['content'] = rawContent.trim();
     }
     final String resolvedTitle = (title != null && title.trim().isNotEmpty)
         ? title.trim()
-        : (trimmedUri.length > 48 ? '${trimmedUri.substring(0, 48)}...' : trimmedUri);
+        : (trimmedUri.length > 48
+            ? '${trimmedUri.substring(0, 48)}...'
+            : trimmedUri);
     _sources.add(
       ContextSource(
         sourceId: sourceId,
@@ -474,18 +669,19 @@ class ProjectWizardViewModel extends ChangeNotifier {
         metadata: metadata,
       ),
     );
-    _statusMessage = 'Fuente detectada automáticamente como ${sourceType.value} y añadida.';
+    _statusMessage =
+        'Fuente detectada automáticamente como ${sourceType.value} y añadida.';
     notifyListeners();
   }
 
   void removeContextSource(String sourceId) {
     _sources.removeWhere((ContextSource s) => s.sourceId == sourceId);
-    _uploadedMedia.removeWhere((UploadedMediaRecord m) => m.asset.assetId == sourceId);
+    _uploadedMedia
+        .removeWhere((UploadedMediaRecord m) => m.asset.assetId == sourceId);
     notifyListeners();
   }
 
-  /// Uploads multimedia/PDF directly to GCS using FastAPI V4 Signed URLs without text inputs.
-  /// Multimedia files are automatically bound to the site's media catalogue so the AI renders them in the web.
+  /// Uploads multimedia/PDF directly to GCS using FastAPI V4 Signed URLs.
   Future<UploadedMediaRecord?> uploadMediaFile({
     required String filename,
     String? contentType,
@@ -499,10 +695,12 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final String cleanFilename = filename.trim().isEmpty ? 'showcase-media.webp' : filename.trim();
-      final String resolvedMime = (contentType != null && contentType.trim().isNotEmpty)
-          ? contentType.trim()
-          : PlanAndBuildUseCase.inferMediaMimeType(cleanFilename);
+      final String cleanFilename =
+          filename.trim().isEmpty ? 'showcase-media.webp' : filename.trim();
+      final String resolvedMime =
+          (contentType != null && contentType.trim().isNotEmpty)
+              ? contentType.trim()
+              : PlanAndBuildUseCase.inferMediaMimeType(cleanFilename);
       final Uint8List payload = bytes ??
           Uint8List.fromList(
             utf8.encode(
@@ -512,13 +710,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
       final String humanTitle = cleanFilename
           .replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '')
           .replaceAll(RegExp(r'[-_]+'), ' ');
-      final UploadedMediaRecord record = await _repository.uploadMediaViaSignedUrl(
+      final UploadedMediaRecord record =
+          await _repository.uploadMediaViaSignedUrl(
         siteId: _siteId.isEmpty ? 'draft-site' : _siteId,
         filename: cleanFilename,
         contentType: resolvedMime,
         bytes: payload,
-        altTextEs: altTextEs.isNotEmpty ? altTextEs : 'Contenido multimedia: $humanTitle',
-        altTextEn: altTextEn.isNotEmpty ? altTextEn : 'Multimedia asset: $humanTitle',
+        altTextEs:
+            altTextEs.isNotEmpty ? altTextEs : 'Contenido multimedia: $humanTitle',
+        altTextEn:
+            altTextEn.isNotEmpty ? altTextEn : 'Multimedia asset: $humanTitle',
       );
       _uploadedMedia.add(record);
       _sources.add(
@@ -533,7 +734,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
             'gcs_object_path': record.asset.gcsObjectPath,
             'mime_type': record.asset.mimeType,
             'size_bytes': record.asset.sizeBytes.toString(),
-            'render_in_web': resolvedMime == 'application/pdf' ? 'rag_context' : 'media_gallery_island',
+            if (resolvedMime == 'application/pdf' && bytes != null)
+              'pdf_base64': base64Encode(bytes),
+            'render_in_web': resolvedMime == 'application/pdf'
+                ? 'rag_context'
+                : 'media_gallery_island',
           },
         ),
       );
@@ -542,7 +747,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
         _manualSections.add(PlannedSectionType.mediaGallery);
       }
       _statusMessage =
-          'Multimedia subida vía Signed URL (${record.asset.mimeType}) e integrada para mostrarse en la web → ${record.asset.cdnUrl}';
+          'Archivo subido vía Signed URL (${record.asset.mimeType}) → ${record.asset.cdnUrl}';
       return record;
     } catch (err) {
       _errorMessage = err.toString();
@@ -553,12 +758,28 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
   }
 
-  /// Invokes `/api/v1/admin/sites/plan` and returns the proposed [SiteBlueprint].
+  /// Invokes `/api/v1/admin/sites/plan` after checking smart capability and subdomain prerequisites.
   Future<PlanSiteResponse?> generatePlan() async {
     _errorMessage = null;
     _statusMessage = null;
-    if (_siteId.isEmpty || _subdomain.isEmpty || _siteTitle.trim().isEmpty || _goalPrompt.trim().isEmpty) {
-      _errorMessage = 'Completa site_id, subdomain, título y objetivo antes de generar /plan.';
+
+    if (isBlockedByConfig) {
+      _errorMessage =
+          'Configura primero los prerequisitos obligatorios: ${missingConfigPrerequisites.join(" · ")}.';
+      notifyListeners();
+      return null;
+    }
+    if (_siteId.isEmpty ||
+        _siteTitle.trim().isEmpty ||
+        _goalPrompt.trim().isEmpty) {
+      _errorMessage =
+          'Completa site_id, título y objetivo antes de generar el plan.';
+      notifyListeners();
+      return null;
+    }
+    if (isMissingRequiredSubdomain) {
+      _errorMessage =
+          'Indica un subdominio válido para la topología ${_deploymentTarget.value}.';
       notifyListeners();
       return null;
     }
@@ -569,9 +790,14 @@ class ProjectWizardViewModel extends ChangeNotifier {
       _clampPlannerEffort();
       final String? modelOverride =
           _plannerModelOverride.trim().isEmpty ? null : _plannerModelOverride.trim();
+      final String? ragModel =
+          _ragModelOverride.trim().isEmpty ? null : _ragModelOverride.trim();
+      final String? decModel =
+          _decisionModelOverride.trim().isEmpty ? null : _decisionModelOverride.trim();
+
       final PlanSiteRequest request = PlanSiteRequest(
         siteId: _siteId,
-        subdomain: _subdomain,
+        subdomain: requiresSubdomain ? _subdomain.trim().toLowerCase() : null,
         siteTitle: _siteTitle.trim(),
         goalPrompt: _goalPrompt.trim(),
         preferredTheme: _preferredTheme,
@@ -585,7 +811,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
         plannerModelTier: _plannerModelTier,
         plannerEffort: _plannerEffort,
         plannerModel: modelOverride,
+        ragProvider: _ragProvider,
+        ragModel: ragModel,
+        ragEffort: _ragProvider != null || ragModel != null ? _ragEffort : null,
         preferredDecisionProvider: _preferredDecisionProvider,
+        decisionModel: decModel,
       );
       final PlanSiteResponse response = await _repository.planSite(request);
       _lastPlanResponse = response;

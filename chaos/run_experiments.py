@@ -89,10 +89,91 @@ def run_experiment_1_inprocess(rate_limit_per_min: int = 5) -> dict[str, Any]:
     settings = Settings(
         environment="test",
         mcp_admin_token="chaos-exp1-admin-token",  # nosec B106
+        gemini_api_key="chaos-exp1-gemini-key",  # nosec B106
         data_plane_rate_limit_per_min=rate_limit_per_min,
         gcp_use_metadata_auth=False,
     )
     gateway = DualInferenceGateway(settings)
+    from app.gateways.generative_gateway import _deterministic_unit_embedding
+    from app.schemas.common import GenerativeProvider
+    from app.schemas.inference import EmbeddingRequest, GenerativeSynthesisResponse
+
+    async def _inprocess_creation_synthesize(req: Any) -> GenerativeSynthesisResponse:
+        if req.widget_id == "planner-harness":
+            payload = json.dumps(
+                {
+                    "site_description": "Chaos Comparator Architecture",
+                    "planner_rationale": "Zero-token System 1 comparator for Chaos Exp 1.",
+                    "collections": [
+                        {
+                            "collection_name": "projects",
+                            "purpose": "Chaos items",
+                            "fields": [],
+                        }
+                    ],
+                    "sections": [
+                        {
+                            "section_type": "decision_evaluator",
+                            "enabled": True,
+                            "title_es": "Evaluador Chaos",
+                            "title_en": "Chaos Evaluator",
+                            "layout_variant": "split-panel",
+                            "purpose_instructions": "Score laptops deterministically.",
+                            "widget_title_es": "Semáforo",
+                            "widget_title_en": "Semaphore",
+                            "rationale": "Zero output tokens.",
+                        }
+                    ],
+                    "evaluator_criteria": [
+                        {
+                            "question_id": "overall_fit",
+                            "type": "score",
+                            "instructions": "Evaluate specs.",
+                            "score_criteria": ["Weak", "Medium", "Strong"],
+                        }
+                    ],
+                }
+            )
+        elif req.widget_id == "build-synthesize-evaluator":
+            payload = json.dumps(
+                {
+                    "decision_questions": [
+                        {
+                            "question_id": "overall_fit",
+                            "type": "score",
+                            "instructions": "Evaluate specs.",
+                            "score_criteria": ["Weak", "Medium", "Strong"],
+                        }
+                    ]
+                }
+            )
+        else:
+            payload = json.dumps({"i18n": {"es": {}, "en": {}}, "sections": {}})
+        return GenerativeSynthesisResponse(
+            request_id="chaos-fake-1",
+            plane=req.plane,
+            provider_used=GenerativeProvider.GEMINI_AI_STUDIO,
+            model_used="gemini-4-hydrogen",
+            output_text=payload,
+            input_tokens=1,
+            output_tokens=1,
+            latency_ms=0.5,
+            cached=False,
+            cache_key_sha256="chaos-cache-key",
+            fallback_triggered=False,
+        )
+
+    async def _inprocess_embed_texts(
+        req: EmbeddingRequest,
+    ) -> tuple[GenerativeProvider, str, list[list[float]]]:
+        return (
+            GenerativeProvider.GEMINI_AI_STUDIO,
+            req.model_name or "gemini-embedding-001",
+            [_deterministic_unit_embedding(t) for t in req.texts],
+        )
+
+    gateway.synthesize = _inprocess_creation_synthesize  # type: ignore[method-assign]
+    gateway.generative_gateway.embed_texts = _inprocess_embed_texts  # type: ignore[method-assign]
     registry = InMemorySiteRegistry()
     telegram = TelegramNotifier(settings)
     site_service = SiteService(settings, registry, gateway, telegram)

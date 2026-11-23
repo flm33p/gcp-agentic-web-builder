@@ -10,12 +10,14 @@ class AdminApiException implements Exception {
     required this.statusCode,
     required this.message,
     this.errorCode,
+    this.details,
     this.rawBody,
   });
 
   final int statusCode;
   final String message;
   final String? errorCode;
+  final Map<String, dynamic>? details;
   final String? rawBody;
 
   @override
@@ -91,6 +93,7 @@ class AdminApiClient {
   Never _throwHttpError(http.Response response) {
     String message = 'HTTP ${response.statusCode}';
     String? errorCode;
+    Map<String, dynamic>? details;
     try {
       final Object? decoded = jsonDecode(response.body);
       if (decoded is Map<dynamic, dynamic>) {
@@ -98,6 +101,7 @@ class AdminApiClient {
         if (detail is String) {
           message = detail;
         } else if (detail is Map<dynamic, dynamic>) {
+          details = Map<String, dynamic>.from(detail);
           message = (detail['message'] ?? detail['error'] ?? message).toString();
           errorCode = detail['error']?.toString();
         } else if (detail is List<dynamic> && detail.isNotEmpty) {
@@ -117,6 +121,7 @@ class AdminApiClient {
       statusCode: response.statusCode,
       message: message,
       errorCode: errorCode,
+      details: details,
       rawBody: response.body,
     );
   }
@@ -138,15 +143,153 @@ class AdminApiClient {
     required String baseUrl,
     required String bearerToken,
     String? oauthJwt,
+    bool publishedOnly = false,
   }) async {
+    final String query = publishedOnly ? '?published_only=true' : '';
     final http.Response response = await _httpClient.get(
-      Uri.parse('$baseUrl/api/v1/admin/sites'),
+      Uri.parse('$baseUrl/api/v1/admin/sites$query'),
       headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
     }
     return ListSitesResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/plans — List persisted SiteBlueprints from Firestore.
+  Future<ListPlansResponse> listPlans({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/plans'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ListPlansResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/plans/{blueprint_id} — Fetch a persisted SiteBlueprint.
+  Future<SiteBlueprint> getPlan({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String blueprintId,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteBlueprint.fromJson(_decodeObject(response));
+  }
+
+  /// PUT /api/v1/admin/plans/{blueprint_id} — Persist edits on an existing SiteBlueprint.
+  Future<SiteBlueprint> updatePlan({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String blueprintId,
+    required SiteBlueprint blueprint,
+  }) async {
+    final http.Response response = await _httpClient.put(
+      Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(blueprint.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteBlueprint.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/plans/{blueprint_id} — Delete a persisted SiteBlueprint.
+  Future<DeleteResourceResponse> deletePlan({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String blueprintId,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return DeleteResourceResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/plans/{blueprint_id}/duplicate — Clone a persisted SiteBlueprint.
+  Future<SiteBlueprint> duplicatePlan({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String blueprintId,
+    DuplicatePlanRequest? request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}/duplicate'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: request != null,
+      ),
+      body: request == null ? null : jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteBlueprint.fromJson(_decodeObject(response));
+  }
+
+  /// PATCH /api/v1/admin/sites/{site_id}/state — Toggle maintenance_mode or atomic root tick.
+  Future<SiteStateUpdateResponse> updateSiteState({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String siteId,
+    required UpdateSiteStateRequest request,
+  }) async {
+    final http.Response response = await _httpClient.patch(
+      Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/state'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteStateUpdateResponse.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/sites/{site_id} — Delete a managed website.
+  Future<DeleteResourceResponse> deleteSite({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String siteId,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return DeleteResourceResponse.fromJson(_decodeObject(response));
   }
 
   /// POST /api/v1/admin/sites/plan — Run Control Plane /plan harness.
@@ -417,14 +560,20 @@ class AdminApiClient {
     return SiteSpec.fromJson(_decodeObject(response));
   }
 
-  /// GET /api/v1/sites/{site_id}/export.zip — Download portable static site ZIP archive.
+  /// GET /api/v1/admin/sites/{site_id}/export.zip — Download portable static site ZIP archive (Admin only).
   Future<Uint8List> downloadSiteZip({
     required String baseUrl,
     required String siteId,
+    String? bearerToken,
+    String? oauthJwt,
   }) async {
+    final Map<String, String> headers = _buildHeaders(
+      bearerToken: bearerToken,
+      oauthJwt: oauthJwt,
+    )..['Accept'] = 'application/zip';
     final http.Response response = await _httpClient.get(
-      Uri.parse('$baseUrl/api/v1/sites/${Uri.encodeComponent(siteId)}/export.zip'),
-      headers: <String, String>{'Accept': 'application/zip'},
+      Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/export.zip'),
+      headers: headers,
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);

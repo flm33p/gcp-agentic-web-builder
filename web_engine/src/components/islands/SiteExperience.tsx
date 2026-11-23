@@ -23,6 +23,7 @@ export interface SiteExperienceProps {
   initialLocale: LocaleCode;
   apiBaseUrl: string;
   cdnBaseUrl?: string;
+  displayHost?: string | null;
 }
 
 export function SiteExperience({
@@ -31,6 +32,7 @@ export function SiteExperience({
   initialLocale,
   apiBaseUrl,
   cdnBaseUrl,
+  displayHost,
 }: SiteExperienceProps) {
   const [activeTheme, setActiveTheme] = useState<StyleTheme>(
     spec.design_tokens.theme,
@@ -146,6 +148,15 @@ export function SiteExperience({
     s.components.some((c) => c.component_kind === "MediaGalleryIsland"),
   );
 
+  const badgeHost =
+    displayHost &&
+    !displayHost.endsWith(".run.app") &&
+    !displayHost.endsWith(".pages.dev")
+      ? displayHost
+      : spec.custom_domain ||
+        spec.live_urls?.[0]?.replace(/^https?:\/\//, "") ||
+        `/sites/${spec.site_id}`;
+
   return (
     <div
       data-refero-theme={activeTheme}
@@ -157,7 +168,7 @@ export function SiteExperience({
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="refero-badge-accent px-2.5 py-0.5 text-xs font-semibold">
-                {spec.subdomain}.tudominio.com · v{spec.version}
+                {badgeHost} · v{spec.version}
               </span>
               <span className="text-xs text-refero-muted">
                 {t(spec, locale, "data_plane_isolated")}
@@ -172,21 +183,12 @@ export function SiteExperience({
               </p>
             )}
           </div>
-          <a
-            href="/"
-            className="border border-refero-border px-3 py-1.5 text-xs font-medium text-refero-muted hover:text-refero-text"
-            style={{ borderRadius: "var(--refero-radius)" }}
-          >
-            ← Multisite Hub
-          </a>
         </header>
 
         <ThemeLocaleToolbar
           spec={spec}
           activeTheme={activeTheme}
           locale={locale}
-          collections={initialCollections}
-          apiBaseUrl={apiBaseUrl}
           onThemeChange={setActiveTheme}
           onLocaleChange={setLocale}
         />

@@ -1,42 +1,78 @@
 ---
 import SiteLayout from "../layouts/SiteLayout.astro";
+import { MaintenanceScreen } from "../components/islands/MaintenanceScreen.tsx";
 import { SiteExperience } from "../components/islands/SiteExperience.tsx";
-import {
-  DataPlaneClient,
-  FALLBACK_SITE_SPECS,
-} from "../lib/api-client.ts";
+import { DataPlaneClient, isProductionRuntime } from "../lib/api-client.ts";
 import { pickLocalizedText, t } from "../lib/i18n.ts";
 import { STYLES_REFERO_PRESETS } from "../lib/styles-refero.ts";
 import { resolveTenantFromRequest } from "../lib/tenant.ts";
 
+const userAgent = Astro.request.headers.get("user-agent") ?? "";
+if (/^(GoogleHC|kube-probe)\//i.test(userAgent)) {
+  return new Response(
+    JSON.stringify({ status: "ok", probe: "startup" }),
+    {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    },
+  );
+}
+
 const runtimeEnv = (
   globalThis as { process?: { env?: Record<string, string | undefined> } }
 ).process?.env;
-const backendBaseUrl =
+
+const ssrBackendBaseUrl =
   runtimeEnv?.BACKEND_API_URL ||
   runtimeEnv?.PUBLIC_API_BASE_URL ||
   import.meta.env.BACKEND_API_URL ||
   import.meta.env.PUBLIC_API_BASE_URL ||
   "http://localhost:8080";
+
+const publicApiBaseUrl =
+  runtimeEnv?.PUBLIC_API_BASE_URL ||
+  runtimeEnv?.BACKEND_API_URL ||
+  import.meta.env.PUBLIC_API_BASE_URL ||
+  import.meta.env.BACKEND_API_URL ||
+  "http://localhost:8080";
+
 const cdnBaseUrl =
   runtimeEnv?.PUBLIC_CDN_BASE_URL || import.meta.env.PUBLIC_CDN_BASE_URL;
+const publicBaseDomain =
+  runtimeEnv?.PUBLIC_BASE_DOMAIN || import.meta.env.PUBLIC_BASE_DOMAIN;
+
+const requestHostHeader =
+  Astro.request.headers.get("x-forwarded-host") ??
+  Astro.request.headers.get("host");
 
 const tenant = resolveTenantFromRequest(
-  Astro.request.headers.get("x-forwarded-host") ??
-    Astro.request.headers.get("host"),
+  requestHostHeader,
   Astro.url.pathname,
   Astro.url.searchParams,
   Astro.request.headers.get("accept-language"),
+  publicBaseDomain,
 );
 
 const client = new DataPlaneClient({
-  baseUrl: backendBaseUrl,
-  allowFallback: true,
+  baseUrl: ssrBackendBaseUrl,
+  allowFallback: !isProductionRuntime(),
 });
 
-let resolvedSpec = tenant.siteId
-  ? await client.fetchSiteSpec(tenant.siteId)
-  : null;
+const resolveParams =
+  tenant.source === "subdomain"
+    ? { subdomain: tenant.subdomain }
+    : tenant.siteId
+      ? { siteId: tenant.siteId }
+      : { root: true };
+
+const resolution = await client.resolvePublicSite(resolveParams);
+const resolvedSpec =
+  resolution.found && !resolution.maintenance_mode
+    ? resolution.site_spec
+    : null;
 
 const initialCollections: Record<string, Record<string, unknown>[]> = {};
 if (resolvedSpec) {
@@ -48,9 +84,19 @@ if (resolvedSpec) {
     );
     initialCollections[col.collection_name] = res.items;
   }
+} else {
+  Astro.response.status = 503;
+  Astro.response.headers.set("Retry-After", "60");
+  Astro.response.headers.set(
+    "Cache-Control",
+    "no-store, no-cache, must-revalidate",
+  );
+  Astro.response.headers.set("X-AWB-Maintenance", "true");
+  Astro.response.headers.set("X-AWB-Maintenance-Reason", resolution.reason);
+  Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
 }
 
-const defaultHubTokens = {
+const maintenanceTokens = {
   theme: "bento" as const,
   primary_color: STYLES_REFERO_PRESETS.bento.primary_color,
   accent_color: STYLES_REFERO_PRESETS.bento.accent_color,
@@ -64,18 +110,34 @@ const defaultHubTokens = {
 const page = resolvedSpec?.pages[0];
 const docTitle = resolvedSpec
   ? pickLocalizedText(page?.title_i18n, tenant.locale, resolvedSpec.subdomain)
-  : t(null, tenant.locale, "hub_title");
+  : resolution.site_title
+    ? `${resolution.site_title} · 503`
+    : t(null, tenant.locale, "maintenance_doc_title");
 const docDesc = resolvedSpec
   ? pickLocalizedText(page?.meta_description_i18n, tenant.locale, "")
-  : t(null, tenant.locale, "hub_subtitle");
-const showcaseSites = Object.values(FALLBACK_SITE_SPECS);
+  : t(null, tenant.locale, "maintenance_doc_desc");
+
+const queryKind: "root" | "subdomain" | "site_id" =
+  tenant.source === "subdomain"
+    ? "subdomain"
+    : tenant.siteId
+      ? "site_id"
+      : "root";
+const queryValue =
+  queryKind === "subdomain"
+    ? tenant.subdomain
+    : queryKind === "site_id"
+      ? tenant.siteId
+      : null;
+const hostLabel =
+  tenant.requestHost || publicBaseDomain || "web-engine";
 ---
 
 <SiteLayout
   title={docTitle}
   description={docDesc}
   locale={tenant.locale}
-  tokens={resolvedSpec?.design_tokens ?? defaultHubTokens}
+  tokens={resolvedSpec?.design_tokens ?? maintenanceTokens}
 >
   {resolvedSpec ? (
     <SiteExperience
@@ -83,69 +145,20 @@ const showcaseSites = Object.values(FALLBACK_SITE_SPECS);
       spec={resolvedSpec}
       initialCollections={initialCollections}
       initialLocale={tenant.locale}
-      apiBaseUrl={backendBaseUrl}
+      apiBaseUrl={publicApiBaseUrl}
       cdnBaseUrl={cdnBaseUrl}
+      displayHost={tenant.requestHost}
     />
   ) : (
-    <main class="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
-      <header class="mb-10 space-y-3">
-        <span class="refero-badge-accent inline-block px-3 py-1 text-xs font-semibold">
-          Astro + React Islands · Styles Refero · $0/mo Data Plane
-        </span>
-        <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">
-          {t(null, tenant.locale, "hub_title")}
-        </h1>
-        <p class="max-w-3xl text-sm text-refero-muted sm:text-base">
-          {t(null, tenant.locale, "hub_subtitle")}
-        </p>
-      </header>
-
-      <section class="grid gap-6 md:grid-cols-2">
-        {showcaseSites.map((site) => {
-          const sitePage = site.pages[0];
-          const title = pickLocalizedText(
-            sitePage?.title_i18n,
-            tenant.locale,
-            site.subdomain,
-          );
-          const desc = pickLocalizedText(
-            sitePage?.meta_description_i18n,
-            tenant.locale,
-            "",
-          );
-          return (
-            <article class="refero-surface-card flex flex-col justify-between p-6">
-              <div class="space-y-2">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-mono text-refero-accent">
-                    {site.subdomain}.tudominio.com
-                  </span>
-                  <span class="refero-badge-accent px-2 py-0.5 text-[11px] uppercase">
-                    {site.design_tokens.theme}
-                  </span>
-                </div>
-                <h2 class="text-xl font-bold">{title}</h2>
-                <p class="text-sm text-refero-muted">{desc}</p>
-              </div>
-              <div class="mt-6 flex flex-wrap items-center gap-3">
-                <a
-                  href={`/sites/${site.site_id}?lang=${tenant.locale}`}
-                  class="refero-btn-primary px-4 py-2 text-xs font-semibold no-underline"
-                >
-                  {t(null, tenant.locale, "open_site")} →
-                </a>
-                <a
-                  href={`/api/export/${site.site_id}.zip`}
-                  class="border border-refero-border px-3.5 py-2 text-xs font-medium text-refero-text no-underline hover:opacity-80"
-                  style="border-radius: var(--refero-radius);"
-                >
-                  {t(null, tenant.locale, "export_zip")}
-                </a>
-              </div>
-            </article>
-          );
-        })}
-      </section>
-    </main>
+    <MaintenanceScreen
+      client:load
+      reason={resolution.reason}
+      initialLocale={tenant.locale}
+      hostLabel={hostLabel}
+      siteTitle={resolution.site_title}
+      queryKind={queryKind}
+      queryValue={queryValue}
+      apiBaseUrl={publicApiBaseUrl}
+    />
   )}
 </SiteLayout>

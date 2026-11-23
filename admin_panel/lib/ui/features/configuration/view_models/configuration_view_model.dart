@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
 
-/// Metadata describing each secret managed by the Control Plane Vault.
+/// Metadata describing each secret managed by the Control Plane AES-256-GCM Vault.
 class SecretKeyMetadata {
   const SecretKeyMetadata({
     required this.key,
@@ -21,59 +21,71 @@ class SecretKeyMetadata {
     SecretKeyMetadata(
       key: SecretProviderKey.geminiApiKey,
       title: 'Google Gemini API Key (AI Studio & Decisions API)',
-      description: 'Usada en System 1 (gemini-decision-1) y System 2 (Gemini Flash/Pro) cuando USE_VERTEX_AI=false.',
+      description:
+          'Usada por Inferencia para Creación, Inferencia de RAG (Gemini) y Motor de Decisión (gemini-decision-1) cuando USE_VERTEX_AI=false.',
       placeholder: 'AIzaSy...',
-    ),
-    SecretKeyMetadata(
-      key: SecretProviderKey.cloudflareApiToken,
-      title: 'Cloudflare API Token (Workers AI Clef & Multi-Cloud LB)',
-      description: 'Token con permisos de Workers AI (@cf/clef/clef-flash) y balanceo Cloudflare Edge.',
-      placeholder: 'cf_token_...',
     ),
     SecretKeyMetadata(
       key: SecretProviderKey.cloudflareAccountId,
       title: 'Cloudflare Account ID',
-      description: 'Identificador de cuenta para rutas de inferencia Workers AI y despliegues híbridos.',
+      description:
+          'Identificador de cuenta para Pages, Workers AI (@cf/clef/clef-flash) y enrutamiento wildcard.',
       placeholder: 'cf_acct_...',
     ),
     SecretKeyMetadata(
-      key: SecretProviderKey.jevApiKey,
-      title: 'Jev API Key (System 1 Fallback)',
-      description: 'Clave terciaria del circuit-breaker para decisiones calibradas.',
-      placeholder: 'jev_live_...',
+      key: SecretProviderKey.cloudflareApiToken,
+      title: 'Cloudflare API Token',
+      description:
+          'Token con permisos de Cloudflare Pages, Workers AI y balanceo Multi-Cloud.',
+      placeholder: 'cf_token_...',
     ),
     SecretKeyMetadata(
       key: SecretProviderKey.byokApiKey,
-      title: 'BYOK API Key (OpenAI / Anthropic Compatible)',
-      description: 'Clave de respaldo o modelo propietario para síntesis y planificación.',
+      title: 'BYOK API Key (OpenAI / OpenRouter / Groq Compatible)',
+      description:
+          'Clave para endpoints compatibles OpenAI en Inferencia para Creación o RAG.',
       placeholder: 'sk-proj-...',
+    ),
+    SecretKeyMetadata(
+      key: SecretProviderKey.jevApiKey,
+      title: 'Jev API Key (Motor de Decisión)',
+      description: 'Clave para evaluaciones calibradas vía Jev Decision API.',
+      placeholder: 'jev_live_...',
     ),
     SecretKeyMetadata(
       key: SecretProviderKey.githubToken,
       title: 'GitHub Token (Ingesta Repositorios)',
-      description: 'Evita límites de rate-limit anónimo al sincronizar READMEs y código vía ETag.',
+      description:
+          'Evita límites anónimos al sincronizar READMEs, estructura y releases vía ETag.',
       placeholder: 'ghp_...',
     ),
     SecretKeyMetadata(
       key: SecretProviderKey.telegramBotToken,
       title: 'Telegram Bot Token (Auditoría MCP & Alertas)',
-      description: 'Dispara alertas de seguridad en acciones MCP y Chaos 500.',
+      description:
+          'Dispara alertas operativas de seguridad en publicaciones, MCP y Chaos 500.',
       placeholder: '123456:ABC-DEF...',
     ),
     SecretKeyMetadata(
       key: SecretProviderKey.telegramChatId,
       title: 'Telegram Chat ID',
-      description: 'Canal o chat de destino del administrador para notificaciones.',
+      description:
+          'Canal o chat de destino del administrador para notificaciones.',
       placeholder: '-100123456789',
     ),
   ];
+
+  static SecretKeyMetadata byKey(SecretProviderKey key) {
+    return catalog.firstWhere((SecretKeyMetadata m) => m.key == key);
+  }
 }
 
-/// ViewModel managing the Encrypted Secret Vault and Control Plane technical pre-configuration.
+/// ViewModel managing the 5-block Configuration & single Firestore AES-256-GCM Secret Vault.
 class ConfigurationViewModel extends ChangeNotifier {
   ConfigurationViewModel({required AdminRepository repository})
       : _repository = repository {
     _applySettings(_repository.cachedSettings);
+    readiness = _repository.cachedReadiness;
   }
 
   final AdminRepository _repository;
@@ -83,15 +95,17 @@ class ConfigurationViewModel extends ChangeNotifier {
   String? statusBanner;
   int lastPurgedExpiredCount = 0;
 
-  late SecretStorageTarget defaultSecretStorage;
   late List<GenerativeProvider> enabledGenerativeProviders;
   late List<DecisionProvider> enabledDecisionProviders;
-  late ModelTier defaultModelTier;
-  late ReasoningEffort defaultReasoningEffort;
+  late GenerativeProvider defaultCreationProvider;
+  late String defaultCreationModel;
+  late ReasoningEffort defaultCreationEffort;
+  late GenerativeProvider defaultRagProvider;
+  late String defaultRagModel;
+  late ReasoningEffort defaultRagEffort;
+  late DecisionProvider defaultDecisionProvider;
+  late String defaultDecisionModel;
   late bool useVertexAi;
-  late DeploymentTarget defaultDeploymentTarget;
-  late DeploymentTarget portfolioDeploymentTarget;
-  late bool demoPanelIsolatedNetwork;
   late int dataPlaneRateLimitPerMin;
   late String ollamaBaseUrl;
   late String ollamaDefaultModel;
@@ -99,6 +113,7 @@ class ConfigurationViewModel extends ChangeNotifier {
   late String byokDefaultModel;
   late String jevApiUrl;
 
+  late CapabilityReadiness readiness;
   List<SecretStatusItem> secrets = <SecretStatusItem>[];
   final Set<String> probingProviders = <String>{};
   final Map<String, EndpointProbeResponse> probeResults =
@@ -110,27 +125,48 @@ class ConfigurationViewModel extends ChangeNotifier {
   List<DiscoveredModelInfo> catalogFor(String provider) =>
       _repository.catalogForProvider(provider);
 
+  ModelTier _inferTier(String modelName) {
+    final String lower = modelName.trim().toLowerCase();
+    if (lower.contains('carbon')) {
+      return ModelTier.high;
+    }
+    if (lower.contains('argon')) {
+      return ModelTier.mid;
+    }
+    return ModelTier.low;
+  }
+
   List<ReasoningEffort> supportedEffortsFor({
     required String provider,
     String? modelName,
   }) {
+    final String effectiveModel = modelName ??
+        (provider == GenerativeProvider.ollamaLocal.value
+            ? ollamaDefaultModel
+            : provider == GenerativeProvider.byokOpenaiCompatible.value
+                ? byokDefaultModel
+                : defaultCreationModel);
     return _repository.supportedEffortsFor(
       provider: provider,
-      modelName: modelName,
-      modelTier: defaultModelTier,
+      modelName: effectiveModel,
+      modelTier: _inferTier(effectiveModel),
     );
   }
 
   void _applySettings(AdminSettingsPayload settings) {
-    defaultSecretStorage = settings.defaultSecretStorage;
-    enabledGenerativeProviders = List<GenerativeProvider>.from(settings.enabledGenerativeProviders);
-    enabledDecisionProviders = List<DecisionProvider>.from(settings.enabledDecisionProviders);
-    defaultModelTier = settings.defaultModelTier;
-    defaultReasoningEffort = settings.defaultReasoningEffort;
+    enabledGenerativeProviders =
+        List<GenerativeProvider>.from(settings.enabledGenerativeProviders);
+    enabledDecisionProviders =
+        List<DecisionProvider>.from(settings.enabledDecisionProviders);
+    defaultCreationProvider = settings.defaultCreationProvider;
+    defaultCreationModel = settings.defaultCreationModel;
+    defaultCreationEffort = settings.defaultCreationEffort;
+    defaultRagProvider = settings.defaultRagProvider;
+    defaultRagModel = settings.defaultRagModel;
+    defaultRagEffort = settings.defaultRagEffort;
+    defaultDecisionProvider = settings.defaultDecisionProvider;
+    defaultDecisionModel = settings.defaultDecisionModel;
     useVertexAi = settings.useVertexAi;
-    defaultDeploymentTarget = settings.defaultDeploymentTarget;
-    portfolioDeploymentTarget = settings.portfolioDeploymentTarget;
-    demoPanelIsolatedNetwork = true;
     dataPlaneRateLimitPerMin = settings.dataPlaneRateLimitPerMin;
     ollamaBaseUrl = settings.ollamaBaseUrl;
     ollamaDefaultModel = settings.ollamaDefaultModel;
@@ -146,7 +182,7 @@ class ConfigurationViewModel extends ChangeNotifier {
         secretKey: key,
         label: key.value,
         configured: false,
-        storageTarget: defaultSecretStorage,
+        storageTarget: SecretStorageTarget.firestoreAes256Gcm,
         maskedValue: '',
         fingerprintSha256: '',
         expired: false,
@@ -162,6 +198,7 @@ class ConfigurationViewModel extends ChangeNotifier {
       final AdminSettingsResponse resp = await _repository.getAdminSettings();
       _applySettings(resp.settings);
       secrets = resp.secrets;
+      readiness = resp.readiness;
       lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
       if (resp.purgedExpiredKeys.isNotEmpty) {
         statusBanner =
@@ -177,12 +214,14 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   Future<void> saveSettings() async {
     if (enabledGenerativeProviders.isEmpty) {
-      errorMessage = 'Debes mantener al menos un proveedor Generativo (System 2) habilitado.';
+      errorMessage =
+          'Debes mantener al menos un proveedor de Inferencia (Creación / RAG) habilitado.';
       notifyListeners();
       return;
     }
     if (enabledDecisionProviders.isEmpty) {
-      errorMessage = 'Debes mantener al menos un proveedor de Decisión (System 1) habilitado.';
+      errorMessage =
+          'Debes mantener al menos un proveedor de Motor de Decisión habilitado.';
       notifyListeners();
       return;
     }
@@ -193,15 +232,19 @@ class ConfigurationViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       final AdminSettingsPayload payload = AdminSettingsPayload(
-        defaultSecretStorage: defaultSecretStorage,
+        defaultSecretStorage: SecretStorageTarget.firestoreAes256Gcm,
         enabledGenerativeProviders: enabledGenerativeProviders,
         enabledDecisionProviders: enabledDecisionProviders,
-        defaultModelTier: defaultModelTier,
-        defaultReasoningEffort: defaultReasoningEffort,
+        defaultCreationProvider: defaultCreationProvider,
+        defaultCreationModel: defaultCreationModel.trim(),
+        defaultCreationEffort: defaultCreationEffort,
+        defaultRagProvider: defaultRagProvider,
+        defaultRagModel: defaultRagModel.trim(),
+        defaultRagEffort: defaultRagEffort,
+        defaultDecisionProvider: defaultDecisionProvider,
+        defaultDecisionModel: defaultDecisionModel.trim(),
         useVertexAi: useVertexAi,
-        defaultDeploymentTarget: defaultDeploymentTarget,
-        portfolioDeploymentTarget: portfolioDeploymentTarget,
-        demoPanelIsolatedNetwork: demoPanelIsolatedNetwork,
+        demoPanelIsolatedNetwork: true,
         dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin,
         ollamaBaseUrl: ollamaBaseUrl.trim(),
         ollamaDefaultModel: ollamaDefaultModel.trim(),
@@ -209,11 +252,13 @@ class ConfigurationViewModel extends ChangeNotifier {
         byokDefaultModel: byokDefaultModel.trim(),
         jevApiUrl: jevApiUrl.trim(),
       );
-      final AdminSettingsResponse resp = await _repository.updateAdminSettings(payload);
+      final AdminSettingsResponse resp =
+          await _repository.updateAdminSettings(payload);
       _applySettings(resp.settings);
       secrets = resp.secrets;
+      readiness = resp.readiness;
       lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
-      statusBanner = 'Configuración técnica e infraestructura guardadas correctamente.';
+      statusBanner = 'Configuración guardada y capacidades sincronizadas.';
     } catch (e) {
       errorMessage = e.toString();
     } finally {
@@ -225,7 +270,6 @@ class ConfigurationViewModel extends ChangeNotifier {
   Future<bool> upsertSecret({
     required SecretProviderKey secretKey,
     required String rawSecretValue,
-    required SecretStorageTarget storageTarget,
     DateTime? expiresAt,
   }) async {
     final String trimmed = rawSecretValue.trim();
@@ -244,16 +288,17 @@ class ConfigurationViewModel extends ChangeNotifier {
         UpsertSecretRequest(
           secretKey: secretKey,
           secretValue: trimmed,
-          storageTarget: storageTarget,
+          storageTarget: SecretStorageTarget.firestoreAes256Gcm,
           expiresAt: expiresAt,
         ),
       );
       _applySettings(resp.settings);
       secrets = resp.secrets;
+      readiness = resp.readiness;
       lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
       final SecretStatusItem updated = statusFor(secretKey);
       statusBanner =
-          'Clave ${secretKey.value} cifrada con AES-256-GCM en ${storageTarget.value} (${updated.maskedValue}).';
+          'Clave ${secretKey.value} cifrada con AES-256-GCM en Firestore (${updated.maskedValue}).';
       return true;
     } catch (e) {
       errorMessage = e.toString();
@@ -270,11 +315,14 @@ class ConfigurationViewModel extends ChangeNotifier {
     statusBanner = null;
     notifyListeners();
     try {
-      final AdminSettingsResponse resp = await _repository.deleteSecret(secretKey);
+      final AdminSettingsResponse resp =
+          await _repository.deleteSecret(secretKey);
       _applySettings(resp.settings);
       secrets = resp.secrets;
+      readiness = resp.readiness;
       lastPurgedExpiredCount = resp.purgedExpiredKeys.length;
-      statusBanner = 'Clave ${secretKey.value} eliminada permanentemente de la bóveda.';
+      statusBanner =
+          'Clave ${secretKey.value} eliminada permanentemente de la bóveda.';
     } catch (e) {
       errorMessage = e.toString();
     } finally {
@@ -284,7 +332,8 @@ class ConfigurationViewModel extends ChangeNotifier {
   }
 
   void toggleGenerativeProvider(GenerativeProvider provider, bool enabled) {
-    final List<GenerativeProvider> next = List<GenerativeProvider>.from(enabledGenerativeProviders);
+    final List<GenerativeProvider> next =
+        List<GenerativeProvider>.from(enabledGenerativeProviders);
     if (enabled && !next.contains(provider)) {
       next.add(provider);
     } else if (!enabled && next.length > 1) {
@@ -295,7 +344,8 @@ class ConfigurationViewModel extends ChangeNotifier {
   }
 
   void toggleDecisionProvider(DecisionProvider provider, bool enabled) {
-    final List<DecisionProvider> next = List<DecisionProvider>.from(enabledDecisionProviders);
+    final List<DecisionProvider> next =
+        List<DecisionProvider>.from(enabledDecisionProviders);
     if (enabled && !next.contains(provider)) {
       next.add(provider);
     } else if (!enabled && next.length > 1) {
@@ -305,32 +355,99 @@ class ConfigurationViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDefaultSecretStorage(SecretStorageTarget target) {
-    defaultSecretStorage = target;
+  void setDefaultCreationProvider(GenerativeProvider provider) {
+    defaultCreationProvider = provider;
+    final List<String> catalogIds = catalogFor(provider.value)
+        .map((DiscoveredModelInfo m) => m.modelId)
+        .toList();
+    if (catalogIds.isNotEmpty && !catalogIds.contains(defaultCreationModel)) {
+      defaultCreationModel = catalogIds.first;
+    }
+    final List<ReasoningEffort> allowed = supportedEffortsFor(
+      provider: provider.value,
+      modelName: defaultCreationModel,
+    );
+    if (!allowed.contains(defaultCreationEffort)) {
+      defaultCreationEffort = allowed.contains(ReasoningEffort.high)
+          ? ReasoningEffort.high
+          : (allowed.contains(ReasoningEffort.medium)
+              ? ReasoningEffort.medium
+              : allowed.first);
+    }
     notifyListeners();
   }
 
-  void setDefaultModelTier(ModelTier tier) {
-    defaultModelTier = tier;
-    final String activeProvider = useVertexAi
-        ? GenerativeProvider.vertexAi.value
-        : GenerativeProvider.geminiAiStudio.value;
-    final List<ReasoningEffort> allowed = supportedEffortsFor(provider: activeProvider);
-    if (!allowed.contains(defaultReasoningEffort)) {
-      defaultReasoningEffort = allowed.contains(ReasoningEffort.medium)
+  void setDefaultCreationModel(String model) {
+    defaultCreationModel = model;
+    final List<ReasoningEffort> allowed = supportedEffortsFor(
+      provider: defaultCreationProvider.value,
+      modelName: model,
+    );
+    if (!allowed.contains(defaultCreationEffort)) {
+      defaultCreationEffort = allowed.contains(ReasoningEffort.medium)
           ? ReasoningEffort.medium
           : allowed.first;
     }
     notifyListeners();
   }
 
-  void setDefaultReasoningEffort(ReasoningEffort effort) {
-    defaultReasoningEffort = effort;
+  void setDefaultCreationEffort(ReasoningEffort effort) {
+    defaultCreationEffort = effort;
     notifyListeners();
   }
 
-  void setOllamaBaseUrl(String value) {
-    ollamaBaseUrl = value;
+  void setDefaultRagProvider(GenerativeProvider provider) {
+    defaultRagProvider = provider;
+    final List<String> catalogIds = catalogFor(provider.value)
+        .map((DiscoveredModelInfo m) => m.modelId)
+        .toList();
+    if (catalogIds.isNotEmpty && !catalogIds.contains(defaultRagModel)) {
+      defaultRagModel = catalogIds.first;
+    }
+    final List<ReasoningEffort> allowed = supportedEffortsFor(
+      provider: provider.value,
+      modelName: defaultRagModel,
+    );
+    if (!allowed.contains(defaultRagEffort)) {
+      defaultRagEffort = allowed.contains(ReasoningEffort.medium)
+          ? ReasoningEffort.medium
+          : allowed.first;
+    }
+    notifyListeners();
+  }
+
+  void setDefaultRagModel(String model) {
+    defaultRagModel = model;
+    final List<ReasoningEffort> allowed = supportedEffortsFor(
+      provider: defaultRagProvider.value,
+      modelName: model,
+    );
+    if (!allowed.contains(defaultRagEffort)) {
+      defaultRagEffort = allowed.contains(ReasoningEffort.medium)
+          ? ReasoningEffort.medium
+          : allowed.first;
+    }
+    notifyListeners();
+  }
+
+  void setDefaultRagEffort(ReasoningEffort effort) {
+    defaultRagEffort = effort;
+    notifyListeners();
+  }
+
+  void setDefaultDecisionProvider(DecisionProvider provider) {
+    defaultDecisionProvider = provider;
+    final List<String> catalogIds = catalogFor(provider.value)
+        .map((DiscoveredModelInfo m) => m.modelId)
+        .toList();
+    if (catalogIds.isNotEmpty && !catalogIds.contains(defaultDecisionModel)) {
+      defaultDecisionModel = catalogIds.first;
+    }
+    notifyListeners();
+  }
+
+  void setDefaultDecisionModel(String model) {
+    defaultDecisionModel = model;
     notifyListeners();
   }
 
@@ -339,33 +456,13 @@ class ConfigurationViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setByokOpenaiBaseUrl(String value) {
-    byokOpenaiBaseUrl = value;
-    notifyListeners();
-  }
-
   void setByokDefaultModel(String value) {
     byokDefaultModel = value;
     notifyListeners();
   }
 
-  void setJevApiUrl(String value) {
-    jevApiUrl = value;
-    notifyListeners();
-  }
-
   void setUseVertexAi(bool value) {
     useVertexAi = value;
-    notifyListeners();
-  }
-
-  void setDefaultDeploymentTarget(DeploymentTarget target) {
-    defaultDeploymentTarget = target;
-    notifyListeners();
-  }
-
-  void setPortfolioDeploymentTarget(DeploymentTarget target) {
-    portfolioDeploymentTarget = target;
     notifyListeners();
   }
 
@@ -389,17 +486,21 @@ class ConfigurationViewModel extends ChangeNotifier {
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
         EndpointProbeRequest(
           provider: key,
-          endpointUrl: endpointUrl?.trim().isEmpty ?? true ? null : endpointUrl!.trim(),
-          modelName: modelName?.trim().isEmpty ?? true ? null : modelName!.trim(),
+          endpointUrl:
+              endpointUrl?.trim().isEmpty ?? true ? null : endpointUrl!.trim(),
+          modelName:
+              modelName?.trim().isEmpty ?? true ? null : modelName!.trim(),
           reasoningEffort: reasoningEffort,
-          testPrompt: testPrompt?.trim().isEmpty ?? true ? null : testPrompt!.trim(),
+          testPrompt:
+              testPrompt?.trim().isEmpty ?? true ? null : testPrompt!.trim(),
         ),
       );
       probeResults[key] = resp;
       if (resp.reachable && resp.models.isNotEmpty) {
         final List<String> modelIds =
             resp.models.map((DiscoveredModelInfo m) => m.modelId).toList();
-        if (key == 'ollama_local' && !modelIds.contains(ollamaDefaultModel.trim())) {
+        if (key == 'ollama_local' &&
+            !modelIds.contains(ollamaDefaultModel.trim())) {
           ollamaDefaultModel = modelIds.first;
         } else if (key == 'byok_openai_compatible' &&
             !modelIds.contains(byokDefaultModel.trim())) {

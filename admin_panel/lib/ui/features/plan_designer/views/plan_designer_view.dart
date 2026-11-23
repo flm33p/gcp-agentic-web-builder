@@ -2,22 +2,30 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../core/theme/admin_theme.dart';
+import '../../../core/utils/picked_local_file.dart';
+import '../../../core/utils/web_file_picker.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/plan_designer_view_model.dart';
 
-/// View 2 (`Revisar Plan`): Interactive `/plan` Review, Theme Preview, Section Manager & Bottom Build Publisher.
+/// View 2 (`Revisar Planes`): Persisted plans list (Abrir/Duplicar/Publicar/Eliminar),
+/// editable purpose per special function, automatic storage, simplified Evaluator card
+/// with reference files + collapsed "Avanzado" accordion, and Sandbox HTML as a plan block.
 class PlanDesignerView extends StatefulWidget {
   const PlanDesignerView({
     super.key,
     required this.viewModel,
     required this.onGoToWizard,
     required this.onSiteBuilt,
+    this.onGoToSites,
+    this.pickFilesOverride,
   });
 
   final PlanDesignerViewModel viewModel;
   final VoidCallback onGoToWizard;
   final ValueChanged<BuildSiteResponse> onSiteBuilt;
+  final VoidCallback? onGoToSites;
+  final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
 
   @override
   State<PlanDesignerView> createState() => _PlanDesignerViewState();
@@ -25,8 +33,18 @@ class PlanDesignerView extends StatefulWidget {
 
 class _PlanDesignerViewState extends State<PlanDesignerView> {
   final TextEditingController _customDomainController = TextEditingController();
-  final TextEditingController _newCollectionNameController = TextEditingController();
-  final TextEditingController _newCollectionPurposeController = TextEditingController();
+  final TextEditingController _newCollectionNameController =
+      TextEditingController();
+  final TextEditingController _newCollectionPurposeController =
+      TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.viewModel.loadPlans();
+    });
+  }
 
   @override
   void dispose() {
@@ -39,11 +57,67 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
   String _sectionTypeLabel(PlannedSectionType type) {
     return switch (type) {
       PlannedSectionType.catalogDb => 'Catálogo BD (0 Tokens)',
-      PlannedSectionType.decisionEvaluator => 'Evaluador System 1 (0 Output)',
-      PlannedSectionType.ragAssistant => 'Asistente RAG System 2',
+      PlannedSectionType.decisionEvaluator => 'Evaluador de Decisión (0 Output)',
+      PlannedSectionType.ragAssistant => 'Asistente Documental RAG',
       PlannedSectionType.mediaGallery => 'Galería Multimedia CDN',
       PlannedSectionType.sandboxHtml => 'Sandbox HTML Aislado',
     };
+  }
+
+  String _autoStorageSummary(SectionBlueprint sec) {
+    return switch (sec.sectionType) {
+      PlannedSectionType.catalogDb => 'Almacenamiento automático: Firestore (0 Tokens)',
+      PlannedSectionType.decisionEvaluator =>
+        'Almacenamiento automático: Edge / Evaluador 0 Output',
+      PlannedSectionType.ragAssistant =>
+        'Almacenamiento automático: Firestore Vector Search RAG',
+      PlannedSectionType.mediaGallery =>
+        'Almacenamiento automático: Cloud Storage CDN',
+      PlannedSectionType.sandboxHtml =>
+        'Almacenamiento automático: iframe Sandbox CSP Estricto',
+    };
+  }
+
+  Future<void> _attachReferenceFiles(String sectionId) async {
+    final Future<List<PickedLocalFile>> Function() picker =
+        widget.pickFilesOverride ??
+            () => pickLocalFiles(
+                  accept:
+                      '.pdf,.md,.markdown,.txt,.csv,.json,application/pdf,text/csv,application/json,text/plain',
+                );
+    final List<PickedLocalFile> files = await picker();
+    if (files.isNotEmpty) {
+      await widget.viewModel.attachReferenceFilesToSection(sectionId, files);
+    }
+  }
+
+  Future<void> _confirmDeletePlan(PlanSummary plan) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Eliminar plan guardado'),
+          content: Text(
+            '¿Seguro que deseas eliminar "${plan.siteTitle}" (${plan.blueprintId}) de Firestore?',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              key: const Key('confirm_delete_plan_button'),
+              style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Eliminar'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) {
+      await widget.viewModel.deletePlan(plan.blueprintId);
+    }
   }
 
   @override
@@ -53,53 +127,33 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
       builder: (BuildContext context, _) {
         final PlanDesignerViewModel vm = widget.viewModel;
         final SiteBlueprint? bp = vm.blueprint;
-        if (bp == null) {
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Card(
-                margin: const EdgeInsets.all(24),
-                child: Padding(
-                  padding: const EdgeInsets.all(28),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const Icon(Icons.architecture, size: 48, color: AdminColors.primary),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Ningún SiteBlueprint activo en Revisar Plan',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Configura un sitio y sus fuentes en "Crear Proyecto" y pulsa "Generar Plan de Arquitectura".',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AdminColors.textMuted),
-                      ),
-                      const SizedBox(height: 18),
-                      FilledButton.icon(
-                        onPressed: widget.onGoToWizard,
-                        icon: const Icon(Icons.arrow_back),
-                        label: const Text('Ir a Crear Proyecto'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(24),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1240),
+              constraints: const BoxConstraints(maxWidth: 1180),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  _buildHeader(context, bp),
+                  AdminPageHeader(
+                    title: 'Planes Guardados y Arquitectura',
+                    subtitle:
+                        'Abre, edita, duplica, publica o elimina planes persistidos en Firestore. Personaliza el propósito de cada función antes de generar el SiteSpec.',
+                    actions: <Widget>[
+                      OutlinedButton.icon(
+                        key: const Key('refresh_plans_button'),
+                        onPressed: vm.isLoadingPlans ? null : vm.loadPlans,
+                        icon: const Icon(Icons.refresh, size: 16),
+                        label: const Text('Actualizar Planes'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: widget.onGoToWizard,
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('Nuevo Plan'),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 16),
                   if (vm.errorMessage != null) ...<Widget>[
                     AdminStatusBanner(
@@ -117,23 +171,29 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (vm.buildResult != null) ...<Widget>[
-                    _buildResultBanner(context, vm.buildResult!),
+                  _buildPersistedPlansCard(vm, bp),
+                  const SizedBox(height: 18),
+                  if (bp == null)
+                    _buildNoPlanSelectedCard()
+                  else ...<Widget>[
+                    if (vm.buildResult != null) ...<Widget>[
+                      _buildResultBanner(vm.buildResult!),
+                      const SizedBox(height: 16),
+                    ],
+                    _buildBlueprintSummaryCard(vm, bp),
                     const SizedBox(height: 16),
+                    ThemePreviewCard(
+                      selectedTheme: bp.recommendedTheme,
+                      siteTitle: bp.siteTitle,
+                      onThemeSelected: vm.updateTheme,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildSectionsAndWidgetsPanel(vm, bp),
+                    const SizedBox(height: 16),
+                    _buildCollectionsAndRagPanel(vm, bp),
+                    const SizedBox(height: 20),
+                    _buildBottomApproveBar(vm, bp),
                   ],
-                  _buildBlueprintSummaryCard(context, vm, bp),
-                  const SizedBox(height: 16),
-                  ThemePreviewCard(
-                    selectedTheme: bp.recommendedTheme,
-                    siteTitle: bp.siteTitle,
-                    onThemeSelected: vm.updateTheme,
-                  ),
-                  const SizedBox(height: 16),
-                  _buildSectionsAndWidgetsPanel(context, vm, bp),
-                  const SizedBox(height: 16),
-                  _buildCollectionsAndRagPanel(context, vm, bp),
-                  const SizedBox(height: 24),
-                  _buildBottomApproveBar(context, vm, bp),
                 ],
               ),
             ),
@@ -143,256 +203,394 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
     );
   }
 
-  Widget _buildHeader(
-    BuildContext context,
-    SiteBlueprint bp,
+  Widget _buildPersistedPlansCard(
+    PlanDesignerViewModel vm,
+    SiteBlueprint? activeBp,
   ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Text(
-              'Revisar Plan · ${bp.siteTitle}',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-            ),
-            AdminTagChip(
-              label: 'Topología: ${bp.deploymentTarget.value}',
-              color: AdminColors.primary,
-              icon: Icons.cloud_done_outlined,
-            ),
-            AdminTagChip(
-              label: 'Coste Estimado: \$${bp.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
-              color: AdminColors.accent,
-              icon: Icons.savings_outlined,
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Blueprint ${bp.blueprintId} · Subdominio ${bp.subdomain}.tudominio.com · Previsualiza el tema visual, revisa las secciones recomendadas por la IA y ajusta los motores preconfigurados antes de aprobar el plan al final.',
-          style: const TextStyle(color: AdminColors.textMuted),
-        ),
-      ],
+    return AdminSectionCard(
+      key: const Key('persisted_plans_card'),
+      title: 'Planes Guardados en Firestore',
+      countBadge: '${vm.plans.length}',
+      subtitle:
+          'Selecciona un plan para editar sus secciones, propósito y archivos de referencia, o duplícalo/publícalo directamente.',
+      icon: Icons.folder_copy_outlined,
+      iconColor: AdminColors.primarySoft,
+      child: vm.isLoadingPlans && vm.plans.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          : vm.plans.isEmpty
+              ? const Text(
+                  'Aún no hay planes persistidos. Genera uno desde "Crear Proyecto".',
+                  style: TextStyle(color: AdminColors.textMuted),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: List<Widget>.generate(vm.plans.length, (int i) {
+                    final PlanSummary p = vm.plans[i];
+                    final bool isActive =
+                        activeBp?.blueprintId == p.blueprintId;
+                    return Container(
+                      key: Key('plan_row_${p.blueprintId}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? AdminColors.surfaceHighlight
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border(
+                          bottom: i == vm.plans.length - 1
+                              ? BorderSide.none
+                              : const BorderSide(color: AdminColors.borderSubtle),
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 10,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              AdminInitialsAvatar(label: p.siteTitle, size: 34),
+                              const SizedBox(width: 12),
+                              Flexible(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 420),
+                                  child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: <Widget>[
+                                        Text(
+                                          p.siteTitle,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                        if (isActive)
+                                          const AdminTagChip(
+                                            label: 'Editando',
+                                            color: AdminColors.primarySoft,
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${p.siteId} · subdominio: ${p.subdomain} · ${p.sectionsCount} secciones · ${p.sourcesCount} fuentes',
+                                      style: const TextStyle(
+                                        color: AdminColors.textMuted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              ),
+                            ],
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              AdminTagChip(
+                                label: p.recommendedTheme.value,
+                                color: AdminColors.primarySoft,
+                              ),
+                              AdminTagChip(
+                                label: p.hasPublishedSite
+                                    ? 'Publicado'
+                                    : 'Borrador',
+                                color: p.hasPublishedSite
+                                    ? AdminColors.accent
+                                    : AdminColors.warning,
+                              ),
+                              OutlinedButton.icon(
+                                key: Key('open_plan_${p.blueprintId}'),
+                                onPressed: vm.isLoadingPlans
+                                    ? null
+                                    : () => vm.openPlan(p.blueprintId),
+                                icon: const Icon(Icons.edit_outlined, size: 15),
+                                label: const Text('Abrir'),
+                              ),
+                              OutlinedButton.icon(
+                                key: Key('duplicate_plan_${p.blueprintId}'),
+                                onPressed: vm.isLoadingPlans
+                                    ? null
+                                    : () => vm.duplicatePlan(p.blueprintId),
+                                icon: const Icon(Icons.copy_outlined, size: 15),
+                                label: const Text('Duplicar'),
+                              ),
+                              FilledButton.tonalIcon(
+                                key: Key('publish_plan_${p.blueprintId}'),
+                                onPressed: vm.isBuilding
+                                    ? null
+                                    : () async {
+                                        final BuildSiteResponse? resp =
+                                            await vm.publishPlanById(
+                                          p.blueprintId,
+                                        );
+                                        if (resp != null && mounted) {
+                                          widget.onSiteBuilt(resp);
+                                        }
+                                      },
+                                icon: const Icon(
+                                  Icons.rocket_launch_outlined,
+                                  size: 15,
+                                ),
+                                label: const Text('Publicar'),
+                              ),
+                              AdminDangerIconButton(
+                                key: Key('delete_plan_${p.blueprintId}'),
+                                tooltip: 'Eliminar plan',
+                                onPressed: vm.isLoadingPlans
+                                    ? null
+                                    : () => _confirmDeletePlan(p),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ),
     );
   }
 
-  Widget _buildResultBanner(BuildContext context, BuildSiteResponse res) {
+  Widget _buildNoPlanSelectedCard() {
     return Card(
-      color: AdminColors.accent.withValues(alpha: 0.08),
       child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        padding: const EdgeInsets.all(28),
+        child: Column(
           children: <Widget>[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  'Publicado: ${res.siteSpec.specId} (v${res.siteSpec.version}) · ${res.siteSpec.deploymentTarget.value}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AdminColors.accent,
-                  ),
-                ),
-                Text(
-                  'Colecciones: ${res.collectionsProvisioned.join(", ")} · Índices RAG: ${res.ragIndexesConfigured.join(", ")} · Multimedia: ${res.siteSpec.mediaCatalogue.length} archivos',
-                  style: const TextStyle(color: AdminColors.textMuted, fontSize: 13),
-                ),
-              ],
+            const Icon(
+              Icons.architecture_outlined,
+              size: 42,
+              color: AdminColors.primarySoft,
             ),
-            AdminTagChip(
-              label: res.telegramNotified ? 'Telegram Notificado' : 'Build Local',
-              icon: Icons.send_outlined,
-              color: AdminColors.accent,
+            const SizedBox(height: 10),
+            const Text(
+              'Selecciona un plan guardado arriba o crea uno nuevo',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Desde aquí puedes editar texto de propósito, adjuntar referencias al Evaluador y publicar la web en 1 clic.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AdminColors.textMuted, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: widget.onGoToWizard,
+              icon: const Icon(Icons.add_box_outlined),
+              label: const Text('Ir a Crear Proyecto'),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildResultBanner(BuildSiteResponse res) {
+    return AdminAccentFrame(
+      borderColor: AdminColors.accent,
+      backgroundColor: AdminColors.accent.withValues(alpha: 0.08),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Publicado: ${res.siteSpec.specId} (v${res.siteSpec.version}) · ${res.siteSpec.deploymentTarget.value}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AdminColors.accent,
+                ),
+              ),
+              Text(
+                'Colecciones: ${res.collectionsProvisioned.join(", ")} · Índices RAG: ${res.ragIndexesConfigured.join(", ")} · Multimedia: ${res.siteSpec.mediaCatalogue.length} archivos',
+                style: const TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              AdminTagChip(
+                label: res.telegramNotified ? 'Telegram Notificado' : 'Build Local',
+                icon: Icons.send_outlined,
+                color: AdminColors.accent,
+              ),
+              if (widget.onGoToSites != null)
+                OutlinedButton.icon(
+                  key: const Key('go_to_sites_after_build_button'),
+                  onPressed: widget.onGoToSites,
+                  icon: const Icon(Icons.public_outlined, size: 16),
+                  label: const Text('Ver en Mis Sitios Web'),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildBlueprintSummaryCard(
-    BuildContext context,
     PlanDesignerViewModel vm,
     SiteBlueprint bp,
   ) {
-    final int enabledCount = bp.sections.where((SectionBlueprint s) => s.enabled).length;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                AdminTagChip(
-                  label: '$enabledCount/${bp.sections.length} Secciones Activas',
-                  color: AdminColors.primary,
+    final int enabledCount =
+        bp.sections.where((SectionBlueprint s) => s.enabled).length;
+    return AdminSectionCard(
+      title: 'Editando Plan · ${bp.siteTitle}',
+      subtitle: 'blueprint_id: ${bp.blueprintId} · site_id: ${bp.siteId}',
+      icon: Icons.architecture_outlined,
+      headerTrailing: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: <Widget>[
+          AdminTagChip(
+            label: '$enabledCount/${bp.sections.length} Secciones Activas',
+            color: AdminColors.primarySoft,
+          ),
+          AdminTagChip(
+            label: '\$${bp.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
+            color: AdminColors.accent,
+            icon: Icons.savings_outlined,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            bp.plannerRationale,
+            style: const TextStyle(color: AdminColors.textSecondary, fontSize: 13),
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final bool narrow = box.maxWidth < 760;
+              final List<Widget> controls = <Widget>[
+                AdminLabeledDropdown<DeploymentTarget>(
+                  labelText: 'Topología de Despliegue',
+                  value: bp.deploymentTarget,
+                  items: <DropdownMenuItem<DeploymentTarget>>[
+                    for (final DeploymentTarget dt in DeploymentTarget.values)
+                      DropdownMenuItem<DeploymentTarget>(
+                        value: dt,
+                        child: Text(dt.value),
+                      ),
+                  ],
+                  onChanged: (DeploymentTarget? dt) {
+                    if (dt != null) {
+                      vm.updateDeploymentTarget(dt);
+                    }
+                  },
                 ),
-                AdminTagChip(
-                  label: '${bp.collections.length} Colecciones BD (0 Tokens)',
-                  color: AdminColors.warning,
+                TextField(
+                  controller: _customDomainController,
+                  decoration: const InputDecoration(
+                    labelText: 'Dominio personalizado (opcional)',
+                    hintText: 'portfolio.miweb.dev',
+                  ),
+                  onChanged: vm.setCustomDomain,
                 ),
-                AdminTagChip(
-                  label: '${bp.ragIndexes.length} Índices RAG',
-                  color: AdminColors.primary,
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Publicar inmediatamente'),
+                  value: vm.publishImmediately,
+                  onChanged: vm.setPublishImmediately,
                 ),
-                AdminTagChip(
-                  label:
-                      '${bp.sources.where((ContextSource s) => s.sourceType == SourceType.mediaAsset).length} Activos Multimedia CDN',
-                  color: AdminColors.accent,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Racional del Agente Planeador:',
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              bp.plannerRationale,
-              style: const TextStyle(color: AdminColors.textMuted),
-            ),
-            const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints box) {
-                final bool narrow = box.maxWidth < 760;
-                final List<Widget> controls = <Widget>[
-                  AdminLabeledDropdown<DeploymentTarget>(
-                    labelText: 'Topología de Despliegue',
-                    value: bp.deploymentTarget,
-                    items: <DropdownMenuItem<DeploymentTarget>>[
-                      for (final DeploymentTarget dt in DeploymentTarget.values)
-                        DropdownMenuItem<DeploymentTarget>(value: dt, child: Text(dt.value)),
-                    ],
-                    onChanged: (DeploymentTarget? dt) {
-                      if (dt != null) {
-                        vm.updateDeploymentTarget(dt);
-                      }
-                    },
-                  ),
-                  TextField(
-                    controller: _customDomainController,
-                    decoration: const InputDecoration(
-                      labelText: 'Dominio personalizado (opcional)',
-                      hintText: 'portfolio.miweb.dev',
-                    ),
-                    onChanged: vm.setCustomDomain,
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Publicar inmediatamente'),
-                    value: vm.publishImmediately,
-                    onChanged: vm.setPublishImmediately,
-                  ),
-                ];
-                if (narrow) {
-                  return Column(
-                    children: <Widget>[
-                      controls[0],
-                      const SizedBox(height: 10),
-                      controls[1],
-                      const SizedBox(height: 6),
-                      controls[2],
-                    ],
-                  );
-                }
-                return Row(
+              ];
+              if (narrow) {
+                return Column(
                   children: <Widget>[
-                    Expanded(child: controls[0]),
-                    const SizedBox(width: 12),
-                    Expanded(child: controls[1]),
-                    const SizedBox(width: 12),
-                    Expanded(child: controls[2]),
+                    controls[0],
+                    const SizedBox(height: 10),
+                    controls[1],
+                    const SizedBox(height: 6),
+                    controls[2],
                   ],
                 );
-              },
-            ),
-          ],
-        ),
+              }
+              return Row(
+                children: <Widget>[
+                  Expanded(child: controls[0]),
+                  const SizedBox(width: 12),
+                  Expanded(child: controls[1]),
+                  const SizedBox(width: 12),
+                  Expanded(child: controls[2]),
+                ],
+              );
+            },
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildSectionsAndWidgetsPanel(
-    BuildContext context,
     PlanDesignerViewModel vm,
     SiteBlueprint bp,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const Text(
-          'Secciones Recomendadas por la IA y Selectores de Motor Preconfigurados',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Activa, desactiva o añade secciones al plan. Los proveedores mostrados en cada widget corresponden a las opciones habilitadas en la pestaña "Configuración".',
-          style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          color: AdminColors.surfaceElevated,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Mapa Rápido de Secciones Disponibles (clic para añadir o activar/desactivar):',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        AdminSectionCard(
+          title: 'Bloques y Funciones Especiales del Plan',
+          subtitle:
+              'Almacenamiento 100% automático. Añade o activa bloques (incluyendo Sandbox HTML como bloque del plan) y define el propósito editable de cada función.',
+          icon: Icons.view_quilt_outlined,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: PlannedSectionType.values.map((PlannedSectionType st) {
+              SectionBlueprint? existing;
+              for (final SectionBlueprint sec in bp.sections) {
+                if (sec.sectionType == st) {
+                  existing = sec;
+                  break;
+                }
+              }
+              final bool isActive = existing != null && existing.enabled;
+              return FilterChip(
+                key: Key('section_type_chip_${st.value}'),
+                label: Text(
+                  existing != null && existing.recommendedByAi
+                      ? '${_sectionTypeLabel(st)} ★ IA'
+                      : _sectionTypeLabel(st),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: PlannedSectionType.values.map((PlannedSectionType st) {
-                    SectionBlueprint? existing;
-                    for (final SectionBlueprint sec in bp.sections) {
-                      if (sec.sectionType == st) {
-                        existing = sec;
-                        break;
-                      }
-                    }
-                    final bool isActive = existing != null && existing.enabled;
-                    return FilterChip(
-                      key: Key('section_type_chip_${st.value}'),
-                      label: Text(
-                        existing != null && existing.recommendedByAi
-                            ? '${_sectionTypeLabel(st)} ★ IA'
-                            : _sectionTypeLabel(st),
-                      ),
-                      selected: isActive,
-                      onSelected: (bool selected) {
-                        if (existing == null) {
-                          vm.addOrEnableSectionByType(st);
-                        } else {
-                          vm.toggleSectionEnabled(existing.sectionId, selected);
-                        }
-                      },
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
+                selected: isActive,
+                onSelected: (bool selected) {
+                  if (existing == null) {
+                    vm.addOrEnableSectionByType(st);
+                  } else {
+                    vm.toggleSectionEnabled(existing.sectionId, selected);
+                  }
+                },
+              );
+            }).toList(),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         ...bp.sections.map((SectionBlueprint sec) {
           return Opacity(
             opacity: sec.enabled ? 1.0 : 0.55,
@@ -403,147 +601,175 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 10,
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Wrap(
-                              spacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: <Widget>[
-                                Text(
-                                  '${sec.order + 1}. ${sec.titleEs} / ${sec.titleEn}',
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                AdminTagChip(
-                                  label: sec.recommendedByAi
-                                      ? 'Recomendado por IA'
-                                      : 'Añadido Manualmente',
-                                  color: sec.recommendedByAi
-                                      ? AdminColors.accent
-                                      : AdminColors.primary,
-                                  icon: sec.recommendedByAi
-                                      ? Icons.auto_awesome
-                                      : Icons.touch_app_outlined,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'section_id: ${sec.sectionId} · tipo: ${sec.sectionType.value} · layout: ${sec.layoutVariant}',
-                              style: const TextStyle(
-                                color: AdminColors.textMuted,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Switch(
-                                  key: Key('toggle_section_${sec.sectionId}'),
-                                  value: sec.enabled,
-                                  onChanged: (bool val) =>
-                                      vm.toggleSectionEnabled(sec.sectionId, val),
-                                ),
-                                Text(sec.enabled ? 'Activa' : 'Omitida'),
-                              ],
-                            ),
-                            const SizedBox(width: 12),
-                            SizedBox(
-                              width: 220,
-                              child: AdminLabeledDropdown<StorageStrategy>(
-                                labelText: 'Almacenamiento',
-                                value: sec.storageStrategy,
-                                items: <DropdownMenuItem<StorageStrategy>>[
-                                  for (final StorageStrategy st in StorageStrategy.values)
-                                    DropdownMenuItem<StorageStrategy>(
-                                      value: st,
-                                      child: Text(st.value),
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 10,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: <Widget>[
+                                  Text(
+                                    '${sec.order + 1}. ${sec.titleEs} / ${sec.titleEn}',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
                                     ),
+                                  ),
+                                  AdminTagChip(
+                                    label: sec.recommendedByAi
+                                        ? 'Recomendado por IA'
+                                        : 'Manual',
+                                    color: sec.recommendedByAi
+                                        ? AdminColors.accent
+                                        : AdminColors.primarySoft,
+                                    icon: sec.recommendedByAi
+                                        ? Icons.auto_awesome
+                                        : Icons.touch_app_outlined,
+                                  ),
+                                  AdminTagChip(
+                                    label: _autoStorageSummary(sec),
+                                    color: AdminColors.textMuted,
+                                  ),
                                 ],
-                                onChanged: (StorageStrategy? st) {
-                                  if (st != null) {
-                                    vm.updateSectionStorageStrategy(sec.sectionId, st);
-                                  }
-                                },
                               ),
-                            ),
-                          ],
-                        ),
-                      ],
+                              const SizedBox(height: 4),
+                              Text(
+                                'section_id: ${sec.sectionId} · tipo: ${sec.sectionType.value} · layout: ${sec.layoutVariant}',
+                                style: const TextStyle(
+                                  color: AdminColors.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Switch(
+                                key: Key('toggle_section_${sec.sectionId}'),
+                                value: sec.enabled,
+                                onChanged: (bool val) =>
+                                    vm.toggleSectionEnabled(sec.sectionId, val),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                sec.enabled ? 'Activa' : 'Omitida',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    SwitchListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Permitir modo Sandbox iframe HTML aislado'),
-                      value: sec.sandboxHtmlAllowed,
-                      onChanged: (bool val) =>
-                          vm.updateSectionSandboxHtml(sec.sectionId, val),
+                    const SizedBox(height: 14),
+                    _SectionPurposeField(
+                      fieldKey: Key('section_purpose_${sec.sectionId}'),
+                      blueprintId: bp.blueprintId,
+                      sectionId: sec.sectionId,
+                      initialValue: sec.purposeInstructions,
+                      labelText:
+                          'Propósito editable de ${_sectionTypeLabel(sec.sectionType)}',
+                      onChanged: (String text) =>
+                          vm.updateSectionPurpose(sec.sectionId, text),
                     ),
-                    const Divider(height: 18),
+                    const SizedBox(height: 14),
                     ...sec.widgets.map((WidgetBlueprint widgetSpec) {
-                      final InferenceBinding? binding = vm.bindingForWidget(widgetSpec);
-                      return _WidgetBindingEditorCard(
-                        widgetSpec: widgetSpec,
-                        binding: binding,
-                        enabledGenerativeProviders: vm.enabledGenerativeProviderIds,
-                        enabledDecisionProviders: vm.enabledDecisionProviderIds,
-                        modelCatalog: binding == null
-                            ? const <DiscoveredModelInfo>[]
-                            : vm.catalogForProvider(binding.primaryProvider),
-                        allowedEfforts: binding == null
-                            ? const <ReasoningEffort>[ReasoningEffort.medium]
-                            : vm.allowedEffortsForBinding(binding),
-                        isProbingEndpoint: binding != null &&
-                            vm.isProbingProvider(binding.primaryProvider),
-                        probeResult: binding == null
-                            ? null
-                            : vm.probeResultFor(binding.primaryProvider),
-                        onEngineChanged: (InferenceEngineType eng) =>
-                            vm.updateWidgetEngine(widgetSpec.widgetId, eng),
-                        onProviderChanged: binding == null
-                            ? null
-                            : (String p) => vm.updateBindingProvider(binding, p),
-                        onModelChanged: binding == null
-                            ? null
-                            : (String m) => vm.updateBindingModel(binding, m),
-                        onEffortChanged: binding == null
-                            ? null
-                            : (ReasoningEffort eff) =>
-                                vm.updateBindingReasoningEffort(binding, eff),
-                        onProbeEndpoint: binding == null
-                            ? null
-                            : () => vm.probeBindingEndpoint(
-                                  binding.primaryProvider,
-                                  modelName: binding.modelName,
-                                ),
-                        onByokChanged: binding == null
-                            ? null
-                            : (bool v) => vm.toggleBindingVisitorByok(binding, v),
-                        onAddDecisionQuestion: binding == null
-                            ? null
-                            : (String qId, DecisionQuestionType type, String instr) =>
-                                vm.addDecisionQuestion(
-                                  binding: binding,
-                                  questionId: qId,
-                                  type: type,
-                                  instructions: instr,
-                                ),
-                      );
+                      final InferenceBinding? binding =
+                          vm.bindingForWidget(widgetSpec);
+                      if (sec.sectionType == PlannedSectionType.decisionEvaluator) {
+                        return _EvaluatorSectionEditor(
+                          section: sec,
+                          widgetSpec: widgetSpec,
+                          binding: binding,
+                          enabledDecisionProviders: vm.enabledDecisionProviderIds,
+                          modelCatalog: binding == null
+                              ? const <DiscoveredModelInfo>[]
+                              : vm.catalogForProvider(binding.primaryProvider),
+                          isProbingEndpoint: binding != null &&
+                              vm.isProbingProvider(binding.primaryProvider),
+                          probeResult: binding == null
+                              ? null
+                              : vm.probeResultFor(binding.primaryProvider),
+                          onProviderChanged: binding == null
+                              ? null
+                              : (String p) => vm.updateBindingProvider(binding, p),
+                          onModelChanged: binding == null
+                              ? null
+                              : (String m) => vm.updateBindingModel(binding, m),
+                          onProbeEndpoint: binding == null
+                              ? null
+                              : () => vm.probeBindingEndpoint(
+                                    binding.primaryProvider,
+                                    modelName: binding.modelName,
+                                  ),
+                          onAttachReferenceFiles: () =>
+                              _attachReferenceFiles(sec.sectionId),
+                          onRemoveReferenceSource: (String srcId) =>
+                              vm.removeReferenceSourceFromSection(
+                            sec.sectionId,
+                            srcId,
+                          ),
+                          onAddDecisionQuestion: binding == null
+                              ? null
+                              : (String qId, DecisionQuestionType type,
+                                      String instr) =>
+                                  vm.addDecisionQuestion(
+                                    binding: binding,
+                                    questionId: qId,
+                                    type: type,
+                                    instructions: instr,
+                                  ),
+                          onRemoveDecisionQuestion: binding == null
+                              ? null
+                              : (String qId) =>
+                                  vm.removeDecisionQuestion(binding, qId),
+                        );
+                      }
+                      if (sec.sectionType == PlannedSectionType.ragAssistant) {
+                        return _RagWidgetEditorCard(
+                          widgetSpec: widgetSpec,
+                          binding: binding,
+                          enabledGenerativeProviders:
+                              vm.enabledGenerativeProviderIds,
+                          modelCatalog: binding == null
+                              ? const <DiscoveredModelInfo>[]
+                              : vm.catalogForProvider(binding.primaryProvider),
+                          allowedEfforts: binding == null
+                              ? const <ReasoningEffort>[ReasoningEffort.medium]
+                              : vm.allowedEffortsForBinding(binding),
+                          isProbingEndpoint: binding != null &&
+                              vm.isProbingProvider(binding.primaryProvider),
+                          probeResult: binding == null
+                              ? null
+                              : vm.probeResultFor(binding.primaryProvider),
+                          onProviderChanged: binding == null
+                              ? null
+                              : (String p) => vm.updateBindingProvider(binding, p),
+                          onModelChanged: binding == null
+                              ? null
+                              : (String m) => vm.updateBindingModel(binding, m),
+                          onEffortChanged: binding == null
+                              ? null
+                              : (ReasoningEffort eff) =>
+                                  vm.updateBindingReasoningEffort(binding, eff),
+                          onProbeEndpoint: binding == null
+                              ? null
+                              : () => vm.probeBindingEndpoint(
+                                    binding.primaryProvider,
+                                    modelName: binding.modelName,
+                                  ),
+                        );
+                      }
+                      return _StaticBlockSummaryCard(widgetSpec: widgetSpec);
                     }),
                   ],
                 ),
@@ -556,114 +782,113 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
   }
 
   Widget _buildCollectionsAndRagPanel(
-    BuildContext context,
     PlanDesignerViewModel vm,
     SiteBlueprint bp,
   ) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
         final bool wide = box.maxWidth >= 900;
-        final Widget collectionsCard = Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Colecciones Dinámicas en Firestore (0 Tokens)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 10),
-                ...bp.collections.map((FirestoreCollectionSchema col) {
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.table_chart_outlined, color: AdminColors.accent),
-                    title: Text('${col.collectionName} (${col.fields.length} campos)'),
-                    subtitle: Text(
-                      '${col.firestorePathTemplate} · ${col.purpose}',
-                      style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                      onPressed: () => vm.removeCollection(col.collectionName),
-                    ),
-                  );
-                }),
-                const Divider(height: 20),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        key: const Key('new_collection_name'),
-                        controller: _newCollectionNameController,
-                        decoration: const InputDecoration(
-                          labelText: 'Nueva colección (ej. laptops)',
-                        ),
+        final Widget collectionsCard = AdminSectionCard(
+          title: 'Colecciones Dinámicas en Firestore (0 Tokens)',
+          countBadge: '${bp.collections.length}',
+          icon: Icons.table_chart_outlined,
+          iconColor: AdminColors.accent,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              ...bp.collections.map((FirestoreCollectionSchema col) {
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.table_chart_outlined,
+                    color: AdminColors.accent,
+                  ),
+                  title: Text('${col.collectionName} (${col.fields.length} campos)'),
+                  subtitle: Text(
+                    '${col.firestorePathTemplate} · ${col.purpose}',
+                    style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                  ),
+                  trailing: AdminDangerIconButton(
+                    tooltip: 'Eliminar colección',
+                    onPressed: () => vm.removeCollection(col.collectionName),
+                  ),
+                );
+              }),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Divider(),
+              ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      key: const Key('new_collection_name'),
+                      controller: _newCollectionNameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nueva colección (ej. laptops)',
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _newCollectionPurposeController,
-                        decoration: const InputDecoration(
-                          labelText: 'Propósito en Firestore',
-                        ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: _newCollectionPurposeController,
+                      decoration: const InputDecoration(
+                        labelText: 'Propósito en Firestore',
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonal(
-                      key: const Key('add_collection_button'),
-                      onPressed: () {
-                        vm.addCollection(
-                          collectionName: _newCollectionNameController.text,
-                          purpose: _newCollectionPurposeController.text,
-                        );
-                        _newCollectionNameController.clear();
-                        _newCollectionPurposeController.clear();
-                      },
-                      child: const Text('Añadir'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    key: const Key('add_collection_button'),
+                    onPressed: () {
+                      vm.addCollection(
+                        collectionName: _newCollectionNameController.text,
+                        purpose: _newCollectionPurposeController.text,
+                      );
+                      _newCollectionNameController.clear();
+                      _newCollectionPurposeController.clear();
+                    },
+                    child: const Text('Añadir'),
+                  ),
+                ],
+              ),
+            ],
           ),
         );
 
-        final Widget ragCard = Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text(
-                  'Índices Vectoriales (Firestore Vector Search RAG)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 10),
-                if (bp.ragIndexes.isEmpty)
-                  const Text(
-                    'Sin índices RAG configurados.',
-                    style: TextStyle(color: AdminColors.textMuted),
-                  )
-                else
-                  ...bp.ragIndexes.map((RagIndexConfig idx) {
+        final Widget ragCard = AdminSectionCard(
+          title: 'Índices Vectoriales (Firestore Vector Search RAG)',
+          countBadge: '${bp.ragIndexes.length}',
+          icon: Icons.hub_outlined,
+          iconColor: AdminColors.primarySoft,
+          child: bp.ragIndexes.isEmpty
+              ? const Text(
+                  'Sin índices RAG configurados.',
+                  style: TextStyle(color: AdminColors.textMuted),
+                )
+              : Column(
+                  children: bp.ragIndexes.map((RagIndexConfig idx) {
                     return ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.hub_outlined, color: AdminColors.primary),
+                      leading: const Icon(
+                        Icons.hub_outlined,
+                        color: AdminColors.primarySoft,
+                      ),
                       title: Text('${idx.indexId} · ${idx.embeddingModel}'),
                       subtitle: Text(
                         '${idx.dimensions} dims · ${idx.distanceMeasure.value} · top_k=${idx.topKDefault} · fuentes=${idx.sourceIds.length}',
-                        style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                        style: const TextStyle(
+                          color: AdminColors.textMuted,
+                          fontSize: 12,
+                        ),
                       ),
                     );
-                  }),
-              ],
-            ),
-          ),
+                  }).toList(),
+                ),
         );
 
         if (wide) {
@@ -688,120 +913,187 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
   }
 
   Widget _buildBottomApproveBar(
-    BuildContext context,
     PlanDesignerViewModel vm,
     SiteBlueprint bp,
   ) {
-    final int enabledCount = bp.sections.where((SectionBlueprint s) => s.enabled).length;
-    return Card(
-      color: AdminColors.surfaceElevated,
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Wrap(
-          spacing: 16,
-          runSpacing: 12,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  '¿Aprobar Plan "${bp.siteTitle}" y publicar SiteSpec?',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                ),
-                Text(
-                  'Tema: ${bp.recommendedTheme.value} · Secciones activas: $enabledCount · Despliegue: ${bp.deploymentTarget.value}',
-                  style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
-                ),
-              ],
-            ),
-            FilledButton.icon(
-              key: const Key('approve_and_build_button'),
-              onPressed: vm.isBuilding
-                  ? null
-                  : () async {
-                      final BuildSiteResponse? resp = await vm.approveAndBuild();
-                      if (resp != null && mounted) {
-                        widget.onSiteBuilt(resp);
-                      }
-                    },
-              icon: vm.isBuilding
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.rocket_launch_outlined),
-              label: Text(
-                vm.isBuilding ? 'Publicando SiteSpec...' : 'Aprobar Plan y Publicar Web',
+    final int enabledCount =
+        bp.sections.where((SectionBlueprint s) => s.enabled).length;
+    return AdminAccentFrame(
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 12,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Plan "${bp.siteTitle}"',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
-            ),
-          ],
-        ),
+              Text(
+                'Tema: ${bp.recommendedTheme.value} · Secciones activas: $enabledCount · Despliegue: ${bp.deploymentTarget.value}',
+                style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: <Widget>[
+              OutlinedButton.icon(
+                key: const Key('save_plan_changes_button'),
+                onPressed: vm.isSavingPlan || vm.isBuilding
+                    ? null
+                    : vm.saveCurrentPlan,
+                icon: vm.isSavingPlan
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save_outlined, size: 17),
+                label: const Text('Guardar Cambios'),
+              ),
+              FilledButton.icon(
+                key: const Key('approve_and_build_button'),
+                onPressed: vm.isBuilding
+                    ? null
+                    : () async {
+                        final BuildSiteResponse? resp =
+                            await vm.approveAndBuild();
+                        if (resp != null && mounted) {
+                          widget.onSiteBuilt(resp);
+                        }
+                      },
+                icon: vm.isBuilding
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.rocket_launch_outlined),
+                label: Text(
+                  vm.isBuilding
+                      ? 'Publicando SiteSpec...'
+                      : 'Aprobar Plan y Publicar Web',
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-class _WidgetBindingEditorCard extends StatelessWidget {
-  const _WidgetBindingEditorCard({
-    required this.widgetSpec,
-    required this.binding,
-    required this.enabledGenerativeProviders,
-    required this.enabledDecisionProviders,
-    required this.modelCatalog,
-    required this.allowedEfforts,
-    required this.isProbingEndpoint,
-    required this.probeResult,
-    required this.onEngineChanged,
-    required this.onProviderChanged,
-    required this.onModelChanged,
-    required this.onEffortChanged,
-    required this.onProbeEndpoint,
-    required this.onByokChanged,
-    required this.onAddDecisionQuestion,
+class _SectionPurposeField extends StatefulWidget {
+  const _SectionPurposeField({
+    required this.fieldKey,
+    required this.blueprintId,
+    required this.sectionId,
+    required this.initialValue,
+    required this.labelText,
+    required this.onChanged,
   });
 
-  final WidgetBlueprint widgetSpec;
-  final InferenceBinding? binding;
-  final List<String> enabledGenerativeProviders;
-  final List<String> enabledDecisionProviders;
-  final List<DiscoveredModelInfo> modelCatalog;
-  final List<ReasoningEffort> allowedEfforts;
-  final bool isProbingEndpoint;
-  final EndpointProbeResponse? probeResult;
-  final ValueChanged<InferenceEngineType> onEngineChanged;
-  final ValueChanged<String>? onProviderChanged;
-  final ValueChanged<String>? onModelChanged;
-  final ValueChanged<ReasoningEffort>? onEffortChanged;
-  final VoidCallback? onProbeEndpoint;
-  final ValueChanged<bool>? onByokChanged;
-  final void Function(String qId, DecisionQuestionType type, String instructions)?
-      onAddDecisionQuestion;
+  final Key fieldKey;
+  final String blueprintId;
+  final String sectionId;
+  final String initialValue;
+  final String labelText;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_SectionPurposeField> createState() => _SectionPurposeFieldState();
+}
+
+class _SectionPurposeFieldState extends State<_SectionPurposeField> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SectionPurposeField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.blueprintId != widget.blueprintId ||
+        oldWidget.sectionId != widget.sectionId ||
+        (oldWidget.initialValue != widget.initialValue &&
+            _controller.text != widget.initialValue)) {
+      _controller.text = widget.initialValue;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final List<String> genOptions = enabledGenerativeProviders.isNotEmpty
-        ? enabledGenerativeProviders
-        : PrimaryProviderConstants.generativeProviders;
+    return TextField(
+      key: widget.fieldKey,
+      controller: _controller,
+      maxLines: 2,
+      decoration: InputDecoration(
+        labelText: widget.labelText,
+        hintText: 'Describe qué debe hacer esta función en /build y en la web...',
+      ),
+      onChanged: widget.onChanged,
+    );
+  }
+}
+
+class _EvaluatorSectionEditor extends StatelessWidget {
+  const _EvaluatorSectionEditor({
+    required this.section,
+    required this.widgetSpec,
+    required this.binding,
+    required this.enabledDecisionProviders,
+    required this.modelCatalog,
+    required this.isProbingEndpoint,
+    required this.probeResult,
+    required this.onProviderChanged,
+    required this.onModelChanged,
+    required this.onProbeEndpoint,
+    required this.onAttachReferenceFiles,
+    required this.onRemoveReferenceSource,
+    required this.onAddDecisionQuestion,
+    required this.onRemoveDecisionQuestion,
+  });
+
+  final SectionBlueprint section;
+  final WidgetBlueprint widgetSpec;
+  final InferenceBinding? binding;
+  final List<String> enabledDecisionProviders;
+  final List<DiscoveredModelInfo> modelCatalog;
+  final bool isProbingEndpoint;
+  final EndpointProbeResponse? probeResult;
+  final ValueChanged<String>? onProviderChanged;
+  final ValueChanged<String>? onModelChanged;
+  final VoidCallback? onProbeEndpoint;
+  final VoidCallback onAttachReferenceFiles;
+  final ValueChanged<String> onRemoveReferenceSource;
+  final void Function(String qId, DecisionQuestionType type, String instructions)?
+      onAddDecisionQuestion;
+  final ValueChanged<String>? onRemoveDecisionQuestion;
+
+  @override
+  Widget build(BuildContext context) {
     final List<String> decOptions = enabledDecisionProviders.isNotEmpty
         ? enabledDecisionProviders
         : PrimaryProviderConstants.decisionProviders;
-
-    final List<String> providerOptions = switch (widgetSpec.engineType) {
-      InferenceEngineType.databaseOnly => <String>[PrimaryProviderConstants.firestoreNative],
-      InferenceEngineType.decisionModel => decOptions,
-      InferenceEngineType.generativeRag => genOptions,
-      InferenceEngineType.scheduledExtractor => genOptions,
-    };
-
     final InferenceBinding? activeBinding = binding;
     final String currentProvider = activeBinding != null &&
-            providerOptions.contains(activeBinding.primaryProvider)
+            decOptions.contains(activeBinding.primaryProvider)
         ? activeBinding.primaryProvider
-        : providerOptions.first;
-
+        : decOptions.first;
     final List<String> modelOptions = <String>{
       if (activeBinding != null && activeBinding.modelName.trim().isNotEmpty)
         activeBinding.modelName.trim(),
@@ -809,24 +1101,24 @@ class _WidgetBindingEditorCard extends StatelessWidget {
     }.toList();
     final String? currentModel = modelOptions.isEmpty
         ? null
-        : (activeBinding != null && modelOptions.contains(activeBinding.modelName.trim())
+        : (activeBinding != null &&
+                modelOptions.contains(activeBinding.modelName.trim())
             ? activeBinding.modelName.trim()
             : modelOptions.first);
-
-    final List<ReasoningEffort> effortOptions = allowedEfforts.isNotEmpty
-        ? allowedEfforts
-        : const <ReasoningEffort>[ReasoningEffort.medium];
-    final ReasoningEffort currentEffort = activeBinding != null &&
-            effortOptions.contains(activeBinding.reasoningEffort)
-        ? activeBinding.reasoningEffort
-        : effortOptions.first;
+    final List<ContextSource> attachedRefs = <ContextSource>[
+      ...section.referenceSources,
+      for (final ContextSource s in widgetSpec.referenceSources)
+        if (!section.referenceSources
+            .any((ContextSource existing) => existing.sourceId == s.sourceId))
+          s,
+    ];
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AdminColors.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AdminColors.border),
       ),
       child: Column(
@@ -835,59 +1127,33 @@ class _WidgetBindingEditorCard extends StatelessWidget {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text(
                 '${widgetSpec.titleEs} (${widgetSpec.widgetType})',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
-              AdminTagChip(
-                label: 'widget: ${widgetSpec.widgetId}',
-                color: AdminColors.primary,
+              const AdminTagChip(
+                label: 'Motor de Decisión · 0 Output Tokens',
+                color: AdminColors.accent,
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            widgetSpec.rationale,
-            style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
-          ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              SizedBox(
-                width: 240,
-                child: AdminLabeledDropdown<InferenceEngineType>(
-                  key: Key('engine_selector_${widgetSpec.widgetId}'),
-                  labelText: 'Categoría de Motor',
-                  value: widgetSpec.engineType,
-                  items: <DropdownMenuItem<InferenceEngineType>>[
-                    for (final InferenceEngineType eng in InferenceEngineType.values)
-                      DropdownMenuItem<InferenceEngineType>(
-                        value: eng,
-                        child: Text(eng.value),
-                      ),
-                  ],
-                  onChanged: (InferenceEngineType? eng) {
-                    if (eng != null) {
-                      onEngineChanged(eng);
-                    }
-                  },
-                ),
-              ),
-              if (activeBinding != null)
+          if (activeBinding != null)
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
                 SizedBox(
-                  width: 250,
+                  width: 240,
                   child: AdminLabeledDropdown<String>(
                     key: Key('provider_selector_${widgetSpec.widgetId}'),
-                    labelText: 'Endpoint / Proveedor',
+                    labelText: 'Proveedor de Decisión',
                     value: currentProvider,
                     items: <DropdownMenuItem<String>>[
-                      for (final String p in providerOptions)
+                      for (final String p in decOptions)
                         DropdownMenuItem<String>(value: p, child: Text(p)),
                     ],
                     onChanged: (String? p) {
@@ -897,33 +1163,322 @@ class _WidgetBindingEditorCard extends StatelessWidget {
                     },
                   ),
                 ),
-              if (activeBinding != null &&
-                  widgetSpec.engineType != InferenceEngineType.databaseOnly &&
-                  currentModel != null)
+                if (currentModel != null)
+                  SizedBox(
+                    width: 240,
+                    child: AdminLabeledDropdown<String>(
+                      key: Key('model_selector_${widgetSpec.widgetId}'),
+                      labelText: 'Modelo',
+                      value: currentModel,
+                      items: <DropdownMenuItem<String>>[
+                        for (final String m in modelOptions)
+                          DropdownMenuItem<String>(value: m, child: Text(m)),
+                      ],
+                      onChanged: (String? m) {
+                        if (m != null) {
+                          onModelChanged?.call(m);
+                        }
+                      },
+                    ),
+                  ),
+                if (onProbeEndpoint != null)
+                  OutlinedButton.icon(
+                    key: Key('probe_binding_${widgetSpec.widgetId}'),
+                    onPressed: isProbingEndpoint ? null : onProbeEndpoint,
+                    icon: isProbingEndpoint
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.radar_outlined, size: 16),
+                    label: const Text('Probar'),
+                  ),
+              ],
+            ),
+          if (probeResult != null) ...<Widget>[
+            const SizedBox(height: 8),
+            AdminTagChip(
+              label: probeResult!.reachable
+                  ? '${probeResult!.provider}: OK (${probeResult!.latencyMs.toStringAsFixed(0)} ms)'
+                  : '${probeResult!.provider}: Error (${probeResult!.statusCode ?? 0})',
+              color: probeResult!.reachable
+                  ? AdminColors.accent
+                  : AdminColors.danger,
+            ),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              OutlinedButton.icon(
+                key: Key('attach_ref_files_${section.sectionId}'),
+                onPressed: onAttachReferenceFiles,
+                icon: const Icon(Icons.attach_file, size: 16),
+                label: const Text('Adjuntar Referencia (PDF/MD/TXT/CSV/JSON)'),
+              ),
+              if (attachedRefs.isEmpty)
+                const Text(
+                  'Opcional: adjunta rúbricas o tablas de referencia para que /build sintetice los criterios.',
+                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                ),
+            ],
+          ),
+          if (attachedRefs.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: attachedRefs.map((ContextSource src) {
+                return InputChip(
+                  key: Key('ref_file_${src.sourceId}'),
+                  avatar: const Icon(Icons.description_outlined, size: 15),
+                  label: Text(src.title ?? src.uriOrRef),
+                  onDeleted: () => onRemoveReferenceSource(src.sourceId),
+                );
+              }).toList(),
+            ),
+          ],
+          if (activeBinding != null) ...<Widget>[
+            const SizedBox(height: 10),
+            Container(
+              decoration: BoxDecoration(
+                color: AdminColors.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AdminColors.borderSubtle),
+              ),
+              child: ExpansionTile(
+                key: Key('evaluator_advanced_${section.sectionId}'),
+                initiallyExpanded: false,
+                title: Text(
+                  'Avanzado · Criterios sintetizados (${activeBinding.decisionQuestions.length})',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AdminColors.textSecondary,
+                  ),
+                ),
+                children: <Widget>[
+                  if (activeBinding.decisionQuestions.isEmpty)
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Se sintetizarán criterios automáticamente en /build a partir del propósito y los archivos adjuntos.',
+                        style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                      ),
+                    )
+                  else
+                    ...activeBinding.decisionQuestions
+                        .map((DecisionQuestionSpec q) {
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AdminColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AdminColors.borderSubtle),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Wrap(
+                                    spacing: 8,
+                                    children: <Widget>[
+                                      Text(
+                                        q.questionId,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      AdminTagChip(
+                                        label: q.type.value,
+                                        color: AdminColors.primarySoft,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    q.instructions,
+                                    style: const TextStyle(
+                                      color: AdminColors.textMuted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (onRemoveDecisionQuestion != null)
+                              IconButton(
+                                tooltip: 'Quitar criterio',
+                                icon: const Icon(Icons.close, size: 16),
+                                onPressed: () =>
+                                    onRemoveDecisionQuestion!(q.questionId),
+                              ),
+                          ],
+                        ),
+                      );
+                    }),
+                  if (onAddDecisionQuestion != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ActionChip(
+                        avatar: const Icon(Icons.add, size: 16),
+                        label: const Text('Añadir Criterio Manual'),
+                        onPressed: () {
+                          final int nextIdx =
+                              activeBinding.decisionQuestions.length + 1;
+                          onAddDecisionQuestion!(
+                            'rubric_q$nextIdx',
+                            DecisionQuestionType.score,
+                            'Evaluate criterion #$nextIdx from 0 (weak) to 2 (strong).',
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RagWidgetEditorCard extends StatelessWidget {
+  const _RagWidgetEditorCard({
+    required this.widgetSpec,
+    required this.binding,
+    required this.enabledGenerativeProviders,
+    required this.modelCatalog,
+    required this.allowedEfforts,
+    required this.isProbingEndpoint,
+    required this.probeResult,
+    required this.onProviderChanged,
+    required this.onModelChanged,
+    required this.onEffortChanged,
+    required this.onProbeEndpoint,
+  });
+
+  final WidgetBlueprint widgetSpec;
+  final InferenceBinding? binding;
+  final List<String> enabledGenerativeProviders;
+  final List<DiscoveredModelInfo> modelCatalog;
+  final List<ReasoningEffort> allowedEfforts;
+  final bool isProbingEndpoint;
+  final EndpointProbeResponse? probeResult;
+  final ValueChanged<String>? onProviderChanged;
+  final ValueChanged<String>? onModelChanged;
+  final ValueChanged<ReasoningEffort>? onEffortChanged;
+  final VoidCallback? onProbeEndpoint;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> genOptions = enabledGenerativeProviders.isNotEmpty
+        ? enabledGenerativeProviders
+        : PrimaryProviderConstants.generativeProviders;
+    final InferenceBinding? activeBinding = binding;
+    final String currentProvider = activeBinding != null &&
+            genOptions.contains(activeBinding.primaryProvider)
+        ? activeBinding.primaryProvider
+        : genOptions.first;
+    final List<String> modelOptions = <String>{
+      if (activeBinding != null && activeBinding.modelName.trim().isNotEmpty)
+        activeBinding.modelName.trim(),
+      ...modelCatalog.map((DiscoveredModelInfo m) => m.modelId),
+    }.toList();
+    final String? currentModel = modelOptions.isEmpty
+        ? null
+        : (activeBinding != null &&
+                modelOptions.contains(activeBinding.modelName.trim())
+            ? activeBinding.modelName.trim()
+            : modelOptions.first);
+    final List<ReasoningEffort> effortOptions = allowedEfforts.isNotEmpty
+        ? allowedEfforts
+        : const <ReasoningEffort>[ReasoningEffort.medium];
+    final ReasoningEffort currentEffort = activeBinding != null &&
+            effortOptions.contains(activeBinding.reasoningEffort)
+        ? activeBinding.reasoningEffort
+        : effortOptions.first;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AdminColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AdminColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              Text(
+                '${widgetSpec.titleEs} (${widgetSpec.widgetType})',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              const AdminTagChip(
+                label: 'Inferencia de RAG',
+                color: AdminColors.primarySoft,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (activeBinding != null)
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
                 SizedBox(
                   width: 240,
                   child: AdminLabeledDropdown<String>(
-                    key: Key('model_selector_${widgetSpec.widgetId}'),
-                    labelText: 'Modelo (según Endpoint)',
-                    value: currentModel,
+                    key: Key('provider_selector_${widgetSpec.widgetId}'),
+                    labelText: 'Proveedor RAG',
+                    value: currentProvider,
                     items: <DropdownMenuItem<String>>[
-                      for (final String m in modelOptions)
-                        DropdownMenuItem<String>(value: m, child: Text(m)),
+                      for (final String p in genOptions)
+                        DropdownMenuItem<String>(value: p, child: Text(p)),
                     ],
-                    onChanged: (String? m) {
-                      if (m != null) {
-                        onModelChanged?.call(m);
+                    onChanged: (String? p) {
+                      if (p != null) {
+                        onProviderChanged?.call(p);
                       }
                     },
                   ),
                 ),
-              if (activeBinding != null &&
-                  widgetSpec.engineType != InferenceEngineType.databaseOnly)
+                if (currentModel != null)
+                  SizedBox(
+                    width: 230,
+                    child: AdminLabeledDropdown<String>(
+                      key: Key('model_selector_${widgetSpec.widgetId}'),
+                      labelText: 'Modelo RAG',
+                      value: currentModel,
+                      items: <DropdownMenuItem<String>>[
+                        for (final String m in modelOptions)
+                          DropdownMenuItem<String>(value: m, child: Text(m)),
+                      ],
+                      onChanged: (String? m) {
+                        if (m != null) {
+                          onModelChanged?.call(m);
+                        }
+                      },
+                    ),
+                  ),
                 SizedBox(
-                  width: 185,
+                  width: 175,
                   child: AdminLabeledDropdown<ReasoningEffort>(
                     key: Key('effort_selector_${widgetSpec.widgetId}'),
-                    labelText: 'Esfuerzo (según Modelo)',
+                    labelText: 'Esfuerzo',
                     value: currentEffort,
                     items: <DropdownMenuItem<ReasoningEffort>>[
                       for (final ReasoningEffort e in effortOptions)
@@ -939,74 +1494,78 @@ class _WidgetBindingEditorCard extends StatelessWidget {
                     },
                   ),
                 ),
-              if (activeBinding != null &&
-                  widgetSpec.engineType != InferenceEngineType.databaseOnly &&
-                  onProbeEndpoint != null)
-                OutlinedButton.icon(
-                  key: Key('probe_binding_${widgetSpec.widgetId}'),
-                  onPressed: isProbingEndpoint ? null : onProbeEndpoint,
-                  icon: isProbingEndpoint
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.radar_outlined, size: 16),
-                  label: const Text('Probar / Modelos'),
-                ),
-              if (activeBinding != null &&
-                  (widgetSpec.engineType == InferenceEngineType.generativeRag ||
-                      widgetSpec.engineType == InferenceEngineType.scheduledExtractor))
-                FilterChip(
-                  label: const Text('Permitir BYOK del Visitante'),
-                  selected: activeBinding.allowVisitorByok,
-                  onSelected: (bool v) => onByokChanged?.call(v),
-                ),
-            ],
-          ),
-          if (probeResult != null &&
-              widgetSpec.engineType != InferenceEngineType.databaseOnly) ...<Widget>[
+                if (onProbeEndpoint != null)
+                  OutlinedButton.icon(
+                    key: Key('probe_binding_${widgetSpec.widgetId}'),
+                    onPressed: isProbingEndpoint ? null : onProbeEndpoint,
+                    icon: isProbingEndpoint
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.radar_outlined, size: 16),
+                    label: const Text('Probar'),
+                  ),
+              ],
+            ),
+          if (probeResult != null) ...<Widget>[
             const SizedBox(height: 8),
             AdminTagChip(
               label: probeResult!.reachable
                   ? '${probeResult!.provider}: ${probeResult!.models.length} modelos (${probeResult!.latencyMs.toStringAsFixed(0)} ms)'
                   : '${probeResult!.provider}: No accesible (${probeResult!.statusCode ?? 0})',
-              color: probeResult!.reachable ? AdminColors.accent : AdminColors.danger,
+              color: probeResult!.reachable
+                  ? AdminColors.accent
+                  : AdminColors.danger,
             ),
           ],
-          if (activeBinding != null &&
-              widgetSpec.engineType == InferenceEngineType.decisionModel) ...<Widget>[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                Text(
-                  'Preguntas System 1 (${activeBinding.decisionQuestions.length}):',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-                for (final DecisionQuestionSpec q in activeBinding.decisionQuestions)
-                  AdminTagChip(
-                    label: '${q.questionId} (${q.type.value})',
-                    color: AdminColors.accent,
-                  ),
-                if (onAddDecisionQuestion case final addQuestion?)
-                  ActionChip(
-                    avatar: const Icon(Icons.add, size: 16),
-                    label: const Text('Añadir Rúbrica'),
-                    onPressed: () {
-                      final int nextIdx = activeBinding.decisionQuestions.length + 1;
-                      addQuestion(
-                        'rubric_q$nextIdx',
-                        DecisionQuestionType.score,
-                        'Evaluate criterion #$nextIdx from 0 (weak) to 2 (strong).',
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StaticBlockSummaryCard extends StatelessWidget {
+  const _StaticBlockSummaryCard({required this.widgetSpec});
+
+  final WidgetBlueprint widgetSpec;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AdminColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AdminColors.borderSubtle),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 6,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '${widgetSpec.titleEs} (${widgetSpec.widgetType})',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widgetSpec.rationale,
+                style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+              ),
+            ],
+          ),
+          const AdminTagChip(
+            label: '0 Tokens · Automático',
+            color: AdminColors.accent,
+          ),
         ],
       ),
     );

@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import '../models/openapi_models.dart';
 import '../services/admin_api_client.dart';
@@ -26,64 +27,96 @@ class AdminRepository {
     required AdminApiClient apiClient,
     required AuthService authService,
   })  : _apiClient = apiClient,
-        _authService = authService;
+        _authService = authService {
+    _seedDemoPlans();
+  }
 
   final AdminApiClient _apiClient;
   final AuthService _authService;
 
+  final ValueNotifier<int> settingsVersion = ValueNotifier<int>(0);
   final Map<String, SiteBlueprint> _cachedBlueprints = <String, SiteBlueprint>{};
+  final Map<String, SiteBlueprint> _demoPlans = <String, SiteBlueprint>{};
   final Map<String, SiteSpec> _cachedSpecs = <String, SiteSpec>{};
   final Map<String, List<UploadedMediaRecord>> _siteMedia =
       <String, List<UploadedMediaRecord>>{};
+  int _demoCopyCounter = 0;
+
   final List<SiteSummary> _demoSites = <SiteSummary>[
     SiteSummary(
       siteId: 'portfolio',
+      blueprintId: 'bp-portfolio-demo',
       subdomain: 'portfolio',
       siteTitle: 'Portfolio Cloud & AI Architect',
       status: SiteStatus.published,
       theme: StyleTheme.bento,
       deploymentTarget: DeploymentTarget.hybridLoadBalanced,
+      isRootPortfolio: true,
+      maintenanceMode: false,
+      liveUrls: const <String>[
+        'https://flm33p.com',
+        'https://www.flm33p.com',
+        'https://awb-web-engine-demo.run.app/sites/portfolio',
+      ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 10, 30),
       publishedVersion: 1,
       estimatedMonthlyCostUsd: 0.0,
     ),
     SiteSummary(
       siteId: 'repo-landing',
+      blueprintId: 'bp-repo-landing-demo',
       subdomain: 'repo-landing',
       siteTitle: 'Landing Open Source · GitHub + CDN',
       status: SiteStatus.published,
       theme: StyleTheme.terminal,
       deploymentTarget: DeploymentTarget.gcpPrimary,
+      isRootPortfolio: false,
+      maintenanceMode: false,
+      liveUrls: const <String>[
+        'https://awb-web-engine-demo.run.app/sites/repo-landing',
+      ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 11, 0),
       publishedVersion: 1,
       estimatedMonthlyCostUsd: 0.0,
     ),
     SiteSummary(
       siteId: 'laptop-comparator',
+      blueprintId: 'bp-laptop-comparator-demo',
       subdomain: 'laptop-comparator',
-      siteTitle: 'Comparador IA de Portátiles · System 1',
+      siteTitle: 'Comparador IA de Portátiles · Decisión',
       status: SiteStatus.published,
       theme: StyleTheme.minimal,
       deploymentTarget: DeploymentTarget.gcpPrimary,
+      isRootPortfolio: false,
+      maintenanceMode: false,
+      liveUrls: const <String>[
+        'https://awb-web-engine-demo.run.app/sites/laptop-comparator',
+      ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 11, 15),
       publishedVersion: 1,
       estimatedMonthlyCostUsd: 0.0,
     ),
-    const SiteSummary(
+    SiteSummary(
       siteId: 'ai-news',
+      blueprintId: 'bp-ai-news-demo',
       subdomain: 'ai-news',
       siteTitle: 'Radar de Novedades IA · SHA-256',
-      status: SiteStatus.planned,
+      status: SiteStatus.published,
       theme: StyleTheme.brutalist,
       deploymentTarget: DeploymentTarget.gcpPrimary,
-      lastSyncedAt: null,
-      publishedVersion: null,
+      isRootPortfolio: false,
+      maintenanceMode: true,
+      liveUrls: const <String>[
+        'https://awb-web-engine-demo.run.app/sites/ai-news',
+      ],
+      lastSyncedAt: DateTime.utc(2026, 11, 17, 11, 30),
+      publishedVersion: 1,
       estimatedMonthlyCostUsd: 0.0,
     ),
   ];
 
   AdminSettingsPayload _demoSettings = const AdminSettingsPayload(
-    defaultSecretStorage: SecretStorageTarget.backendLocal,
+    defaultSecretStorage: SecretStorageTarget.firestoreAes256Gcm,
     enabledGenerativeProviders: <GenerativeProvider>[
       GenerativeProvider.geminiAiStudio,
       GenerativeProvider.vertexAi,
@@ -97,22 +130,31 @@ class AdminRepository {
       DecisionProvider.ollamaLocal,
       DecisionProvider.calibratedFallback,
     ],
-    defaultModelTier: ModelTier.mid,
-    defaultReasoningEffort: ReasoningEffort.medium,
+    defaultCreationProvider: GenerativeProvider.geminiAiStudio,
+    defaultCreationModel: 'gemini-4-hydrogen',
+    defaultCreationEffort: ReasoningEffort.high,
+    defaultRagProvider: GenerativeProvider.geminiAiStudio,
+    defaultRagModel: 'gemini-4-hydrogen',
+    defaultRagEffort: ReasoningEffort.medium,
+    defaultDecisionProvider: DecisionProvider.geminiDecisions,
+    defaultDecisionModel: 'gemini-decision-1',
     useVertexAi: false,
-    defaultDeploymentTarget: DeploymentTarget.gcpPrimary,
-    portfolioDeploymentTarget: DeploymentTarget.hybridLoadBalanced,
     demoPanelIsolatedNetwork: true,
-    dataPlaneRateLimitPerMin: 20,
+    dataPlaneRateLimitPerMin: 30,
     ollamaBaseUrl: 'http://localhost:11434',
-    ollamaDefaultModel: 'qwen2.5-coder:7b',
+    ollamaDefaultModel: 'gemma3:4b',
     byokOpenaiBaseUrl: 'https://api.openai.com/v1/chat/completions',
-    byokDefaultModel: 'gpt-4o-mini',
+    byokDefaultModel: 'gpt-6-luna',
     jevApiUrl: 'https://api.jev.ai/v1/decide',
   );
 
   final Map<SecretProviderKey, SecretStatusItem> _demoSecrets =
       <SecretProviderKey, SecretStatusItem>{};
+  List<SecretStatusItem> _cachedSecrets = const <SecretStatusItem>[];
+  CapabilityReadiness _cachedReadiness = const CapabilityReadiness(
+    publicBaseDomain: 'flm33p.com',
+  );
+  bool _hasLoadedSettings = false;
   final Map<String, EndpointProbeResponse> _probeCache =
       <String, EndpointProbeResponse>{};
 
@@ -120,6 +162,39 @@ class AdminRepository {
   final int _demoDataRequests = 312;
 
   AdminSettingsPayload get cachedSettings => _demoSettings;
+  List<SecretStatusItem> get cachedSecrets =>
+      List<SecretStatusItem>.unmodifiable(_cachedSecrets);
+  CapabilityReadiness get cachedReadiness => _cachedReadiness;
+  bool get hasLoadedSettings => _hasLoadedSettings;
+  bool get isDemoSession => _authService.session?.demoMode ?? false;
+
+  bool isSecretConfigured(SecretProviderKey key) {
+    for (final SecretStatusItem item in _cachedSecrets) {
+      if (item.secretKey == key) {
+        return item.configured && !item.expired;
+      }
+    }
+    final SecretStatusItem? demoItem = _demoSecrets[key];
+    return demoItem != null && demoItem.configured && !demoItem.expired;
+  }
+
+  void _seedDemoPlans() {
+    for (final SiteSummary site in _demoSites) {
+      final PlanSiteResponse planResp = _buildDemoPlan(
+        PlanSiteRequest(
+          siteId: site.siteId,
+          subdomain: site.subdomain,
+          siteTitle: site.siteTitle,
+          goalPrompt: 'Arquitectura inicial para ${site.siteTitle}.',
+          preferredTheme: site.theme,
+          deploymentTarget: site.deploymentTarget,
+        ),
+        fixedBlueprintId: site.blueprintId ?? 'bp-${site.siteId}-demo',
+      );
+      _demoPlans[planResp.blueprint.blueprintId] = planResp.blueprint;
+      _cachedBlueprints[site.siteId] = planResp.blueprint;
+    }
+  }
 
   EndpointProbeResponse? lastProbeFor(String provider) =>
       _probeCache[provider.trim().toLowerCase()];
@@ -144,7 +219,8 @@ class AdminRepository {
     final List<DiscoveredModelInfo> catalog = catalogForProvider(provider);
     if (modelName != null && modelName.trim().isNotEmpty) {
       for (final DiscoveredModelInfo info in catalog) {
-        if (info.modelId == modelName.trim() && info.supportedEfforts.isNotEmpty) {
+        if (info.modelId == modelName.trim() &&
+            info.supportedEfforts.isNotEmpty) {
           return info.supportedEfforts;
         }
       }
@@ -242,10 +318,13 @@ class AdminRepository {
         return <DiscoveredModelInfo>[
           const DiscoveredModelInfo(
             modelId: 'gemini-decision-1',
-            displayName: 'gemini-decision-1 (System 1 · 0 Output Tokens)',
+            displayName: 'gemini-decision-1 (Decisión · 0 Output Tokens)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low],
+            supportedEfforts: <ReasoningEffort>[
+              ReasoningEffort.minimal,
+              ReasoningEffort.low,
+            ],
             defaultEffort: ReasoningEffort.low,
           ),
         ];
@@ -253,10 +332,13 @@ class AdminRepository {
         return <DiscoveredModelInfo>[
           const DiscoveredModelInfo(
             modelId: '@cf/clef/clef-flash',
-            displayName: '@cf/clef/clef-flash (Workers AI System 1)',
+            displayName: '@cf/clef/clef-flash (Workers AI Decisión)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low],
+            supportedEfforts: <ReasoningEffort>[
+              ReasoningEffort.minimal,
+              ReasoningEffort.low,
+            ],
             defaultEffort: ReasoningEffort.low,
           ),
         ];
@@ -264,10 +346,13 @@ class AdminRepository {
         return <DiscoveredModelInfo>[
           const DiscoveredModelInfo(
             modelId: 'jev-decision-v1',
-            displayName: 'jev-decision-v1 (Jev System 1)',
+            displayName: 'jev-decision-v1 (Jev Decisión)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low],
+            supportedEfforts: <ReasoningEffort>[
+              ReasoningEffort.minimal,
+              ReasoningEffort.low,
+            ],
             defaultEffort: ReasoningEffort.low,
           ),
         ];
@@ -275,10 +360,13 @@ class AdminRepository {
         return <DiscoveredModelInfo>[
           const DiscoveredModelInfo(
             modelId: 'calibrated-rubric-heuristic-v1',
-            displayName: 'calibrated-rubric-heuristic-v1 (Local Heuristic 0 Tokens)',
+            displayName: 'calibrated-rubric-heuristic-v1 (Heurístico Local 0 Tokens)',
             supportsGenerative: false,
             supportsDecision: true,
-            supportedEfforts: <ReasoningEffort>[ReasoningEffort.minimal, ReasoningEffort.low],
+            supportedEfforts: <ReasoningEffort>[
+              ReasoningEffort.minimal,
+              ReasoningEffort.low,
+            ],
             defaultEffort: ReasoningEffort.minimal,
           ),
         ];
@@ -329,23 +417,26 @@ class AdminRepository {
   EndpointProbeResponse _buildDemoProbeResponse(EndpointProbeRequest request) {
     final String key = request.provider.trim().toLowerCase();
     final AdminSettingsPayload effective = _demoSettings.copyWith(
-      ollamaBaseUrl: key == 'ollama_local' && (request.endpointUrl?.isNotEmpty ?? false)
-          ? request.endpointUrl!.trim()
-          : null,
-      byokOpenaiBaseUrl:
-          key == 'byok_openai_compatible' && (request.endpointUrl?.isNotEmpty ?? false)
+      ollamaBaseUrl:
+          key == 'ollama_local' && (request.endpointUrl?.isNotEmpty ?? false)
               ? request.endpointUrl!.trim()
               : null,
+      byokOpenaiBaseUrl: key == 'byok_openai_compatible' &&
+              (request.endpointUrl?.isNotEmpty ?? false)
+          ? request.endpointUrl!.trim()
+          : null,
       jevApiUrl: key == 'jev_api' && (request.endpointUrl?.isNotEmpty ?? false)
           ? request.endpointUrl!.trim()
           : null,
     );
-    final List<DiscoveredModelInfo> catalog = _defaultCatalogForProvider(key, effective);
+    final List<DiscoveredModelInfo> catalog =
+        _defaultCatalogForProvider(key, effective);
     final String endpointUrl = switch (key) {
       'ollama_local' => effective.ollamaBaseUrl,
       'byok_openai_compatible' => effective.byokOpenaiBaseUrl,
       'jev_api' => effective.jevApiUrl,
-      'cloudflare_clef' => 'https://api.cloudflare.com/client/v4/accounts/<id>/ai/models/search',
+      'cloudflare_clef' =>
+        'https://api.cloudflare.com/client/v4/accounts/<id>/ai/models/search',
       'calibrated_fallback' => 'local://calibrated-rubric-heuristic-v1',
       'vertex_ai' => 'https://us-central1-aiplatform.googleapis.com',
       _ => 'https://generativelanguage.googleapis.com/v1beta/models',
@@ -359,11 +450,12 @@ class AdminRepository {
         endpointUrl.startsWith('https://');
     final String chosenModel = request.modelName ??
         (catalog.isNotEmpty ? catalog.first.modelId : 'unknown-model');
-    final String? smokeOutput = (request.testPrompt != null && request.testPrompt!.trim().isNotEmpty)
-        ? (key == 'calibrated_fallback'
-            ? 'calibrated_fallback -> semaphore=strong, score=0.86, output_tokens=0 (Demo)'
-            : '[$chosenModel @ ${request.reasoningEffort?.value ?? "medium"}] Respuesta OK desde $endpointUrl (Demo)')
-        : null;
+    final String? smokeOutput =
+        (request.testPrompt != null && request.testPrompt!.trim().isNotEmpty)
+            ? (key == 'calibrated_fallback'
+                ? 'calibrated_fallback -> semaphore=strong, score=0.86, output_tokens=0 (Demo)'
+                : '[$chosenModel @ ${request.reasoningEffort?.value ?? "medium"}] Respuesta OK desde $endpointUrl (Demo)')
+            : null;
 
     return EndpointProbeResponse(
       provider: key,
@@ -385,7 +477,8 @@ class AdminRepository {
     if (session == null) {
       throw const AdminApiException(
         statusCode: 401,
-        message: 'Debes iniciar sesión como Administrador antes de operar el Control Plane.',
+        message:
+            'Debes iniciar sesión como Administrador antes de operar el Control Plane.',
         errorCode: 'unauthenticated_admin',
       );
     }
@@ -393,7 +486,8 @@ class AdminRepository {
   }
 
   List<UploadedMediaRecord> mediaForSite(String siteId) =>
-      List<UploadedMediaRecord>.unmodifiable(_siteMedia[siteId] ?? const <UploadedMediaRecord>[]);
+      List<UploadedMediaRecord>.unmodifiable(
+          _siteMedia[siteId] ?? const <UploadedMediaRecord>[]);
 
   SiteBlueprint? cachedBlueprintFor(String siteId) => _cachedBlueprints[siteId];
 
@@ -419,7 +513,8 @@ class AdminRepository {
   List<SecretProviderKey> _purgeExpiredDemoSecrets() {
     final DateTime now = DateTime.now().toUtc();
     final List<SecretProviderKey> expired = <SecretProviderKey>[];
-    for (final MapEntry<SecretProviderKey, SecretStatusItem> entry in _demoSecrets.entries) {
+    for (final MapEntry<SecretProviderKey, SecretStatusItem> entry
+        in _demoSecrets.entries) {
       final DateTime? expiresAt = entry.value.expiresAt;
       if (expiresAt != null && !expiresAt.toUtc().isAfter(now)) {
         expired.add(entry.key);
@@ -438,7 +533,7 @@ class AdminRepository {
             secretKey: key,
             label: key.value,
             configured: false,
-            storageTarget: _demoSettings.defaultSecretStorage,
+            storageTarget: SecretStorageTarget.firestoreAes256Gcm,
             maskedValue: '',
             fingerprintSha256: '',
             expired: false,
@@ -446,23 +541,84 @@ class AdminRepository {
     }).toList();
   }
 
+  CapabilityReadiness _buildDemoReadiness() {
+    final bool hasByok = _demoSecrets.containsKey(SecretProviderKey.byokApiKey);
+    final bool hasJev = _demoSecrets.containsKey(SecretProviderKey.jevApiKey);
+    final bool hasGithub = _demoSecrets.containsKey(SecretProviderKey.githubToken);
+    final bool hasTelegram =
+        _demoSecrets.containsKey(SecretProviderKey.telegramBotToken) &&
+            _demoSecrets.containsKey(SecretProviderKey.telegramChatId);
+
+    final bool creationReady =
+        _demoSettings.defaultCreationProvider !=
+                GenerativeProvider.byokOpenaiCompatible ||
+            hasByok;
+    final List<String> creationMissing = creationReady
+        ? const <String>[]
+        : const <String>['BYOK_API_KEY'];
+
+    final bool ragReady = _demoSettings.defaultRagProvider !=
+            GenerativeProvider.byokOpenaiCompatible ||
+        hasByok;
+    final List<String> ragMissing =
+        ragReady ? const <String>[] : const <String>['BYOK_API_KEY'];
+
+    final bool decisionReady =
+        _demoSettings.defaultDecisionProvider != DecisionProvider.jevApi ||
+            hasJev;
+    final List<String> decisionMissing =
+        decisionReady ? const <String>[] : const <String>['JEV_API_KEY'];
+
+    return CapabilityReadiness(
+      creationReady: creationReady,
+      creationProvider: _demoSettings.defaultCreationProvider,
+      creationModel: _demoSettings.defaultCreationModel,
+      creationMissing: creationMissing,
+      ragReady: ragReady,
+      ragProvider: _demoSettings.defaultRagProvider,
+      ragModel: _demoSettings.defaultRagModel,
+      ragMissing: ragMissing,
+      decisionReady: decisionReady,
+      decisionProvider: _demoSettings.defaultDecisionProvider,
+      decisionModel: _demoSettings.defaultDecisionModel,
+      decisionMissing: decisionMissing,
+      cloudflareReady: true,
+      cloudflareMissing: const <String>[],
+      githubReady: hasGithub,
+      telegramReady: hasTelegram,
+      publicBaseDomain: 'flm33p.com',
+      webEnginePublicUrl: 'https://awb-web-engine-demo.run.app',
+    );
+  }
+
+  void _syncSettingsCache(AdminSettingsResponse response) {
+    _demoSettings = response.settings;
+    _cachedSecrets = response.secrets;
+    _cachedReadiness = response.readiness;
+    _hasLoadedSettings = true;
+    settingsVersion.value += 1;
+  }
+
   Future<AdminSettingsResponse> getAdminSettings() async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
       final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
-      return AdminSettingsResponse(
+      final AdminSettingsResponse resp = AdminSettingsResponse(
         settings: _demoSettings,
         secrets: _buildDemoSecretStatuses(),
+        readiness: _buildDemoReadiness(),
         purgedExpiredKeys: purged,
         updatedAt: DateTime.now().toUtc(),
       );
+      _syncSettingsCache(resp);
+      return resp;
     }
     final AdminSettingsResponse response = await _apiClient.getAdminSettings(
       baseUrl: session.backendBaseUrl,
       bearerToken: session.bearerToken,
       oauthJwt: session.oauthJwt,
     );
-    _demoSettings = response.settings;
+    _syncSettingsCache(response);
     return response;
   }
 
@@ -471,14 +627,20 @@ class AdminRepository {
   ) async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
-      _demoSettings = payload;
+      _demoSettings = payload.copyWith(
+        defaultSecretStorage: SecretStorageTarget.firestoreAes256Gcm,
+        demoPanelIsolatedNetwork: true,
+      );
       final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
-      return AdminSettingsResponse(
+      final AdminSettingsResponse resp = AdminSettingsResponse(
         settings: _demoSettings,
         secrets: _buildDemoSecretStatuses(),
+        readiness: _buildDemoReadiness(),
         purgedExpiredKeys: purged,
         updatedAt: DateTime.now().toUtc(),
       );
+      _syncSettingsCache(resp);
+      return resp;
     }
     final AdminSettingsResponse response = await _apiClient.updateAdminSettings(
       baseUrl: session.backendBaseUrl,
@@ -486,7 +648,7 @@ class AdminRepository {
       oauthJwt: session.oauthJwt,
       payload: payload,
     );
-    _demoSettings = response.settings;
+    _syncSettingsCache(response);
     return response;
   }
 
@@ -497,7 +659,8 @@ class AdminRepository {
     }
     final DateTime now = DateTime.now().toUtc();
     if (request.expiresAt != null && !request.expiresAt!.toUtc().isAfter(now)) {
-      throw ArgumentError('La fecha de expiración (expires_at) debe estar en el futuro.');
+      throw ArgumentError(
+          'La fecha de expiración (expires_at) debe estar en el futuro.');
     }
     final AdminSession session = _requireSession();
     if (session.demoMode) {
@@ -506,7 +669,7 @@ class AdminRepository {
         secretKey: request.secretKey,
         label: request.secretKey.value,
         configured: true,
-        storageTarget: request.storageTarget,
+        storageTarget: SecretStorageTarget.firestoreAes256Gcm,
         maskedValue: maskSecretValue(cleaned),
         fingerprintSha256: _computeDemoFingerprint(cleaned),
         updatedAt: now,
@@ -514,20 +677,25 @@ class AdminRepository {
         expired: false,
       );
       _demoSecrets[request.secretKey] = status;
-      return AdminSettingsResponse(
+      final AdminSettingsResponse resp = AdminSettingsResponse(
         settings: _demoSettings,
         secrets: _buildDemoSecretStatuses(),
+        readiness: _buildDemoReadiness(),
         purgedExpiredKeys: purged,
         updatedAt: now,
       );
+      _syncSettingsCache(resp);
+      return resp;
     }
     final AdminSettingsResponse resp = await _apiClient.upsertSecret(
       baseUrl: session.backendBaseUrl,
       bearerToken: session.bearerToken,
       oauthJwt: session.oauthJwt,
-      request: request,
+      request: request.copyWith(
+        storageTarget: SecretStorageTarget.firestoreAes256Gcm,
+      ),
     );
-    _demoSettings = resp.settings;
+    _syncSettingsCache(resp);
     return resp;
   }
 
@@ -536,12 +704,15 @@ class AdminRepository {
     if (session.demoMode) {
       _demoSecrets.remove(secretKey);
       final List<SecretProviderKey> purged = _purgeExpiredDemoSecrets();
-      return AdminSettingsResponse(
+      final AdminSettingsResponse resp = AdminSettingsResponse(
         settings: _demoSettings,
         secrets: _buildDemoSecretStatuses(),
+        readiness: _buildDemoReadiness(),
         purgedExpiredKeys: purged,
         updatedAt: DateTime.now().toUtc(),
       );
+      _syncSettingsCache(resp);
+      return resp;
     }
     final AdminSettingsResponse resp = await _apiClient.deleteSecret(
       baseUrl: session.backendBaseUrl,
@@ -549,7 +720,7 @@ class AdminRepository {
       oauthJwt: session.oauthJwt,
       secretKey: secretKey,
     );
-    _demoSettings = resp.settings;
+    _syncSettingsCache(resp);
     return resp;
   }
 
@@ -561,19 +732,372 @@ class AdminRepository {
     return _apiClient.fetchHealth(session.backendBaseUrl);
   }
 
-  Future<ListSitesResponse> listSites() async {
+  Future<ListSitesResponse> listSites({bool publishedOnly = false}) async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
-      return ListSitesResponse(
-        sites: List<SiteSummary>.unmodifiable(_demoSites),
-        total: _demoSites.length,
-      );
+      final List<SiteSummary> items = publishedOnly
+          ? _demoSites
+              .where((SiteSummary s) => s.status == SiteStatus.published)
+              .toList()
+          : List<SiteSummary>.unmodifiable(_demoSites);
+      return ListSitesResponse(sites: items, total: items.length);
     }
     return _apiClient.listSites(
       baseUrl: session.backendBaseUrl,
       bearerToken: session.bearerToken,
       oauthJwt: session.oauthJwt,
+      publishedOnly: publishedOnly,
     );
+  }
+
+  Future<ListPlansResponse> listPlans() async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<SiteBlueprint> ordered = _demoPlans.values.toList()
+        ..sort((SiteBlueprint a, SiteBlueprint b) =>
+            b.updatedAt.compareTo(a.updatedAt));
+      final List<PlanSummary> summaries = ordered.map((SiteBlueprint bp) {
+        final bool hasPublished = _demoSites.any(
+          (SiteSummary s) =>
+              s.siteId == bp.siteId && s.status == SiteStatus.published,
+        );
+        return PlanSummary(
+          blueprintId: bp.blueprintId,
+          siteId: bp.siteId,
+          subdomain: bp.subdomain,
+          siteTitle: bp.siteTitle,
+          recommendedTheme: bp.recommendedTheme,
+          deploymentTarget: bp.deploymentTarget,
+          sectionsCount: bp.sections.length,
+          sourcesCount: bp.sources.length,
+          hasPublishedSite: hasPublished,
+          createdAt: bp.createdAt,
+          updatedAt: bp.updatedAt,
+        );
+      }).toList();
+      return ListPlansResponse(plans: summaries, total: summaries.length);
+    }
+    return _apiClient.listPlans(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+    );
+  }
+
+  Future<SiteBlueprint> getPlan(String blueprintId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint? found = _demoPlans[blueprintId];
+      if (found == null) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Plan '$blueprintId' no encontrado.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      _cachedBlueprints[found.siteId] = found;
+      return found;
+    }
+    final SiteBlueprint bp = await _apiClient.getPlan(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      blueprintId: blueprintId,
+    );
+    _cachedBlueprints[bp.siteId] = bp;
+    return bp;
+  }
+
+  Future<SiteBlueprint> getPlanForSite(
+    String siteId, {
+    String? blueprintId,
+  }) async {
+    if (blueprintId != null && blueprintId.trim().isNotEmpty) {
+      return getPlan(blueprintId.trim());
+    }
+    final ListPlansResponse plansResp = await listPlans();
+    for (final PlanSummary summary in plansResp.plans) {
+      if (summary.siteId == siteId) {
+        return getPlan(summary.blueprintId);
+      }
+    }
+    final SiteBlueprint? cached = _cachedBlueprints[siteId];
+    if (cached != null) {
+      return cached;
+    }
+    throw AdminApiException(
+      statusCode: 404,
+      message: "No hay un plan guardado asociado al sitio '$siteId'.",
+      errorCode: 'resource_not_found',
+    );
+  }
+
+  Future<SiteBlueprint> updatePlan(
+    String blueprintId,
+    SiteBlueprint blueprint,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint existing = await getPlan(blueprintId);
+      final SiteBlueprint updated = blueprint.copyWith(
+        blueprintId: blueprintId,
+        createdAt: existing.createdAt,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      _demoPlans[blueprintId] = updated;
+      _cachedBlueprints[updated.siteId] = updated;
+      return updated;
+    }
+    final SiteBlueprint saved = await _apiClient.updatePlan(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      blueprintId: blueprintId,
+      blueprint: blueprint,
+    );
+    _cachedBlueprints[saved.siteId] = saved;
+    return saved;
+  }
+
+  Future<DeleteResourceResponse> deletePlan(String blueprintId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint? removed = _demoPlans.remove(blueprintId);
+      if (removed == null) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Plan '$blueprintId' no encontrado.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      if (_cachedBlueprints[removed.siteId]?.blueprintId == blueprintId) {
+        _cachedBlueprints.remove(removed.siteId);
+      }
+      return DeleteResourceResponse(
+        deleted: true,
+        resourceId: blueprintId,
+        resourceType: 'plan',
+        message: "Plan '$blueprintId' eliminado.",
+      );
+    }
+    return _apiClient.deletePlan(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      blueprintId: blueprintId,
+    );
+  }
+
+  Future<SiteBlueprint> duplicatePlan(
+    String blueprintId, {
+    DuplicatePlanRequest? request,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint src = await getPlan(blueprintId);
+      _demoCopyCounter += 1;
+      final DateTime now = DateTime.now().toUtc();
+      final String newSiteId =
+          request?.newSiteId ?? '${src.siteId}-copy-$_demoCopyCounter';
+      final String newSubdomain =
+          request?.newSubdomain ?? '${src.subdomain}-copy-$_demoCopyCounter';
+      final String newTitle =
+          request?.newSiteTitle ?? '${src.siteTitle} (Copia)';
+      final String newBpId = 'bp-$newSiteId-demo';
+
+      final Map<String, String> bindingMap = <String, String>{};
+      final List<InferenceBinding> nextBindings =
+          src.inferenceBindings.map((InferenceBinding b) {
+        final String mapped = b.bindingId.contains(src.siteId)
+            ? b.bindingId.replaceFirst(src.siteId, newSiteId)
+            : '$newSiteId-${b.bindingId}';
+        bindingMap[b.bindingId] = mapped;
+        return b.copyWith(bindingId: mapped);
+      }).toList();
+
+      final List<RagIndexConfig> nextRag =
+          src.ragIndexes.map((RagIndexConfig r) {
+        final String mapped = r.indexId.contains(src.siteId)
+            ? r.indexId.replaceFirst(src.siteId, newSiteId)
+            : '$newSiteId-${r.indexId}';
+        return r.copyWith(indexId: mapped);
+      }).toList();
+
+      final List<SectionBlueprint> nextSections =
+          src.sections.map((SectionBlueprint s) {
+        return s.copyWith(
+          widgets: s.widgets
+              .map(
+                (WidgetBlueprint w) => w.copyWith(
+                  bindingId: bindingMap[w.bindingId] ?? w.bindingId,
+                ),
+              )
+              .toList(),
+        );
+      }).toList();
+
+      final SiteBlueprint cloned = src.copyWith(
+        blueprintId: newBpId,
+        siteId: newSiteId,
+        subdomain: newSubdomain,
+        siteTitle: newTitle,
+        ragIndexes: nextRag,
+        sections: nextSections,
+        inferenceBindings: nextBindings,
+        createdAt: now,
+        updatedAt: now,
+      );
+      _demoPlans[newBpId] = cloned;
+      _cachedBlueprints[newSiteId] = cloned;
+      return cloned;
+    }
+    final SiteBlueprint cloned = await _apiClient.duplicatePlan(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      blueprintId: blueprintId,
+      request: request,
+    );
+    _cachedBlueprints[cloned.siteId] = cloned;
+    return cloned;
+  }
+
+  Future<SiteStateUpdateResponse> updateSiteState(
+    String siteId,
+    UpdateSiteStateRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int idx =
+          _demoSites.indexWhere((SiteSummary s) => s.siteId == siteId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Sitio '$siteId' no encontrado.",
+          errorCode: 'resource_not_found',
+        );
+      }
+
+      String? previousRootSiteId;
+      final SiteSummary target = _demoSites[idx];
+      final bool nextMaintenance =
+          request.maintenanceMode ?? target.maintenanceMode;
+      final bool nextRoot = request.isRootPortfolio ?? target.isRootPortfolio;
+      final DeploymentTarget nextTarget = request.isRootPortfolio == true
+          ? DeploymentTarget.hybridLoadBalanced
+          : target.deploymentTarget;
+
+      if (request.isRootPortfolio == true) {
+        for (int i = 0; i < _demoSites.length; i++) {
+          final SiteSummary other = _demoSites[i];
+          if (other.siteId != siteId && other.isRootPortfolio) {
+            previousRootSiteId = other.siteId;
+            final List<String> demotedUrls = _computeDemoLiveUrls(
+              siteId: other.siteId,
+              subdomain: other.subdomain,
+              deploymentTarget: other.deploymentTarget,
+              isRootPortfolio: false,
+            );
+            _demoSites[i] = other.copyWith(
+              isRootPortfolio: false,
+              liveUrls: demotedUrls,
+            );
+            final SiteSpec? otherSpec = _cachedSpecs[other.siteId];
+            if (otherSpec != null) {
+              _cachedSpecs[other.siteId] = otherSpec.copyWith(
+                isRootPortfolio: false,
+                liveUrls: demotedUrls,
+              );
+            }
+          }
+        }
+        final SiteBlueprint? bp = _cachedBlueprints[siteId];
+        if (bp != null &&
+            bp.deploymentTarget != DeploymentTarget.hybridLoadBalanced) {
+          final SiteBlueprint updatedBp = bp.copyWith(
+            deploymentTarget: DeploymentTarget.hybridLoadBalanced,
+            updatedAt: DateTime.now().toUtc(),
+          );
+          _cachedBlueprints[siteId] = updatedBp;
+          _demoPlans[updatedBp.blueprintId] = updatedBp;
+        }
+      }
+
+      final List<String> updatedUrls = _computeDemoLiveUrls(
+        siteId: target.siteId,
+        subdomain: target.subdomain,
+        deploymentTarget: nextTarget,
+        isRootPortfolio: nextRoot,
+      );
+      final SiteSummary updatedSummary = target.copyWith(
+        isRootPortfolio: nextRoot,
+        maintenanceMode: nextMaintenance,
+        deploymentTarget: nextTarget,
+        liveUrls: updatedUrls,
+      );
+      _demoSites[idx] = updatedSummary;
+
+      final SiteSpec baseSpec =
+          _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
+      final SiteSpec updatedSpec = baseSpec.copyWith(
+        isRootPortfolio: nextRoot,
+        maintenanceMode: nextMaintenance,
+        deploymentTarget: nextTarget,
+        liveUrls: updatedUrls,
+        exportConfig: baseSpec.exportConfig.copyWith(deploymentTarget: nextTarget),
+      );
+      _cachedSpecs[siteId] = updatedSpec;
+
+      return SiteStateUpdateResponse(
+        siteSpec: updatedSpec,
+        summary: updatedSummary,
+        previousRootSiteId: previousRootSiteId,
+        cloudflareRepublished: nextRoot ||
+            nextTarget == DeploymentTarget.hybridLoadBalanced ||
+            nextTarget == DeploymentTarget.cloudflareEdge,
+      );
+    }
+
+    final SiteStateUpdateResponse resp = await _apiClient.updateSiteState(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      siteId: siteId,
+      request: request,
+    );
+    _cachedSpecs[siteId] = resp.siteSpec;
+    return resp;
+  }
+
+  Future<DeleteResourceResponse> deleteSite(String siteId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int idx =
+          _demoSites.indexWhere((SiteSummary s) => s.siteId == siteId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Sitio '$siteId' no encontrado.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      _demoSites.removeAt(idx);
+      _cachedSpecs.remove(siteId);
+      return DeleteResourceResponse(
+        deleted: true,
+        resourceId: siteId,
+        resourceType: 'site',
+        message: "Sitio '$siteId' eliminado.",
+      );
+    }
+    final DeleteResourceResponse resp = await _apiClient.deleteSite(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      siteId: siteId,
+    );
+    _cachedSpecs.remove(siteId);
+    return resp;
   }
 
   Future<PlanSiteResponse> planSite(PlanSiteRequest request) async {
@@ -581,15 +1105,18 @@ class AdminRepository {
       modelName: request.plannerModel,
       modelTier: request.plannerModelTier,
       reasoningEffort: request.plannerEffort,
+      provider: request.plannerProvider?.value,
     );
     final AdminSession session = _requireSession();
     if (session.demoMode) {
       _demoControlRequests += 1;
       final PlanSiteResponse demo = _buildDemoPlan(request);
       _cachedBlueprints[request.siteId] = demo.blueprint;
+      _demoPlans[demo.blueprint.blueprintId] = demo.blueprint;
       _upsertDemoSummary(
         siteId: request.siteId,
-        subdomain: request.subdomain,
+        blueprintId: demo.blueprint.blueprintId,
+        subdomain: demo.blueprint.subdomain,
         siteTitle: request.siteTitle,
         status: SiteStatus.planned,
         theme: request.preferredTheme,
@@ -609,13 +1136,15 @@ class AdminRepository {
   }
 
   Future<BuildSiteResponse> buildSite(BuildSiteRequest request) async {
-    for (final InferenceBinding binding in request.blueprint.inferenceBindings) {
+    for (final InferenceBinding binding
+        in request.blueprint.inferenceBindings) {
       if (binding.engineType != InferenceEngineType.databaseOnly &&
           binding.engineType != InferenceEngineType.decisionModel) {
         validateModelAndEffort(
           modelName: binding.modelName,
           modelTier: binding.modelTier,
           reasoningEffort: binding.reasoningEffort,
+          provider: binding.primaryProvider,
         );
       }
     }
@@ -625,14 +1154,19 @@ class AdminRepository {
       _demoControlRequests += 1;
       final BuildSiteResponse demo = _buildDemoSite(request);
       _cachedBlueprints[request.blueprint.siteId] = request.blueprint;
+      _demoPlans[request.blueprint.blueprintId] = request.blueprint;
       _cachedSpecs[request.blueprint.siteId] = demo.siteSpec;
       _upsertDemoSummary(
         siteId: request.blueprint.siteId,
+        blueprintId: request.blueprint.blueprintId,
         subdomain: request.blueprint.subdomain,
         siteTitle: request.blueprint.siteTitle,
         status: demo.siteSpec.status,
         theme: demo.siteSpec.designTokens.theme,
         deploymentTarget: demo.siteSpec.deploymentTarget,
+        isRootPortfolio: demo.siteSpec.isRootPortfolio,
+        maintenanceMode: demo.siteSpec.maintenanceMode,
+        liveUrls: demo.siteSpec.liveUrls,
         publishedVersion: demo.siteSpec.version,
         lastSyncedAt: DateTime.now().toUtc(),
       );
@@ -709,7 +1243,8 @@ class AdminRepository {
 
     if (session.demoMode || skipPutInDemo) {
       final String assetId = 'asset_${DateTime.now().millisecondsSinceEpoch}';
-      final String safeName = filename.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final String safeName =
+          filename.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
       final String path = 'sites/$siteId/media/$assetId-$safeName';
       target = SignedUrlUploadTarget(
         assetId: assetId,
@@ -787,7 +1322,8 @@ class AdminRepository {
       baseUrl: session.backendBaseUrl,
       bearerToken: session.bearerToken,
       oauthJwt: session.oauthJwt,
-      request: ChaosTriggerRequest(reason: reason, notifyTelegram: notifyTelegram),
+      request:
+          ChaosTriggerRequest(reason: reason, notifyTelegram: notifyTelegram),
     );
   }
 
@@ -807,7 +1343,8 @@ class AdminRepository {
   Future<Uint8List> exportSiteZip(String siteId) async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
-      final SiteSpec spec = _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
+      final SiteSpec spec =
+          _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
       final List<int> payload = utf8.encode(
         const JsonEncoder.withIndent('  ').convert(spec.toJson()),
       );
@@ -816,29 +1353,89 @@ class AdminRepository {
     return _apiClient.downloadSiteZip(
       baseUrl: session.backendBaseUrl,
       siteId: siteId,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
     );
+  }
+
+  List<String> _computeDemoLiveUrls({
+    required String siteId,
+    required String subdomain,
+    required DeploymentTarget deploymentTarget,
+    required bool isRootPortfolio,
+    String? customDomain,
+  }) {
+    final String baseDomain = _cachedReadiness.publicBaseDomain ?? 'flm33p.com';
+    final String webEngineUrl =
+        _cachedReadiness.webEnginePublicUrl ?? 'https://awb-web-engine-demo.run.app';
+    final List<String> urls = <String>[];
+    if (isRootPortfolio) {
+      urls.add('https://$baseDomain');
+      urls.add('https://www.$baseDomain');
+      if (customDomain != null && customDomain.trim().isNotEmpty) {
+        urls.add('https://${customDomain.trim().toLowerCase()}');
+      }
+      urls.add('$webEngineUrl/sites/$siteId');
+    } else if (deploymentTarget == DeploymentTarget.cloudflareEdge ||
+        deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
+      urls.add('https://$subdomain.$baseDomain');
+      if (customDomain != null && customDomain.trim().isNotEmpty) {
+        urls.add('https://${customDomain.trim().toLowerCase()}');
+      }
+      if (deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
+        urls.add('$webEngineUrl/sites/$siteId');
+      }
+    } else {
+      urls.add('$webEngineUrl/sites/$siteId');
+      if (customDomain != null && customDomain.trim().isNotEmpty) {
+        urls.add('https://${customDomain.trim().toLowerCase()}');
+      }
+    }
+    return urls.toSet().toList();
   }
 
   void _upsertDemoSummary({
     required String siteId,
+    String? blueprintId,
     required String subdomain,
     required String siteTitle,
     required SiteStatus status,
     required StyleTheme theme,
     DeploymentTarget? deploymentTarget,
+    bool? isRootPortfolio,
+    bool? maintenanceMode,
+    List<String>? liveUrls,
     int? publishedVersion,
     DateTime? lastSyncedAt,
   }) {
     final int idx = _demoSites.indexWhere((SiteSummary s) => s.siteId == siteId);
+    final DeploymentTarget effectiveTarget = deploymentTarget ??
+        (idx >= 0 ? _demoSites[idx].deploymentTarget : DeploymentTarget.gcpPrimary);
+    final bool effectiveRoot =
+        isRootPortfolio ?? (idx >= 0 ? _demoSites[idx].isRootPortfolio : false);
+    final bool effectiveMaint =
+        maintenanceMode ?? (idx >= 0 ? _demoSites[idx].maintenanceMode : false);
+    final List<String> effectiveUrls = liveUrls ??
+        _computeDemoLiveUrls(
+          siteId: siteId,
+          subdomain: subdomain,
+          deploymentTarget: effectiveTarget,
+          isRootPortfolio: effectiveRoot,
+        );
+
     final SiteSummary summary = SiteSummary(
       siteId: siteId,
+      blueprintId: blueprintId ?? (idx >= 0 ? _demoSites[idx].blueprintId : null),
       subdomain: subdomain,
       siteTitle: siteTitle,
       status: status,
       theme: theme,
-      deploymentTarget: deploymentTarget ??
-          (idx >= 0 ? _demoSites[idx].deploymentTarget : DeploymentTarget.gcpPrimary),
-      publishedVersion: publishedVersion ?? (idx >= 0 ? _demoSites[idx].publishedVersion : null),
+      deploymentTarget: effectiveTarget,
+      isRootPortfolio: effectiveRoot,
+      maintenanceMode: effectiveMaint,
+      liveUrls: effectiveUrls,
+      publishedVersion:
+          publishedVersion ?? (idx >= 0 ? _demoSites[idx].publishedVersion : null),
       lastSyncedAt: lastSyncedAt ?? (idx >= 0 ? _demoSites[idx].lastSyncedAt : null),
       estimatedMonthlyCostUsd: 0.0,
     );
@@ -860,35 +1457,35 @@ class AdminRepository {
       providers: <ProviderHealthStatus>[
         const ProviderHealthStatus(
           providerId: 'gemini_decisions',
-          systemTier: 'system_1',
+          systemTier: 'decision',
           configured: true,
           circuitOpen: false,
           consecutiveFailures: 0,
         ),
         const ProviderHealthStatus(
           providerId: 'cloudflare_clef',
-          systemTier: 'system_1',
+          systemTier: 'decision',
           configured: true,
           circuitOpen: false,
           consecutiveFailures: 0,
         ),
         ProviderHealthStatus(
           providerId: 'jev_api',
-          systemTier: 'system_1',
+          systemTier: 'decision',
           configured: _demoSecrets.containsKey(SecretProviderKey.jevApiKey),
           circuitOpen: false,
           consecutiveFailures: 0,
         ),
         const ProviderHealthStatus(
           providerId: 'gemini_ai_studio',
-          systemTier: 'system_2',
+          systemTier: 'generative',
           configured: true,
           circuitOpen: false,
           consecutiveFailures: 0,
         ),
         const ProviderHealthStatus(
           providerId: 'ollama_local',
-          systemTier: 'system_2',
+          systemTier: 'generative',
           configured: true,
           circuitOpen: false,
           consecutiveFailures: 0,
@@ -956,39 +1553,48 @@ class AdminRepository {
     return sections;
   }
 
-  PlanSiteResponse _buildDemoPlan(PlanSiteRequest request) {
+  PlanSiteResponse _buildDemoPlan(
+    PlanSiteRequest request, {
+    String? fixedBlueprintId,
+  }) {
     final DateTime now = DateTime.now().toUtc();
-    final bool isNews = request.sources.any((ContextSource s) => s.sourceType == SourceType.markdownUrl) &&
-        request.goalPrompt.toLowerCase().contains('news');
+    final bool isNews =
+        request.sources.any((ContextSource s) => s.sourceType == SourceType.markdownUrl) &&
+            request.goalPrompt.toLowerCase().contains('news');
     final String colName = isNews ? 'news' : 'projects';
     final String ragIndexId = '${request.siteId}-rag-primary';
     final String dbBindingId = '${request.siteId}-binding-db';
     final String decBindingId = '${request.siteId}-binding-decision';
     final String ragBindingId = '${request.siteId}-binding-rag';
+    final String effectiveSubdomain =
+        (request.subdomain != null && request.subdomain!.trim().isNotEmpty)
+            ? request.subdomain!.trim().toLowerCase()
+            : request.siteId
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
+                .replaceAll(RegExp(r'^-+|-+$'), '');
 
-    final String decModel = switch (request.preferredDecisionProvider) {
-      DecisionProvider.geminiDecisions => 'gemini-decision-1',
-      DecisionProvider.cloudflareClef => '@cf/clef/clef-flash',
-      DecisionProvider.jevApi => 'jev-decision-v1',
-      DecisionProvider.ollamaLocal => _demoSettings.ollamaDefaultModel,
-      DecisionProvider.calibratedFallback => 'calibrated-rubric-fallback-v1',
-    };
-    final String genModel = request.plannerModel ??
-        switch (request.plannerProvider) {
-          GenerativeProvider.ollamaLocal => _demoSettings.ollamaDefaultModel,
-          GenerativeProvider.byokOpenaiCompatible => _demoSettings.byokDefaultModel,
-          _ => switch (request.plannerModelTier) {
-              ModelTier.low => 'gemini-4-hydrogen',
-              ModelTier.mid => 'gemini-4-argon',
-              ModelTier.high => 'gemini-4-carbon',
-            },
+    final String decModel = request.decisionModel ??
+        switch (request.preferredDecisionProvider) {
+          DecisionProvider.geminiDecisions => 'gemini-decision-1',
+          DecisionProvider.cloudflareClef => '@cf/clef/clef-flash',
+          DecisionProvider.jevApi => 'jev-decision-v1',
+          DecisionProvider.ollamaLocal => _demoSettings.ollamaDefaultModel,
+          DecisionProvider.calibratedFallback => 'calibrated-rubric-fallback-v1',
         };
+    final GenerativeProvider ragProv =
+        request.ragProvider ?? _demoSettings.defaultRagProvider;
+    final String ragModel = request.ragModel ?? _demoSettings.defaultRagModel;
+    final ReasoningEffort ragEffort =
+        request.ragEffort ?? _demoSettings.defaultRagEffort;
 
     final List<PlannedSectionType> activeTypes = _detectRecommendedSections(request);
     final List<SectionBlueprint> sections = <SectionBlueprint>[];
     int orderIdx = 0;
 
     if (activeTypes.contains(PlannedSectionType.catalogDb)) {
+      const String purpose =
+          'Presentar elementos clave estructurados y filtrables por etiquetas directamente desde Firestore a 0 tokens.';
       sections.add(
         SectionBlueprint(
           sectionId: 'sec-catalog',
@@ -998,6 +1604,7 @@ class AdminRepository {
           titleEn: 'Structured Catalog',
           layoutVariant: 'bento-grid',
           storageStrategy: StorageStrategy.firestoreCollection,
+          purposeInstructions: purpose,
           enabled: true,
           recommendedByAi: true,
           widgets: <WidgetBlueprint>[
@@ -1010,7 +1617,9 @@ class AdminRepository {
               engineType: InferenceEngineType.databaseOnly,
               bindingId: dbBindingId,
               collectionName: colName,
-              rationale: 'Structured items filtered at 0 AI tokens directly via Firestore.',
+              purposeInstructions: purpose,
+              rationale:
+                  'Structured items filtered at 0 AI tokens directly via Firestore.',
             ),
           ],
         ),
@@ -1018,15 +1627,18 @@ class AdminRepository {
     }
 
     if (activeTypes.contains(PlannedSectionType.decisionEvaluator)) {
+      const String purpose =
+          'Evaluar entradas del visitante frente a criterios calibrados con semáforo y probabilidades en una sola pasada.';
       sections.add(
         SectionBlueprint(
           sectionId: 'sec-decision',
           sectionType: PlannedSectionType.decisionEvaluator,
           order: orderIdx++,
-          titleEs: 'Evaluador Instantáneo (System 1)',
-          titleEn: 'Instant Evaluator (System 1)',
+          titleEs: 'Evaluador Instantáneo',
+          titleEn: 'Instant Evaluator',
           layoutVariant: 'split-panel',
           storageStrategy: StorageStrategy.staticCdn,
+          purposeInstructions: purpose,
           enabled: true,
           recommendedByAi: true,
           widgets: <WidgetBlueprint>[
@@ -1038,8 +1650,9 @@ class AdminRepository {
               storageStrategy: StorageStrategy.staticCdn,
               engineType: InferenceEngineType.decisionModel,
               bindingId: decBindingId,
+              purposeInstructions: purpose,
               rationale:
-                  'Uses single-pass Decision Model (${request.preferredDecisionProvider.value}) with 0 output tokens.',
+                  'Uses single-pass Decision Engine (${request.preferredDecisionProvider.value}) with 0 output tokens.',
             ),
           ],
         ),
@@ -1047,15 +1660,18 @@ class AdminRepository {
     }
 
     if (activeTypes.contains(PlannedSectionType.ragAssistant)) {
+      const String purpose =
+          'Responder preguntas y sintetizar contenido adaptado basándose en los documentos indexados en Firestore Vector Search.';
       sections.add(
         SectionBlueprint(
           sectionId: 'sec-rag',
           sectionType: PlannedSectionType.ragAssistant,
           order: orderIdx++,
-          titleEs: 'Asistente Documental RAG (System 2)',
-          titleEn: 'Document RAG Assistant (System 2)',
+          titleEs: 'Asistente Documental RAG',
+          titleEn: 'Document RAG Assistant',
           layoutVariant: 'interactive-island',
           storageStrategy: StorageStrategy.firestoreVectorRag,
+          purposeInstructions: purpose,
           enabled: true,
           recommendedByAi: true,
           widgets: <WidgetBlueprint>[
@@ -1068,7 +1684,9 @@ class AdminRepository {
               engineType: InferenceEngineType.generativeRag,
               bindingId: ragBindingId,
               ragIndexId: ragIndexId,
-              rationale: 'Synthesizes personalized output grounded in Firestore Vector Search.',
+              purposeInstructions: purpose,
+              rationale:
+                  'Synthesizes personalized output grounded in Firestore Vector Search.',
             ),
           ],
         ),
@@ -1076,6 +1694,8 @@ class AdminRepository {
     }
 
     if (activeTypes.contains(PlannedSectionType.mediaGallery)) {
+      const String purpose =
+          'Mostrar imágenes y demos en vídeo subidos a Cloud Storage CDN sin coste de tokens.';
       sections.add(
         SectionBlueprint(
           sectionId: 'sec-media',
@@ -1085,6 +1705,7 @@ class AdminRepository {
           titleEn: 'Interactive Media Gallery (0-Token CDN)',
           layoutVariant: 'bento-grid',
           storageStrategy: StorageStrategy.staticCdn,
+          purposeInstructions: purpose,
           enabled: true,
           recommendedByAi: true,
           widgets: <WidgetBlueprint>[
@@ -1096,7 +1717,9 @@ class AdminRepository {
               storageStrategy: StorageStrategy.staticCdn,
               engineType: InferenceEngineType.databaseOnly,
               bindingId: dbBindingId,
-              rationale: 'Renders uploaded images/videos from Cloud Storage CDN at 0 tokens.',
+              purposeInstructions: purpose,
+              rationale:
+                  'Renders uploaded images/videos from Cloud Storage CDN at 0 tokens.',
             ),
           ],
         ),
@@ -1104,6 +1727,8 @@ class AdminRepository {
     }
 
     if (activeTypes.contains(PlannedSectionType.sandboxHtml)) {
+      const String purpose =
+          'Renderizar un bloque HTML/JS interactivo generado en /build dentro de un iframe con CSP estricta.';
       sections.add(
         SectionBlueprint(
           sectionId: 'sec-sandbox',
@@ -1113,18 +1738,21 @@ class AdminRepository {
           titleEn: 'Interactive Lab (Isolated Sandbox)',
           layoutVariant: 'interactive-island',
           storageStrategy: StorageStrategy.staticCdn,
+          purposeInstructions: purpose,
           enabled: true,
           recommendedByAi: true,
           widgets: <WidgetBlueprint>[
             WidgetBlueprint(
               widgetId: 'sandbox-embed-widget',
-              widgetType: 'sandbox_iframe',
+              widgetType: 'SandboxIframeBlock',
               titleEs: 'Experimento Web Embebido',
               titleEn: 'Embedded Web Experiment',
               storageStrategy: StorageStrategy.staticCdn,
               engineType: InferenceEngineType.databaseOnly,
               bindingId: dbBindingId,
-              rationale: 'Strict CSP sandboxed iframe for interactive demos at 0 tokens.',
+              purposeInstructions: purpose,
+              rationale:
+                  'Strict CSP sandboxed iframe for interactive demos at 0 tokens.',
             ),
           ],
         ),
@@ -1132,9 +1760,9 @@ class AdminRepository {
     }
 
     final SiteBlueprint blueprint = SiteBlueprint(
-      blueprintId: 'bp-${request.siteId}-demo',
+      blueprintId: fixedBlueprintId ?? 'bp-${request.siteId}-demo',
       siteId: request.siteId,
-      subdomain: request.subdomain,
+      subdomain: effectiveSubdomain.isEmpty ? 'site' : effectiveSubdomain,
       siteTitle: request.siteTitle,
       siteDescription: request.goalPrompt,
       recommendedTheme: request.preferredTheme,
@@ -1146,7 +1774,8 @@ class AdminRepository {
         FirestoreCollectionSchema(
           collectionName: colName,
           firestorePathTemplate: 'sites/${request.siteId}/collections/$colName',
-          purpose: 'Zero-token filterable item catalog served directly from Firestore.',
+          purpose:
+              'Zero-token filterable item catalog served directly from Firestore.',
           fields: const <CollectionFieldSpec>[
             CollectionFieldSpec(
               name: 'title',
@@ -1173,7 +1802,8 @@ class AdminRepository {
         RagIndexConfig(
           indexId: ragIndexId,
           collectionName: 'rag_chunks',
-          sourceIds: request.sources.map((ContextSource s) => s.sourceId).toList(),
+          sourceIds:
+              request.sources.map((ContextSource s) => s.sourceId).toList(),
         ),
       ],
       sections: sections,
@@ -1196,7 +1826,8 @@ class AdminRepository {
             DecisionQuestionSpec(
               questionId: 'overall_fit',
               type: DecisionQuestionType.score,
-              instructions: 'Rate the evaluated item quality/fit against the user rubric.',
+              instructions:
+                  'Rate the evaluated item quality/fit against the user rubric.',
               scoreCriteria: <String>[
                 'Weak / below baseline criteria',
                 'Medium / balanced trade-offs',
@@ -1209,30 +1840,36 @@ class AdminRepository {
           bindingId: ragBindingId,
           widgetId: 'rag-assistant',
           engineType: InferenceEngineType.generativeRag,
-          primaryProvider:
-              (request.plannerProvider ?? GenerativeProvider.geminiAiStudio).value,
-          modelName: genModel,
+          primaryProvider: ragProv.value,
+          modelName: ragModel,
           modelTier: request.plannerModelTier,
-          reasoningEffort: request.plannerEffort,
-          allowVisitorByok: true,
+          reasoningEffort: ragEffort,
           ragCollection: 'rag_chunks',
         ),
       ],
       plannerRationale:
-          'Arquitectura híbrida \$0/mes para "${request.siteTitle}": colección Firestore "$colName" a 0 tokens, System 1 (${request.preferredDecisionProvider.value}) a 0 output tokens y System 2 ($genModel) sobre Firestore Vector Search (${request.deploymentTarget.value}).',
+          'Arquitectura híbrida \$0/mes para "${request.siteTitle}": colección Firestore "$colName" a 0 tokens, Motor de Decisión (${request.preferredDecisionProvider.value}) a 0 output tokens y Motor de RAG ($ragModel) sobre Firestore Vector Search (${request.deploymentTarget.value}).',
       createdAt: now,
       updatedAt: now,
     );
 
     return PlanSiteResponse(
       blueprint: blueprint,
-      plannerProviderUsed: request.plannerProvider ?? GenerativeProvider.geminiAiStudio,
+      plannerProviderUsed:
+          request.plannerProvider ?? _demoSettings.defaultCreationProvider,
       latencyMs: 64.2,
     );
   }
 
   BuildSiteResponse _buildDemoSite(BuildSiteRequest request) {
     final SiteBlueprint bp = request.blueprint;
+    final SiteSummary? existing = _demoSites.cast<SiteSummary?>().firstWhere(
+          (SiteSummary? s) => s?.siteId == bp.siteId,
+          orElse: () => null,
+        );
+    final bool keepRoot = existing?.isRootPortfolio ?? false;
+    final bool keepMaint = existing?.maintenanceMode ?? false;
+
     final List<PageSectionSpec> sections = bp.sections
         .where((SectionBlueprint sec) => sec.enabled)
         .map((SectionBlueprint sec) {
@@ -1252,6 +1889,8 @@ class AdminRepository {
             props: <String, dynamic>{
               'title_es': w.titleEs,
               'title_en': w.titleEn,
+              if (w.purposeInstructions.isNotEmpty)
+                'purpose_instructions': w.purposeInstructions,
             },
           );
         }).toList(),
@@ -1259,13 +1898,18 @@ class AdminRepository {
     }).toList();
 
     final Map<String, MediaAssetRef> mediaById = <String, MediaAssetRef>{};
-    for (final UploadedMediaRecord r in _siteMedia[bp.siteId] ?? const <UploadedMediaRecord>[]) {
+    for (final UploadedMediaRecord r
+        in _siteMedia[bp.siteId] ?? const <UploadedMediaRecord>[]) {
       mediaById[r.asset.assetId] = r.asset;
     }
     for (final ContextSource src in bp.sources) {
-      if (src.sourceType == SourceType.mediaAsset && !mediaById.containsKey(src.sourceId)) {
-        final String mime = (src.metadata['mime_type'] ?? 'image/webp').toString();
-        final int size = int.tryParse((src.metadata['size_bytes'] ?? '1024').toString()) ?? 1024;
+      if (src.sourceType == SourceType.mediaAsset &&
+          !mediaById.containsKey(src.sourceId)) {
+        final String mime =
+            (src.metadata['mime_type'] ?? 'image/webp').toString();
+        final int size =
+            int.tryParse((src.metadata['size_bytes'] ?? '1024').toString()) ??
+                1024;
         final String gcsPath = (src.metadata['gcs_object_path'] ??
                 'sites/${bp.siteId}/media/${src.sourceId}-${src.title}')
             .toString();
@@ -1281,14 +1925,26 @@ class AdminRepository {
       }
     }
 
+    final List<String> liveUrls = _computeDemoLiveUrls(
+      siteId: bp.siteId,
+      subdomain: bp.subdomain,
+      deploymentTarget: bp.deploymentTarget,
+      isRootPortfolio: keepRoot,
+      customDomain: request.customDomain,
+    );
+
     final SiteSpec spec = SiteSpec(
       specId: 'spec-${bp.siteId}-v1',
       siteId: bp.siteId,
       blueprintId: bp.blueprintId,
       subdomain: bp.subdomain,
       customDomain: request.customDomain,
-      status: request.publishImmediately ? SiteStatus.published : SiteStatus.planned,
+      status:
+          request.publishImmediately ? SiteStatus.published : SiteStatus.planned,
       deploymentTarget: bp.deploymentTarget,
+      isRootPortfolio: keepRoot,
+      maintenanceMode: keepMaint,
+      liveUrls: liveUrls,
       supportedLocales: bp.supportedLocales,
       defaultLocale: bp.defaultLocale,
       designTokens: DesignTokens(theme: bp.recommendedTheme),
@@ -1318,8 +1974,11 @@ class AdminRepository {
 
     return BuildSiteResponse(
       siteSpec: spec,
-      collectionsProvisioned: bp.collections.map((FirestoreCollectionSchema c) => c.collectionName).toList(),
-      ragIndexesConfigured: bp.ragIndexes.map((RagIndexConfig r) => r.indexId).toList(),
+      collectionsProvisioned: bp.collections
+          .map((FirestoreCollectionSchema c) => c.collectionName)
+          .toList(),
+      ragIndexesConfigured:
+          bp.ragIndexes.map((RagIndexConfig r) => r.indexId).toList(),
       telegramNotified: true,
     );
   }
@@ -1332,10 +1991,13 @@ class AdminRepository {
     return SiteSpec(
       specId: 'spec-${found.siteId}-v1',
       siteId: found.siteId,
-      blueprintId: 'bp-${found.siteId}',
+      blueprintId: found.blueprintId ?? 'bp-${found.siteId}-demo',
       subdomain: found.subdomain,
       status: found.status,
       deploymentTarget: found.deploymentTarget,
+      isRootPortfolio: found.isRootPortfolio,
+      maintenanceMode: found.maintenanceMode,
+      liveUrls: found.liveUrls,
       designTokens: DesignTokens(theme: found.theme),
       exportConfig: ExportConfig(deploymentTarget: found.deploymentTarget),
       publishedAt: DateTime.now().toUtc(),

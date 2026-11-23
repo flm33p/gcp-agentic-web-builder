@@ -24,6 +24,7 @@ export type DecisionProvider =
   | "gemini_decisions"
   | "cloudflare_clef"
   | "jev_api"
+  | "ollama_local"
   | "calibrated_fallback";
 
 export type GenerativeProvider =
@@ -213,7 +214,6 @@ export interface InferenceBinding {
   model_tier: ModelTier;
   reasoning_effort: ReasoningEffort;
   use_vertex_ai: boolean;
-  allow_visitor_byok: boolean;
   system_instructions: string | null;
   decision_questions: DecisionQuestionSpec[];
   rag_collection: string | null;
@@ -232,6 +232,9 @@ export interface SiteSpec {
   version: number;
   status: SiteStatus;
   deployment_target?: DeploymentTarget;
+  is_root_portfolio: boolean;
+  maintenance_mode: boolean;
+  live_urls: string[];
   subdomain: string;
   custom_domain: string | null;
   supported_locales: LocaleCode[];
@@ -245,6 +248,17 @@ export interface SiteSpec {
   i18n_dictionary: Record<string, Record<string, string>>;
   export_config: ExportConfig;
   published_at: string;
+}
+
+export interface ResolveSiteResponse {
+  found: boolean;
+  maintenance_mode: boolean;
+  is_root_portfolio: boolean;
+  reason: string;
+  site_id: string | null;
+  subdomain: string | null;
+  site_title: string | null;
+  site_spec: SiteSpec | null;
 }
 
 export interface CollectionQueryResponse {
@@ -261,7 +275,6 @@ export interface VisitorAIActionRequest {
   input_text: string;
   decision_questions?: DecisionQuestionSpec[] | null;
   filters?: Record<string, string>;
-  byok_api_key?: string | null;
 }
 
 export interface VisitorAIActionResponse {
