@@ -53,10 +53,14 @@ def test_cicd_workflow_and_trivyignore_exist_with_all_six_jobs() -> None:
     assert "push" in triggers
     assert "pull_request" in triggers
     assert "workflow_dispatch" in triggers
-    assert "main" in triggers["push"]["branches"]
-    assert "develop" in triggers["push"]["branches"]
+    assert triggers["push"]["branches"] == ["main"]
     assert "main" in triggers["pull_request"]["branches"]
     assert "develop" in triggers["pull_request"]["branches"]
+
+    workflow_concurrency = workflow.get("concurrency")
+    assert isinstance(workflow_concurrency, dict)
+    assert "github.ref" in str(workflow_concurrency.get("group"))
+    assert "pull_request" in str(workflow_concurrency.get("cancel-in-progress"))
 
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict)
