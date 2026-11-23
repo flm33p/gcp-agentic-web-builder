@@ -137,6 +137,8 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "cloudflare_pages_project" in cf_tf
     assert "cloudflare_workers_script" in cf_tf
     assert "cloudflare_zero_trust_access_application" in cf_tf
+    assert "content    = local.hybrid_lb_worker_script" in cf_tf
+    assert "file(" not in cf_tf
     assert "studio  = local.admin_panel_host" in cf_tf
     assert "builder = local.demo_panel_host" in cf_tf
     assert '"*"     = local.web_engine_host' in cf_tf
@@ -162,6 +164,13 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     worker_js = (INFRA_DIR / "modules" / "cloudflare_edge" / "worker" / "hybrid_lb.js").read_text(
         encoding="utf-8"
     )
+    heredoc_body = (
+        cf_tf.split("hybrid_lb_worker_script = <<-EOT\n", 1)[1]
+        .split("\nEOT\n", 1)[0]
+        .replace("$${", "${")
+        + "\n"
+    )
+    assert heredoc_body == worker_js
     assert "X-Served-By" in worker_js
     assert "X-Failover-Triggered" in worker_js
     assert "GCP_ORIGIN" in worker_js
