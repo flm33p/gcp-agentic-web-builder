@@ -30,10 +30,10 @@ export function SandboxIframeBlock({
   const srcDoc = buildSandboxSrcDoc(config, tokens);
 
   return (
-    <div className="refero-surface-card space-y-3 p-5">
+    <div className="awb-surface-card space-y-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold">{title}</h3>
-        <span className="refero-badge-accent px-2.5 py-0.5 text-xs font-medium">
+        <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-medium">
           {t(spec, locale, "sandbox_notice")}
         </span>
       </div>
@@ -42,8 +42,8 @@ export function SandboxIframeBlock({
         sandbox={sandboxPolicy}
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
-        className="min-h-[190px] w-full border border-refero-border bg-refero-bg"
-        style={{ borderRadius: "var(--refero-radius)" }}
+        className="min-h-[190px] w-full border border-awb-border bg-awb-bg"
+        style={{ borderRadius: "var(--awb-radius)" }}
       />
     </div>
   );

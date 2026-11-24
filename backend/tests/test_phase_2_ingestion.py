@@ -371,14 +371,14 @@ async def test_two_stage_etag_sha256_sync_and_selective_embedding_recompute() ->
             "## Gemini Decisions API Released\n"
             "Zero output tokens with calibrated scoring.\n\n"
             "## Astro Islands Guide\n"
-            "Ship zero JavaScript by default with React islands and Styles Refero.\n"
+            "Ship zero JavaScript by default with React islands and Design Tokens.\n"
         )
         sync_delta = await site_service.sync_site("ai-radar", SyncSiteRequest(force=False))
         assert sync_delta.updated_sources == 1
         assert sync_delta.embeddings_recomputed == 1
         assert len(embedding_calls) == 1
         assert len(embedding_calls[0]) == 1
-        assert "Styles Refero" in embedding_calls[0][0]
+        assert "Design Tokens" in embedding_calls[0][0]
         assert any("Site Synced" in msg["text"] for msg in tg_calls)
 
 
@@ -450,7 +450,7 @@ def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
             "README.md",
             "package.json",
             "wrangler.toml",
-            "styles/refero-theme.css",
+            "styles/design-tokens.css",
             "data/site-spec.json",
             "data/collections/projects.json",
             "index.html",

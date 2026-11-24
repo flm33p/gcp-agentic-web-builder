@@ -68,6 +68,7 @@ from app.schemas.common import (
     InferenceEngineType,
     InferencePlane,
     ModelTier,
+    PageBlockKind,
     PlannedSectionType,
     ReasoningEffort,
     SiteStatus,
@@ -2506,23 +2507,86 @@ class SiteService:
     ) -> dict[str, tuple[bytes, str]]:
         """Render portable HTML/CSS/JSON static assets for ZIP export & Cloudflare Pages."""
         tokens = spec.design_tokens
-        refero_css = (
+        design_tokens_css = (
             ":root {\n"
-            f"  --refero-primary: {tokens.primary_color};\n"
-            f"  --refero-accent: {tokens.accent_color};\n"
-            f"  --refero-bg: {tokens.background_color};\n"
-            f"  --refero-surface: {tokens.surface_color};\n"
-            f"  --refero-radius: {tokens.border_radius_px}px;\n"
-            f"  --refero-font-heading: '{tokens.font_heading}', system-ui, sans-serif;\n"
-            f"  --refero-font-body: '{tokens.font_body}', system-ui, sans-serif;\n"
+            f"  --awb-primary: {tokens.primary_color};\n"
+            f"  --awb-accent: {tokens.accent_color};\n"
+            f"  --awb-bg: {tokens.background_color};\n"
+            f"  --awb-surface: {tokens.surface_color};\n"
+            f"  --awb-text: {tokens.text_color};\n"
+            f"  --awb-muted: {tokens.muted_color};\n"
+            f"  --awb-border: {tokens.border_color};\n"
+            f"  --awb-radius: {tokens.border_radius_px}px;\n"
+            f"  --awb-font-heading: '{tokens.font_heading}', system-ui, sans-serif;\n"
+            f"  --awb-font-body: '{tokens.font_body}', system-ui, sans-serif;\n"
             "}\n"
-            "body { margin: 0; padding: 2rem; background: var(--refero-bg); color: #f8fafc; font-family: var(--refero-font-body); line-height: 1.6; }\n"
+            "body { margin: 0; padding: 2rem; background: var(--awb-bg); color: var(--awb-text); font-family: var(--awb-font-body); line-height: 1.6; }\n"
             "main { max-width: 1080px; margin: 0 auto; }\n"
-            ".grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }\n"
-            ".refero-card { background: var(--refero-surface); border-radius: var(--refero-radius); padding: 1.25rem; border: 1px solid rgba(148,163,184,0.2); }\n"
-            ".refero-tag { display: inline-block; padding: 0.15rem 0.5rem; margin-right: 0.35rem; font-size: 0.75rem; border-radius: 999px; background: rgba(37,99,235,0.18); color: var(--refero-accent); }\n"
-            "img, video { max-width: 100%; border-radius: var(--refero-radius); margin-top: 0.5rem; }\n"
+            ".grid, .awb-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }\n"
+            ".awb-hero { background: var(--awb-surface); border-radius: var(--awb-radius); padding: 2rem; border: 1px solid var(--awb-border); margin-bottom: 1.5rem; }\n"
+            ".awb-card { background: var(--awb-surface); border-radius: var(--awb-radius); padding: 1.25rem; border: 1px solid var(--awb-border); }\n"
+            ".awb-tag, .awb-badge { display: inline-block; padding: 0.15rem 0.5rem; margin-right: 0.35rem; font-size: 0.75rem; border-radius: 999px; background: rgba(37,99,235,0.18); color: var(--awb-accent); }\n"
+            "img, video { max-width: 100%; border-radius: var(--awb-radius); margin-top: 0.5rem; }\n"
         )
+
+        def _render_component_html(comp: ComponentSpec, locale_str: str) -> str:
+            c_title = html.escape(
+                str(
+                    comp.props.get(f"title_{locale_str}")
+                    or comp.props.get("title")
+                    or comp.component_kind
+                )
+            )
+            extra_items = ""
+            if comp.collection_name and comp.collection_name in collections_data:
+                cards: list[str] = []
+                for item in collections_data[comp.collection_name][:12]:
+                    i_title = html.escape(
+                        str(item.get("title") or item.get("name") or item.get("id") or "")
+                    )
+                    i_desc = html.escape(
+                        str(item.get("summary") or item.get("description") or "")
+                    )
+                    raw_tags = item.get("tags") or []
+                    tags_html = "".join(
+                        f'<span class="awb-tag">{html.escape(str(tag))}</span>'
+                        for tag in raw_tags[:5]
+                    )
+                    cards.append(
+                        f'<div class="awb-card"><h4>{i_title}</h4>'
+                        f"<p>{i_desc}</p>{tags_html}</div>"
+                    )
+                if cards:
+                    extra_items = f'<div class="grid">{"".join(cards)}</div>'
+            elif comp.component_kind == "MediaGalleryIsland" and spec.media_catalogue:
+                media_cards: list[str] = []
+                for asset in spec.media_catalogue[:12]:
+                    alt = html.escape(
+                        asset.alt_text_es if locale_str == "es" else asset.alt_text_en
+                    )
+                    safe_url = html.escape(asset.cdn_url, quote=True)
+                    if asset.mime_type.startswith("video/"):
+                        media_tag = f'<video controls src="{safe_url}"></video>'
+                    else:
+                        media_tag = f'<img src="{safe_url}" alt="{alt}" loading="lazy" />'
+                    media_cards.append(f'<div class="awb-card">{media_tag}</div>')
+                extra_items = f'<div class="grid">{"".join(media_cards)}</div>'
+            elif (
+                comp.sandbox_iframe
+                and comp.sandbox_iframe.enabled
+                and comp.sandbox_iframe.html_content
+            ):
+                safe_srcdoc = html.escape(comp.sandbox_iframe.html_content, quote=True)
+                extra_items = (
+                    '<iframe sandbox="allow-scripts" '
+                    f'srcdoc="{safe_srcdoc}" '
+                    'style="width:100%;min-height:240px;border:0;border-radius:var(--awb-radius)"></iframe>'
+                )
+            return (
+                f'<article class="awb-card"><h3>{c_title}</h3>'
+                f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p>"
+                f"{extra_items}</article>"
+            )
 
         def _render_locale_html(locale_str: str) -> str:
             page = spec.pages[0] if spec.pages else None
@@ -2537,77 +2601,34 @@ class SiteService:
                 else ""
             )
             sec_blocks: list[str] = []
-            if page:
+            if page and page.blocks:
+                for blk in sorted(page.blocks, key=lambda b: b.order):
+                    if blk.kind == PageBlockKind.FREE_HTML:
+                        raw_h = blk.html_i18n.get(locale_str) or blk.html_i18n.get(spec.default_locale.value) or ""
+                        style_tag = f"<style>{blk.scoped_css}</style>" if blk.scoped_css else ""
+                        sec_blocks.append(f'<section data-awb-block="{html.escape(blk.block_id)}">{style_tag}{raw_h}</section>')
+                    elif blk.kind == PageBlockKind.SPECIAL_SLOT and blk.component:
+                        sec_blocks.append(_render_component_html(blk.component, locale_str))
+                    elif blk.kind == PageBlockKind.SANDBOX_IFRAME and blk.sandbox_iframe and blk.sandbox_iframe.enabled:
+                        safe_src = html.escape(blk.sandbox_iframe.html_content, quote=True)
+                        sec_blocks.append(f'<iframe sandbox="allow-scripts" srcdoc="{safe_src}" style="width:100%;min-height:240px;border:0;border-radius:var(--awb-radius)"></iframe>')
+            elif page:
                 for sec in sorted(page.sections, key=lambda s: s.order):
                     sec_title = html.escape(sec.title_i18n.get(locale_str) or sec.section_id)
-                    comp_html: list[str] = []
-                    for comp in sec.components:
-                        c_title = html.escape(
-                            str(comp.props.get(f"title_{locale_str}") or comp.component_kind)
-                        )
-                        extra_items = ""
-                        if comp.collection_name and comp.collection_name in collections_data:
-                            cards: list[str] = []
-                            for item in collections_data[comp.collection_name][:12]:
-                                i_title = html.escape(
-                                    str(item.get("title") or item.get("name") or item.get("id") or "")
-                                )
-                                i_desc = html.escape(
-                                    str(item.get("summary") or item.get("description") or "")
-                                )
-                                raw_tags = item.get("tags") or []
-                                tags_html = "".join(
-                                    f'<span class="refero-tag">{html.escape(str(tag))}</span>'
-                                    for tag in raw_tags[:5]
-                                )
-                                cards.append(
-                                    f'<div class="refero-card"><h4>{i_title}</h4>'
-                                    f"<p>{i_desc}</p>{tags_html}</div>"
-                                )
-                            if cards:
-                                extra_items = f'<div class="grid">{"".join(cards)}</div>'
-                        elif comp.component_kind == "MediaGalleryIsland" and spec.media_catalogue:
-                            media_cards: list[str] = []
-                            for asset in spec.media_catalogue[:12]:
-                                alt = html.escape(
-                                    asset.alt_text_es if locale_str == "es" else asset.alt_text_en
-                                )
-                                safe_url = html.escape(asset.cdn_url, quote=True)
-                                if asset.mime_type.startswith("video/"):
-                                    media_tag = f'<video controls src="{safe_url}"></video>'
-                                else:
-                                    media_tag = f'<img src="{safe_url}" alt="{alt}" loading="lazy" />'
-                                media_cards.append(f'<div class="refero-card">{media_tag}</div>')
-                            extra_items = f'<div class="grid">{"".join(media_cards)}</div>'
-                        elif (
-                            comp.sandbox_iframe
-                            and comp.sandbox_iframe.enabled
-                            and comp.sandbox_iframe.html_content
-                        ):
-                            safe_srcdoc = html.escape(comp.sandbox_iframe.html_content, quote=True)
-                            extra_items = (
-                                '<iframe sandbox="allow-scripts" '
-                                f'srcdoc="{safe_srcdoc}" '
-                                'style="width:100%;min-height:240px;border:0;border-radius:var(--refero-radius)"></iframe>'
-                            )
-                        comp_html.append(
-                            f'<article class="refero-card"><h3>{c_title}</h3>'
-                            f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p>"
-                            f"{extra_items}</article>"
-                        )
+                    comp_html = [_render_component_html(comp, locale_str) for comp in sec.components]
                     sec_blocks.append(
                         f"<section><h2>{sec_title}</h2>"
                         f'<div class="grid">{"".join(comp_html)}</div></section>'
                     )
             return (
                 "<!doctype html>\n"
-                f'<html lang="{html.escape(locale_str)}" data-theme="{html.escape(tokens.theme.value)}">\n'
+                f'<html lang="{html.escape(locale_str)}" data-awb-theme="{html.escape(tokens.theme.value)}">\n'
                 "<head>\n"
                 '  <meta charset="utf-8" />\n'
                 '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
                 f"  <title>{html.escape(page_title)}</title>\n"
                 f'  <meta name="description" content="{html.escape(page_desc)}" />\n'
-                '  <link rel="stylesheet" href="/styles/refero-theme.css" />\n'
+                '  <link rel="stylesheet" href="/styles/design-tokens.css" />\n'
                 "</head>\n"
                 "<body>\n"
                 f"  <main><h1>{html.escape(page_title)}</h1>{''.join(sec_blocks)}</main>\n"
@@ -2616,7 +2637,7 @@ class SiteService:
             )
 
         files: dict[str, tuple[bytes, str]] = {
-            "styles/refero-theme.css": (refero_css.encode("utf-8"), "text/css; charset=utf-8"),
+            "styles/design-tokens.css": (design_tokens_css.encode("utf-8"), "text/css; charset=utf-8"),
             "data/site-spec.json": (
                 spec.model_dump_json(indent=2).encode("utf-8"),
                 "application/json",
@@ -2640,7 +2661,7 @@ class SiteService:
         return files
 
     async def export_site_zip(self, site_id: str) -> bytes:
-        """Package a published SiteSpec, collections, and Styles Refero assets as a portable .zip."""
+        """Package a published SiteSpec, collections, and Design Tokens assets as a portable .zip."""
         spec = await self.get_published_spec(site_id)
         collections_data: dict[str, list[dict[str, Any]]] = {}
         for col in spec.collections:
@@ -2670,7 +2691,7 @@ class SiteService:
         readme_md = (
             f"# {spec.subdomain} (Exported Site Package)\n\n"
             f"- Site ID: `{spec.site_id}`\n"
-            f"- Theme (*Styles Refero*): `{tokens.theme.value}`\n"
+            f"- Design Tokens Theme: `{tokens.theme.value}`\n"
             f"- Locales: `{', '.join(loc.value for loc in spec.supported_locales)}`\n"
         )
 

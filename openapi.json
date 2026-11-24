@@ -7593,7 +7593,7 @@
     },
     "/api/v1/admin/sites/{site_id}/export.zip": {
       "get": {
-        "description": "Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip.",
+        "description": "Package SiteSpec, dynamic collections, and design tokens assets into a portable .zip.",
         "operationId": "export_site_zip_admin_api_v1_admin_sites__site_id__export_zip_get",
         "parameters": [
           {

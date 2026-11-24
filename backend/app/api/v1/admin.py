@@ -218,7 +218,7 @@ async def export_site_zip_admin(
     site_id: str,
     site_service: Annotated[SiteService, Depends(get_site_service)],
 ) -> Response:
-    """Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip."""
+    """Package SiteSpec, dynamic collections, and design tokens assets into a portable .zip."""
     zip_bytes = await site_service.export_site_zip(site_id)
     safe_name = "".join(ch for ch in site_id if ch.isalnum() or ch in {"-", "_"}) or "site"
     return Response(

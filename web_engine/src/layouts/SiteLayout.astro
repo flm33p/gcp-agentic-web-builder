@@ -1,16 +1,17 @@
 ---
-import "../styles/refero-themes.css";
+import "../styles/design-tokens.css";
+import "../styles/awb-free-blocks.css";
 import type { DesignTokens, LocaleCode } from "../types/openapi.ts";
-import { designTokensToCssVars } from "../lib/styles-refero.ts";
+import { designTokensToCssVars } from "../lib/design-tokens.ts";
 
 export interface Props {
   title: string;
-  description?: string;
+  description: string;
   locale: LocaleCode;
   tokens: DesignTokens;
 }
 
-const { title, description = "", locale, tokens } = Astro.props;
+const { title, description, locale, tokens } = Astro.props;
 const cssVars = designTokensToCssVars(tokens);
 const inlineVarStyle = Object.entries(cssVars)
   .map(([k, v]) => `${k}: ${v}`)
@@ -18,14 +19,15 @@ const inlineVarStyle = Object.entries(cssVars)
 ---
 
 <!doctype html>
-<html lang={locale} data-refero-theme={tokens.theme} style={inlineVarStyle}>
+<html lang={locale} data-awb-theme={tokens.theme} style={inlineVarStyle}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{title}</title>
-    {description && <meta name="description" content={description} />}
+    <meta name="description" content={description} />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>" />
   </head>
-  <body class="min-h-screen antialiased">
+  <body class="min-h-screen antialiased selection:bg-awb-primary selection:text-white">
     <slot />
   </body>
 </html>

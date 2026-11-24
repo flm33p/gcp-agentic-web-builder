@@ -53,10 +53,10 @@ export function RagSynthesisBox({
   };
 
   return (
-    <div className="refero-surface-card space-y-4 p-6">
+    <div className="awb-surface-card space-y-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold">{title}</h3>
-        <span className="refero-badge-accent px-2.5 py-0.5 text-xs font-medium">
+        <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-medium">
           {t(spec, locale, "rag_badge")} · {binding?.model_name ?? "gemini-4-hydrogen"}
         </span>
       </div>
@@ -68,15 +68,15 @@ export function RagSynthesisBox({
           onChange={(e) => setPrompt(e.target.value)}
           placeholder={t(spec, locale, "rag_placeholder")}
           aria-label={title}
-          className="w-full border border-refero-border bg-refero-bg p-3 text-sm text-refero-text placeholder:text-refero-muted focus:outline-none focus:ring-2 focus:ring-refero-primary"
-          style={{ borderRadius: "var(--refero-radius)" }}
+          className="w-full border border-awb-border bg-awb-bg p-3 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
+          style={{ borderRadius: "var(--awb-radius)" }}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="submit"
             disabled={submitting}
-            className="refero-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
+            className="awb-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
           >
             {submitting
               ? t(spec, locale, "generating")
@@ -87,8 +87,8 @@ export function RagSynthesisBox({
             <button
               type="button"
               onClick={() => window.print()}
-              className="border border-refero-border px-3 py-1.5 text-xs font-medium text-refero-text hover:opacity-80"
-              style={{ borderRadius: "var(--refero-radius)" }}
+              className="border border-awb-border px-3 py-1.5 text-xs font-medium text-awb-text hover:opacity-80"
+              style={{ borderRadius: "var(--awb-radius)" }}
             >
               {t(spec, locale, "print_pdf_cta")}
             </button>
@@ -105,10 +105,10 @@ export function RagSynthesisBox({
       {result?.generated_text && (
         <div
           aria-live="polite"
-          className="space-y-2 border border-refero-border bg-refero-bg/70 p-4"
-          style={{ borderRadius: "var(--refero-radius)" }}
+          className="space-y-2 border border-awb-border bg-awb-bg/70 p-4"
+          style={{ borderRadius: "var(--awb-radius)" }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-refero-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-awb-muted">
             <span>
               {result.provider_used} ({result.model_used})
             </span>
@@ -117,7 +117,7 @@ export function RagSynthesisBox({
               {result.output_tokens}
             </span>
           </div>
-          <pre className="whitespace-pre-wrap font-body text-sm leading-relaxed text-refero-text">
+          <pre className="whitespace-pre-wrap font-body text-sm leading-relaxed text-awb-text">
             {result.generated_text}
           </pre>
         </div>

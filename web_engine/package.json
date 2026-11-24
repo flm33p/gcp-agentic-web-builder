@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Multisite Astro + React public rendering engine with Styles Refero design tokens, sandboxed HTML blocks, and portable .zip exporter.",
+  "description": "Multisite Astro + React public rendering engine with modular design tokens, hybrid HTML/CSS + slots, and portable .zip exporter.",
   "license": "MIT",
   "scripts": {
     "dev": "astro dev --port 4321 --host",
