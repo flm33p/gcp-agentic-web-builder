@@ -2452,6 +2452,77 @@ class DiscoveredModelInfo {
   }
 }
 
+/// Summary returned by the single Cloud Scheduler periodic sync dispatcher.
+class DispatchSyncResponse {
+  const DispatchSyncResponse({
+    this.checkedSites = 0,
+    this.details = const <Map<String, dynamic>>[],
+    required this.dispatchedAt,
+    this.dueSections = 0,
+    this.failedSections = 0,
+    this.patchedSections = 0,
+    this.skippedRateLimited = 0,
+    this.skippedUnchanged = 0,
+  });
+
+  final int checkedSites;
+  final List<Map<String, dynamic>> details;
+  final DateTime dispatchedAt;
+  final int dueSections;
+  final int failedSections;
+  final int patchedSections;
+  final int skippedRateLimited;
+  final int skippedUnchanged;
+
+  factory DispatchSyncResponse.fromJson(Map<String, dynamic> json) {
+    return DispatchSyncResponse(
+      checkedSites: (json['checked_sites'] as num?)?.toInt() ?? 0,
+      details: json['details'] == null ? const <Map<String, dynamic>>[] : (json['details'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
+      dispatchedAt: DateTime.parse(json['dispatched_at'] as String),
+      dueSections: (json['due_sections'] as num?)?.toInt() ?? 0,
+      failedSections: (json['failed_sections'] as num?)?.toInt() ?? 0,
+      patchedSections: (json['patched_sections'] as num?)?.toInt() ?? 0,
+      skippedRateLimited: (json['skipped_rate_limited'] as num?)?.toInt() ?? 0,
+      skippedUnchanged: (json['skipped_unchanged'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'checked_sites': checkedSites,
+      'details': details,
+      'dispatched_at': dispatchedAt.toUtc().toIso8601String(),
+      'due_sections': dueSections,
+      'failed_sections': failedSections,
+      'patched_sections': patchedSections,
+      'skipped_rate_limited': skippedRateLimited,
+      'skipped_unchanged': skippedUnchanged,
+    };
+  }
+
+  DispatchSyncResponse copyWith({
+    int? checkedSites,
+    List<Map<String, dynamic>>? details,
+    DateTime? dispatchedAt,
+    int? dueSections,
+    int? failedSections,
+    int? patchedSections,
+    int? skippedRateLimited,
+    int? skippedUnchanged,
+  }) {
+    return DispatchSyncResponse(
+      checkedSites: checkedSites ?? this.checkedSites,
+      details: details ?? this.details,
+      dispatchedAt: dispatchedAt ?? this.dispatchedAt,
+      dueSections: dueSections ?? this.dueSections,
+      failedSections: failedSections ?? this.failedSections,
+      patchedSections: patchedSections ?? this.patchedSections,
+      skippedRateLimited: skippedRateLimited ?? this.skippedRateLimited,
+      skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
+    );
+  }
+}
+
 /// Optional overrides when duplicating a persisted SiteBlueprint.
 class DuplicatePlanRequest {
   const DuplicatePlanRequest({

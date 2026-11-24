@@ -21,9 +21,8 @@ allowed_cors_origins = [
   "http://127.0.0.1:8080",
 ]
 
-# Up to 3 free Cloud Scheduler jobs/month
-scheduler_sync_site_ids = ["ai-news"]
-scheduler_cron          = "0 6 * * *"
+# Single $0/month hourly dispatcher job (< 3 free Cloud Scheduler jobs/month)
+scheduler_cron = "0 * * * *"
 
 # Leave false if Billing Budget is managed by your Break-Glass Owner account in GCP Console
 enable_billing_budget     = false

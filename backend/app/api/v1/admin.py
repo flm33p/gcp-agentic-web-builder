@@ -30,6 +30,7 @@ from app.schemas.api import (
     ChaosTriggerRequest,
     ChaosTriggerResponse,
     DeleteResourceResponse,
+    DispatchSyncResponse,
     DuplicatePlanRequest,
     EndpointProbeRequest,
     EndpointProbeResponse,
@@ -242,6 +243,21 @@ async def sync_site(
     """Check source headers/hashes for updates without recomputing unchanged embeddings."""
     await vault_service.purge_expired_secrets()
     return await sync_service.sync_site(site_id, body, notify_telegram=True)
+
+
+@sync_router.post(
+    "/sync/dispatch",
+    response_model=DispatchSyncResponse,
+    summary="Dispatch Due Sync Sources Across Sites",
+)
+async def dispatch_due_syncs(
+    sync_service: Annotated[SyncService, Depends(get_sync_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+    force: Annotated[bool, Query()] = False,
+) -> DispatchSyncResponse:
+    """Poll due sync_sources sections across published sites and apply surgical LLM patches."""
+    await vault_service.purge_expired_secrets()
+    return await sync_service.dispatch_due_syncs(force=force)
 
 
 @router.post(

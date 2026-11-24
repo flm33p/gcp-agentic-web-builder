@@ -14,7 +14,7 @@ import re
 import uuid
 import zipfile
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -30,6 +30,7 @@ from app.schemas.api import (
     BuildSiteResponse,
     CollectionQueryResponse,
     DeleteResourceResponse,
+    DispatchSyncResponse,
     DuplicatePlanRequest,
     ListPlansResponse,
     ListRunsResponse,
@@ -67,6 +68,7 @@ from app.schemas.common import (
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
+    LocaleCode,
     ModelTier,
     PageBlockKind,
     PlannedSectionType,
@@ -75,6 +77,7 @@ from app.schemas.common import (
     SourceType,
     SpecialSectionKind,
     StyleTheme,
+    SyncInterval,
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
@@ -97,6 +100,7 @@ from app.schemas.site_spec import (
 from app.services.design_tokens_service import design_tokens_for_theme
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.readiness import check_connection_ready, check_generative_provider_ready
 from app.services.telegram_service import TelegramNotifier
@@ -444,6 +448,20 @@ def _parse_fingerprint(fp: str) -> tuple[str, str]:
         return "", fp
     etag_part, _, sha_part = fp.rpartition(":")
     return etag_part, sha_part
+
+
+_SYNC_INTERVAL_DELTAS: dict[SyncInterval, timedelta | None] = {
+    SyncInterval.MANUAL: None,
+    SyncInterval.EVERY_6H: timedelta(hours=6),
+    SyncInterval.EVERY_12H: timedelta(hours=12),
+    SyncInterval.EVERY_24H: timedelta(hours=24),
+    SyncInterval.EVERY_7D: timedelta(days=7),
+}
+
+
+def _sync_interval_delta(interval: SyncInterval) -> timedelta | None:
+    """Return polling interval timedelta for a SyncInterval enum value, or None for manual."""
+    return _SYNC_INTERVAL_DELTAS.get(interval)
 
 
 def _sanitize_legacy_binding_dict(raw: dict[str, Any]) -> dict[str, Any]:
@@ -2500,6 +2518,523 @@ class SiteService:
             await self.telegram.notify_site_synced(sync_result)
         return sync_result
 
+    async def _persist_sync_section_config(
+        self,
+        bp: SiteBlueprint,
+        section_id: str,
+        updated_cfg: SyncSourcesSectionConfig,
+    ) -> SiteBlueprint:
+        """Persist updated SyncSourcesSectionConfig on blueprint in memory and Firestore."""
+        updated_sections = [
+            sec.model_copy(update={"sync_config": updated_cfg})
+            if sec.section_id == section_id
+            else sec
+            for sec in bp.special_sections
+        ]
+        updated_bp = bp.model_copy(
+            update={"special_sections": updated_sections, "updated_at": datetime.now(UTC)}
+        )
+        self.registry.plans[updated_bp.blueprint_id] = updated_bp
+        self.registry.blueprints[updated_bp.site_id] = updated_bp
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
+                updated_bp.model_dump(mode="json"),
+            )
+            await self._persist_site_state(updated_bp.site_id)
+        return updated_bp
+
+    async def _detect_sync_section_delta(
+        self,
+        site_id: str,
+        section_id: str,
+        cfg: SyncSourcesSectionConfig,
+        *,
+        force: bool,
+    ) -> dict[str, Any]:
+        """Run Stage 1 (ETag/304) and Stage 2 (SHA-256) delta checks for a sync_sources section."""
+        fingerprints = self.registry.source_fingerprints.setdefault(site_id, {})
+        last_mods = self.registry.source_last_modified.setdefault(site_id, {})
+        spec_sigs = self.registry.source_spec_signatures.setdefault(site_id, {})
+
+        existing_chunks = self.registry.rag_chunks.get(site_id)
+        if existing_chunks is None and self.firestore.is_remote_enabled():
+            existing_chunks = await self.firestore.list_documents(f"sites/{site_id}/rag_chunks")
+            if existing_chunks:
+                self.registry.rag_chunks[site_id] = existing_chunks
+        existing_chunks = list(existing_chunks or [])
+
+        changed_sources: list[tuple[ContextSource, ExtractedSourceResult]] = []
+        delta_rag_chunks: list[dict[str, Any]] = []
+        replaced_source_ids: set[str] = set()
+        retained_chunk_ids: dict[str, set[str]] = {}
+        staged_fingerprints: dict[str, str] = {}
+        staged_last_mods: dict[str, str] = {}
+        staged_spec_sigs: dict[str, str] = {}
+        skipped_count = 0
+
+        for src in cfg.source_urls:
+            prev_etag, prev_sha = _parse_fingerprint(fingerprints.get(src.source_id, ""))
+            cur_spec_sig = _source_spec_signature(src)
+            admin_mutated = (
+                src.source_id in spec_sigs and spec_sigs[src.source_id] != cur_spec_sig
+            )
+
+            extracted = await self.ingestion_service.extract_source(
+                src,
+                stored_etag=None if admin_mutated else (prev_etag or None),
+                stored_last_modified=last_mods.get(src.source_id),
+                force=force,
+            )
+
+            if extracted.not_modified and not force:
+                if extracted.etag:
+                    fingerprints[src.source_id] = f"{extracted.etag}:{prev_sha}"
+                if extracted.last_modified:
+                    last_mods[src.source_id] = extracted.last_modified
+                spec_sigs[src.source_id] = cur_spec_sig
+                skipped_count += 1
+                continue
+
+            new_etag = extracted.etag if extracted.etag is not None else prev_etag
+            if not force and prev_sha and prev_sha == extracted.content_sha256:
+                fingerprints[src.source_id] = f"{new_etag}:{extracted.content_sha256}"
+                if extracted.last_modified:
+                    last_mods[src.source_id] = extracted.last_modified
+                spec_sigs[src.source_id] = cur_spec_sig
+                skipped_count += 1
+                continue
+
+            changed_sources.append((src, extracted))
+            replaced_source_ids.add(src.source_id)
+            retained_chunk_ids[src.source_id] = {c.chunk_id for c in extracted.chunks}
+            staged_fingerprints[src.source_id] = f"{new_etag}:{extracted.content_sha256}"
+            if extracted.last_modified:
+                staged_last_mods[src.source_id] = extracted.last_modified
+            staged_spec_sigs[src.source_id] = cur_spec_sig
+
+            existing_for_source = {
+                str(c.get("chunk_id")): c
+                for c in existing_chunks
+                if c.get("source_id") == src.source_id
+            }
+            for chunk in extracted.chunks:
+                prev_chunk = existing_for_source.get(chunk.chunk_id)
+                prev_chunk_sha = str(prev_chunk.get("content_sha256", "")) if prev_chunk else ""
+                if force or prev_chunk is None or prev_chunk_sha != chunk.content_sha256:
+                    delta_rag_chunks.append(
+                        {
+                            "chunk_id": chunk.chunk_id,
+                            "site_id": site_id,
+                            "source_id": src.source_id,
+                            "section_id": section_id,
+                            "rag_index_id": f"sync_{section_id}",
+                            "section_title": chunk.section_title,
+                            "text": chunk.text,
+                            "content_sha256": chunk.content_sha256,
+                        }
+                    )
+
+        return {
+            "existing_chunks": existing_chunks,
+            "changed_sources": changed_sources,
+            "delta_rag_chunks": delta_rag_chunks,
+            "replaced_source_ids": replaced_source_ids,
+            "retained_chunk_ids": retained_chunk_ids,
+            "staged_fingerprints": staged_fingerprints,
+            "staged_last_mods": staged_last_mods,
+            "staged_spec_sigs": staged_spec_sigs,
+            "skipped_count": skipped_count,
+        }
+
+    @staticmethod
+    def _build_surgical_patched_blocks(
+        raw_blocks: Any,
+        *,
+        section_id: str,
+        supported_locales: list[LocaleCode],
+        default_locale: LocaleCode,
+        used_other_block_ids: set[str],
+    ) -> list[PageBlockSpec]:
+        """Validate, sanitize with nh3, and normalize surgically patched free_html blocks."""
+        if not isinstance(raw_blocks, list) or not raw_blocks:
+            return []
+        locales = [loc.value for loc in supported_locales] or ["es"]
+        default_loc = default_locale.value
+        seen_ids = set(used_other_block_ids)
+        patched: list[PageBlockSpec] = []
+
+        for idx, entry in enumerate(raw_blocks[:8]):
+            if not isinstance(entry, dict):
+                continue
+            raw_id = str(entry.get("block_id") or f"sync-{section_id}-{idx + 1}")
+            clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_id).strip("-") or f"sync-{section_id}-{idx + 1}"
+            if clean_id in seen_ids:
+                clean_id = f"{clean_id}-{idx + 1}"
+            raw_i18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
+            raw_fallback = str(entry.get("html") or raw_i18n.get(default_loc) or "")
+            clean_i18n: dict[str, str] = {}
+            first_clean = ""
+            for loc in locales:
+                candidate = sanitize_free_html(str(raw_i18n.get(loc) or raw_fallback))
+                if candidate.strip():
+                    clean_i18n[loc] = candidate
+                    if not first_clean:
+                        first_clean = candidate
+            if not first_clean:
+                continue
+            for loc in locales:
+                clean_i18n.setdefault(loc, first_clean)
+            safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), clean_id)
+            seen_ids.add(clean_id)
+            patched.append(
+                PageBlockSpec(
+                    block_id=clean_id,
+                    kind=PageBlockKind.FREE_HTML,
+                    order=idx,
+                    source_section_id=section_id,
+                    html_i18n=clean_i18n,
+                    scoped_css=safe_css,
+                )
+            )
+        return patched
+
+    @staticmethod
+    def _splice_patched_blocks(
+        existing_blocks: list[PageBlockSpec],
+        section_id: str,
+        patched_blocks: list[PageBlockSpec],
+    ) -> list[PageBlockSpec]:
+        """Replace only blocks tagged with section_id while preserving all sibling blocks intact."""
+        inserted = False
+        rebuilt: list[PageBlockSpec] = []
+        for blk in existing_blocks:
+            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id:
+                if not inserted:
+                    rebuilt.extend(patched_blocks)
+                    inserted = True
+                continue
+            rebuilt.append(blk)
+        if not inserted:
+            rebuilt.extend(patched_blocks)
+        return [blk.model_copy(update={"order": idx}) for idx, blk in enumerate(rebuilt)]
+
+    async def sync_sync_sources_section(
+        self,
+        site_id: str,
+        section_id: str,
+        *,
+        force: bool = False,
+        notify_telegram: bool = True,
+    ) -> dict[str, Any]:
+        """Detect ETag/SHA-256 deltas on a sync_sources section and apply surgical LLM patches."""
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            hydrated = await self._hydrate_site_from_firestore(site_id)
+            if not hydrated:
+                raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id) or (
+            self.registry.plans.get(spec.blueprint_id) if spec else None
+        )
+        if spec is None or bp is None or not spec.pages:
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "failed",
+                "reason": "site_not_published",
+            }
+
+        target_sec = next(
+            (
+                sec
+                for sec in bp.special_sections
+                if sec.section_id == section_id
+                and sec.kind == SpecialSectionKind.SYNC_SOURCES
+                and sec.sync_config is not None
+            ),
+            None,
+        )
+        if target_sec is None or target_sec.sync_config is None:
+            raise ResourceNotFoundError(
+                f"Sync sources section '{section_id}' not found in site '{site_id}'."
+            )
+
+        cfg = target_sec.sync_config
+        now = datetime.now(UTC)
+        today_utc = now.strftime("%Y-%m-%d")
+        delta_interval = _sync_interval_delta(cfg.sync_interval)
+        next_due = (now + delta_interval) if delta_interval is not None else None
+
+        delta = await self._detect_sync_section_delta(
+            site_id, section_id, cfg, force=force
+        )
+        changed_sources: list[tuple[ContextSource, ExtractedSourceResult]] = delta["changed_sources"]
+        if not changed_sources:
+            await self._persist_sync_section_config(
+                bp,
+                section_id,
+                cfg.model_copy(update={"next_sync_at": next_due}),
+            )
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "skipped_unchanged",
+                "llm_tokens_used": 0,
+                "version": spec.version,
+            }
+
+        patches_today = cfg.patches_today if cfg.patches_day_utc == today_utc else 0
+        if not force and patches_today >= cfg.max_patches_per_day:
+            await self._persist_sync_section_config(
+                bp,
+                section_id,
+                cfg.model_copy(
+                    update={
+                        "patches_today": patches_today,
+                        "patches_day_utc": today_utc,
+                        "next_sync_at": next_due,
+                    }
+                ),
+            )
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "skipped_rate_limited",
+                "patches_today": patches_today,
+                "max_patches_per_day": cfg.max_patches_per_day,
+                "version": spec.version,
+            }
+
+        page = spec.pages[0]
+        target_blocks = [
+            blk
+            for blk in page.blocks
+            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id
+        ]
+        other_block_ids = {
+            blk.block_id
+            for blk in page.blocks
+            if not (blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id)
+        }
+        delta_text = "\n\n".join(
+            f"[{src.title or src.source_id}]\n{res.cleaned_markdown[:2500]}"
+            for src, res in changed_sources
+        )
+        existing_blocks_payload = [
+            {
+                "block_id": blk.block_id,
+                "html_i18n": blk.html_i18n,
+                "scoped_css": blk.scoped_css,
+            }
+            for blk in target_blocks
+        ]
+        prompt = (
+            "Apply a surgical HTML5/CSS content update ONLY to the blocks below belonging to this synced section.\n"
+            "Use clean `.awb-*` classes and CSS custom properties `--awb-*`. Do NOT output `<script>`.\n"
+            "Return ONLY valid JSON: {\"blocks\": [{\"block_id\": \"...\", \"html_i18n\": {\"es\": \"...\", \"en\": \"...\"}, \"scoped_css\": \"...\"}]}\n\n"
+            f"section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
+            f"locales={[loc.value for loc in spec.supported_locales]}\n"
+            f"current_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:3000]}\n"
+            "Updated external content:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:6000])}"
+        )
+        llm_data = await self._try_creation_llm_json(
+            site_id=site_id,
+            widget_id="sync-patch",
+            system_instruction=(
+                "You apply surgical HTML5/CSS updates ONLY to the provided synced section blocks "
+                "using .awb-* classes and --awb-* variables. Never use <script>. Output strict JSON only."
+            ),
+            prompt=prompt,
+            max_output_tokens=2048,
+            connection_id=bp.creation_connection_id,
+        )
+        patched_blocks = self._build_surgical_patched_blocks(
+            llm_data.get("blocks") if isinstance(llm_data, dict) else None,
+            section_id=section_id,
+            supported_locales=spec.supported_locales,
+            default_locale=spec.default_locale,
+            used_other_block_ids=other_block_ids,
+        )
+        if not patched_blocks:
+            # Rollback safety: keep live SiteSpec and source fingerprints untouched when patch fails
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "failed",
+                "reason": "invalid_or_failed_llm_patch",
+                "version": spec.version,
+            }
+
+        self.registry.source_fingerprints.setdefault(site_id, {}).update(
+            delta["staged_fingerprints"]
+        )
+        self.registry.source_last_modified.setdefault(site_id, {}).update(
+            delta["staged_last_mods"]
+        )
+        self.registry.source_spec_signatures.setdefault(site_id, {}).update(
+            delta["staged_spec_sigs"]
+        )
+
+        embeddings_recomputed = 0
+        delta_rag_chunks: list[dict[str, Any]] = delta["delta_rag_chunks"]
+        if delta_rag_chunks:
+            web_conn_id = bp.web_connection_id or spec.web_connection_id
+            new_indexed = await self._index_site_rag_chunks(
+                site_id,
+                delta_rag_chunks,
+                connection_id=web_conn_id,
+                section_id=section_id,
+                rag_index_id=f"sync_{section_id}",
+            )
+            embeddings_recomputed = len(new_indexed)
+            replaced_source_ids: set[str] = delta["replaced_source_ids"]
+            retained_chunk_ids: dict[str, set[str]] = delta["retained_chunk_ids"]
+            by_id: dict[str, dict[str, Any]] = {}
+            for chunk in delta["existing_chunks"]:
+                cid = str(chunk.get("chunk_id"))
+                sid = str(chunk.get("source_id", ""))
+                if (
+                    str(chunk.get("section_id") or "") == section_id
+                    and sid in replaced_source_ids
+                    and cid not in retained_chunk_ids.get(sid, set())
+                ):
+                    continue
+                by_id[cid] = chunk
+            for item in new_indexed:
+                by_id[str(item["chunk_id"])] = item
+            self.registry.rag_chunks[site_id] = list(by_id.values())
+
+        updated_page = page.model_copy(
+            update={"blocks": self._splice_patched_blocks(page.blocks, section_id, patched_blocks)}
+        )
+        next_version = spec.version + 1
+        updated_spec = self._with_computed_live_urls(
+            spec.model_copy(
+                update={
+                    "spec_id": f"spec-{site_id}-v{next_version}",
+                    "version": next_version,
+                    "pages": [updated_page, *spec.pages[1:]],
+                    "published_at": now,
+                }
+            )
+        )
+        self.registry.specs[site_id] = updated_spec
+        self.registry.record_sync(site_id)
+
+        updated_cfg = cfg.model_copy(
+            update={
+                "patches_today": patches_today + 1,
+                "patches_day_utc": today_utc,
+                "last_patched_at": now,
+                "next_sync_at": next_due,
+            }
+        )
+        await self._persist_sync_section_config(bp, section_id, updated_cfg)
+        await self.record_site_version(
+            updated_spec,
+            change_summary=f"Parche incremental sync_sources ({section_id})",
+        )
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/specs/{updated_spec.spec_id}",
+                updated_spec.model_dump(mode="json"),
+            )
+
+        if notify_telegram:
+            await self.telegram.notify_site_synced(
+                SyncSiteResponse(
+                    site_id=site_id,
+                    checked_sources=len(cfg.source_urls),
+                    updated_sources=len(changed_sources),
+                    skipped_unchanged=delta["skipped_count"],
+                    embeddings_recomputed=embeddings_recomputed,
+                    synced_at=now,
+                )
+            )
+        return {
+            "site_id": site_id,
+            "section_id": section_id,
+            "status": "patched",
+            "updated_sources": len(changed_sources),
+            "patched_blocks": len(patched_blocks),
+            "embeddings_recomputed": embeddings_recomputed,
+            "version": next_version,
+        }
+
+    async def dispatch_due_syncs(self, *, force: bool = False) -> DispatchSyncResponse:
+        """Scan published sites and execute surgical patches only for due sync_sources sections."""
+        if self.firestore.is_remote_enabled() and not self.registry.specs:
+            await self._hydrate_all_sites_from_firestore()
+
+        now = datetime.now(UTC)
+        checked_sites = 0
+        due_sections = 0
+        patched_sections = 0
+        skipped_unchanged = 0
+        skipped_rate_limited = 0
+        failed_sections = 0
+        details: list[dict[str, Any]] = []
+
+        for site_id, spec in list(self.registry.specs.items()):
+            if spec.status != SiteStatus.PUBLISHED:
+                continue
+            checked_sites += 1
+            bp = self.registry.blueprints.get(site_id) or self.registry.plans.get(
+                spec.blueprint_id
+            )
+            if bp is None:
+                continue
+            for sec in bp.special_sections:
+                if sec.kind != SpecialSectionKind.SYNC_SOURCES or sec.sync_config is None:
+                    continue
+                if sec.sync_config.sync_interval == SyncInterval.MANUAL and not force:
+                    continue
+                is_due = (
+                    force
+                    or sec.sync_config.next_sync_at is None
+                    or sec.sync_config.next_sync_at <= now
+                )
+                if not is_due:
+                    continue
+                due_sections += 1
+                try:
+                    result = await self.sync_sync_sources_section(
+                        site_id,
+                        sec.section_id,
+                        force=force,
+                        notify_telegram=True,
+                    )
+                except (DomainError, ProviderExecutionError, ValueError, RuntimeError) as exc:
+                    result = {
+                        "site_id": site_id,
+                        "section_id": sec.section_id,
+                        "status": "failed",
+                        "reason": str(exc),
+                    }
+                status_val = str(result.get("status") or "failed")
+                if status_val == "patched":
+                    patched_sections += 1
+                elif status_val == "skipped_unchanged":
+                    skipped_unchanged += 1
+                elif status_val == "skipped_rate_limited":
+                    skipped_rate_limited += 1
+                else:
+                    failed_sections += 1
+                details.append(result)
+
+        return DispatchSyncResponse(
+            checked_sites=checked_sites,
+            due_sections=due_sections,
+            patched_sections=patched_sections,
+            skipped_unchanged=skipped_unchanged,
+            skipped_rate_limited=skipped_rate_limited,
+            failed_sections=failed_sections,
+            details=details,
+            dispatched_at=datetime.now(UTC),
+        )
+
     def _build_static_site_files(
         self,
         spec: SiteSpec,
@@ -3192,3 +3727,23 @@ class SyncService:
     ) -> SyncSiteResponse:
         """Synchronize sources and update Firestore/RAG chunks only on delta."""
         return await self._site_service.sync_site(site_id, body, notify_telegram=notify_telegram)
+
+    async def sync_sync_sources_section(
+        self,
+        site_id: str,
+        section_id: str,
+        *,
+        force: bool = False,
+        notify_telegram: bool = True,
+    ) -> dict[str, Any]:
+        """Synchronize one sync_sources special section and apply surgical LLM patch on delta."""
+        return await self._site_service.sync_sync_sources_section(
+            site_id,
+            section_id,
+            force=force,
+            notify_telegram=notify_telegram,
+        )
+
+    async def dispatch_due_syncs(self, *, force: bool = False) -> DispatchSyncResponse:
+        """Poll all due sync_sources sections across published sites."""
+        return await self._site_service.dispatch_due_syncs(force=force)

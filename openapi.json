@@ -1520,6 +1520,66 @@
         "title": "DiscoveredModelInfo",
         "type": "object"
       },
+      "DispatchSyncResponse": {
+        "additionalProperties": false,
+        "description": "Summary returned by the single Cloud Scheduler periodic sync dispatcher.",
+        "properties": {
+          "checked_sites": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Checked Sites",
+            "type": "integer"
+          },
+          "details": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "dispatched_at": {
+            "format": "date-time",
+            "title": "Dispatched At",
+            "type": "string"
+          },
+          "due_sections": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Due Sections",
+            "type": "integer"
+          },
+          "failed_sections": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed Sections",
+            "type": "integer"
+          },
+          "patched_sections": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Patched Sections",
+            "type": "integer"
+          },
+          "skipped_rate_limited": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Skipped Rate Limited",
+            "type": "integer"
+          },
+          "skipped_unchanged": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Skipped Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dispatched_at"
+        ],
+        "title": "DispatchSyncResponse",
+        "type": "object"
+      },
       "DuplicatePlanRequest": {
         "additionalProperties": false,
         "description": "Optional overrides when duplicating a persisted SiteBlueprint.",
@@ -7851,6 +7911,55 @@
           }
         ],
         "summary": "Restore Historical SiteSpec Version",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sync/dispatch": {
+      "post": {
+        "description": "Poll due sync_sources sections across published sites and apply surgical LLM patches.",
+        "operationId": "dispatch_due_syncs_api_v1_admin_sync_dispatch_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dispatch Due Sync Sources Across Sites",
         "tags": [
           "Control Plane (Admin)"
         ]

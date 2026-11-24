@@ -472,3 +472,14 @@ export interface ParseDesignMdResponse {
   extracted_vars_count: number;
   warnings: string[];
 }
+
+export interface DispatchSyncResponse {
+  checked_sites: number;
+  due_sections: number;
+  patched_sections: number;
+  skipped_unchanged: number;
+  skipped_rate_limited: number;
+  failed_sections: number;
+  details: Array<Record<string, unknown>>;
+  dispatched_at: string;
+}
