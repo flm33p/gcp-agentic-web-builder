@@ -29,6 +29,8 @@ class PlanDesignerViewModel extends ChangeNotifier {
   String? _statusMessage;
   String? _errorMessage;
   BuildSiteResponse? _buildResult;
+  HarnessRunRecord? _inspectedRun;
+  bool _isLoadingRun = false;
   final Set<String> _probingProviders = <String>{};
 
   List<PlanSummary> get plans => List<PlanSummary>.unmodifiable(_plans);
@@ -41,6 +43,37 @@ class PlanDesignerViewModel extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   BuildSiteResponse? get buildResult => _buildResult;
+  HarnessRunRecord? get inspectedRun => _inspectedRun;
+  bool get isLoadingRun => _isLoadingRun;
+
+  Future<SiteBlueprint?> fetchBlueprintForEditor(String blueprintId) async {
+    try {
+      return await _repository.getPlan(blueprintId);
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> inspectRunTrace(String runId) async {
+    _isLoadingRun = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _inspectedRun = await _repository.getHarnessRun(runId);
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingRun = false;
+      notifyListeners();
+    }
+  }
+
+  void clearInspectedRun() {
+    _inspectedRun = null;
+    notifyListeners();
+  }
 
   bool isProbingProvider(String provider) =>
       _probingProviders.contains(provider.trim().toLowerCase());

@@ -717,6 +717,216 @@ class AdminApiClient {
     return GenerativeSynthesisResponse.fromJson(_decodeObject(response));
   }
 
+  /// POST /api/v1/admin/projects/draft — Save blueprint draft without consuming AI tokens.
+  Future<SiteBlueprint> saveProjectDraft({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required SaveDraftRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/projects/draft'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteBlueprint.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/projects/apply-config — Apply safe config changes at 0 tokens.
+  Future<ApplyConfigNoAiResponse> applyConfigNoAi({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required ApplyConfigNoAiRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/projects/apply-config'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ApplyConfigNoAiResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/projects/run — Stream real-time SSE events from the 7-step agentic harness.
+  Stream<HarnessTraceEvent> streamHarnessRun({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required HarnessExecuteRequest request,
+  }) async* {
+    final http.Request req = http.Request(
+      'POST',
+      Uri.parse('$baseUrl/api/v1/admin/projects/run'),
+    );
+    req.headers.addAll(
+      _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+    );
+    req.headers['Accept'] = 'text/event-stream';
+    req.body = jsonEncode(request.toJson());
+
+    final http.StreamedResponse streamed = await _httpClient.send(req);
+    if (streamed.statusCode != 200) {
+      final String errorBody = await streamed.stream.bytesToString();
+      _throwHttpError(
+        http.Response(
+          errorBody,
+          streamed.statusCode,
+          headers: streamed.headers,
+        ),
+      );
+    }
+
+    await for (final String line
+        in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (!line.startsWith('data: ')) {
+        continue;
+      }
+      final String rawJson = line.substring(6).trim();
+      if (rawJson.isEmpty) {
+        continue;
+      }
+      final dynamic decoded = jsonDecode(rawJson);
+      if (decoded is Map<String, dynamic>) {
+        yield HarnessTraceEvent.fromJson(decoded);
+      } else if (decoded is Map) {
+        yield HarnessTraceEvent.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    }
+  }
+
+  /// POST /api/v1/admin/runs/{run_id}/cancel — Cancel an active harness run cleanly.
+  Future<CancelRunResponse> cancelHarnessRun({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String runId,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/runs/${Uri.encodeComponent(runId)}/cancel'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CancelRunResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/runs — List harness execution runs, optionally filtered by site_id.
+  Future<ListRunsResponse> listHarnessRuns({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    String? siteId,
+  }) async {
+    final String query = siteId != null && siteId.trim().isNotEmpty
+        ? '?site_id=${Uri.encodeQueryComponent(siteId.trim())}'
+        : '';
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/runs$query'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ListRunsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/runs/{run_id} — Fetch complete harness trace & checkpoint state.
+  Future<HarnessRunRecord> getHarnessRun({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String runId,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/runs/${Uri.encodeComponent(runId)}'),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return HarnessRunRecord.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/design-tokens/parse — Parse DESIGN.md or CSS variables into DesignTokens.
+  Future<ParseDesignMdResponse> parseDesignMd({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required ParseDesignMdRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/design-tokens/parse'),
+      headers: _buildHeaders(
+        bearerToken: bearerToken,
+        oauthJwt: oauthJwt,
+        jsonBody: true,
+      ),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ParseDesignMdResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/sites/{site_id}/versions — List published SiteSpec version snapshots.
+  Future<ListSiteVersionsResponse> listSiteVersions({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String siteId,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/versions',
+      ),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ListSiteVersionsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/sites/{site_id}/versions/{version}/restore — Rollback to an earlier snapshot.
+  Future<RestoreVersionResponse> restoreSiteVersion({
+    required String baseUrl,
+    required String bearerToken,
+    String? oauthJwt,
+    required String siteId,
+    required int version,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/versions/$version/restore',
+      ),
+      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return RestoreVersionResponse.fromJson(_decodeObject(response));
+  }
+
   void dispose() {
     _httpClient.close();
   }

@@ -607,10 +607,10 @@ enum StyleTheme {
 /// Automatic surgical patch schedule for Sync Sources sections.
 enum SyncInterval {
   manual('manual'),
-  6h('6h'),
-  12h('12h'),
-  24h('24h'),
-  7d('7d');
+  v6h('6h'),
+  v12h('12h'),
+  v24h('24h'),
+  v7d('7d');
 
   const SyncInterval(this.value);
   final String value;

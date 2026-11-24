@@ -1,15 +1,23 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
+import '../../../../data/services/admin_api_client.dart';
 import '../../../../domain/use_cases/plan_and_build_use_case.dart';
 import '../../../core/utils/picked_local_file.dart';
 
-/// ViewModel for View 1 (`Crear Proyecto`): Connection selection by unique name
-/// (Creación, Webs, Decisiones), per-site security (Rate Limit + Guardrail System 1),
-/// auto-detected sources/media via Signed URLs, and /plan execution.
+/// Language configuration modes for the unified 1-step site editor.
+enum StudioLanguageMode {
+  spanishOnly,
+  englishOnly,
+  bilingual,
+}
+
+/// ViewModel for the unified 1-step Studio (`Crear Proyecto`):
+/// 4 configurable blocks + repeatable Special Sections + Draft/No-AI Apply + live SSE Agentic Harness.
 class ProjectWizardViewModel extends ChangeNotifier {
   ProjectWizardViewModel({
     required AdminRepository repository,
@@ -20,50 +28,69 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   final AdminRepository _repository;
 
+  String _blueprintId = 'bp-${DateTime.now().millisecondsSinceEpoch}';
+  bool _siteIdLocked = false;
+  bool _hasPublishedSite = false;
+
+  // Block 1: Identity, Topology & General Prompt + References
   String _selectedTemplateId = 'empty';
   String _siteId = '';
-  String _subdomain = '';
   String _siteTitle = '';
-  String _goalPrompt = '';
-  StyleTheme _preferredTheme = StyleTheme.minimal;
+  String _generalInstructions = '';
   DeploymentTarget _deploymentTarget = DeploymentTarget.gcpPrimary;
+  final List<ContextSource> _sources = <ContextSource>[];
+  final List<UploadedMediaRecord> _uploadedMedia = <UploadedMediaRecord>[];
+
+  // Block 2: Design Tokens & Languages
+  StyleTheme _preferredTheme = StyleTheme.bento;
+  DesignTokens _designTokens = const DesignTokens(theme: StyleTheme.bento);
+  String _customDesignMd = '';
+  bool _isImportingDesignMd = false;
   final List<LocaleCode> _supportedLocales = <LocaleCode>[
     LocaleCode.es,
     LocaleCode.en,
   ];
+  LocaleCode _defaultLocale = LocaleCode.es;
 
+  // Block 3: Named Connections, Rate Limit & Harness Budgets
   String? _creationConnectionId;
   String? _webConnectionId;
   String? _decisionConnectionId;
   String? _guardrailConnectionId;
   int _visitorRateLimitPerMin = 30;
-
   ReasoningEffort? _plannerEffort;
-  String _plannerModelOverride = '';
-  ModelTier _plannerModelTier = ModelTier.low;
   ReasoningEffort? _ragEffort;
-  String _ragModelOverride = '';
+  HarnessBudgetLimits _harnessLimits = const HarnessBudgetLimits();
 
-  bool _autoDetectSections = true;
-  final List<PlannedSectionType> _manualSections = <PlannedSectionType>[
-    PlannedSectionType.catalogDb,
-    PlannedSectionType.decisionEvaluator,
-    PlannedSectionType.ragAssistant,
-  ];
+  // Block 4: Repeatable Special Sections (0..N)
+  final List<SpecialSectionSpec> _specialSections = <SpecialSectionSpec>[];
 
-  final List<ContextSource> _sources = <ContextSource>[];
-  final List<UploadedMediaRecord> _uploadedMedia = <UploadedMediaRecord>[];
-
+  // Execution & Console State
   bool _isUploadingMedia = false;
-  bool _isGeneratingPlan = false;
+  bool _isSavingDraft = false;
+  bool _isApplyingConfigNoAi = false;
+  bool _isRunningHarness = false;
   bool _isProbingPlanner = false;
   bool _isProbingDecision = false;
+  bool _requiresAiRegenerationPrompt = false;
+
+  String? _activeRunId;
+  HarnessRunStatus? _runStatus;
+  int _currentStep = 0;
+  int _totalSteps = 7;
+  int _inputTokens = 0;
+  int _outputTokens = 0;
+  int? _resumableFromStep;
+  final List<HarnessTraceEvent> _traceEvents = <HarnessTraceEvent>[];
+  StreamSubscription<HarnessTraceEvent>? _runSub;
+
   String? _statusMessage;
   String? _errorMessage;
-  PlanSiteResponse? _lastPlanResponse;
+  SiteSpec? _lastPublishedSpec;
 
   @override
   void dispose() {
+    _runSub?.cancel();
     _repository.settingsVersion.removeListener(_onRepositorySettingsChanged);
     super.dispose();
   }
@@ -77,61 +104,75 @@ class ProjectWizardViewModel extends ChangeNotifier {
     try {
       await _repository.getAdminSettings();
     } catch (_) {
-      // Keep cached connections if backend is unreachable during pre-fetch.
+      // Keep cached connections when offline.
     }
     _reconcileSelectedConnections();
     notifyListeners();
   }
 
   void _reconcileSelectedConnections() {
-    _creationConnectionId = _resolveOrPick(
-      _creationConnectionId,
-      creationConnections,
-    );
+    _creationConnectionId =
+        _resolveOrPick(_creationConnectionId, creationConnections);
     _webConnectionId = _resolveOrPick(_webConnectionId, webConnections);
-    _decisionConnectionId = _resolveOrPick(
-      _decisionConnectionId,
-      decisionConnections,
-    );
-    if (_guardrailConnectionId != null &&
-        !decisionConnections.any(
-          (InferenceConnectionItem c) =>
-              c.connectionId == _guardrailConnectionId,
-        )) {
-      _guardrailConnectionId = null;
-    }
+    _decisionConnectionId =
+        _resolveOrPick(_decisionConnectionId, decisionConnections);
+    _reconcileOptionalGuardrail();
     _clampPlannerEffort();
     _clampRagEffort();
   }
 
-  static String? _resolveOrPick(
-    String? currentId,
-    List<InferenceConnectionItem> list,
-  ) {
-    if (list.isEmpty) {
-      return null;
+  void _reconcileOptionalGuardrail() {
+    if (_guardrailConnectionId == null) {
+      return;
     }
+    final bool exists = decisionConnections.any(
+      (InferenceConnectionItem c) => c.connectionId == _guardrailConnectionId,
+    );
+    if (!exists) {
+      _guardrailConnectionId = null;
+    }
+  }
+
+  String? _resolveOrPick(String? currentId, List<InferenceConnectionItem> list) {
     if (currentId != null &&
         list.any((InferenceConnectionItem c) => c.connectionId == currentId)) {
       return currentId;
     }
-    for (final InferenceConnectionItem item in list) {
-      if (item.configured) {
-        return item.connectionId;
-      }
-    }
-    return list.first.connectionId;
+    final InferenceConnectionItem? configured = list
+        .where((InferenceConnectionItem c) => c.configured)
+        .cast<InferenceConnectionItem?>()
+        .firstWhere((InferenceConnectionItem? _) => true, orElse: () => null);
+    return configured?.connectionId ??
+        (list.isEmpty ? null : list.first.connectionId);
   }
 
+  // Getters
+  String get blueprintId => _blueprintId;
+  bool get siteIdLocked => _siteIdLocked;
+  bool get hasPublishedSite => _hasPublishedSite;
   String get selectedTemplateId => _selectedTemplateId;
   String get siteId => _siteId;
-  String get subdomain => _subdomain;
+  String get subdomain => _siteId;
   String get siteTitle => _siteTitle;
-  String get goalPrompt => _goalPrompt;
-  StyleTheme get preferredTheme => _preferredTheme;
+  String get generalInstructions => _generalInstructions;
+  String get goalPrompt => _generalInstructions;
   DeploymentTarget get deploymentTarget => _deploymentTarget;
+  StyleTheme get preferredTheme => _preferredTheme;
+  DesignTokens get designTokens => _designTokens;
+  String get customDesignMd => _customDesignMd;
+  bool get isImportingDesignMd => _isImportingDesignMd;
   List<LocaleCode> get supportedLocales =>
       List<LocaleCode>.unmodifiable(_supportedLocales);
+  LocaleCode get defaultLocale => _defaultLocale;
+
+  StudioLanguageMode get languageMode {
+    if (_supportedLocales.length == 1) {
+      return _supportedLocales.first == LocaleCode.en
+          ? StudioLanguageMode.englishOnly
+          : StudioLanguageMode.spanishOnly;
+    }
+    return StudioLanguageMode.bilingual;
+  }
 
   List<InferenceConnectionItem> get creationConnections =>
       _repository.connectionsForRole(ConnectionRole.creation);
@@ -140,73 +181,50 @@ class ProjectWizardViewModel extends ChangeNotifier {
   List<InferenceConnectionItem> get decisionConnections =>
       _repository.connectionsForRole(ConnectionRole.decision);
 
-  InferenceConnectionItem? get selectedCreationConnection {
-    final String? id = _resolveOrPick(_creationConnectionId, creationConnections);
-    return _repository.connectionById(id);
-  }
-
-  InferenceConnectionItem? get selectedWebConnection {
-    final String? id = _resolveOrPick(_webConnectionId, webConnections);
-    return _repository.connectionById(id);
-  }
-
-  InferenceConnectionItem? get selectedDecisionConnection {
-    final String? id = _resolveOrPick(_decisionConnectionId, decisionConnections);
-    return _repository.connectionById(id);
-  }
-
+  String? get creationConnectionId => _creationConnectionId;
+  String? get webConnectionId => _webConnectionId;
+  String? get decisionConnectionId => _decisionConnectionId;
   String? get guardrailConnectionId => _guardrailConnectionId;
-  InferenceConnectionItem? get selectedGuardrailConnection =>
-      _repository.connectionById(_guardrailConnectionId);
   int get visitorRateLimitPerMin => _visitorRateLimitPerMin;
-
   ReasoningEffort? get plannerEffort => _plannerEffort;
-  String get plannerModelOverride => _plannerModelOverride;
-  ModelTier get plannerModelTier => _plannerModelTier;
   ReasoningEffort? get ragEffort => _ragEffort;
-  String get ragModelOverride => _ragModelOverride;
+  HarnessBudgetLimits get harnessLimits => _harnessLimits;
 
-  bool get autoDetectSections => _autoDetectSections;
-  List<PlannedSectionType> get manualSections =>
-      List<PlannedSectionType>.unmodifiable(_manualSections);
   List<ContextSource> get sources => List<ContextSource>.unmodifiable(_sources);
   List<UploadedMediaRecord> get uploadedMedia =>
       List<UploadedMediaRecord>.unmodifiable(_uploadedMedia);
+  List<SpecialSectionSpec> get specialSections =>
+      List<SpecialSectionSpec>.unmodifiable(_specialSections);
+
   bool get isUploadingMedia => _isUploadingMedia;
-  bool get isGeneratingPlan => _isGeneratingPlan;
+  bool get isSavingDraft => _isSavingDraft;
+  bool get isApplyingConfigNoAi => _isApplyingConfigNoAi;
+  bool get isRunningHarness => _isRunningHarness;
+  bool get isGeneratingPlan => _isRunningHarness;
   bool get isProbingPlanner => _isProbingPlanner;
   bool get isProbingDecision => _isProbingDecision;
+  bool get requiresAiRegenerationPrompt => _requiresAiRegenerationPrompt;
+
+  String? get activeRunId => _activeRunId;
+  HarnessRunStatus? get runStatus => _runStatus;
+  int get currentStep => _currentStep;
+  int get totalSteps => _totalSteps;
+  int get inputTokens => _inputTokens;
+  int get outputTokens => _outputTokens;
+  int? get resumableFromStep => _resumableFromStep;
+  List<HarnessTraceEvent> get traceEvents =>
+      List<HarnessTraceEvent>.unmodifiable(_traceEvents);
+
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
-  PlanSiteResponse? get lastPlanResponse => _lastPlanResponse;
+  SiteSpec? get lastPublishedSpec => _lastPublishedSpec;
 
-  bool get requiresSubdomain =>
-      _deploymentTarget == DeploymentTarget.cloudflareEdge ||
-      _deploymentTarget == DeploymentTarget.hybridLoadBalanced;
-
-  String get publicBaseDomain =>
-      _repository.cachedReadiness.publicBaseDomain ?? 'flm33p.com';
-
-  String get effectivePlannerProviderId =>
-      selectedCreationConnection?.provider ?? 'unconfigured';
-
-  String get effectiveCreationModel => _plannerModelOverride.trim().isNotEmpty
-      ? _plannerModelOverride.trim()
-      : (selectedCreationConnection?.modelName ?? '');
-
-  String get effectiveRagModel => _ragModelOverride.trim().isNotEmpty
-      ? _ragModelOverride.trim()
-      : (selectedWebConnection?.modelName ?? '');
-
-  EndpointProbeResponse? get plannerProbeResult =>
-      selectedCreationConnection == null
-          ? null
-          : _repository.lastProbeFor(selectedCreationConnection!.provider);
-
-  EndpointProbeResponse? get decisionProbeResult =>
-      selectedDecisionConnection == null
-          ? null
-          : _repository.lastProbeFor(selectedDecisionConnection!.provider);
+  InferenceConnectionItem? get selectedCreationConnection =>
+      _repository.connectionById(_creationConnectionId);
+  InferenceConnectionItem? get selectedWebConnection =>
+      _repository.connectionById(_webConnectionId);
+  InferenceConnectionItem? get selectedDecisionConnection =>
+      _repository.connectionById(_decisionConnectionId);
 
   List<ReasoningEffort> get allowedEfforts {
     final InferenceConnectionItem? conn = selectedCreationConnection;
@@ -215,8 +233,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
     return _repository.supportedEffortsFor(
       provider: conn.provider,
-      modelName: effectiveCreationModel,
-      modelTier: _plannerModelTier,
+      modelName: conn.modelName,
+      modelTier: ModelTier.high,
     );
   }
 
@@ -227,37 +245,41 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
     return _repository.supportedEffortsFor(
       provider: conn.provider,
-      modelName: effectiveRagModel,
+      modelName: conn.modelName,
+      modelTier: ModelTier.low,
     );
   }
 
-  /// Smart capability blocking evaluating saved connections per role (zero Cloudflare credential blocks).
+  bool get isValidDnsSiteId =>
+      RegExp(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$').hasMatch(_siteId);
+
   List<String> get missingConfigPrerequisites {
     final List<String> missing = <String>[];
     final InferenceConnectionItem? creation = selectedCreationConnection;
-    if (creation == null || !creation.configured) {
-      missing.add(
-        'Añade al menos una conexión lista en Configuración → 1. Inferencia para Creación',
-      );
+    if (creation == null) {
+      missing.add('Motor de Creación');
+    } else if (!creation.configured) {
+      missing.add('Creación (${creation.name}) sin clave');
     }
-    final bool ragExplicit = !_autoDetectSections &&
-        _manualSections.contains(PlannedSectionType.ragAssistant);
-    if (ragExplicit) {
+    final bool needsRag = _specialSections.any(
+      (SpecialSectionSpec s) => s.kind == SpecialSectionKind.rag,
+    );
+    if (needsRag) {
       final InferenceConnectionItem? web = selectedWebConnection;
       if (web == null || !web.configured) {
-        missing.add(
-          'El Asistente RAG requiere una conexión en Configuración → 2. Inferencia para Webs',
-        );
+        missing.add('Motor de Webs / RAG');
       }
     }
-    final bool decExplicit = !_autoDetectSections &&
-        _manualSections.contains(PlannedSectionType.decisionEvaluator);
-    if (decExplicit) {
+    final bool needsDecision = _specialSections.any(
+      (SpecialSectionSpec s) =>
+          s.kind == SpecialSectionKind.evaluator ||
+          (s.kind == SpecialSectionKind.rag &&
+              (s.ragConfig?.guardrailSystem1Enabled ?? false)),
+    );
+    if (needsDecision) {
       final InferenceConnectionItem? dec = selectedDecisionConnection;
       if (dec == null || !dec.configured) {
-        missing.add(
-          'El Evaluador requiere una conexión en Configuración → 3. Inferencia para Decisiones',
-        );
+        missing.add('Motor de Decisiones');
       }
     }
     return missing;
@@ -265,135 +287,293 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   bool get isBlockedByConfig => missingConfigPrerequisites.isNotEmpty;
 
-  bool get isMissingRequiredSubdomain =>
-      requiresSubdomain && _subdomain.trim().isEmpty;
+  String get publicBaseDomain =>
+      _repository.cachedReadiness.publicBaseDomain ?? 'flm33p.com';
 
-  bool get canGeneratePlan => !isBlockedByConfig && !_isGeneratingPlan;
+  String get previewPublicUrl {
+    final String slug = _siteId.trim().isEmpty ? 'mi-sitio' : _siteId.trim();
+    if (_deploymentTarget == DeploymentTarget.gcpPrimary) {
+      return 'web_engine /sites/$slug';
+    }
+    return 'https://$slug.$publicBaseDomain';
+  }
+
+  void dismissRegenerationPrompt() {
+    _requiresAiRegenerationPrompt = false;
+    notifyListeners();
+  }
+
+  void clearConsole() {
+    _traceEvents.clear();
+    _runStatus = null;
+    _currentStep = 0;
+    _inputTokens = 0;
+    _outputTokens = 0;
+    _resumableFromStep = null;
+    notifyListeners();
+  }
+
+  void resetForNewProject() {
+    applyTemplate(PlanAndBuildUseCase.prdTemplates.first);
+    _statusMessage = 'Nuevo proyecto en blanco listo.';
+    notifyListeners();
+  }
 
   void applyTemplate(PrdSiteTemplate template) {
     final PlanSiteRequest req = template.request;
     _selectedTemplateId = template.id;
+    _blueprintId =
+        template.id == 'empty' ? 'bp-draft-${DateTime.now().millisecondsSinceEpoch}' : 'bp-${template.id}';
+    _siteIdLocked = false;
+    _hasPublishedSite = false;
     _siteId = req.siteId;
-    _subdomain = req.subdomain ?? '';
     _siteTitle = req.siteTitle;
-    _goalPrompt = req.goalPrompt;
+    _generalInstructions = req.goalPrompt;
     _preferredTheme = req.preferredTheme;
+    _designTokens = DesignTokens(theme: req.preferredTheme);
+    _customDesignMd = '';
     _deploymentTarget = req.deploymentTarget;
     _supportedLocales
       ..clear()
-      ..addAll(req.supportedLocales);
-    _plannerModelTier = req.plannerModelTier;
-    _plannerModelOverride = req.plannerModel ?? '';
-    _ragModelOverride = req.ragModel ?? '';
-    _visitorRateLimitPerMin = req.visitorRateLimitPerMin ?? 30;
-    _reconcileSelectedConnections();
-    _plannerEffort = req.plannerEffort ?? selectedCreationConnection?.reasoningEffort;
-    _ragEffort = req.ragEffort ?? selectedWebConnection?.reasoningEffort;
-    _clampPlannerEffort();
-    _clampRagEffort();
-    if (req.requestedSections.isNotEmpty) {
-      _autoDetectSections = false;
-      _manualSections
-        ..clear()
-        ..addAll(req.requestedSections);
-    } else {
-      _autoDetectSections = true;
-    }
+      ..addAll(req.supportedLocales.isEmpty
+          ? const <LocaleCode>[LocaleCode.es, LocaleCode.en]
+          : req.supportedLocales);
+    _defaultLocale = _supportedLocales.first;
     _sources
       ..clear()
       ..addAll(req.sources);
-    _uploadedMedia
+    _uploadedMedia.clear();
+    _specialSections
       ..clear()
-      ..addAll(
-        _siteId.isEmpty
-            ? const <UploadedMediaRecord>[]
-            : _repository.mediaForSite(_siteId),
-      );
-    _statusMessage = 'Plantilla "${template.label}" cargada.';
+      ..addAll(PlanAndBuildUseCase.specialSectionsForTemplate(template.id));
+    if (req.visitorRateLimitPerMin != null) {
+      _visitorRateLimitPerMin = req.visitorRateLimitPerMin!;
+    }
+    _traceEvents.clear();
+    _runStatus = null;
+    _lastPublishedSpec = null;
+    _requiresAiRegenerationPrompt = false;
+    _reconcileSelectedConnections();
     _errorMessage = null;
+    _statusMessage = template.id == 'empty'
+        ? null
+        : 'Plantilla "${template.label}" cargada en el editor.';
     notifyListeners();
+  }
+
+  Future<void> loadBlueprintForEditing(
+    SiteBlueprint bp, {
+    String? resumeRunId,
+    int? resumeStep,
+    bool? hasPublishedSite,
+  }) async {
+    _blueprintId = bp.blueprintId;
+    _siteIdLocked = bp.siteIdLocked;
+    _hasPublishedSite =
+        hasPublishedSite ?? (bp.siteIdLocked || bp.status == SiteStatus.published);
+    _selectedTemplateId = 'custom';
+    _siteId = bp.siteId;
+    _siteTitle = bp.siteTitle;
+    _generalInstructions =
+        bp.generalInstructions.isNotEmpty ? bp.generalInstructions : bp.siteDescription;
+    _deploymentTarget = bp.deploymentTarget;
+    _preferredTheme = bp.recommendedTheme;
+    _designTokens = bp.designTokens;
+    _customDesignMd = bp.customDesignMd ?? bp.designTokens.customDesignMd ?? '';
+    _supportedLocales
+      ..clear()
+      ..addAll(bp.supportedLocales.isEmpty
+          ? const <LocaleCode>[LocaleCode.es, LocaleCode.en]
+          : bp.supportedLocales);
+    _defaultLocale = _supportedLocales.contains(bp.defaultLocale)
+        ? bp.defaultLocale
+        : _supportedLocales.first;
+    _creationConnectionId = bp.creationConnectionId;
+    _webConnectionId = bp.webConnectionId;
+    _decisionConnectionId = bp.decisionConnectionId;
+    _guardrailConnectionId = bp.guardrailConnectionId;
+    _visitorRateLimitPerMin = bp.visitorRateLimitPerMin;
+    _harnessLimits = bp.harnessLimits;
+
+    _sources
+      ..clear()
+      ..addAll(bp.generalReferenceSources.isNotEmpty
+          ? bp.generalReferenceSources
+          : bp.sources);
+    _uploadedMedia.clear();
+
+    _specialSections.clear();
+    if (bp.specialSections.isNotEmpty) {
+      _specialSections.addAll(bp.specialSections);
+    } else if (bp.sections.isNotEmpty) {
+      for (final SectionBlueprint s in bp.sections) {
+        if (!s.enabled) {
+          continue;
+        }
+        final String title = s.titleEs.isNotEmpty ? s.titleEs : s.titleEn;
+        if (s.sectionType == PlannedSectionType.catalogDb ||
+            s.sectionType == PlannedSectionType.mediaGallery) {
+          _specialSections.add(
+            SpecialSectionSpec(
+              sectionId: s.sectionId,
+              kind: SpecialSectionKind.catalog,
+              title: title,
+              instructions: s.purposeInstructions,
+              referenceSources: s.referenceSources,
+              catalogConfig: CatalogSectionConfig(
+                mode: CatalogMode.aiAuto,
+                collectionName: s.sectionId.replaceAll('-', '_'),
+              ),
+            ),
+          );
+        } else if (s.sectionType == PlannedSectionType.decisionEvaluator) {
+          _specialSections.add(
+            SpecialSectionSpec(
+              sectionId: s.sectionId,
+              kind: SpecialSectionKind.evaluator,
+              title: title,
+              instructions: s.purposeInstructions,
+              referenceSources: s.referenceSources,
+              evaluatorConfig: EvaluatorSectionConfig(
+                decisionsPrompt: s.purposeInstructions,
+              ),
+            ),
+          );
+        } else if (s.sectionType == PlannedSectionType.ragAssistant) {
+          _specialSections.add(
+            SpecialSectionSpec(
+              sectionId: s.sectionId,
+              kind: SpecialSectionKind.rag,
+              title: title,
+              instructions: s.purposeInstructions,
+              referenceSources: s.referenceSources,
+              ragConfig: RagSectionConfig(
+                ragIndexId: 'rag_${s.sectionId}',
+                taskGuardrailInstructions: s.purposeInstructions,
+                guardrailSystem1Enabled: true,
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    _activeRunId = resumeRunId ?? bp.lastRunId;
+    _runStatus = bp.lastRunStatus;
+    _errorMessage = bp.lastRunError;
+    _resumableFromStep = resumeStep;
+    _traceEvents.clear();
+    _reconcileSelectedConnections();
+    _statusMessage = 'Proyecto "${bp.siteTitle}" (${bp.blueprintId}) abierto en el estudio.';
+    notifyListeners();
+
+    if (_activeRunId != null && _activeRunId!.isNotEmpty) {
+      try {
+        final HarnessRunRecord run =
+            await _repository.getHarnessRun(_activeRunId!);
+        _traceEvents
+          ..clear()
+          ..addAll(run.events);
+        _runStatus = run.status;
+        _currentStep = run.currentStep;
+        _totalSteps = run.totalStepsEstimate;
+        _inputTokens = run.totalInputTokens;
+        _outputTokens = run.totalOutputTokens;
+        _resumableFromStep = resumeStep ?? run.resumableFromStep;
+        notifyListeners();
+      } catch (_) {
+        // Run trace optional when archived.
+      }
+    }
   }
 
   void updateProjectMetadata({
     String? siteId,
-    String? subdomain,
     String? siteTitle,
-    String? goalPrompt,
+    String? generalInstructions,
   }) {
-    if (siteId != null) {
-      _siteId = siteId.trim();
-      if (_siteId == 'portfolio') {
-        _deploymentTarget = DeploymentTarget.hybridLoadBalanced;
-      }
-    }
-    if (subdomain != null) {
-      _subdomain = subdomain.trim().toLowerCase();
+    if (siteId != null && !_siteIdLocked) {
+      _siteId = siteId.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9-]'), '');
     }
     if (siteTitle != null) {
       _siteTitle = siteTitle;
     }
-    if (goalPrompt != null) {
-      _goalPrompt = goalPrompt;
+    if (generalInstructions != null) {
+      _generalInstructions = generalInstructions;
     }
-    notifyListeners();
-  }
-
-  void setTheme(StyleTheme theme) {
-    _preferredTheme = theme;
     notifyListeners();
   }
 
   void setDeploymentTarget(DeploymentTarget target) {
     _deploymentTarget = target;
-    if (requiresSubdomain && _subdomain.trim().isEmpty && _siteId.trim().isNotEmpty) {
-      _subdomain = _siteId
-          .trim()
-          .toLowerCase()
-          .replaceAll(RegExp(r'[^a-z0-9-]+'), '-')
-          .replaceAll(RegExp(r'^-+|-+$'), '');
+    notifyListeners();
+  }
+
+  void setTheme(StyleTheme theme) {
+    _preferredTheme = theme;
+    _designTokens = _designTokens.copyWith(theme: theme);
+    notifyListeners();
+  }
+
+  Future<void> importDesignMd(String rawMarkdown) async {
+    _customDesignMd = rawMarkdown;
+    if (rawMarkdown.trim().isEmpty) {
+      _designTokens = DesignTokens(theme: _preferredTheme);
+      _statusMessage = 'Tokens personalizados limpiados; preset ${_preferredTheme.value} activo.';
+      notifyListeners();
+      return;
+    }
+    _isImportingDesignMd = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final ParseDesignMdResponse resp = await _repository.parseDesignMd(
+        rawMarkdown: rawMarkdown,
+        baseTheme: _preferredTheme,
+      );
+      _designTokens = resp.designTokens;
+      _statusMessage =
+          'DESIGN.md aplicado (0 tokens IA · ${resp.extractedVarsCount} tokens extraídos).';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isImportingDesignMd = false;
+      notifyListeners();
+    }
+  }
+
+  void setLanguageMode(StudioLanguageMode mode) {
+    _supportedLocales.clear();
+    switch (mode) {
+      case StudioLanguageMode.spanishOnly:
+        _supportedLocales.add(LocaleCode.es);
+        _defaultLocale = LocaleCode.es;
+      case StudioLanguageMode.englishOnly:
+        _supportedLocales.add(LocaleCode.en);
+        _defaultLocale = LocaleCode.en;
+      case StudioLanguageMode.bilingual:
+        _supportedLocales.addAll(const <LocaleCode>[LocaleCode.es, LocaleCode.en]);
     }
     notifyListeners();
   }
 
-  void setAutoDetectSections(bool value) {
-    _autoDetectSections = value;
-    notifyListeners();
-  }
-
-  void toggleManualSection(PlannedSectionType sectionType, bool selected) {
-    if (selected && !_manualSections.contains(sectionType)) {
-      _manualSections.add(sectionType);
-    } else if (!selected && _manualSections.length > 1) {
-      _manualSections.remove(sectionType);
-    }
-    notifyListeners();
-  }
-
-  void toggleLocale(LocaleCode locale) {
+  void setDefaultLocale(LocaleCode locale) {
     if (_supportedLocales.contains(locale)) {
-      if (_supportedLocales.length > 1) {
-        _supportedLocales.remove(locale);
-      }
-    } else {
-      _supportedLocales.add(locale);
+      _defaultLocale = locale;
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   void setCreationConnection(String? connectionId) {
     _creationConnectionId = connectionId;
-    _plannerModelOverride = '';
-    final InferenceConnectionItem? conn = selectedCreationConnection;
-    _plannerEffort = conn?.reasoningEffort;
+    _plannerEffort = selectedCreationConnection?.reasoningEffort;
     _clampPlannerEffort();
     notifyListeners();
   }
 
   void setWebConnection(String? connectionId) {
     _webConnectionId = connectionId;
-    _ragModelOverride = '';
-    final InferenceConnectionItem? conn = selectedWebConnection;
-    _ragEffort = conn?.reasoningEffort;
+    _ragEffort = selectedWebConnection?.reasoningEffort;
     _clampRagEffort();
     notifyListeners();
   }
@@ -413,6 +593,21 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setVisitorRateLimitPerMin(int limit) {
     _visitorRateLimitPerMin = limit.clamp(1, 600);
+    notifyListeners();
+  }
+
+  void updateHarnessLimits({
+    int? maxSteps,
+    int? maxTotalTokens,
+    int? maxDurationSeconds,
+    int? maxRepairAttempts,
+  }) {
+    _harnessLimits = _harnessLimits.copyWith(
+      maxSteps: maxSteps,
+      maxTotalTokens: maxTotalTokens,
+      maxDurationSeconds: maxDurationSeconds,
+      maxRepairAttempts: maxRepairAttempts,
+    );
     notifyListeners();
   }
 
@@ -444,6 +639,325 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
   }
 
+  // --- General References Upload / Sources ---
+  Future<void> pickAndUploadGeneralFiles(
+    Future<List<PickedLocalFile>> Function() picker,
+  ) async {
+    final List<PickedLocalFile> files = await picker();
+    if (files.isEmpty) {
+      return;
+    }
+    for (final PickedLocalFile file in files) {
+      final ContextSource? src = await _uploadOrInlineFile(file);
+      if (src != null) {
+        _sources.add(src);
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<ContextSource?> _uploadOrInlineFile(PickedLocalFile file) async {
+    final String filename = file.name.trim();
+    final String lower = filename.toLowerCase();
+    final String mime = file.mimeType.trim().isNotEmpty
+        ? file.mimeType.trim()
+        : PlanAndBuildUseCase.inferMediaMimeType(filename);
+    final bool isBinaryOrMedia = lower.endsWith('.pdf') ||
+        mime.startsWith('image/') ||
+        mime.startsWith('video/') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif') ||
+        lower.endsWith('.mp4') ||
+        lower.endsWith('.webm') ||
+        lower.endsWith('.mov');
+
+    if (isBinaryOrMedia) {
+      _isUploadingMedia = true;
+      notifyListeners();
+      try {
+        final String targetSite = _siteId.isNotEmpty ? _siteId : 'draft-site';
+        final UploadedMediaRecord record =
+            await _repository.uploadMediaViaSignedUrl(
+          siteId: targetSite,
+          blueprintId: _blueprintId,
+          isDraft: true,
+          filename: filename.isEmpty ? 'upload.bin' : filename,
+          contentType: mime,
+          bytes: file.bytes,
+        );
+        _uploadedMedia.add(record);
+        return ContextSource(
+          sourceId: record.asset.assetId,
+          sourceType: lower.endsWith('.pdf')
+              ? SourceType.pdfDocument
+              : SourceType.mediaAsset,
+          uriOrRef: record.asset.cdnUrl,
+          title: filename,
+          metadata: <String, String>{
+            'mime_type': record.asset.mimeType,
+            'gcs_object_path': record.asset.gcsObjectPath,
+            'cdn_url': record.asset.cdnUrl,
+            'size_bytes': record.asset.sizeBytes.toString(),
+          },
+        );
+      } catch (err) {
+        _errorMessage = err.toString();
+        return null;
+      } finally {
+        _isUploadingMedia = false;
+        notifyListeners();
+      }
+    }
+
+    final String decoded = utf8.decode(file.bytes, allowMalformed: true).trim();
+    return ContextSource(
+      sourceId: 'src_${DateTime.now().millisecondsSinceEpoch}_${_sources.length}',
+      sourceType: SourceType.rawText,
+      uriOrRef: filename.isEmpty ? 'nota.md' : filename,
+      title: filename.isEmpty ? 'Documento' : filename,
+      metadata: <String, String>{
+        'mime_type': mime,
+        'content': decoded.isEmpty ? filename : decoded,
+      },
+    );
+  }
+
+  void addGeneralSource({
+    required SourceType sourceType,
+    required String uriOrRef,
+    String? title,
+    String? rawContent,
+  }) {
+    final String trimmed = uriOrRef.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    _sources.add(
+      ContextSource(
+        sourceId: 'src_${DateTime.now().millisecondsSinceEpoch}_${_sources.length}',
+        sourceType: sourceType,
+        uriOrRef: trimmed,
+        title: (title != null && title.trim().isNotEmpty) ? title.trim() : trimmed,
+        metadata: rawContent != null && rawContent.trim().isNotEmpty
+            ? <String, String>{'content': rawContent.trim()}
+            : const <String, String>{},
+      ),
+    );
+    notifyListeners();
+  }
+
+  void removeGeneralSource(String sourceId) {
+    _sources.removeWhere((ContextSource s) => s.sourceId == sourceId);
+    _uploadedMedia
+        .removeWhere((UploadedMediaRecord r) => r.asset.assetId == sourceId);
+    notifyListeners();
+  }
+
+  // --- Block 4: Repeatable Special Sections CRUD ---
+  void addSpecialSection(SpecialSectionKind kind) {
+    final int seq = _specialSections.length + 1;
+    final String idBase = switch (kind) {
+      SpecialSectionKind.catalog => 'cat',
+      SpecialSectionKind.evaluator => 'eval',
+      SpecialSectionKind.rag => 'rag',
+      SpecialSectionKind.syncSources => 'sync',
+    };
+    String sectionId = '$idBase-$seq';
+    while (_specialSections.any((SpecialSectionSpec s) => s.sectionId == sectionId)) {
+      sectionId = '$idBase-$seq-${DateTime.now().millisecondsSinceEpoch % 1000}';
+    }
+
+    final SpecialSectionSpec spec = switch (kind) {
+      SpecialSectionKind.catalog => SpecialSectionSpec(
+          sectionId: sectionId,
+          kind: SpecialSectionKind.catalog,
+          title: 'Catálogo $seq',
+          instructions: 'Organiza ítems con imágenes o vídeos en tarjetas filtrables.',
+          catalogConfig: CatalogSectionConfig(
+            mode: CatalogMode.aiAuto,
+            collectionName: sectionId.replaceAll('-', '_'),
+          ),
+        ),
+      SpecialSectionKind.evaluator => SpecialSectionSpec(
+          sectionId: sectionId,
+          kind: SpecialSectionKind.evaluator,
+          title: 'Evaluador System 1 ($seq)',
+          instructions: 'Criterios y documentos de referencia para el evaluador.',
+          evaluatorConfig: const EvaluatorSectionConfig(
+            decisionsPrompt: 'Evalúa criterios individuales y calcula un score global ponderado.',
+            criteria: <EvaluatorCriterionSpec>[
+              EvaluatorCriterionSpec(
+                weight: 1.0,
+                question: DecisionQuestionSpec(
+                  questionId: 'overall_fit',
+                  type: DecisionQuestionType.score,
+                  label: 'Encaje Global',
+                  instructions: 'Puntúa la adecuación general frente a la rúbrica.',
+                  scoreCriteria: <String>['Bajo', 'Medio', 'Alto'],
+                ),
+              ),
+            ],
+          ),
+        ),
+      SpecialSectionKind.rag => SpecialSectionSpec(
+          sectionId: sectionId,
+          kind: SpecialSectionKind.rag,
+          title: 'Asistente RAG $seq',
+          instructions: 'Responde exclusivamente usando la documentación aislada de esta sección.',
+          ragConfig: RagSectionConfig(
+            ragIndexId: 'rag_${sectionId.replaceAll('-', '_')}',
+            taskGuardrailInstructions:
+                'Responder únicamente a consultas directamente relacionadas con esta sección.',
+            guardrailSystem1Enabled: true,
+            guardrailFailurePolicy: GuardrailFailurePolicy.failOpen,
+          ),
+        ),
+      SpecialSectionKind.syncSources => SpecialSectionSpec(
+          sectionId: sectionId,
+          kind: SpecialSectionKind.syncSources,
+          title: 'Fuentes Sincronizables $seq',
+          instructions: 'Monitoriza URLs externas / repos y aplica parches incrementales.',
+          syncConfig: const SyncSourcesSectionConfig(
+            syncInterval: SyncInterval.v24h,
+            maxPatchesPerDay: 3,
+          ),
+        ),
+    };
+    _specialSections.add(spec);
+    notifyListeners();
+  }
+
+  void removeSpecialSection(String sectionId) {
+    _specialSections.removeWhere((SpecialSectionSpec s) => s.sectionId == sectionId);
+    notifyListeners();
+  }
+
+  void moveSpecialSection(int index, int delta) {
+    final int target = index + delta;
+    if (index < 0 ||
+        index >= _specialSections.length ||
+        target < 0 ||
+        target >= _specialSections.length) {
+      return;
+    }
+    final SpecialSectionSpec item = _specialSections.removeAt(index);
+    _specialSections.insert(target, item);
+    notifyListeners();
+  }
+
+  void updateSpecialSection(SpecialSectionSpec updated) {
+    final int idx = _specialSections.indexWhere(
+      (SpecialSectionSpec s) => s.sectionId == updated.sectionId,
+    );
+    if (idx < 0) {
+      return;
+    }
+    _specialSections[idx] = updated;
+    notifyListeners();
+  }
+
+  Future<void> uploadFilesForSection(
+    String sectionId,
+    Future<List<PickedLocalFile>> Function() picker, {
+    bool asCatalogMedia = false,
+  }) async {
+    final int idx = _specialSections.indexWhere(
+      (SpecialSectionSpec s) => s.sectionId == sectionId,
+    );
+    if (idx < 0) {
+      return;
+    }
+    final List<PickedLocalFile> files = await picker();
+    if (files.isEmpty) {
+      return;
+    }
+    final List<ContextSource> uploaded = <ContextSource>[];
+    for (final PickedLocalFile f in files) {
+      final ContextSource? src = await _uploadOrInlineFile(f);
+      if (src != null) {
+        uploaded.add(src);
+      }
+    }
+    if (uploaded.isEmpty) {
+      return;
+    }
+    final SpecialSectionSpec cur = _specialSections[idx];
+    if (asCatalogMedia && cur.kind == SpecialSectionKind.catalog) {
+      final CatalogSectionConfig cfg =
+          cur.catalogConfig ?? const CatalogSectionConfig(mode: CatalogMode.aiAuto);
+      _specialSections[idx] = cur.copyWith(
+        catalogConfig: cfg.copyWith(
+          mediaSources: <ContextSource>[...cfg.mediaSources, ...uploaded],
+        ),
+      );
+    } else {
+      _specialSections[idx] = cur.copyWith(
+        referenceSources: <ContextSource>[...cur.referenceSources, ...uploaded],
+      );
+    }
+    notifyListeners();
+  }
+
+  void addSyncUrlToSection(String sectionId, String rawUrl) {
+    final String url = rawUrl.trim();
+    if (url.isEmpty) {
+      return;
+    }
+    final int idx = _specialSections.indexWhere(
+      (SpecialSectionSpec s) => s.sectionId == sectionId,
+    );
+    if (idx < 0) {
+      return;
+    }
+    final SpecialSectionSpec cur = _specialSections[idx];
+    if (cur.kind != SpecialSectionKind.syncSources) {
+      return;
+    }
+    final SyncSourcesSectionConfig cfg =
+        cur.syncConfig ?? const SyncSourcesSectionConfig();
+    final SourceType detected = PlanAndBuildUseCase.autoDetectContextSourceType(url);
+    final ContextSource src = ContextSource(
+      sourceId: 'sync_${DateTime.now().millisecondsSinceEpoch}_${cfg.sourceUrls.length}',
+      sourceType: detected == SourceType.githubRepo
+          ? SourceType.githubRepo
+          : SourceType.markdownUrl,
+      uriOrRef: url,
+      title: url,
+    );
+    _specialSections[idx] = cur.copyWith(
+      syncConfig: cfg.copyWith(
+        sourceUrls: <ContextSource>[...cfg.sourceUrls, src],
+      ),
+    );
+    notifyListeners();
+  }
+
+  void removeSyncUrlFromSection(String sectionId, String sourceId) {
+    final int idx = _specialSections.indexWhere(
+      (SpecialSectionSpec s) => s.sectionId == sectionId,
+    );
+    if (idx < 0) {
+      return;
+    }
+    final SpecialSectionSpec cur = _specialSections[idx];
+    final SyncSourcesSectionConfig? cfg = cur.syncConfig;
+    if (cfg == null) {
+      return;
+    }
+    _specialSections[idx] = cur.copyWith(
+      syncConfig: cfg.copyWith(
+        sourceUrls: cfg.sourceUrls
+            .where((ContextSource s) => s.sourceId != sourceId)
+            .toList(),
+      ),
+    );
+    notifyListeners();
+  }
+
+  // --- Probes ---
   Future<EndpointProbeResponse?> probePlannerEndpoint({
     bool runSmokeTest = false,
   }) async {
@@ -462,7 +976,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
           provider: conn.provider,
           connectionId: conn.connectionId,
           endpointUrl: conn.endpointUrl,
-          modelName: effectiveCreationModel,
+          modelName: conn.modelName,
           reasoningEffort: _plannerEffort,
           testPrompt: runSmokeTest ? 'Responde OK en una palabra.' : null,
         ),
@@ -499,12 +1013,12 @@ class ProjectWizardViewModel extends ChangeNotifier {
           connectionId: conn.connectionId,
           endpointUrl: conn.endpointUrl,
           modelName: conn.modelName,
-          testPrompt: runSmokeTest ? 'Rubrica test' : null,
+          testPrompt: runSmokeTest ? 'Ping Decision Model.' : null,
         ),
       );
       _statusMessage = resp.reachable
-          ? 'Conexión Decisión "${conn.name}" verificada (${resp.latencyMs.toStringAsFixed(0)} ms).'
-          : 'Conexión Decisión "${conn.name}" no disponible: ${resp.message}';
+          ? 'Motor System 1 "${conn.name}" verificado (${resp.latencyMs.toStringAsFixed(0)} ms).'
+          : 'No se pudo alcanzar "${conn.name}": ${resp.message}';
       return resp;
     } catch (e) {
       _errorMessage = e.toString();
@@ -515,289 +1029,226 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
   }
 
-  /// Automatically detects the [SourceType] from a raw string or file and adds it to [_sources].
-  void addAutoDetectedSource(String rawInput, {String? title}) {
-    final String trimmed = rawInput.trim();
-    if (trimmed.isEmpty) {
+  // --- Blueprint Builder & Bottom Bar Actions ---
+  SiteBlueprint buildCurrentBlueprintDraft() {
+    final DateTime now = DateTime.now().toUtc();
+    final String safeSiteId =
+        _siteId.trim().isEmpty ? 'mi-proyecto' : _siteId.trim().toLowerCase();
+    final String safeTitle =
+        _siteTitle.trim().isEmpty ? safeSiteId : _siteTitle.trim();
+    final InferenceConnectionItem? creation = selectedCreationConnection;
+    final InferenceConnectionItem? web = selectedWebConnection;
+    final InferenceConnectionItem? dec = selectedDecisionConnection;
+
+    return SiteBlueprint(
+      blueprintId: _blueprintId,
+      siteId: safeSiteId,
+      subdomain: safeSiteId,
+      siteTitle: safeTitle,
+      siteDescription: _generalInstructions.trim().isNotEmpty
+          ? _generalInstructions.trim().split('\n').first
+          : safeTitle,
+      siteIdLocked: _siteIdLocked,
+      generalInstructions: _generalInstructions.trim(),
+      generalReferenceSources: List<ContextSource>.from(_sources),
+      sources: List<ContextSource>.from(_sources),
+      recommendedTheme: _preferredTheme,
+      designTokens: _designTokens.copyWith(theme: _preferredTheme),
+      customDesignMd: _customDesignMd.trim().isEmpty ? null : _customDesignMd,
+      deploymentTarget: _deploymentTarget,
+      supportedLocales: List<LocaleCode>.from(_supportedLocales),
+      defaultLocale: _defaultLocale,
+      specialSections: List<SpecialSectionSpec>.from(_specialSections),
+      creationConnectionId: creation?.connectionId,
+      creationConnectionName: creation?.name,
+      webConnectionId: web?.connectionId,
+      webConnectionName: web?.name,
+      decisionConnectionId: dec?.connectionId,
+      decisionConnectionName: dec?.name,
+      guardrailConnectionId: _guardrailConnectionId,
+      visitorRateLimitPerMin: _visitorRateLimitPerMin,
+      harnessLimits: _harnessLimits,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  Future<SiteBlueprint?> saveDraft() async {
+    if (!isValidDnsSiteId) {
       _errorMessage =
-          'Introduce o arrastra una URL, repositorio GitHub, PDF o texto Markdown.';
+          'El Sitio ID (subdominio) debe tener solo minúsculas, dígitos y guiones.';
       notifyListeners();
-      return;
+      return null;
     }
-    final SourceType detectedType =
-        PlanAndBuildUseCase.autoDetectContextSourceType(trimmed);
-    addContextSource(
-      sourceType: detectedType,
-      uriOrRef: trimmed,
-      title: title,
-      rawContent: detectedType == SourceType.rawText ? trimmed : null,
-    );
-  }
-
-  /// Processes real files selected via the OS file picker or browser drag-and-drop.
-  Future<void> ingestLocalFiles(List<PickedLocalFile> files) async {
-    if (files.isEmpty) {
-      return;
-    }
-    for (final PickedLocalFile file in files) {
-      final String filename = file.name.trim();
-      final String lower = filename.toLowerCase();
-      final String mime = file.mimeType.trim().toLowerCase();
-
-      final bool isPdf = lower.endsWith('.pdf') || mime == 'application/pdf';
-      final bool isMedia = mime.startsWith('image/') ||
-          mime.startsWith('video/') ||
-          lower.endsWith('.png') ||
-          lower.endsWith('.jpg') ||
-          lower.endsWith('.jpeg') ||
-          lower.endsWith('.webp') ||
-          lower.endsWith('.gif') ||
-          lower.endsWith('.svg') ||
-          lower.endsWith('.mp4') ||
-          lower.endsWith('.webm') ||
-          lower.endsWith('.mov');
-
-      if (isPdf) {
-        await uploadMediaFile(
-          filename: filename,
-          contentType: 'application/pdf',
-          bytes: file.bytes,
-        );
-      } else if (isMedia) {
-        final String resolvedMime = mime.isNotEmpty
-            ? mime
-            : PlanAndBuildUseCase.inferMediaMimeType(filename);
-        await uploadMediaFile(
-          filename: filename,
-          contentType: resolvedMime,
-          bytes: file.bytes,
-        );
-      } else {
-        final String decoded =
-            utf8.decode(file.bytes, allowMalformed: true).trim();
-        final String resolvedMime = mime.isNotEmpty
-            ? mime
-            : PlanAndBuildUseCase.inferMediaMimeType(filename);
-        addContextSource(
-          sourceType: SourceType.rawText,
-          uriOrRef: filename.isEmpty ? 'documento.md' : filename,
-          title: filename.isEmpty ? 'Documento local' : filename,
-          rawContent: decoded.isEmpty ? filename : decoded,
-          extraMetadata: <String, String>{
-            'filename': filename,
-            'mime_type': resolvedMime,
-          },
-        );
-      }
-    }
-  }
-
-  void addContextSource({
-    required SourceType sourceType,
-    required String uriOrRef,
-    String? title,
-    String? rawContent,
-    Map<String, String> extraMetadata = const <String, String>{},
-  }) {
-    final String trimmedUri = uriOrRef.trim();
-    if (trimmedUri.isEmpty) {
-      _errorMessage = 'La URL o referencia de la fuente no puede estar vacía.';
-      notifyListeners();
-      return;
-    }
+    _isSavingDraft = true;
     _errorMessage = null;
-    final String sourceId =
-        'src_${DateTime.now().millisecondsSinceEpoch}_${_sources.length}';
-    final Map<String, String> metadata = <String, String>{
-      'auto_detected': 'true',
-      ...extraMetadata,
-    };
-    if (rawContent != null && rawContent.trim().isNotEmpty) {
-      metadata['content'] = rawContent.trim();
-    }
-    final String resolvedTitle = (title != null && title.trim().isNotEmpty)
-        ? title.trim()
-        : (trimmedUri.length > 48
-            ? '${trimmedUri.substring(0, 48)}...'
-            : trimmedUri);
-    _sources.add(
-      ContextSource(
-        sourceId: sourceId,
-        sourceType: sourceType,
-        uriOrRef: trimmedUri,
-        title: resolvedTitle,
-        metadata: metadata,
-      ),
-    );
-    _statusMessage =
-        'Fuente detectada automáticamente como ${sourceType.value} y añadida.';
+    _requiresAiRegenerationPrompt = false;
     notifyListeners();
-  }
-
-  void removeContextSource(String sourceId) {
-    _sources.removeWhere((ContextSource s) => s.sourceId == sourceId);
-    _uploadedMedia
-        .removeWhere((UploadedMediaRecord m) => m.asset.assetId == sourceId);
-    notifyListeners();
-  }
-
-  /// Uploads multimedia/PDF directly to GCS using FastAPI V4 Signed URLs.
-  Future<UploadedMediaRecord?> uploadMediaFile({
-    required String filename,
-    String? contentType,
-    Uint8List? bytes,
-    String altTextEs = '',
-    String altTextEn = '',
-  }) async {
-    _isUploadingMedia = true;
-    _errorMessage = null;
-    _statusMessage = null;
-    notifyListeners();
-
     try {
-      final String cleanFilename =
-          filename.trim().isEmpty ? 'showcase-media.webp' : filename.trim();
-      final String resolvedMime =
-          (contentType != null && contentType.trim().isNotEmpty)
-              ? contentType.trim()
-              : PlanAndBuildUseCase.inferMediaMimeType(cleanFilename);
-      final Uint8List payload = bytes ??
-          Uint8List.fromList(
-            utf8.encode(
-              'SignedUrlMediaPayload::$cleanFilename::$resolvedMime::${DateTime.now().toIso8601String()}',
-            ),
-          );
-      final String humanTitle = cleanFilename
-          .replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '')
-          .replaceAll(RegExp(r'[-_]+'), ' ');
-      final UploadedMediaRecord record =
-          await _repository.uploadMediaViaSignedUrl(
-        siteId: _siteId.isEmpty ? 'draft-site' : _siteId,
-        filename: cleanFilename,
-        contentType: resolvedMime,
-        bytes: payload,
-        altTextEs:
-            altTextEs.isNotEmpty ? altTextEs : 'Contenido multimedia: $humanTitle',
-        altTextEn:
-            altTextEn.isNotEmpty ? altTextEn : 'Multimedia asset: $humanTitle',
+      final SiteBlueprint saved = await _repository.saveDraft(
+        buildCurrentBlueprintDraft(),
       );
-      _uploadedMedia.add(record);
-      _sources.add(
-        ContextSource(
-          sourceId: record.asset.assetId,
-          sourceType: resolvedMime == 'application/pdf'
-              ? SourceType.pdfDocument
-              : SourceType.mediaAsset,
-          uriOrRef: record.asset.cdnUrl,
-          title: record.filename,
-          metadata: <String, String>{
-            'gcs_object_path': record.asset.gcsObjectPath,
-            'mime_type': record.asset.mimeType,
-            'size_bytes': record.asset.sizeBytes.toString(),
-            if (resolvedMime == 'application/pdf' && bytes != null)
-              'pdf_base64': base64Encode(bytes),
-            'render_in_web': resolvedMime == 'application/pdf'
-                ? 'rag_context'
-                : 'media_gallery_island',
-          },
-        ),
-      );
-      if (resolvedMime != 'application/pdf' &&
-          !_manualSections.contains(PlannedSectionType.mediaGallery)) {
-        _manualSections.add(PlannedSectionType.mediaGallery);
-      }
+      _blueprintId = saved.blueprintId;
       _statusMessage =
-          'Archivo subido vía Signed URL (${record.asset.mimeType}) → ${record.asset.cdnUrl}';
-      return record;
+          'Borrador "${saved.blueprintId}" guardado en Firestore (0 tokens IA).';
+      return saved;
     } catch (err) {
       _errorMessage = err.toString();
       return null;
     } finally {
-      _isUploadingMedia = false;
+      _isSavingDraft = false;
       notifyListeners();
     }
   }
 
-  /// Invokes `/api/v1/admin/sites/plan` using named connections and per-site security controls.
-  Future<PlanSiteResponse?> generatePlan() async {
+  Future<ApplyConfigNoAiResponse?> applyConfigNoAi() async {
+    if (!isValidDnsSiteId) {
+      _errorMessage = 'Indica un Sitio ID válido.';
+      notifyListeners();
+      return null;
+    }
+    _isApplyingConfigNoAi = true;
     _errorMessage = null;
-    _statusMessage = null;
+    _requiresAiRegenerationPrompt = false;
+    notifyListeners();
+    try {
+      final ApplyConfigNoAiResponse resp = await _repository.applyConfigNoAi(
+        ApplyConfigNoAiRequest(blueprint: buildCurrentBlueprintDraft()),
+      );
+      _lastPublishedSpec = resp.siteSpec;
+      _siteIdLocked = true;
+      _hasPublishedSite = true;
+      _statusMessage =
+          'Configuración aplicada sin IA → versión v${resp.version} (0 tokens).';
+      return resp;
+    } catch (err) {
+      if (err is AdminApiException &&
+          err.errorCode == 'requires_ai_regeneration') {
+        _requiresAiRegenerationPrompt = true;
+        _errorMessage =
+            'Has cambiado instrucciones, idiomas o secciones que requieren "Generar y Publicar con IA".';
+      } else {
+        _errorMessage = err.toString();
+      }
+      return null;
+    } finally {
+      _isApplyingConfigNoAi = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> cancelActiveRun() async {
+    final String? runId = _activeRunId;
+    if (runId == null || runId.isEmpty) {
+      return;
+    }
+    try {
+      await _repository.cancelHarnessRun(runId);
+      _statusMessage = 'Cancelación solicitada para ejecución $runId...';
+      notifyListeners();
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<SiteSpec?> runHarness({
+    String? resumeFromRunId,
+    int? resumeFromStep,
+    VoidCallback? onSitePublished,
+  }) async {
+    _errorMessage = null;
+    _requiresAiRegenerationPrompt = false;
 
     if (isBlockedByConfig) {
       _errorMessage =
-          'Configura primero tus conexiones obligatorias: ${missingConfigPrerequisites.join(" · ")}.';
+          'Configura primero tus conexiones: ${missingConfigPrerequisites.join(' · ')}.';
       notifyListeners();
       return null;
     }
-    if (_siteId.isEmpty ||
-        _siteTitle.trim().isEmpty ||
-        _goalPrompt.trim().isEmpty) {
-      _errorMessage =
-          'Completa site_id, título y objetivo antes de generar el plan.';
-      notifyListeners();
-      return null;
-    }
-    if (isMissingRequiredSubdomain) {
-      _errorMessage =
-          'Indica un subdominio válido para la topología ${_deploymentTarget.value}.';
+    if (!isValidDnsSiteId || _siteTitle.trim().isEmpty) {
+      _errorMessage = 'Completa Sitio ID (subdominio válido) y Título del Sitio.';
       notifyListeners();
       return null;
     }
 
-    _isGeneratingPlan = true;
+    await _runSub?.cancel();
+    _isRunningHarness = true;
+    _runStatus = HarnessRunStatus.running;
+    _currentStep = resumeFromStep ?? 1;
+    _totalSteps = _harnessLimits.maxSteps.clamp(1, 7);
+    if (resumeFromRunId == null) {
+      _traceEvents.clear();
+      _inputTokens = 0;
+      _outputTokens = 0;
+    }
     notifyListeners();
-    try {
-      _clampPlannerEffort();
-      _clampRagEffort();
-      final InferenceConnectionItem? creation = selectedCreationConnection;
-      final InferenceConnectionItem? web = selectedWebConnection;
-      final InferenceConnectionItem? dec = selectedDecisionConnection;
 
-      final PlanSiteRequest request = PlanSiteRequest(
-        siteId: _siteId,
-        subdomain: requiresSubdomain ? _subdomain.trim().toLowerCase() : null,
-        siteTitle: _siteTitle.trim(),
-        goalPrompt: _goalPrompt.trim(),
-        preferredTheme: _preferredTheme,
-        deploymentTarget: _deploymentTarget,
-        supportedLocales: List<LocaleCode>.from(_supportedLocales),
-        sources: List<ContextSource>.from(_sources),
-        requestedSections: _autoDetectSections
-            ? const <PlannedSectionType>[]
-            : List<PlannedSectionType>.from(_manualSections),
-        creationConnectionId: creation?.connectionId,
-        plannerProvider: creation == null
-            ? null
-            : GenerativeProvider.fromJson(creation.provider),
-        plannerModelTier: _plannerModelTier,
-        plannerEffort: allowedEfforts.isEmpty ? null : _plannerEffort,
-        plannerModel: effectiveCreationModel.isEmpty
-            ? null
-            : effectiveCreationModel,
-        webConnectionId: web?.connectionId,
-        ragProvider:
-            web == null ? null : GenerativeProvider.fromJson(web.provider),
-        ragModel: effectiveRagModel.isEmpty ? null : effectiveRagModel,
-        ragEffort: allowedRagEfforts.isEmpty ? null : _ragEffort,
-        decisionConnectionId: dec?.connectionId,
-        preferredDecisionProvider: dec == null
-            ? null
-            : DecisionProvider.fromJson(dec.provider),
-        decisionModel: dec?.modelName,
-        guardrailConnectionId: _guardrailConnectionId,
-        visitorRateLimitPerMin: _visitorRateLimitPerMin,
-      );
-      final PlanSiteResponse response = await _repository.planSite(request);
-      _lastPlanResponse = response;
-      _statusMessage =
-          'Blueprint ${response.blueprint.blueprintId} generado en ${response.latencyMs.toStringAsFixed(1)} ms (${response.plannerProviderUsed.value}).';
-      return response;
-    } catch (err) {
-      _errorMessage = err.toString();
-      return null;
-    } finally {
-      _isGeneratingPlan = false;
-      notifyListeners();
-    }
+    final Completer<SiteSpec?> completer = Completer<SiteSpec?>();
+    final HarnessExecuteRequest req = HarnessExecuteRequest(
+      blueprint: buildCurrentBlueprintDraft(),
+      resumeFromRunId: resumeFromRunId,
+      resumeFromStep: resumeFromStep,
+    );
+
+    _runSub = _repository.streamHarnessRun(req).listen(
+      (HarnessTraceEvent event) {
+        if (event.runId.isNotEmpty) {
+          _activeRunId = event.runId;
+        }
+        _currentStep = event.stepIndex > 0 ? event.stepIndex : _currentStep;
+        _inputTokens += event.inputTokens;
+        _outputTokens += event.outputTokens;
+        _traceEvents.add(event);
+
+        if (event.kind == HarnessEventKind.error) {
+          _runStatus = HarnessRunStatus.failed;
+          _errorMessage = event.message;
+          final Object? rs = event.details['resumable_from_step'];
+          if (rs is int) {
+            _resumableFromStep = rs;
+          }
+        } else if (event.kind == HarnessEventKind.warning &&
+            event.details['status'] == 'cancelled') {
+          _runStatus = HarnessRunStatus.cancelled;
+          _errorMessage = event.message;
+        } else if (event.kind == HarnessEventKind.runCompleted) {
+          _runStatus = HarnessRunStatus.completed;
+          _siteIdLocked = true;
+          _hasPublishedSite = true;
+          _resumableFromStep = null;
+          _statusMessage = event.message;
+          final Object? rawSpec = event.details['site_spec'];
+          if (rawSpec is Map) {
+            _lastPublishedSpec =
+                SiteSpec.fromJson(Map<String, dynamic>.from(rawSpec));
+          }
+          onSitePublished?.call();
+        }
+        notifyListeners();
+      },
+      onError: (Object err) {
+        _isRunningHarness = false;
+        _runStatus = HarnessRunStatus.failed;
+        _errorMessage = err.toString();
+        notifyListeners();
+        if (!completer.isCompleted) {
+          completer.complete(null);
+        }
+      },
+      onDone: () {
+        _isRunningHarness = false;
+        if (_runStatus == HarnessRunStatus.running) {
+          _runStatus = HarnessRunStatus.interrupted;
+        }
+        notifyListeners();
+        if (!completer.isCompleted) {
+          completer.complete(_lastPublishedSpec);
+        }
+      },
+      cancelOnError: false,
+    );
+
+    return completer.future;
   }
 }

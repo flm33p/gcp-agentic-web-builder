@@ -96,7 +96,11 @@ String snakeToCamel(String raw) {
       sb.write(part.substring(1).toLowerCase());
     }
   }
-  return sb.toString();
+  final String result = sb.toString();
+  if (result.isNotEmpty && RegExp(r'^[0-9]').hasMatch(result)) {
+    return 'v$result';
+  }
+  return result;
 }
 
 String escapeDartString(String value) {

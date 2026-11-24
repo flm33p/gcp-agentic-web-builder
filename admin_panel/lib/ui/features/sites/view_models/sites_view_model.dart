@@ -22,7 +22,9 @@ class SitesViewModel extends ChangeNotifier {
   List<SiteSummary> _sites = <SiteSummary>[];
   SiteFilterTab _filterTab = SiteFilterTab.all;
   SiteSpec? _inspectedSpec;
+  ListSiteVersionsResponse? _inspectedVersions;
   bool _isLoading = false;
+  bool _isLoadingVersions = false;
   final Set<String> _busySiteIds = <String>{};
   String? _statusMessage;
   String? _errorMessage;
@@ -30,7 +32,9 @@ class SitesViewModel extends ChangeNotifier {
   List<SiteSummary> get sites => List<SiteSummary>.unmodifiable(_sites);
   SiteFilterTab get filterTab => _filterTab;
   SiteSpec? get inspectedSpec => _inspectedSpec;
+  ListSiteVersionsResponse? get inspectedVersions => _inspectedVersions;
   bool get isLoading => _isLoading;
+  bool get isLoadingVersions => _isLoadingVersions;
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
 
@@ -226,6 +230,60 @@ class SitesViewModel extends ChangeNotifier {
   void clearInspectedSpec() {
     _inspectedSpec = null;
     notifyListeners();
+  }
+
+  Future<void> loadVersions(String siteId) async {
+    _isLoadingVersions = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      _inspectedVersions = await _repository.listSiteVersions(siteId);
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingVersions = false;
+      notifyListeners();
+    }
+  }
+
+  void clearInspectedVersions() {
+    _inspectedVersions = null;
+    notifyListeners();
+  }
+
+  Future<void> restoreVersion(String siteId, int version) async {
+    _busySiteIds.add(siteId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      final RestoreVersionResponse resp =
+          await _repository.restoreSiteVersion(siteId, version);
+      _inspectedSpec = resp.siteSpec;
+      _inspectedVersions = await _repository.listSiteVersions(siteId);
+      final ListSitesResponse listResp = await _repository.listSites();
+      _sites = listResp.sites;
+      _statusMessage =
+          'Sitio "$siteId" restaurado desde la versión v$version (sin IA, nueva versión v${resp.siteSpec.version}).';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _busySiteIds.remove(siteId);
+      notifyListeners();
+    }
+  }
+
+  Future<SiteBlueprint?> fetchBlueprintForSite(SiteSummary site) async {
+    try {
+      return await _repository.getPlanForSite(
+        site.siteId,
+        blueprintId: site.blueprintId,
+      );
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return null;
+    }
   }
 
   Future<void> deleteSite(String siteId) async {
