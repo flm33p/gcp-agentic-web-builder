@@ -642,7 +642,7 @@ void main() {
 
       // Also verify offline Demo SSE harness stream + no-AI apply + draft GCS prefix
       final AuthService demoAuth = AuthService();
-      demoAuth.signInDemo(adminEmail: 'demo@flm33p.com');
+      demoAuth.signInDemo();
       final AdminRepository demoRepo = AdminRepository(
         apiClient: AdminApiClient(httpClient: mockHttp),
         authService: demoAuth,

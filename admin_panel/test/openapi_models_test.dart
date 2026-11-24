@@ -171,14 +171,14 @@ void main() {
         isNull,
       );
 
-      final SpecialSectionSpec specialCat = SpecialSectionSpec(
+      const SpecialSectionSpec specialCat = SpecialSectionSpec(
         sectionId: 'cat-1',
         kind: SpecialSectionKind.catalog,
         title: 'Catalogo Manual',
         catalogConfig: CatalogSectionConfig(
           mode: CatalogMode.manual,
           collectionName: 'cat_1',
-          manualItems: const <CatalogManualItem>[
+          manualItems: <CatalogManualItem>[
             CatalogManualItem(
               itemId: 'i-1',
               title: 'Proyecto 1',

@@ -2554,7 +2554,7 @@ class AdminRepository {
 
       int seq = 0;
       final List<HarnessTraceEvent> recorded = <HarnessTraceEvent>[];
-      HarnessRunRecord runRec = HarnessRunRecord(
+      final HarnessRunRecord runRec = HarnessRunRecord(
         runId: runId,
         blueprintId: bp.blueprintId,
         siteId: bp.siteId,

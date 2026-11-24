@@ -386,7 +386,8 @@ Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and
     ],
   };
   const monoFiles = generateStaticSiteFiles(monoSpec, collections);
-  const monoHtml = monoFiles.find((f) => f.path === "index.html")?.content ?? "";
+  const monoRaw = monoFiles.find((f) => f.path === "index.html")?.content ?? "";
+  const monoHtml = typeof monoRaw === "string" ? monoRaw : decoder.decode(monoRaw);
   assert.ok(!monoHtml.includes('aria-label="Language switch"'));
   assert.ok(monoHtml.includes('data-awb-block="hero-v3"'));
   assert.ok(monoHtml.includes("Bloque libre v3"));

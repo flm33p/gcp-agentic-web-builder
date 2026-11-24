@@ -438,6 +438,15 @@ export interface ListRunsResponse {
   total: number;
 }
 
+export interface SiteVersionSummary {
+  spec_id: string;
+  version: number;
+  status: SiteStatus;
+  published_at: string;
+  change_summary: string;
+  is_active: boolean;
+}
+
 export interface ListSiteVersionsResponse {
   site_id: string;
   active_version: number;
