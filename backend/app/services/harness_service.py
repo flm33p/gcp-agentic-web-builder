@@ -22,7 +22,6 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
-from app.gateways.generative_gateway import resolve_image_attachments
 from app.schemas.api import (
     CancelRunResponse,
     HarnessExecuteRequest,
@@ -517,7 +516,7 @@ class HarnessService:
         widget_id: str,
         system_instruction: str,
         prompt: str,
-        multimodal_refs: list[tuple[bytes, str]] | None = None,
+        multimodal_refs: list[MultimodalAttachment] | None = None,
         max_output_tokens: int = 4096,
         temperature: float = 0.25,
     ) -> dict[str, Any]:
@@ -542,7 +541,7 @@ class HarnessService:
             model_name=ctx.creation_model,
             model_tier=ModelTier.HIGH,
             reasoning_effort=ctx.creation_effort,
-            use_vertex_ai=ctx.creation_conn.use_vertex_ai if ctx.creation_conn else None,
+            use_vertex_ai=(ctx.creation_provider == GenerativeProvider.VERTEX_AI),
             system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
                 system_instruction
             ),
@@ -731,6 +730,9 @@ class HarnessService:
                 },
             )
 
+            if self.vault_service is not None:
+                await self.vault_service.ensure_hydrated()
+
             if ctx.blueprint.site_id not in self.site_service.registry.specs and self.site_service.firestore.is_remote_enabled():
                 await self.site_service._hydrate_site_from_firestore(ctx.blueprint.site_id)
 
@@ -795,8 +797,14 @@ class HarnessService:
             await self._mark_interrupted(ctx)
         except asyncio.CancelledError:
             await self._mark_interrupted(ctx)
-        except (DomainError, ProviderExecutionError, _HarnessBudgetExceeded, ValidationError, ValueError, RuntimeError) as exc:
-            err_msg = str(exc)
+        except Exception as exc:
+            logger.exception(
+                "Harness run %s failed at step %s: %s",
+                ctx.run.run_id,
+                ctx.run.current_step,
+                exc,
+            )
+            err_msg = str(exc) or type(exc).__name__
             resume_step = max(1, ctx.run.last_completed_step + 1)
             ctx.run = ctx.run.model_copy(
                 update={
@@ -1187,13 +1195,6 @@ class HarnessService:
         ctx.general_context_text = "\n\n".join(text_parts)[:10000]
         ctx.general_multimodal = gen_images[:4]
 
-        mm_bytes: list[tuple[bytes, str]] = []
-        if ctx.general_multimodal:
-            mm_bytes = await resolve_image_attachments(
-                ctx.general_multimodal[:3],
-                gcs_emulator_host=self.settings.gcs_emulator_host,
-            )
-
         special_desc = [
             {
                 "section_id": s.section_id,
@@ -1237,7 +1238,7 @@ class HarnessService:
                 "Output strict JSON only."
             ),
             prompt=prompt,
-            multimodal_refs=mm_bytes,
+            multimodal_refs=ctx.general_multimodal[:3],
             max_output_tokens=2048,
         )
         ctx.analysis_summary = parsed
@@ -1440,12 +1441,6 @@ class HarnessService:
             }
             for s in ctx.special_sections
         ]
-        mm_bytes: list[tuple[bytes, str]] = []
-        if ctx.general_multimodal:
-            mm_bytes = await resolve_image_attachments(
-                ctx.general_multimodal[:3],
-                gcs_emulator_host=self.settings.gcs_emulator_host,
-            )
 
         design_prompt = (
             "Design the visual web layout using sanitized HTML5 blocks with semantic `.awb-*` classes "
@@ -1481,7 +1476,7 @@ class HarnessService:
                 "and slot placement JSON. Output strict JSON only."
             ),
             prompt=design_prompt,
-            multimodal_refs=mm_bytes,
+            multimodal_refs=ctx.general_multimodal[:3],
             max_output_tokens=4096,
         )
 
@@ -1644,14 +1639,6 @@ class HarnessService:
                     att = _source_to_attachment(msrc)
                     if att is not None and len(cat_images) < 4:
                         cat_images.append(att)
-                mm_bytes = (
-                    await resolve_image_attachments(
-                        cat_images[:4],
-                        gcs_emulator_host=self.settings.gcs_emulator_host,
-                    )
-                    if cat_images
-                    else []
-                )
                 doc_text = "\n\n".join(
                     f"[{s.title or s.source_id}]\n{r.cleaned_markdown[:2200]}"
                     for s, r in extracted_docs
@@ -1680,7 +1667,7 @@ class HarnessService:
                     widget_id="harness-catalog",
                     system_instruction="Structure accurate catalog items paired with uploaded media assets. Output strict JSON only.",
                     prompt=prompt,
-                    multimodal_refs=mm_bytes,
+                    multimodal_refs=cat_images[:4],
                     max_output_tokens=3072,
                 )
                 raw_items = data.get("items") if isinstance(data, dict) else []
@@ -1754,14 +1741,6 @@ class HarnessService:
             sum_by_sec[sec.section_id] = summary_text
             img_by_sec[sec.section_id] = eval_images[:4]
 
-            mm_bytes = (
-                await resolve_image_attachments(
-                    eval_images[:3],
-                    gcs_emulator_host=self.settings.gcs_emulator_host,
-                )
-                if eval_images
-                else []
-            )
             explicit_criteria = [
                 {"question": c.question.model_dump(mode="json"), "weight": c.weight}
                 for c in cfg.criteria
@@ -1784,7 +1763,7 @@ class HarnessService:
                 widget_id="harness-evaluator",
                 system_instruction="Design weighted calibrated System 1 decision questions. Output strict JSON only.",
                 prompt=prompt,
-                multimodal_refs=mm_bytes,
+                multimodal_refs=eval_images[:3],
                 max_output_tokens=2048,
             )
             compiled: list[DecisionQuestionSpec] = []
@@ -2112,11 +2091,7 @@ class HarnessService:
                         primary_provider=ctx.web_provider.value,
                         model_name=ctx.web_model,
                         reasoning_effort=ctx.web_effort,
-                        use_vertex_ai=(
-                            bool(ctx.web_conn.use_vertex_ai)
-                            if ctx.web_conn and ctx.web_conn.use_vertex_ai is not None
-                            else (ctx.web_provider == GenerativeProvider.VERTEX_AI)
-                        ),
+                        use_vertex_ai=(ctx.web_provider == GenerativeProvider.VERTEX_AI),
                         system_instructions=sec.instructions or cfg.task_guardrail_instructions,
                         reference_images=rag_imgs,
                         pass_images_at_runtime=cfg.pass_images_at_runtime,
