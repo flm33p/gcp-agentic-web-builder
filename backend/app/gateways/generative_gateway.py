@@ -145,6 +145,7 @@ def _normalize_ollama_base_url(raw_url: str) -> str:
         "/api/embeddings",
         "/api/embed",
         "/api",
+        "/v1/systemone",
         "/v1",
     ):
         if cleaned.lower().endswith(suffix):

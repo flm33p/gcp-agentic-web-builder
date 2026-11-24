@@ -122,6 +122,11 @@ class ResolvedConnectionCredentials:
     gcp_project_id: str | None
     gcp_region: str | None
 
+    @property
+    def use_vertex_ai(self) -> bool:
+        """Whether this named connection targets Vertex AI."""
+        return self.provider == GenerativeProvider.VERTEX_AI.value
+
 
 class SecretVaultService:
     """Encrypted API key vault, named connection store, and technical config manager."""
