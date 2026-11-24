@@ -108,9 +108,11 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return AnimatedBuilder(
       animation: vm,
       builder: (BuildContext context, _) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
+        return SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
             AdminPageHeader(
               title: 'Crear Proyecto · Estudio Unificado',
               subtitle:
@@ -199,6 +201,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             const SizedBox(height: 16),
             _buildActionBar(vm),
           ],
+        ),
         );
       },
     );
@@ -298,12 +301,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               Expanded(
                 child: DropdownButtonFormField<DeploymentTarget>(
                   key: const Key('wizard_topology_dropdown'),
+                  isExpanded: true,
                   value: vm.deploymentTarget,
                   decoration: const InputDecoration(labelText: 'Topología'),
                   items: DeploymentTarget.values.map((DeploymentTarget t) {
                     return DropdownMenuItem<DeploymentTarget>(
                       value: t,
-                      child: Text(_topologyLabel(t)),
+                      child: Text(
+                        _topologyLabel(t),
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
                     );
                   }).toList(),
                   onChanged: vm.isRunningHarness
@@ -462,6 +470,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 SizedBox(
                   width: 210,
                   child: DropdownButtonFormField<LocaleCode>(
+                    isExpanded: true,
                     value: vm.defaultLocale,
                     decoration: const InputDecoration(
                       isDense: true,
@@ -470,7 +479,11 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     items: vm.supportedLocales.map((LocaleCode loc) {
                       return DropdownMenuItem<LocaleCode>(
                         value: loc,
-                        child: Text(loc == LocaleCode.es ? 'Español (ES)' : 'English (EN)'),
+                        child: Text(
+                          loc == LocaleCode.es ? 'Español (ES)' : 'English (EN)',
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                        ),
                       );
                     }).toList(),
                     onChanged: (LocaleCode? l) {
@@ -501,12 +514,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 width: 280,
                 child: DropdownButtonFormField<String?>(
                   key: const Key('wizard_creation_connection_dropdown'),
+                  isExpanded: true,
                   value: vm.creationConnectionId,
                   decoration: const InputDecoration(labelText: 'Conexión Creación'),
                   items: vm.creationConnections
                       .map((InferenceConnectionItem c) => DropdownMenuItem<String?>(
                             value: c.connectionId,
-                            child: Text('${c.name} (${c.modelName})'),
+                            child: Text(
+                              '${c.name} (${c.modelName})',
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
                           ))
                       .toList(),
                   onChanged: vm.setCreationConnection,
@@ -516,12 +534,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 width: 280,
                 child: DropdownButtonFormField<String?>(
                   key: const Key('wizard_web_connection_dropdown'),
+                  isExpanded: true,
                   value: vm.webConnectionId,
                   decoration: const InputDecoration(labelText: 'Conexión Webs / RAG'),
                   items: vm.webConnections
                       .map((InferenceConnectionItem c) => DropdownMenuItem<String?>(
                             value: c.connectionId,
-                            child: Text('${c.name} (${c.modelName})'),
+                            child: Text(
+                              '${c.name} (${c.modelName})',
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
                           ))
                       .toList(),
                   onChanged: vm.setWebConnection,
@@ -531,12 +554,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 width: 280,
                 child: DropdownButtonFormField<String?>(
                   key: const Key('wizard_decision_connection_dropdown'),
+                  isExpanded: true,
                   value: vm.decisionConnectionId,
                   decoration: const InputDecoration(labelText: 'Conexión Decisiones (System 1)'),
                   items: vm.decisionConnections
                       .map((InferenceConnectionItem c) => DropdownMenuItem<String?>(
                             value: c.connectionId,
-                            child: Text('${c.name} (${c.modelName})'),
+                            child: Text(
+                              '${c.name} (${c.modelName})',
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
                           ))
                       .toList(),
                   onChanged: vm.setDecisionConnection,
@@ -597,10 +625,18 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   SizedBox(
                     width: 150,
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
                       value: vm.harnessLimits.maxSteps,
                       decoration: const InputDecoration(isDense: true, labelText: 'Máx. Pasos'),
                       items: const <int>[7, 10, 12, 16, 20]
-                          .map((int v) => DropdownMenuItem<int>(value: v, child: Text('$v')))
+                          .map((int v) => DropdownMenuItem<int>(
+                                value: v,
+                                child: Text(
+                                  '$v',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ))
                           .toList(),
                       onChanged: (int? v) => vm.updateHarnessLimits(maxSteps: v),
                     ),
@@ -608,10 +644,18 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   SizedBox(
                     width: 180,
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
                       value: vm.harnessLimits.maxTotalTokens,
                       decoration: const InputDecoration(isDense: true, labelText: 'Máx. Tokens'),
                       items: const <int>[40000, 120000, 180000, 300000]
-                          .map((int v) => DropdownMenuItem<int>(value: v, child: Text('$v')))
+                          .map((int v) => DropdownMenuItem<int>(
+                                value: v,
+                                child: Text(
+                                  '$v',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ))
                           .toList(),
                       onChanged: (int? v) =>
                           vm.updateHarnessLimits(maxTotalTokens: v),
@@ -620,10 +664,18 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   SizedBox(
                     width: 160,
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
                       value: vm.harnessLimits.maxRepairAttempts,
                       decoration: const InputDecoration(isDense: true, labelText: 'Reparaciones'),
                       items: const <int>[0, 1, 2, 3, 5]
-                          .map((int v) => DropdownMenuItem<int>(value: v, child: Text('$v')))
+                          .map((int v) => DropdownMenuItem<int>(
+                                value: v,
+                                child: Text(
+                                  '$v',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ))
                           .toList(),
                       onChanged: (int? v) =>
                           vm.updateHarnessLimits(maxRepairAttempts: v),
@@ -933,18 +985,21 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 evaluatorConfig: cfg.copyWith(decisionsPrompt: v)),
           ),
         ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          value: cfg.passImagesAtRuntime,
-          onChanged: (bool v) => vm.updateSpecialSection(
-            sec.copyWith(
-              evaluatorConfig: cfg.copyWith(passImagesAtRuntime: v),
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: cfg.passImagesAtRuntime,
+            onChanged: (bool v) => vm.updateSpecialSection(
+              sec.copyWith(
+                evaluatorConfig: cfg.copyWith(passImagesAtRuntime: v),
+              ),
             ),
-          ),
-          title: const Text(
-            'Enviar imágenes adjuntas también en tiempo de visita (multimodal)',
-            style: TextStyle(fontSize: 12),
+            title: const Text(
+              'Enviar imágenes adjuntas también en tiempo de visita (multimodal)',
+              style: TextStyle(fontSize: 12),
+            ),
           ),
         ),
       ],
@@ -982,33 +1037,45 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
           children: <Widget>[
             SizedBox(
               width: 260,
-              child: SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                value: cfg.guardrailSystem1Enabled,
-                onChanged: (bool v) => vm.updateSpecialSection(
-                  sec.copyWith(
-                    ragConfig: cfg.copyWith(guardrailSystem1Enabled: v),
+              child: Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: cfg.guardrailSystem1Enabled,
+                  onChanged: (bool v) => vm.updateSpecialSection(
+                    sec.copyWith(
+                      ragConfig: cfg.copyWith(guardrailSystem1Enabled: v),
+                    ),
                   ),
+                  title: const Text('Guardrail System 1 activo',
+                      style: TextStyle(fontSize: 12)),
                 ),
-                title: const Text('Guardrail System 1 activo',
-                    style: TextStyle(fontSize: 12)),
               ),
             ),
             SizedBox(
               width: 220,
               child: DropdownButtonFormField<GuardrailFailurePolicy>(
+                isExpanded: true,
                 value: cfg.guardrailFailurePolicy,
                 decoration: const InputDecoration(
                     isDense: true, labelText: 'Política ante fallo System 1'),
                 items: const <DropdownMenuItem<GuardrailFailurePolicy>>[
                   DropdownMenuItem<GuardrailFailurePolicy>(
                     value: GuardrailFailurePolicy.failOpen,
-                    child: Text('fail_open (Degradar al prompt)'),
+                    child: Text(
+                      'fail_open (Degradar al prompt)',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                   DropdownMenuItem<GuardrailFailurePolicy>(
                     value: GuardrailFailurePolicy.failClosed,
-                    child: Text('fail_closed (Bloquear petición)'),
+                    child: Text(
+                      'fail_closed (Bloquear petición)',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                 ],
                 onChanged: (GuardrailFailurePolicy? p) {
@@ -1061,13 +1128,18 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             SizedBox(
               width: 170,
               child: DropdownButtonFormField<SyncInterval>(
+                isExpanded: true,
                 value: cfg.syncInterval,
                 decoration: const InputDecoration(
                     isDense: true, labelText: 'Cadencia Auto'),
                 items: SyncInterval.values.map((SyncInterval iv) {
                   return DropdownMenuItem<SyncInterval>(
                     value: iv,
-                    child: Text(iv.value),
+                    child: Text(
+                      iv.value,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   );
                 }).toList(),
                 onChanged: (SyncInterval? v) {
@@ -1083,11 +1155,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             SizedBox(
               width: 150,
               child: DropdownButtonFormField<int>(
+                isExpanded: true,
                 value: cfg.maxPatchesPerDay,
                 decoration: const InputDecoration(
                     isDense: true, labelText: 'Máx. parches/día'),
                 items: const <int>[1, 2, 3, 5, 10]
-                    .map((int v) => DropdownMenuItem<int>(value: v, child: Text('$v / día')))
+                    .map((int v) => DropdownMenuItem<int>(
+                          value: v,
+                          child: Text(
+                            '$v / día',
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                          ),
+                        ))
                     .toList(),
                 onChanged: (int? v) {
                   if (v != null) {
