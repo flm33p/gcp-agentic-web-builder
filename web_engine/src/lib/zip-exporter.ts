@@ -1,7 +1,7 @@
 import type { LocaleCode, SiteSpec } from "../types/openapi.ts";
 import { pickLocalizedText } from "./i18n.ts";
 import { buildSandboxSrcDoc, sanitizeSandboxAttributes } from "./sandbox.ts";
-import { buildReferoThemeStylesheet } from "./styles-refero.ts";
+import { buildDesignTokensStylesheet } from "./design-tokens.ts";
 
 export interface ZipInputFile {
   path: string;
@@ -168,9 +168,9 @@ function renderStaticLocaleHtml(
             const srcDoc = escapeHtml(
               buildSandboxSrcDoc(comp.sandbox_iframe, spec.design_tokens),
             );
-            return `<article class="refero-card" style="padding:1.25rem;margin-bottom:1rem;">
+            return `<article class="awb-card" style="padding:1.25rem;margin-bottom:1rem;">
               <h3>${compTitle}</h3>
-              <iframe title="${compTitle}" sandbox="${sandboxAttr}" referrerpolicy="no-referrer" srcdoc="${srcDoc}" style="width:100%;min-height:180px;border:0;border-radius:var(--refero-radius);"></iframe>
+              <iframe title="${compTitle}" sandbox="${sandboxAttr}" referrerpolicy="no-referrer" srcdoc="${srcDoc}" style="width:100%;min-height:180px;border:0;border-radius:var(--awb-radius);"></iframe>
             </article>`;
           }
           if (comp.collection_name) {
@@ -183,25 +183,25 @@ function renderStaticLocaleHtml(
                   ? item.tags
                       .map(
                         (tag) =>
-                          `<span class="refero-badge-accent" style="padding:2px 8px;font-size:.75rem;">${escapeHtml(String(tag))}</span>`,
+                          `<span class="awb-badge-accent" style="padding:2px 8px;font-size:.75rem;">${escapeHtml(String(tag))}</span>`,
                       )
                       .join(" ")
                   : "";
-                return `<div class="refero-card" style="padding:1rem;">
+                return `<div class="awb-card" style="padding:1rem;">
                   <h4 style="margin:0 0 .5rem;">${itemTitle}</h4>
-                  <p style="margin:0 0 .75rem;color:var(--refero-muted);">${itemSummary}</p>
+                  <p style="margin:0 0 .75rem;color:var(--awb-muted);">${itemSummary}</p>
                   <div style="display:flex;gap:.4rem;flex-wrap:wrap;">${tags}</div>
                 </div>`;
               })
               .join("");
             return `<div style="margin-bottom:1.5rem;">
-              <h3>${compTitle} <small class="refero-badge-accent" style="padding:2px 8px;">DATABASE_ONLY · 0 Tokens</small></h3>
+              <h3>${compTitle} <small class="awb-badge-accent" style="padding:2px 8px;">DATABASE_ONLY · 0 Tokens</small></h3>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;">${cards}</div>
             </div>`;
           }
-          return `<article class="refero-card" style="padding:1.25rem;margin-bottom:1rem;" data-widget-id="${escapeHtml(comp.widget_id)}" data-engine="${escapeHtml(comp.engine_type)}">
+          return `<article class="awb-card" style="padding:1.25rem;margin-bottom:1rem;" data-widget-id="${escapeHtml(comp.widget_id)}" data-engine="${escapeHtml(comp.engine_type)}">
             <h3>${compTitle}</h3>
-            <p style="color:var(--refero-muted);">Data Plane endpoint: <code>${escapeHtml(apiBaseUrl)}/api/v1/sites/${escapeHtml(spec.site_id)}/ai-action</code></p>
+            <p style="color:var(--awb-muted);">Data Plane endpoint: <code>${escapeHtml(apiBaseUrl)}/api/v1/sites/${escapeHtml(spec.site_id)}/ai-action</code></p>
           </article>`;
         })
         .join("");
@@ -210,27 +210,47 @@ function renderStaticLocaleHtml(
     .join("");
 
   return `<!doctype html>
-<html lang="${locale}" data-refero-theme="${escapeHtml(spec.design_tokens.theme)}">
+<html lang="${locale}" data-awb-theme="${escapeHtml(spec.design_tokens.theme)}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}" />
-  <link rel="stylesheet" href="${rootPrefix}styles/refero-theme.css" />
+  <link rel="stylesheet" href="${rootPrefix}styles/design-tokens.css" />
+  <link rel="stylesheet" href="${rootPrefix}styles/awb-free-blocks.css" />
 </head>
 <body>
   <main style="max-width:1080px;margin:0 auto;padding:2rem 1.25rem;">
     <header style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:2rem;">
       <div>
-        <span class="refero-badge-accent" style="padding:4px 10px;font-size:.8rem;">${escapeHtml(spec.subdomain)} · ${escapeHtml(spec.design_tokens.theme)}</span>
+        <span class="awb-badge-accent" style="padding:4px 10px;font-size:.8rem;">${escapeHtml(spec.subdomain)} · ${escapeHtml(spec.design_tokens.theme)}</span>
         <h1 style="margin:.5rem 0 0;">${escapeHtml(title)}</h1>
       </div>
-      <nav aria-label="Language switch" style="display:flex;gap:.5rem;">
-        <a class="refero-btn-primary" style="padding:.45rem .8rem;text-decoration:none;" href="${rootPrefix}es/index.html">ES</a>
-        <a class="refero-btn-primary" style="padding:.45rem .8rem;text-decoration:none;" href="${rootPrefix}en/index.html">EN</a>
-      </nav>
+      ${spec.supported_locales.length > 1
+        ? `<nav aria-label="Language switch" style="display:flex;gap:.5rem;">
+        ${spec.supported_locales.map((l) => `<a class="awb-btn-primary" style="padding:.45rem .8rem;text-decoration:none;" href="${rootPrefix}${l}/index.html">${l.toUpperCase()}</a>`).join("\n        ")}
+      </nav>`
+        : ""}
     </header>
-    ${sectionHtml}
+    ${(page?.blocks?.length ?? 0) > 0
+      ? [...(page?.blocks ?? [])].sort((a, b) => a.order - b.order).map((blk) => {
+          if (blk.kind === "free_html") {
+            const rawHtml = blk.html_i18n[locale] ?? blk.html_i18n[spec.default_locale] ?? "";
+            const styleTag = blk.scoped_css ? `<style>${blk.scoped_css}</style>` : "";
+            return `<section data-awb-block="${escapeHtml(blk.block_id)}" style="margin-bottom:1.5rem;">${styleTag}${rawHtml}</section>`;
+          }
+          if (blk.kind === "sandbox_iframe" && blk.sandbox_iframe?.enabled) {
+            const srcDoc = escapeHtml(buildSandboxSrcDoc(blk.sandbox_iframe, spec.design_tokens));
+            return `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDoc}" style="width:100%;min-height:180px;border:0;border-radius:var(--awb-radius);"></iframe>`;
+          }
+          if (blk.kind === "special_slot" && blk.component) {
+            const c = blk.component;
+            const cTitle = escapeHtml(String(c.props[`title_${locale}`] ?? c.props.title ?? c.component_kind));
+            return `<article class="awb-card" style="padding:1.25rem;margin-bottom:1rem;"><h3>${cTitle}</h3><p style="color:var(--awb-muted);"><code>${escapeHtml(c.engine_type)}</code></p></article>`;
+          }
+          return "";
+        }).join("\n")
+      : sectionHtml}
   </main>
 </body>
 </html>
@@ -245,7 +265,7 @@ export function generateStaticSiteFiles(
   const files: ZipInputFile[] = [
     {
       path: "README.md",
-      content: `# ${spec.subdomain} — Exported Static Package\n\n- Site ID: \`${spec.site_id}\`\n- Styles Refero Theme: \`${spec.design_tokens.theme}\`\n- Locales: ${spec.supported_locales.join(", ")}\n- Ready for Cloudflare Pages (\`wrangler pages deploy dist\`) or GitHub Pages.\n`,
+      content: `# ${spec.subdomain} — Exported Static Package\n\n- Site ID: \`${spec.site_id}\`\n- Design Tokens Theme: \`${spec.design_tokens.theme}\`\n- Locales: ${spec.supported_locales.join(", ")}\n- Ready for Cloudflare Pages (\`wrangler pages deploy dist\`) or GitHub Pages.\n`,
     },
     {
       path: "package.json",
@@ -280,8 +300,13 @@ export function generateStaticSiteFiles(
       content: `name = "${spec.subdomain}"\ncompatibility_date = "2026-01-01"\npages_build_output_dir = "."\n`,
     },
     {
-      path: "styles/refero-theme.css",
-      content: buildReferoThemeStylesheet(spec.design_tokens),
+      path: "styles/design-tokens.css",
+      content: buildDesignTokensStylesheet(spec.design_tokens),
+    },
+    {
+      path: "styles/awb-free-blocks.css",
+      content:
+        ".awb-hero{background:var(--awb-surface);border:1px solid var(--awb-border);border-radius:var(--awb-radius);padding:2rem 1.75rem;}.awb-title{font-family:var(--awb-font-heading),system-ui,sans-serif;font-weight:700;color:var(--awb-text);}.awb-subtitle{color:var(--awb-muted);}.awb-grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));}.awb-card{background:var(--awb-surface);border:1px solid var(--awb-border);border-radius:var(--awb-radius);padding:1.25rem;}\n",
     },
     {
       path: "data/site-spec.json",

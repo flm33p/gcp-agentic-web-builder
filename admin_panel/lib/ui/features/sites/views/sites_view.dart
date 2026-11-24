@@ -117,6 +117,10 @@ class _SitesViewState extends State<SitesView> {
                     const SizedBox(height: 12),
                   ],
                   _buildSitesListCard(vm),
+                  if (vm.inspectedVersions != null) ...<Widget>[
+                    const SizedBox(height: 16),
+                    _buildVersionsCard(vm),
+                  ],
                   if (vm.inspectedSpec != null) ...<Widget>[
                     const SizedBox(height: 16),
                     _buildSpecPreviewCard(vm),
@@ -467,7 +471,15 @@ class _SitesViewState extends State<SitesView> {
                                       Icons.architecture_outlined,
                                       size: 15,
                                     ),
-                                    label: const Text('Reabrir plan'),
+                                    label: const Text('Editar en Estudio'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: Key('versions_site_${site.siteId}'),
+                                    onPressed: busy
+                                        ? null
+                                        : () => vm.loadVersions(site.siteId),
+                                    icon: const Icon(Icons.history, size: 15),
+                                    label: const Text('Versiones'),
                                   ),
                                   OutlinedButton.icon(
                                     key: Key('spec_site_${site.siteId}'),
@@ -491,6 +503,68 @@ class _SitesViewState extends State<SitesView> {
                     );
                   }).toList(),
                 ),
+    );
+  }
+
+  Widget _buildVersionsCard(SitesViewModel vm) {
+    final ListSiteVersionsResponse list = vm.inspectedVersions!;
+    return AdminSectionCard(
+      title: 'Historial de Versiones (Rollback 0 tokens) · ${list.siteId}',
+      countBadge: '${list.versions.length}',
+      icon: Icons.history,
+      iconColor: AdminColors.primarySoft,
+      headerTrailing: IconButton(
+        onPressed: vm.clearInspectedVersions,
+        icon: const Icon(Icons.close),
+      ),
+      child: list.versions.isEmpty
+          ? const Text(
+              'No hay snapshots guardados todavía.',
+              style: TextStyle(color: AdminColors.textMuted),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: list.versions.map((SiteVersionSummary ver) {
+                return ListTile(
+                  key: Key('site_version_${list.siteId}_v${ver.version}'),
+                  dense: true,
+                  leading: CircleAvatar(
+                    radius: 14,
+                    backgroundColor: ver.isActive
+                        ? AdminColors.accent.withValues(alpha: 0.2)
+                        : AdminColors.surfaceElevated,
+                    child: Text(
+                      'v${ver.version}',
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  title: Text(
+                    ver.changeSummary.isEmpty
+                        ? ver.specId
+                        : ver.changeSummary,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    '${ver.status.value} · ${ver.publishedAt.toIso8601String()}',
+                    style: const TextStyle(
+                        fontSize: 11, color: AdminColors.textMuted),
+                  ),
+                  trailing: ver.isActive
+                      ? const Chip(
+                          label: Text('Activa', style: TextStyle(fontSize: 11)),
+                          visualDensity: VisualDensity.compact,
+                        )
+                      : OutlinedButton(
+                          key: Key('restore_version_${list.siteId}_v${ver.version}'),
+                          onPressed: vm.isSiteBusy(list.siteId)
+                              ? null
+                              : () => vm.restoreVersion(list.siteId, ver.version),
+                          child: const Text('Restaurar'),
+                        ),
+                );
+              }).toList(),
+            ),
     );
   }
 

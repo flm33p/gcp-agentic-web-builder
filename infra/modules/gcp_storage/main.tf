@@ -18,7 +18,7 @@ resource "google_storage_bucket" "media" {
   lifecycle_rule {
     condition {
       age            = 7
-      matches_prefix = ["exports/", "tmp/"]
+      matches_prefix = ["exports/", "tmp/", "drafts/"]
     }
     action {
       type = "Delete"

@@ -38,10 +38,14 @@ class AdminRepository {
   final ValueNotifier<int> settingsVersion = ValueNotifier<int>(0);
   final Map<String, SiteBlueprint> _cachedBlueprints = <String, SiteBlueprint>{};
   final Map<String, SiteBlueprint> _demoPlans = <String, SiteBlueprint>{};
+  final Map<String, HarnessRunRecord> _demoRuns = <String, HarnessRunRecord>{};
+  final Map<String, List<SiteSpec>> _demoVersions = <String, List<SiteSpec>>{};
+  final Set<String> _cancelledDemoRuns = <String>{};
   final Map<String, SiteSpec> _cachedSpecs = <String, SiteSpec>{};
   final Map<String, List<UploadedMediaRecord>> _siteMedia =
       <String, List<UploadedMediaRecord>>{};
   int _demoCopyCounter = 0;
+  int _demoRunCounter = 0;
 
   final List<SiteSummary> _demoSites = <SiteSummary>[
     SiteSummary(
@@ -1142,11 +1146,17 @@ class AdminRepository {
           siteId: bp.siteId,
           subdomain: bp.subdomain,
           siteTitle: bp.siteTitle,
+          status: bp.status,
+          siteIdLocked: bp.siteIdLocked,
           recommendedTheme: bp.recommendedTheme,
           deploymentTarget: bp.deploymentTarget,
           sectionsCount: bp.sections.length,
-          sourcesCount: bp.sources.length,
+          specialSectionsCount: bp.specialSections.length,
+          sourcesCount: bp.sources.length + bp.generalReferenceSources.length,
           hasPublishedSite: hasPublished,
+          lastRunId: bp.lastRunId,
+          lastRunStatus: bp.lastRunStatus,
+          lastRunError: bp.lastRunError,
           createdAt: bp.createdAt,
           updatedAt: bp.updatedAt,
         );
@@ -1317,6 +1327,11 @@ class AdminRepository {
         siteId: newSiteId,
         subdomain: newSubdomain,
         siteTitle: newTitle,
+        siteIdLocked: false,
+        status: SiteStatus.draft,
+        lastRunId: null,
+        lastRunStatus: null,
+        lastRunError: null,
         ragIndexes: nextRag,
         sections: nextSections,
         inferenceBindings: nextBindings,
@@ -1591,6 +1606,8 @@ class AdminRepository {
   /// Requests a GCS V4 Signed URL and performs a direct binary PUT without saturating Cloud Run.
   Future<UploadedMediaRecord> uploadMediaViaSignedUrl({
     required String siteId,
+    String? blueprintId,
+    bool isDraft = false,
     required String filename,
     required String contentType,
     required Uint8List bytes,
@@ -1605,6 +1622,8 @@ class AdminRepository {
 
     final SignedUrlRequest signedReq = SignedUrlRequest(
       siteId: siteId,
+      blueprintId: blueprintId,
+      isDraft: isDraft,
       files: <SignedUrlFileItem>[
         SignedUrlFileItem(
           filename: filename,
@@ -1621,7 +1640,9 @@ class AdminRepository {
       final String assetId = 'asset_${DateTime.now().millisecondsSinceEpoch}';
       final String safeName =
           filename.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-      final String path = 'sites/$siteId/media/$assetId-$safeName';
+      final String path = isDraft && blueprintId != null && blueprintId.isNotEmpty
+          ? 'drafts/$blueprintId/$assetId-$safeName'
+          : 'sites/$siteId/media/$assetId-$safeName';
       target = SignedUrlUploadTarget(
         assetId: assetId,
         filename: safeName,
@@ -2416,6 +2437,466 @@ class AdminRepository {
       ragIndexesConfigured:
           bp.ragIndexes.map((RagIndexConfig r) => r.indexId).toList(),
       telegramNotified: true,
+    );
+  }
+
+  Future<SiteBlueprint> saveDraft(SiteBlueprint blueprint) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint saved = blueprint.copyWith(
+        updatedAt: DateTime.now().toUtc(),
+      );
+      _demoPlans[saved.blueprintId] = saved;
+      _cachedBlueprints[saved.siteId] = saved;
+      return saved;
+    }
+    final SiteBlueprint saved = await _apiClient.saveProjectDraft(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      request: SaveDraftRequest(blueprint: blueprint),
+    );
+    _cachedBlueprints[saved.siteId] = saved;
+    return saved;
+  }
+
+  Future<ApplyConfigNoAiResponse> applyConfigNoAi(
+    ApplyConfigNoAiRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint nextBp = request.blueprint;
+      final SiteBlueprint? prevBp = _demoPlans[nextBp.blueprintId];
+      if (prevBp != null &&
+          prevBp.generalInstructions.trim() !=
+              nextBp.generalInstructions.trim()) {
+        throw const AdminApiException(
+          statusCode: 422,
+          errorCode: 'requires_ai_regeneration',
+          message:
+              'Los cambios en instrucciones generales requieren regenerar con IA.',
+        );
+      }
+      final List<SiteSpec> existingVersions =
+          _demoVersions[nextBp.siteId] ?? <SiteSpec>[];
+      final int nextVer = existingVersions.isEmpty
+          ? 2
+          : existingVersions.last.version + 1;
+      final SiteSpec baseSpec = existingVersions.isNotEmpty
+          ? existingVersions.last
+          : _buildDemoSiteSpecFromId(nextBp.siteId);
+      final SiteSpec updatedSpec = baseSpec.copyWith(
+        specId: 'spec-${nextBp.siteId}-v$nextVer',
+        version: nextVer,
+        customDomain: request.customDomain ?? baseSpec.customDomain,
+        deploymentTarget: nextBp.deploymentTarget,
+        supportedLocales: nextBp.supportedLocales,
+        defaultLocale: nextBp.defaultLocale,
+        designTokens: nextBp.designTokens.copyWith(theme: nextBp.recommendedTheme),
+        visitorRateLimitPerMin: nextBp.visitorRateLimitPerMin,
+        publishedAt: DateTime.now().toUtc(),
+      );
+      final SiteBlueprint lockedBp = nextBp.copyWith(
+        siteIdLocked: true,
+        status: SiteStatus.published,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      _demoPlans[lockedBp.blueprintId] = lockedBp;
+      _cachedBlueprints[lockedBp.siteId] = lockedBp;
+      _demoVersions[lockedBp.siteId] = <SiteSpec>[
+        ...existingVersions,
+        updatedSpec,
+      ].take(10).toList();
+      _upsertDemoSummary(
+        siteId: lockedBp.siteId,
+        blueprintId: lockedBp.blueprintId,
+        subdomain: lockedBp.subdomain,
+        siteTitle: lockedBp.siteTitle,
+        status: SiteStatus.published,
+        theme: lockedBp.recommendedTheme,
+        deploymentTarget: lockedBp.deploymentTarget,
+        publishedVersion: nextVer,
+      );
+      return ApplyConfigNoAiResponse(
+        blueprint: lockedBp,
+        siteSpec: updatedSpec,
+        version: nextVer,
+      );
+    }
+    final ApplyConfigNoAiResponse resp = await _apiClient.applyConfigNoAi(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      request: request,
+    );
+    _cachedBlueprints[resp.blueprint.siteId] = resp.blueprint;
+    return resp;
+  }
+
+  Stream<HarnessTraceEvent> streamHarnessRun(
+    HarnessExecuteRequest request,
+  ) async* {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      _demoRunCounter += 1;
+      final String runId = 'run-demo-$_demoRunCounter';
+      final SiteBlueprint bp = request.blueprint;
+      final int startStep = (request.resumeFromStep ?? 1).clamp(1, 7);
+      const List<(int, String, String)> demoSteps = <(int, String, String)>[
+        (1, 'validate_and_save_draft', 'Validando conexiones y borrador...'),
+        (2, 'ingest_and_analyze_sources', 'Analizando documentos e imágenes...'),
+        (3, 'design_layout_and_free_blocks', 'Diseñando bloques HTML/CSS y slots...'),
+        (4, 'populate_catalogs', 'Poblando catálogos multimedia...'),
+        (5, 'compile_evaluators', 'Compilando criterios System 1 y pesos...'),
+        (6, 'index_rag_sections', 'Indexando colecciones RAG aisladas...'),
+        (7, 'validate_publish_and_version', 'Publicando SiteSpec y snapshot...'),
+      ];
+
+      int seq = 0;
+      final List<HarnessTraceEvent> recorded = <HarnessTraceEvent>[];
+      final HarnessRunRecord runRec = HarnessRunRecord(
+        runId: runId,
+        blueprintId: bp.blueprintId,
+        siteId: bp.siteId,
+        status: HarnessRunStatus.running,
+        currentStep: startStep,
+        startedAt: DateTime.now().toUtc(),
+        updatedAt: DateTime.now().toUtc(),
+      );
+      _demoRuns[runId] = runRec;
+      _demoPlans[bp.blueprintId] = bp.copyWith(
+        lastRunId: runId,
+        lastRunStatus: HarnessRunStatus.running,
+        lastRunError: null,
+        updatedAt: DateTime.now().toUtc(),
+      );
+
+      seq += 1;
+      final HarnessTraceEvent started = HarnessTraceEvent(
+        eventId: 'evt-$runId-$seq',
+        runId: runId,
+        seq: seq,
+        kind: HarnessEventKind.runStarted,
+        stepIndex: startStep,
+        stepName: demoSteps[startStep - 1].$2,
+        message: 'Harness iniciado en modo Demo para "${bp.siteId}".',
+        details: <String, dynamic>{'run_id': runId},
+        timestamp: DateTime.now().toUtc(),
+      );
+      recorded.add(started);
+      yield started;
+
+      for (final (int stepIdx, String stepName, String msg) in demoSteps) {
+        if (stepIdx < startStep) {
+          continue;
+        }
+        if (_cancelledDemoRuns.contains(runId)) {
+          seq += 1;
+          final HarnessTraceEvent warn = HarnessTraceEvent(
+            eventId: 'evt-$runId-$seq',
+            runId: runId,
+            seq: seq,
+            kind: HarnessEventKind.warning,
+            stepIndex: stepIdx,
+            stepName: stepName,
+            message: 'Ejecución cancelada por el usuario.',
+            timestamp: DateTime.now().toUtc(),
+          );
+          recorded.add(warn);
+          _demoRuns[runId] = runRec.copyWith(
+            status: HarnessRunStatus.cancelled,
+            events: recorded,
+            resumableFromStep: stepIdx,
+            finishedAt: DateTime.now().toUtc(),
+          );
+          _demoPlans[bp.blueprintId] = bp.copyWith(
+            lastRunId: runId,
+            lastRunStatus: HarnessRunStatus.cancelled,
+            lastRunError: warn.message,
+          );
+          yield warn;
+          return;
+        }
+        seq += 1;
+        final HarnessTraceEvent st = HarnessTraceEvent(
+          eventId: 'evt-$runId-$seq',
+          runId: runId,
+          seq: seq,
+          kind: HarnessEventKind.stepStarted,
+          stepIndex: stepIdx,
+          stepName: stepName,
+          message: msg,
+          timestamp: DateTime.now().toUtc(),
+        );
+        recorded.add(st);
+        yield st;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (stepIdx < 7) {
+          seq += 1;
+          final HarnessTraceEvent cp = HarnessTraceEvent(
+            eventId: 'evt-$runId-$seq',
+            runId: runId,
+            seq: seq,
+            kind: HarnessEventKind.checkpointSaved,
+            stepIndex: stepIdx,
+            stepName: stepName,
+            message: 'Checkpoint paso $stepIdx guardado.',
+            timestamp: DateTime.now().toUtc(),
+          );
+          recorded.add(cp);
+          yield cp;
+        }
+      }
+
+      final List<SiteSpec> existing =
+          _demoVersions[bp.siteId] ?? <SiteSpec>[];
+      final int ver = existing.isEmpty ? 1 : existing.last.version + 1;
+      final SiteSpec published = _buildDemoSiteSpecFromId(bp.siteId).copyWith(
+        specId: 'spec-${bp.siteId}-v$ver',
+        blueprintId: bp.blueprintId,
+        subdomain: bp.subdomain,
+        version: ver,
+        status: SiteStatus.published,
+        deploymentTarget: bp.deploymentTarget,
+        supportedLocales: bp.supportedLocales,
+        defaultLocale: bp.defaultLocale,
+        designTokens: bp.designTokens.copyWith(theme: bp.recommendedTheme),
+        visitorRateLimitPerMin: bp.visitorRateLimitPerMin,
+        publishedAt: DateTime.now().toUtc(),
+      );
+      _demoVersions[bp.siteId] = <SiteSpec>[...existing, published];
+      final SiteBlueprint finalizedBp = bp.copyWith(
+        status: SiteStatus.published,
+        siteIdLocked: true,
+        lastRunId: runId,
+        lastRunStatus: HarnessRunStatus.completed,
+        lastRunError: null,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      _demoPlans[finalizedBp.blueprintId] = finalizedBp;
+      _cachedBlueprints[finalizedBp.siteId] = finalizedBp;
+      _upsertDemoSummary(
+        siteId: finalizedBp.siteId,
+        blueprintId: finalizedBp.blueprintId,
+        subdomain: finalizedBp.subdomain,
+        siteTitle: finalizedBp.siteTitle,
+        status: SiteStatus.published,
+        theme: finalizedBp.recommendedTheme,
+        deploymentTarget: finalizedBp.deploymentTarget,
+        publishedVersion: ver,
+      );
+
+      seq += 1;
+      final HarnessTraceEvent done = HarnessTraceEvent(
+        eventId: 'evt-$runId-$seq',
+        runId: runId,
+        seq: seq,
+        kind: HarnessEventKind.runCompleted,
+        stepIndex: 7,
+        stepName: 'validate_publish_and_version',
+        message: 'Sitio "${finalizedBp.siteId}" publicado (v$ver).',
+        inputTokens: 1200,
+        outputTokens: 650,
+        latencyMs: 140.0,
+        details: <String, dynamic>{
+          'run_id': runId,
+          'version': ver,
+          'site_id': finalizedBp.siteId,
+          'site_spec': published.toJson(),
+          'blueprint': finalizedBp.toJson(),
+        },
+        timestamp: DateTime.now().toUtc(),
+      );
+      recorded.add(done);
+      _demoRuns[runId] = runRec.copyWith(
+        status: HarnessRunStatus.completed,
+        currentStep: 7,
+        lastCompletedStep: 7,
+        totalInputTokens: 1200,
+        totalOutputTokens: 650,
+        events: recorded,
+        finishedAt: DateTime.now().toUtc(),
+      );
+      yield done;
+      return;
+    }
+
+    yield* _apiClient.streamHarnessRun(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      request: request,
+    );
+  }
+
+  Future<CancelRunResponse> cancelHarnessRun(String runId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      _cancelledDemoRuns.add(runId);
+      return CancelRunResponse(
+        runId: runId,
+        status: HarnessRunStatus.cancelled,
+        message: 'Cancelación solicitada en Demo.',
+      );
+    }
+    return _apiClient.cancelHarnessRun(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      runId: runId,
+    );
+  }
+
+  Future<ListRunsResponse> listHarnessRuns({String? siteId}) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<HarnessRunRecord> runs = _demoRuns.values
+          .where((HarnessRunRecord r) => siteId == null || r.siteId == siteId)
+          .toList()
+        ..sort((HarnessRunRecord a, HarnessRunRecord b) =>
+            b.startedAt.compareTo(a.startedAt));
+      return ListRunsResponse(runs: runs, total: runs.length);
+    }
+    return _apiClient.listHarnessRuns(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      siteId: siteId,
+    );
+  }
+
+  Future<HarnessRunRecord> getHarnessRun(String runId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final HarnessRunRecord? rec = _demoRuns[runId];
+      if (rec != null) {
+        return rec;
+      }
+      throw AdminApiException(
+        statusCode: 404,
+        errorCode: 'resource_not_found',
+        message: 'Ejecución "$runId" no encontrada.',
+      );
+    }
+    return _apiClient.getHarnessRun(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      runId: runId,
+    );
+  }
+
+  Future<ParseDesignMdResponse> parseDesignMd({
+    required String rawMarkdown,
+    StyleTheme baseTheme = StyleTheme.bento,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final RegExp hexRe = RegExp(r'#[0-9a-fA-F]{6}\b');
+      final List<String> hexes = hexRe
+          .allMatches(rawMarkdown)
+          .map((RegExpMatch m) => m.group(0)!.toUpperCase())
+          .toList();
+      final Map<String, String> customVars = <String, String>{};
+      final RegExp cssVarRe = RegExp(r'(--[a-zA-Z0-9_-]+)\s*:\s*([^;\n]+)');
+      for (final RegExpMatch match in cssVarRe.allMatches(rawMarkdown)) {
+        customVars[match.group(1)!] = match.group(2)!.trim();
+      }
+      final DesignTokens tokens = DesignTokens(
+        theme: baseTheme,
+        primaryColor: hexes.isNotEmpty ? hexes[0] : '#2563EB',
+        accentColor: hexes.length > 1 ? hexes[1] : '#10B981',
+        backgroundColor: hexes.length > 2 ? hexes[2] : '#0B0F19',
+        surfaceColor: hexes.length > 3 ? hexes[3] : '#111827',
+        customDesignMd: rawMarkdown,
+        customCssVars: customVars,
+      );
+      return ParseDesignMdResponse(
+        designTokens: tokens,
+        extractedVarsCount: customVars.length + hexes.length,
+      );
+    }
+    return _apiClient.parseDesignMd(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      request: ParseDesignMdRequest(
+        rawMarkdown: rawMarkdown,
+        baseTheme: baseTheme,
+      ),
+    );
+  }
+
+  Future<ListSiteVersionsResponse> listSiteVersions(String siteId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<SiteSpec> list = _demoVersions[siteId] ??
+          <SiteSpec>[_buildDemoSiteSpecFromId(siteId)];
+      final int activeVer = list.last.version;
+      return ListSiteVersionsResponse(
+        siteId: siteId,
+        activeVersion: activeVer,
+        versions: list.reversed
+            .map(
+              (SiteSpec s) => SiteVersionSummary(
+                specId: s.specId,
+                version: s.version,
+                status: s.status,
+                publishedAt: s.publishedAt,
+                isActive: s.version == activeVer,
+                changeSummary: 'Snapshot v${s.version}',
+              ),
+            )
+            .toList(),
+      );
+    }
+    return _apiClient.listSiteVersions(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      siteId: siteId,
+    );
+  }
+
+  Future<RestoreVersionResponse> restoreSiteVersion(
+    String siteId,
+    int version,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<SiteSpec> list = _demoVersions[siteId] ??
+          <SiteSpec>[_buildDemoSiteSpecFromId(siteId)];
+      final SiteSpec match = list.firstWhere(
+        (SiteSpec s) => s.version == version,
+        orElse: () => list.first,
+      );
+      final int nextVer = list.last.version + 1;
+      final SiteSpec restored = match.copyWith(
+        specId: 'spec-$siteId-v$nextVer',
+        version: nextVer,
+        publishedAt: DateTime.now().toUtc(),
+      );
+      _demoVersions[siteId] = <SiteSpec>[...list, restored];
+      _upsertDemoSummary(
+        siteId: siteId,
+        subdomain: restored.subdomain,
+        siteTitle: restored.siteId,
+        status: restored.status,
+        theme: restored.designTokens.theme,
+        publishedVersion: nextVer,
+      );
+      return RestoreVersionResponse(
+        siteId: siteId,
+        restoredFromVersion: version,
+        siteSpec: restored,
+      );
+    }
+    return _apiClient.restoreSiteVersion(
+      baseUrl: session.backendBaseUrl,
+      bearerToken: session.bearerToken,
+      oauthJwt: session.oauthJwt,
+      siteId: siteId,
+      version: version,
     );
   }
 

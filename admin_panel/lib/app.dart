@@ -177,19 +177,35 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                     ProjectWizardView(
                       viewModel: _wizardViewModel,
                       pickFilesOverride: widget.pickFilesOverride,
-                      onGoToConfig: () => _onDestinationSelected(4),
-                      onPlanGenerated: (PlanSiteResponse resp) {
-                        _planDesignerViewModel.loadPlan(resp);
-                        _onDestinationSelected(1);
+                      onNavigateToConfiguration: () =>
+                          _onDestinationSelected(4),
+                      onNavigateToPlans: () => _onDestinationSelected(1),
+                      onSitePublished: () {
+                        _sitesViewModel.loadSites();
+                        _planDesignerViewModel.loadPlans();
+                        _monitoringViewModel.refreshDashboard();
                       },
                     ),
                     PlanDesignerView(
                       viewModel: _planDesignerViewModel,
-                      pickFilesOverride:
-                          widget.referencePickFilesOverride ?? widget.pickFilesOverride,
-                      onGoToWizard: () => _onDestinationSelected(0),
-                      onGoToSites: () => _onDestinationSelected(2),
-                      onSiteBuilt: (_) {
+                      onNavigateToWizard: () => _onDestinationSelected(0),
+                      onOpenInEditor: (
+                        SiteBlueprint bp, {
+                        String? resumeRunId,
+                        int? resumeStep,
+                        bool hasPublishedSite = false,
+                      }) async {
+                        await _wizardViewModel.loadBlueprintForEditing(
+                          bp,
+                          resumeRunId: resumeRunId,
+                          resumeStep: resumeStep,
+                          hasPublishedSite: hasPublishedSite,
+                        );
+                        if (mounted) {
+                          _onDestinationSelected(0);
+                        }
+                      },
+                      onSitePublished: () {
                         _sitesViewModel.loadSites();
                         _monitoringViewModel.refreshDashboard();
                       },
@@ -198,12 +214,17 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                       viewModel: _sitesViewModel,
                       onGoToWizard: () => _onDestinationSelected(0),
                       onReopenPlan: (SiteSummary site) async {
-                        await _planDesignerViewModel.openPlanForSite(
-                          blueprintId: site.blueprintId,
-                          siteId: site.siteId,
-                        );
-                        if (mounted) {
-                          _onDestinationSelected(1);
+                        final SiteBlueprint? bp =
+                            await _sitesViewModel.fetchBlueprintForSite(site);
+                        if (bp != null) {
+                          await _wizardViewModel.loadBlueprintForEditing(
+                            bp,
+                            hasPublishedSite:
+                                site.status == SiteStatus.published,
+                          );
+                          if (mounted) {
+                            _onDestinationSelected(0);
+                          }
                         }
                       },
                     ),

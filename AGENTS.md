@@ -18,21 +18,22 @@ Este documento contiene las reglas de arquitectura, restricciones técnicas y di
 * **Gestor de Paquetes**: Utilizar **`uv`** (astral) para la gestión ultra-rápida y determinista de dependencias (`uv pip`, `pyproject.toml` o `uv.lock`).
 * **Tipado Estricto**: Todo el código de FastAPI debe usar **Pydantic v2** (`pydantic.BaseModel`, `Field`, `ConfigDict`) con tipado estricto en todas las entradas y salidas para garantizar contratos `OpenAPI 3.1`.
 * **Modelos Centrales de Dominio**:
-  * `SiteBlueprint`: Plan generado por el agente `/plan` (secciones, colecciones BD, índices RAG y asignación de motores).
-  * `InferenceBinding`: Configuración del motor de inferencia por widget (proveedor, cuota, rate-limit, fallback y caché).
-  * `SiteSpec`: Especificación validada y publicada de la web lista para renderizarse o exportarse.
+  * `SiteBlueprint`: Plan del estudio unificado en 1 paso y 4 bloques (`special_sections`, `design_tokens`, conexiones nombradas, `harness_limits` y trazabilidad de ejecución).
+  * `InferenceBinding`: Configuración del motor de inferencia por widget/sección especial (proveedor, cuota, rate-limit, fallback, caché y guardarrail `<allowed_task>`).
+  * `SiteSpec`: Especificación validada y publicada de la web con bloques híbridos HTML/CSS saneados con `nh3` + `special_slot`s, lista para renderizarse o exportarse (con historial de hasta 10 versiones).
+  * `HarnessRunRecord`: Estado persistido con *checkpoints* paso a paso y eventos SSE en tiempo real para cancelación y reanudación.
 
 ---
 
 ## 3. Arquitectura de Inferencia Dual (Control Plane vs. Data Plane)
 * **Plano de Control (Admin - Flutter Web)**:
-  * Solo para el administrador. Se utiliza para `/plan` y construcción de sitios con modelos potentes (Gemini Pro, Claude, Ollama local o BYOK).
+  * Solo para el administrador. Ejecuta el estudio unificado en 1 paso (`POST /api/v1/admin/projects/run`) mediante un *harness* agéntico acotado vía SSE con *checkpoints* y presupuesto (`HarnessBudgetLimits`), además de ruta 0-tokens para borradores (`/projects/draft`) y ajustes sin IA (`/projects/apply-config`).
 * **Plano de Datos (Visitantes - Webs Públicas)**:
   * Las cuotas y claves de los visitantes están **estrictamente aisladas** del Plano de Control.
-  * **Modelos de Decisión "System 1" (`Gemini Decisions API` [`gemini-decision-1`] / `Clef` en Cloudflare Workers AI / `Jev`)**: Se utilizan para clasificaciones cerradas, routing, rúbricas (`score`), selección única (`choice`) y comprobaciones booleanas (`noul`) con evaluación paralela en una sola pasada (~50–200 ms), probabilidades calibradas y **0 tokens de salida facturados** (`client.decisions.create` en `google-genai` `v1beta`).
-  * **Modelos Generativos "System 2" (`Gemini Flash` / `Local` / `BYOK`)**: Solo para redacción de texto abierto o síntesis RAG (ej. generar un CV adaptado en PDF). Se usa el SDK oficial `google-genai` con interruptor `USE_VERTEX_AI=true|false` para alternar sin cambios de código entre **Vertex AI** (créditos iniciales GCP + IAM) y **Google AI Studio** (Free Tier perpetuo).
-  * **Motor Base de Datos (0 Tokens)**: Secciones repetitivas (ej. `projects` o `news`) se consultan directamente en Firestore sin invocar LLMs en tiempo de visita.
-  * **Detección Serverless (`ETag` + `SHA-256`)**: Evitar recalcular embeddings si el texto limpio de una fuente (`markdown.new`) no ha variado.
+  * **Modelos de Decisión "System 1" (`Gemini Decisions API` [`gemini-decision-1`] / `Clef` en Cloudflare Workers AI / `Jev` / `Ollama`)**: Se utilizan para clasificaciones cerradas, routing, rúbricas (`score`), selección única (`choice`), comprobaciones booleanas (`noul`) y guardarrail de alcance `<allowed_task>` (`fail_open`/`fail_closed`) con evaluación paralela en una sola pasada (~50–200 ms), probabilidades calibradas y **0 tokens de salida facturados** (`client.decisions.create` en `google-genai` `v1beta`).
+  * **Modelos Generativos "System 2" (`Gemini Flash` / `Local` / `BYOK`)**: Solo para redacción de texto abierto o síntesis RAG aislada por `section_id`. Se usa el SDK oficial `google-genai` con interruptor `USE_VERTEX_AI=true|false` por conexión para alternar sin cambios de código entre **Vertex AI** (créditos iniciales GCP + IAM) y **Google AI Studio** (Free Tier perpetuo).
+  * **Motor Base de Datos (0 Tokens)**: Secciones repetitivas y catálogos (`CatalogIsland` en modo manual o `ai_auto`) se consultan directamente en Firestore sin invocar LLMs en tiempo de visita.
+  * **Detección Serverless (`ETag` + `SHA-256`) y Parcheo Quirúrgico**: Un único cron horario en Cloud Scheduler (`POST /api/v1/admin/sync/dispatch`) evita recalcular embeddings o invocar el LLM si `markdown.new`/GitHub no han variado, y parchea únicamente bloques `free_html` etiquetados con `source_section_id`.
 
 ---
 
@@ -40,19 +41,19 @@ Este documento contiene las reglas de arquitectura, restricciones técnicas y di
 * **Framework**: Implementado mediante **FastMCP** (`mcp.server.fastmcp`).
 * **Transporte**: Montado como aplicación ASGI sobre **Server-Sent Events (SSE)** en la ruta `/mcp/sse` de FastAPI (`app.mount("/mcp", ...)`).
 * **Seguridad**: Protegido obligatoriamente mediante cabecera `Authorization: Bearer <MCP_ADMIN_TOKEN>`.
-* **Reutilización**: Los tools MCP llaman directamente a los mismos servicios (`SiteService`, `RAGService`, `SyncService`) que la API REST.
-* **Auditoría**: Cualquier acción ejecutada vía MCP (ej. sincronizar un sitio o consultar el RAG) dispara una alerta automática a **Telegram**.
+* **Reutilización**: Los tools MCP (`list_sites_status`, `get_site_blueprint`, `query_site_rag` con `section_id`, `trigger_site_sync`, `get_run_trace`) llaman directamente a los mismos servicios (`SiteService`, `RAGService`, `SyncService`) que la API REST.
+* **Auditoría**: Cualquier acción ejecutada vía MCP o fallo del *harness* agéntico dispara una alerta automática a **Telegram**.
 
 ---
 
 ## 5. Frontends y Presentación
 * **Panel de Control Admin (`/admin_panel`)**:
-  * Implementado en **Flutter Web** (solo Web por ahora, compilado como SPA privada con `flutter build web`).
-  * Incluye la mesa de diseño interactiva para el `/plan` agéntico, selector manual de motores y subida de multimedia con Signed URLs.
+  * Implementado en **Flutter Web** (solo Web por ahora, compilado como SPA privada con `flutter build web`) manteniendo las 5 pestañas (`Crear Proyecto`, `Revisar Planes`, `Mis Sitios Web`, `Monitor`, `Configuración`).
+  * Incluye el estudio unificado en 1 paso y 4 bloques (`Crear Proyecto`) con consola SSE en vivo, guardar borradores/aplicar sin IA, secciones especiales repetibles (`0..N`) e historial/rollback de versiones en `Mis Sitios Web`.
 * **Motor Web Público (`/web_engine`)**:
-  * Implementado en **Astro + React + Tailwind (shadcn/ui)**.
-  * Motor multisitio basado en subdominios/rutas dinámicas con soporte **Multi-idioma (ES / EN)**.
-  * Soporte de temas CSS (*Styles Refero*), modo Sandbox `iframe` para HTML libre y exportación completa a paquete `.zip`.
+  * Implementado en **Astro + React + Tailwind (`shadcn/ui`)**.
+  * Motor multisitio basado en subdominios/rutas dinámicas con soporte **Multi-idioma (`ES` / `EN`)** (ocultando el selector en sitios monolingües).
+  * Sistema de **Design Tokens (`--awb-*`, 8 presets + importador genérico `DESIGN.md`)**, renderizado híbrido de bloques HTML5/CSS saneados con `nh3` + `special_slot`s (`CatalogIsland`, `SemaphoreEvaluator` con score global ponderado, `RagSynthesisBox`), modo Sandbox `iframe` para HTML libre y exportación completa a paquete `.zip`.
 * **Licencia y Privacidad**: Licencia `MIT` para el código del repositorio; los datos personales y secretos jamás se suben al control de versiones.
 
 ---

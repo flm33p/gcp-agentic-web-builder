@@ -83,22 +83,59 @@ def create_mcp_server(
         return blueprint.model_dump(mode="json")
 
     @mcp.tool()
-    async def query_site_rag(site_id: str, query: str, top_k: int = 4) -> list[str]:
-        """Run semantic vector search over a site's indexed RAG context."""
+    async def query_site_rag(
+        site_id: str,
+        query: str,
+        top_k: int = 4,
+        section_id: str | None = None,
+    ) -> list[str]:
+        """Run semantic vector search over a site's indexed RAG context (optionally scoped by section_id)."""
         try:
-            chunks = await resolved_rag.query(site_id, query, top_k=top_k)
+            chunks = await resolved_rag.query(
+                site_id,
+                query,
+                top_k=top_k,
+                section_id=section_id,
+            )
         except DomainError as exc:
             await telegram_notifier.notify_mcp_action(
                 "query_site_rag",
-                {"site_id": site_id, "top_k": top_k, "status": "not_found"},
+                {"site_id": site_id, "top_k": top_k, "section_id": section_id or "all", "status": "not_found"},
             )
             raise ToolError(exc.message) from exc
 
         await telegram_notifier.notify_mcp_action(
             "query_site_rag",
-            {"site_id": site_id, "top_k": top_k, "matches": len(chunks)},
+            {
+                "site_id": site_id,
+                "top_k": top_k,
+                "section_id": section_id or "all",
+                "matches": len(chunks),
+            },
         )
         return chunks
+
+    @mcp.tool()
+    async def get_run_trace(site_id: str) -> dict[str, Any]:
+        """Return the latest persisted agentic harness run trace and checkpoints for a site."""
+        try:
+            trace = await site_service.get_latest_run_trace_for_site(site_id)
+        except DomainError as exc:
+            await telegram_notifier.notify_mcp_action(
+                "get_run_trace",
+                {"site_id": site_id, "status": "not_found"},
+            )
+            raise ToolError(exc.message) from exc
+
+        await telegram_notifier.notify_mcp_action(
+            "get_run_trace",
+            {
+                "site_id": site_id,
+                "run_id": trace.get("run_id", ""),
+                "run_status": trace.get("status", ""),
+            },
+        )
+        return trace
 
     @mcp.tool()
     async def trigger_site_sync(site_id: str, force: bool = False) -> dict[str, Any]:

@@ -21,24 +21,26 @@ lib/
 │   ├── models/openapi_models.dart      # Contratos tipados 1:1 desde backend/openapi.json
 │   ├── services/
 │   │   ├── auth_service.dart           # Sesión OAuth JWT / Firebase Auth + Bearer Token
-│   │   └── admin_api_client.dart       # Cliente HTTP tipado REST + PUT directo a GCS Signed URLs
+│   │   └── admin_api_client.dart       # Cliente HTTP tipado REST + SSE Harness + Signed URLs
 │   └── repositories/
 │       └── admin_repository.dart       # Fuente única de verdad (Live FastAPI + Demo Offline)
 ├── domain/
-│   └── use_cases/plan_and_build_use_case.dart  # Plantillas 4 sitios PRD y edición de SiteBlueprint
+│   └── use_cases/plan_and_build_use_case.dart  # Plantillas PRD y utilidades de secciones
 └── ui/
-    ├── core/                           # Tema Styles Refero y widgets compartidos
+    ├── core/                           # Design Tokens Preview + importador DESIGN.md + widgets compartidos
     └── features/
-        ├── auth/                       # Login Admin (OAuth JWT / Bearer Token / Modo Demo)
-        ├── project_wizard/             # Vista 1: Asistente de proyectos, fuentes y Signed URLs
-        ├── plan_designer/              # Vista 2: Mesa de Diseño interactiva /plan
-        └── monitoring/                 # Vista 3: Cuotas aisladas, Circuit Breakers, Sync, ZIP y Chaos 500
+        ├── auth/                       # Login Admin (Bearer Token / Modo Demo)
+        ├── project_wizard/             # Vista 1: Estudio Unificado 1-paso (4 Bloques) + Consola SSE
+        ├── plan_designer/              # Vista 2: Biblioteca de Borradores, Trazas y Planes
+        ├── sites/                      # Vista 3: Sitios Web, Historial de Versiones y Rollback
+        ├── monitoring/                 # Vista 4: Cuotas aisladas, Circuit Breakers y Chaos 500
+        └── configuration/              # Vista 5: Bóveda AES-256-GCM y Conexiones nombradas
 ```
 
 ## 3. Vistas Principales
-- **Asistente de Proyectos**: Carga rápida de las 4 plantillas genéricas del PRD (Portfolio + CV RAG, Landing Repo GitHub, Comparador System 1 y Radar Noticias IA), gestión de fuentes (`github_repo`, `pdf_document`, `markdown_url`, `raw_text`, `media_asset`) y subida directa de multimedia/PDFs a Cloud Storage mediante *Signed URLs V4* (`POST /api/v1/admin/media/signed-url` + `PUT` directo al bucket).
-- **Mesa de Diseño `/plan`**: Permite revisar el `SiteBlueprint` propuesto, cambiar el tema (*Styles Refero*: `minimal`, `terminal`, `bento`, `brutalist`), ajustar estrategias de almacenamiento (`firestore_collection`, `firestore_vector_rag`, `static_cdn`), cambiar el motor por widget (`DATABASE_ONLY`, `DECISION_MODEL`, `GENERATIVE_RAG`, `SCHEDULED_EXTRACTOR`), seleccionar proveedor (`gemini_decisions`, `cloudflare_clef`, `jev_api`, `gemini_ai_studio`, `vertex_ai`, `ollama_local`, `byok_openai_compatible`), `ModelTier` (`low`/`mid`/`high`) y `ReasoningEffort` (`minimal`/`low`/`medium`/`high`/`xhigh` validado según modelo), y pulsar **"Aprobar Plan y Publicar Web"**.
-- **Dashboard Operativo**: Compara en tiempo real las cuotas del **Plano de Control** frente al **Plano de Datos**, muestra el estado de *Circuit Breakers*, permite disparar sincronización `ETag`/`SHA-256`, inspeccionar `SiteSpec` JSON, descargar el `.zip` exportable y probar alertas a Telegram vía Chaos HTTP 500.
+- **Crear Proyecto (Estudio Unificado en 1 paso)**: 4 bloques continuos en una sola vista (`Identidad/Subdominio bloqueable + Instrucciones Generales + Refs`, `8 Presets visuales + Importador DESIGN.md 0 tokens + Idiomas ES/EN`, `Conexiones nombradas + Rate Limit + Presupuestos`, y `0..N Secciones Especiales repetibles` [Catálogo manual/IA, Evaluador System 1 con Score Global, RAG aislado con Guardrail de tarea, Fuentes Sincronizables]). Barra inferior con `Guardar Borrador` (0 tokens), `Aplicar Config sin IA` (0 tokens) y `Generar y Publicar con IA` con consola SSE en vivo y checkpoints reanudables.
+- **Revisar Planes**: Biblioteca de borradores, ejecuciones fallidas/interrumpidas/canceladas y planes guardados en Firestore con apertura directa en Tab 0, reanudación desde paso N, visor de trazas, duplicación y borrado.
+- **Mis Sitios Web**: Gestión operativa (`Editar en Estudio` hacia Tab 0, historial de hasta 10 versiones con rollback 0 tokens, portfolio raíz, modo mantenimiento, Sync `ETag`/`SHA-256` y exportación `.zip`).
 
 ## 4. Verificación y Build Web
 ```bash

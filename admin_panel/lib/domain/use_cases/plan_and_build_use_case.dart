@@ -180,6 +180,124 @@ class PlanAndBuildUseCase {
     return SourceType.rawText;
   }
 
+  /// Default repeatable v3 SpecialSectionSpec list for a PRD showcase template.
+  static List<SpecialSectionSpec> specialSectionsForTemplate(String templateId) {
+    return switch (templateId) {
+      'portfolio' => const <SpecialSectionSpec>[
+          SpecialSectionSpec(
+            sectionId: 'cat-projects',
+            kind: SpecialSectionKind.catalog,
+            title: 'Proyectos Cloud & IA',
+            instructions: 'Agrupa proyectos por tags y arquitectura serverless.',
+            catalogConfig: CatalogSectionConfig(
+              mode: CatalogMode.aiAuto,
+              collectionName: 'projects',
+            ),
+          ),
+          SpecialSectionSpec(
+            sectionId: 'rag-cv',
+            kind: SpecialSectionKind.rag,
+            title: 'Asistente IA del CV',
+            instructions: 'Responde sobre experiencia técnica, arquitectura GCP y proyectos.',
+            ragConfig: RagSectionConfig(
+              ragIndexId: 'rag_cv',
+              taskGuardrailInstructions:
+                  'Responder únicamente sobre perfil profesional, experiencia Cloud/IA y proyectos publicados.',
+              guardrailSystem1Enabled: true,
+              guardrailFailurePolicy: GuardrailFailurePolicy.failOpen,
+            ),
+          ),
+        ],
+      'ai-news-aggregator' => const <SpecialSectionSpec>[
+          SpecialSectionSpec(
+            sectionId: 'sync-feeds',
+            kind: SpecialSectionKind.syncSources,
+            title: 'Fuentes IA Diarias',
+            instructions: 'Resúmenes incrementales con parche quirúrgico al detectar novedades.',
+            syncConfig: SyncSourcesSectionConfig(
+              syncInterval: SyncInterval.v24h,
+              maxPatchesPerDay: 3,
+            ),
+          ),
+          SpecialSectionSpec(
+            sectionId: 'cat-news',
+            kind: SpecialSectionKind.catalog,
+            title: 'Boletín de Noticias IA',
+            instructions: 'Clasifica novedades y lanzamientos por categoría.',
+            catalogConfig: CatalogSectionConfig(
+              mode: CatalogMode.aiAuto,
+              collectionName: 'ai_news',
+            ),
+          ),
+          SpecialSectionSpec(
+            sectionId: 'rag-news',
+            kind: SpecialSectionKind.rag,
+            title: 'Preguntas sobre Novedades',
+            instructions: 'Sintetiza contexto recuperado de las fuentes ingesta.',
+            ragConfig: RagSectionConfig(
+              ragIndexId: 'rag_news',
+              taskGuardrailInstructions:
+                  'Responder únicamente sobre novedades de IA indexadas en esta sección.',
+              guardrailSystem1Enabled: true,
+              guardrailFailurePolicy: GuardrailFailurePolicy.failOpen,
+            ),
+          ),
+        ],
+      'ai-job-hunter' => const <SpecialSectionSpec>[
+          SpecialSectionSpec(
+            sectionId: 'eval-jobs',
+            kind: SpecialSectionKind.evaluator,
+            title: 'Semáforo Encaje Oferta',
+            instructions: 'Evalúa ofertas de empleo frente a CV e historial técnico.',
+            evaluatorConfig: EvaluatorSectionConfig(
+              decisionsPrompt:
+                  'Comprobar encaje técnico, nivel de seniority y requisitos Cloud/Python.',
+              sampleInputEs: 'Oferta Senior Cloud AI Engineer con Python, FastAPI y GCP.',
+              sampleInputEn: 'Senior Cloud AI Engineer role with Python, FastAPI, and GCP.',
+            ),
+          ),
+          SpecialSectionSpec(
+            sectionId: 'rag-cover',
+            kind: SpecialSectionKind.rag,
+            title: 'Generador de Carta y Puntos Clave',
+            instructions: 'Redacta carta de presentación basada estrictamente en el CV indexado.',
+            ragConfig: RagSectionConfig(
+              ragIndexId: 'rag_cv_jobs',
+              taskGuardrailInstructions:
+                  'Generar únicamente respuestas de encaje laboral y cartas basadas en el CV.',
+              guardrailSystem1Enabled: true,
+              guardrailFailurePolicy: GuardrailFailurePolicy.failOpen,
+            ),
+          ),
+        ],
+      'laptop-comparator' => const <SpecialSectionSpec>[
+          SpecialSectionSpec(
+            sectionId: 'cat-laptops',
+            kind: SpecialSectionKind.catalog,
+            title: 'Catálogo de Portátiles',
+            instructions: 'Compara portátiles por GPU, RAM, CPU y autonomía.',
+            catalogConfig: CatalogSectionConfig(
+              mode: CatalogMode.aiAuto,
+              collectionName: 'laptop_models',
+            ),
+          ),
+          SpecialSectionSpec(
+            sectionId: 'eval-laptops',
+            kind: SpecialSectionKind.evaluator,
+            title: 'Evaluador System 1 de Encaje',
+            instructions: 'Evalúa requisitos de usuario contra hardware disponible.',
+            evaluatorConfig: EvaluatorSectionConfig(
+              decisionsPrompt:
+                  'Comprobar VRAM mínima, portabilidad y relación rendimiento/precio.',
+              sampleInputEs: 'Busco portátil ligero con GPU 16GB para inferencia local.',
+              sampleInputEn: 'Looking for lightweight laptop with 16GB GPU for local LLMs.',
+            ),
+          ),
+        ],
+      _ => const <SpecialSectionSpec>[],
+    };
+  }
+
   /// Infers MIME type from a filename (multimedia, PDF, or text reference).
   static String inferMediaMimeType(String filename) {
     final String lower = filename.trim().toLowerCase();

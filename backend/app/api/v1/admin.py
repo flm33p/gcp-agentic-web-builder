@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from app.api.v1.dependencies import (
     get_endpoint_catalog_service,
+    get_harness_service,
     get_media_service,
     get_planner_service,
     get_secret_vault_service,
@@ -20,18 +22,29 @@ from app.core.security import verify_admin_bearer_token, verify_admin_or_schedul
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
+    ApplyConfigNoAiRequest,
+    ApplyConfigNoAiResponse,
     BuildSiteRequest,
     BuildSiteResponse,
+    CancelRunResponse,
     ChaosTriggerRequest,
     ChaosTriggerResponse,
     DeleteResourceResponse,
+    DispatchSyncResponse,
     DuplicatePlanRequest,
     EndpointProbeRequest,
     EndpointProbeResponse,
+    HarnessExecuteRequest,
     ListPlansResponse,
+    ListRunsResponse,
     ListSitesResponse,
+    ListSiteVersionsResponse,
+    ParseDesignMdRequest,
+    ParseDesignMdResponse,
     PlanSiteRequest,
     PlanSiteResponse,
+    RestoreVersionResponse,
+    SaveDraftRequest,
     SignedUrlRequest,
     SignedUrlResponse,
     SiteStateUpdateResponse,
@@ -42,9 +55,11 @@ from app.schemas.api import (
     UpsertSecretRequest,
     UpsertTelegramRequest,
 )
-from app.schemas.blueprint import SiteBlueprint
+from app.schemas.blueprint import HarnessRunRecord, SiteBlueprint
 from app.schemas.common import SecretProviderKey
+from app.services.design_tokens_service import parse_design_md_tokens
 from app.services.endpoint_catalog_service import EndpointCatalogService
+from app.services.harness_service import HarnessService
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
 from app.services.secret_vault_service import SecretVaultService
@@ -204,7 +219,7 @@ async def export_site_zip_admin(
     site_id: str,
     site_service: Annotated[SiteService, Depends(get_site_service)],
 ) -> Response:
-    """Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip."""
+    """Package SiteSpec, dynamic collections, and design tokens assets into a portable .zip."""
     zip_bytes = await site_service.export_site_zip(site_id)
     safe_name = "".join(ch for ch in site_id if ch.isalnum() or ch in {"-", "_"}) or "site"
     return Response(
@@ -230,6 +245,21 @@ async def sync_site(
     return await sync_service.sync_site(site_id, body, notify_telegram=True)
 
 
+@sync_router.post(
+    "/sync/dispatch",
+    response_model=DispatchSyncResponse,
+    summary="Dispatch Due Sync Sources Across Sites",
+)
+async def dispatch_due_syncs(
+    sync_service: Annotated[SyncService, Depends(get_sync_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+    force: Annotated[bool, Query()] = False,
+) -> DispatchSyncResponse:
+    """Poll due sync_sources sections across published sites and apply surgical LLM patches."""
+    await vault_service.purge_expired_secrets()
+    return await sync_service.dispatch_due_syncs(force=force)
+
+
 @router.post(
     "/media/signed-url",
     response_model=SignedUrlResponse,
@@ -241,6 +271,140 @@ async def generate_signed_urls(
 ) -> SignedUrlResponse:
     """Generate direct-to-GCS PUT Signed URLs avoiding Cloud Run 32 MB request limits."""
     return await media_service.generate_signed_urls_async(body)
+
+
+@router.post(
+    "/projects/draft",
+    response_model=SiteBlueprint,
+    summary="Save Project Draft Blueprint",
+)
+async def save_project_draft(
+    body: SaveDraftRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> SiteBlueprint:
+    """Persist or update a SiteBlueprint draft in Firestore at 0 LLM tokens."""
+    return await site_service.save_draft(body.blueprint)
+
+
+@router.post(
+    "/projects/apply-config",
+    response_model=ApplyConfigNoAiResponse,
+    summary="Apply Safe Configuration Changes Without AI",
+)
+async def apply_project_config_no_ai(
+    body: ApplyConfigNoAiRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> ApplyConfigNoAiResponse:
+    """Apply theme, connections, rate limit, guardrails, and manual catalog changes at 0 tokens."""
+    return await site_service.apply_config_no_ai(body)
+
+
+@router.post(
+    "/projects/run",
+    summary="Execute Unified Agentic Harness (SSE)",
+)
+async def run_project_harness(
+    body: HarnessExecuteRequest,
+    request: Request,
+    harness_service: Annotated[HarnessService, Depends(get_harness_service)],
+) -> StreamingResponse:
+    """Save draft and stream real-time SSE trace events across the bounded 7-step harness."""
+    return StreamingResponse(
+        harness_service.execute_stream(
+            body,
+            is_disconnected=request.is_disconnected,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=CancelRunResponse,
+    summary="Cancel Active Harness Run",
+)
+async def cancel_harness_run(
+    run_id: str,
+    harness_service: Annotated[HarnessService, Depends(get_harness_service)],
+) -> CancelRunResponse:
+    """Cancel a running agentic harness execution cleanly while preserving the saved draft."""
+    return await harness_service.cancel_run(run_id)
+
+
+@router.get(
+    "/runs",
+    response_model=ListRunsResponse,
+    summary="List Harness Executions",
+)
+async def list_harness_runs(
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    site_id: Annotated[str | None, Query()] = None,
+) -> ListRunsResponse:
+    """Return recent HarnessRunRecord executions optionally filtered by site_id."""
+    return await site_service.list_run_records(site_id=site_id)
+
+
+@router.get(
+    "/runs/{run_id}",
+    response_model=HarnessRunRecord,
+    summary="Get Harness Execution Trace",
+)
+async def get_harness_run(
+    run_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> HarnessRunRecord:
+    """Fetch full trace events and checkpoint state for a single harness run."""
+    return await site_service.get_run_record(run_id)
+
+
+@router.post(
+    "/design-tokens/parse",
+    response_model=ParseDesignMdResponse,
+    summary="Parse DESIGN.md / CSS Variables into DesignTokens",
+)
+async def parse_design_md(body: ParseDesignMdRequest) -> ParseDesignMdResponse:
+    """Extract hex colors, typography, radius, and custom CSS variables at 0 LLM tokens."""
+    tokens, count, warnings = parse_design_md_tokens(
+        body.raw_markdown,
+        base_theme=body.base_theme,
+    )
+    return ParseDesignMdResponse(
+        design_tokens=tokens,
+        extracted_vars_count=count,
+        warnings=warnings,
+    )
+
+
+@router.get(
+    "/sites/{site_id}/versions",
+    response_model=ListSiteVersionsResponse,
+    summary="List Published SiteSpec Version History",
+)
+async def list_site_versions(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> ListSiteVersionsResponse:
+    """Return the retained published SiteSpec versions (up to 10) for rollback."""
+    return await site_service.list_site_versions(site_id)
+
+
+@router.post(
+    "/sites/{site_id}/versions/{version}/restore",
+    response_model=RestoreVersionResponse,
+    summary="Restore Historical SiteSpec Version",
+)
+async def restore_site_version(
+    site_id: str,
+    version: int,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> RestoreVersionResponse:
+    """Rollback a published site to an earlier SiteSpec snapshot without invoking LLMs."""
+    return await site_service.restore_site_version(site_id, version)
 
 
 @router.get(

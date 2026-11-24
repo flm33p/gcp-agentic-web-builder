@@ -6,33 +6,54 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas import (
+    CatalogManualItem,
+    CatalogMode,
+    CatalogSectionConfig,
     CollectionFieldSpec,
+    ColorSchemeMode,
     ContextSource,
     DecisionProvider,
     DecisionQuestionSpec,
     DecisionQuestionType,
     DesignTokens,
+    EvaluatorCriterionSpec,
+    EvaluatorSectionConfig,
     FirestoreCollectionSchema,
     GenerativeProvider,
+    GlobalDecisionScore,
+    GuardrailFailurePolicy,
+    HarnessBudgetLimits,
     InferenceBinding,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
     ModelTier,
+    PageBlockKind,
+    PageBlockSpec,
     PageSectionSpec,
     PageSpec,
     RagIndexConfig,
+    RagSectionConfig,
     ReasoningEffort,
     SecretStorageTarget,
     SectionBlueprint,
+    SemaphoreLevel,
     SiteBlueprint,
     SiteSpec,
     SiteStatus,
     SourceType,
+    SpecialSectionKind,
+    SpecialSectionSpec,
     StorageStrategy,
     StyleTheme,
+    SyncInterval,
+    SyncSourcesSectionConfig,
     VisitorAIActionRequest,
     WidgetBlueprint,
+)
+from app.services.site_service import (
+    _sanitize_legacy_blueprint_dict,
+    _sanitize_legacy_site_spec_dict,
 )
 
 
@@ -300,3 +321,160 @@ def test_v2_removed_visitor_byok_and_sandbox_toggle_rejected() -> None:
             storage_strategy=StorageStrategy.STATIC_CDN,
             sandbox_html_allowed=True,
         )
+
+
+def test_v3_special_sections_hybrid_blocks_and_legacy_migration() -> None:
+    """Validate v3 SpecialSectionSpec union rules, hybrid PageBlockSpec, and legacy migration."""
+    now = datetime.now(UTC)
+
+    # Mismatched config for kind must fail strict validation
+    with pytest.raises(ValidationError):
+        SpecialSectionSpec(
+            section_id="sec-bad",
+            kind=SpecialSectionKind.CATALOG,
+            rag_config=RagSectionConfig(rag_index_id="idx-1"),
+        )
+
+    catalog = SpecialSectionSpec(
+        section_id="sec-cat-1",
+        kind=SpecialSectionKind.CATALOG,
+        title="Proyectos",
+        instructions="Mostrar proyectos destacados",
+        catalog_config=CatalogSectionConfig(
+            mode=CatalogMode.MANUAL,
+            collection_name="projects",
+            manual_items=[
+                CatalogManualItem(
+                    item_id="proj-1",
+                    title="Agentic Studio",
+                    description="GCP $0/mes",
+                    tags=["gcp", "ai"],
+                )
+            ],
+        ),
+    )
+    evaluator = SpecialSectionSpec(
+        section_id="sec-eval-1",
+        kind=SpecialSectionKind.EVALUATOR,
+        title="Comparador",
+        evaluator_config=EvaluatorSectionConfig(
+            decisions_prompt="Evalúa RAM y GPU",
+            criteria=[
+                EvaluatorCriterionSpec(
+                    question=DecisionQuestionSpec(
+                        question_id="gpu",
+                        type=DecisionQuestionType.SCORE,
+                        instructions="Score GPU",
+                        label="GPU",
+                        weight=2.0,
+                        score_criteria=["Low", "Mid", "High"],
+                    ),
+                    weight=2.0,
+                )
+            ],
+        ),
+    )
+    rag = SpecialSectionSpec(
+        section_id="sec-rag-1",
+        kind=SpecialSectionKind.RAG,
+        title="CV Tailor",
+        rag_config=RagSectionConfig(
+            rag_index_id="rag-cv",
+            task_guardrail_instructions="Solo adaptar CVs a ofertas laborales.",
+            guardrail_failure_policy=GuardrailFailurePolicy.FAIL_CLOSED,
+        ),
+    )
+    sync_sec = SpecialSectionSpec(
+        section_id="sec-sync-1",
+        kind=SpecialSectionKind.SYNC_SOURCES,
+        title="Novedades",
+        sync_config=SyncSourcesSectionConfig(sync_interval=SyncInterval.EVERY_12H),
+    )
+
+    bp = SiteBlueprint(
+        blueprint_id="bp-v3",
+        site_id="v3-site",
+        subdomain="v3-site",
+        site_title="V3 Hybrid Site",
+        status=SiteStatus.DRAFT,
+        general_instructions="Crea una landing moderna con hero y métricas.",
+        recommended_theme=StyleTheme.OBSIDIAN,
+        design_tokens=DesignTokens(
+            theme=StyleTheme.OBSIDIAN,
+            color_scheme=ColorSchemeMode.DARK,
+        ),
+        special_sections=[catalog, evaluator, rag, sync_sec],
+        harness_limits=HarnessBudgetLimits(max_steps=10, max_total_tokens=60000),
+        created_at=now,
+        updated_at=now,
+    )
+    assert len(bp.special_sections) == 4
+    assert bp.special_sections[0].catalog_config is not None
+    assert bp.special_sections[3].sync_config is not None
+
+    block = PageBlockSpec(
+        block_id="blk-hero",
+        kind=PageBlockKind.FREE_HTML,
+        order=0,
+        html_i18n={"es": "<section class='awb-hero'><h1>Hola</h1></section>"},
+        scoped_css="[data-awb-block='blk-hero'] .awb-hero { padding: 2rem; }",
+    )
+    score = GlobalDecisionScore(
+        weighted_score=0.85,
+        percentage=85,
+        semaphore=SemaphoreLevel.STRONG,
+        total_weight=2.0,
+        criteria_count=1,
+    )
+    assert block.kind == PageBlockKind.FREE_HTML
+    assert score.percentage == 85
+
+    # Legacy Firestore documents with obsolete keys migrate cleanly without ValidationError
+    legacy_bp = {
+        "blueprint_id": "bp-old",
+        "site_id": "old-site",
+        "subdomain": "old-site",
+        "site_title": "Legacy",
+        "site_description": "Old desc",
+        "planner_rationale": "Old rationale",
+        "obsolete_top_key": 123,
+        "design_tokens": {"theme": "bento", "legacy_token": "x"},
+        "sections": [
+            {
+                "section_id": "s1",
+                "order": 0,
+                "title_es": "Sec",
+                "title_en": "Sec",
+                "storage_strategy": "static_cdn",
+                "sandbox_html_allowed": True,
+                "widgets": [],
+            }
+        ],
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }
+    migrated_bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(legacy_bp))
+    assert migrated_bp.site_id == "old-site"
+
+    legacy_spec = {
+        "spec_id": "spec-old",
+        "site_id": "old-site",
+        "blueprint_id": "bp-old",
+        "subdomain": "old-site",
+        "design_tokens": {"theme": "minimal", "obsolete_token": True},
+        "pages": [
+            {
+                "page_id": "home",
+                "slug": "/",
+                "title_i18n": {"es": "Inicio"},
+                "meta_description_i18n": {"es": "Desc"},
+                "legacy_page_field": "drop",
+                "sections": [],
+            }
+        ],
+        "published_at": now.isoformat(),
+        "legacy_spec_field": "drop",
+    }
+    migrated_spec = SiteSpec.model_validate(_sanitize_legacy_site_spec_dict(legacy_spec))
+    assert migrated_spec.design_tokens.theme == StyleTheme.MINIMAL
+

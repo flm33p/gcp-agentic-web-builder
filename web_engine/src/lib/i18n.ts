@@ -2,7 +2,7 @@ import type { LocaleCode, SemaphoreLevel, SiteSpec } from "../types/openapi.ts";
 
 const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
   es: {
-    theme_label: "Estilo Refero",
+    theme_label: "Tema Visual",
     locale_label: "Idioma",
     zero_tokens_badge: "0 Tokens · Firestore Directo",
     search_placeholder: "Filtrar por título o tecnología...",
@@ -32,7 +32,7 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
       "Este dominio está operativo en modo espera o en mantenimiento temporal.",
   },
   en: {
-    theme_label: "Refero Style",
+    theme_label: "Visual Theme",
     locale_label: "Locale",
     zero_tokens_badge: "0 Tokens · Direct Firestore",
     search_placeholder: "Filter by title or tag...",

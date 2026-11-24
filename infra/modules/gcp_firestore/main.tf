@@ -21,6 +21,11 @@ resource "google_firestore_index" "rag_chunks_vector_index" {
   }
 
   fields {
+    field_path = "section_id"
+    order      = "ASCENDING"
+  }
+
+  fields {
     field_path = "__name__"
     order      = "ASCENDING"
   }

@@ -9,10 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from google import genai
+from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.gateways.generative_gateway import _format_httpx_error, _normalize_ollama_base_url
+from app.gateways.generative_gateway import (
+    _format_httpx_error,
+    _normalize_ollama_base_url,
+    resolve_image_attachments,
+)
 from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
@@ -23,6 +28,7 @@ from app.schemas.inference import (
     DecisionEvaluationRequest,
     DecisionOptionProbability,
     DecisionQuestionSpec,
+    GlobalDecisionScore,
 )
 
 if TYPE_CHECKING:
@@ -36,6 +42,36 @@ def score_to_semaphore(normalized_score: float) -> SemaphoreLevel:
     if normalized_score >= 0.40:
         return SemaphoreLevel.MEDIUM
     return SemaphoreLevel.WEAK
+
+
+def compute_global_decision_score(
+    questions: list[DecisionQuestionSpec],
+    answers: dict[str, DecisionAnswerResult],
+) -> GlobalDecisionScore | None:
+    """Compute weighted average global score and calibrated semaphore across all answered criteria."""
+    if not answers:
+        return None
+    weight_by_id = {q.question_id: max(0.0, float(q.weight)) for q in questions}
+    raw_weights = [weight_by_id.get(qid, 1.0) for qid in answers]
+    total_weight = sum(raw_weights)
+    if total_weight <= 0.0:
+        effective_weights = [1.0] * len(answers)
+        total_weight = float(len(answers))
+    else:
+        effective_weights = raw_weights
+
+    weighted_sum = sum(
+        ans.normalized_score * w
+        for ans, w in zip(answers.values(), effective_weights, strict=True)
+    )
+    weighted_score = max(0.0, min(1.0, weighted_sum / total_weight))
+    return GlobalDecisionScore(
+        weighted_score=round(weighted_score, 4),
+        percentage=round(weighted_score * 100),
+        semaphore=score_to_semaphore(weighted_score),
+        total_weight=round(total_weight, 4),
+        criteria_count=len(answers),
+    )
 
 
 def _softmax(logits: list[float]) -> list[float]:
@@ -172,17 +208,49 @@ class DecisionGateway:
         for q in request.questions:
             questions_payload[q.question_id] = self._to_gemini_question_param(q)
 
+        resolved_images = (
+            await resolve_image_attachments(
+                request.multimodal_refs,
+                http_client=self._http_client,
+                gcs_emulator_host=self._settings.gcs_emulator_host,
+            )
+            if request.multimodal_refs
+            else []
+        )
+        decision_input: Any = request.input_text
+        if resolved_images:
+            decision_input = [
+                request.input_text,
+                *[
+                    genai_types.Part.from_bytes(data=img_bytes, mime_type=mime)
+                    for img_bytes, mime in resolved_images
+                ],
+            ]
+
         try:
             response = await client.aio.decisions.create(
                 model=model_name,
-                input=request.input_text,
+                input=decision_input,
                 questions=questions_payload,
             )
         except Exception as exc:
-            raise ProviderExecutionError(
-                f"Gemini Decisions API call failed: {exc}",
-                details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
-            ) from exc
+            if resolved_images:
+                try:
+                    response = await client.aio.decisions.create(
+                        model=model_name,
+                        input=request.input_text,
+                        questions=questions_payload,
+                    )
+                except Exception as text_exc:
+                    raise ProviderExecutionError(
+                        f"Gemini Decisions API call failed: {text_exc}",
+                        details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
+                    ) from text_exc
+            else:
+                raise ProviderExecutionError(
+                    f"Gemini Decisions API call failed: {exc}",
+                    details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
+                ) from exc
 
         answers: dict[str, DecisionAnswerResult] = {}
         raw_answers = getattr(response, "answers", None) or {}

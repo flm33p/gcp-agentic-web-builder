@@ -4,7 +4,7 @@ import { MaintenanceScreen } from "../../components/islands/MaintenanceScreen.ts
 import { SiteExperience } from "../../components/islands/SiteExperience.tsx";
 import { DataPlaneClient, isProductionRuntime } from "../../lib/api-client.ts";
 import { pickLocalizedText, t } from "../../lib/i18n.ts";
-import { STYLES_REFERO_PRESETS } from "../../lib/styles-refero.ts";
+import { DESIGN_THEME_PRESETS } from "../../lib/design-tokens.ts";
 import { resolveTenantFromRequest } from "../../lib/tenant.ts";
 
 const siteId = Astro.params.site_id?.trim().toLowerCase() ?? "";
@@ -79,13 +79,18 @@ if (spec) {
 
 const maintenanceTokens = {
   theme: "bento" as const,
-  primary_color: STYLES_REFERO_PRESETS.bento.primary_color,
-  accent_color: STYLES_REFERO_PRESETS.bento.accent_color,
-  background_color: STYLES_REFERO_PRESETS.bento.background_color,
-  surface_color: STYLES_REFERO_PRESETS.bento.surface_color,
-  font_heading: STYLES_REFERO_PRESETS.bento.font_heading,
-  font_body: STYLES_REFERO_PRESETS.bento.font_body,
-  border_radius_px: STYLES_REFERO_PRESETS.bento.border_radius_px,
+  primary_color: DESIGN_THEME_PRESETS.bento.primary_color,
+  accent_color: DESIGN_THEME_PRESETS.bento.accent_color,
+  background_color: DESIGN_THEME_PRESETS.bento.background_color,
+  surface_color: DESIGN_THEME_PRESETS.bento.surface_color,
+  text_color: DESIGN_THEME_PRESETS.bento.text_color,
+  muted_color: DESIGN_THEME_PRESETS.bento.muted_color,
+  border_color: DESIGN_THEME_PRESETS.bento.border_color,
+  font_heading: DESIGN_THEME_PRESETS.bento.font_heading,
+  font_body: DESIGN_THEME_PRESETS.bento.font_body,
+  border_radius_px: DESIGN_THEME_PRESETS.bento.border_radius_px,
+  color_scheme: DESIGN_THEME_PRESETS.bento.color_scheme,
+  custom_css_vars: {},
 };
 
 const page = spec?.pages[0];

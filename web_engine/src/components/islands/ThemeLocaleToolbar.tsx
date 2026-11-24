@@ -4,7 +4,7 @@ import type {
   StyleTheme,
 } from "../../types/openapi.ts";
 import { t } from "../../lib/i18n.ts";
-import { ALL_STYLE_THEMES, STYLES_REFERO_PRESETS } from "../../lib/styles-refero.ts";
+import { ALL_STYLE_THEMES, DESIGN_THEME_PRESETS } from "../../lib/design-tokens.ts";
 
 export interface ThemeLocaleToolbarProps {
   spec: SiteSpec;
@@ -21,14 +21,16 @@ export function ThemeLocaleToolbar({
   onThemeChange,
   onLocaleChange,
 }: ThemeLocaleToolbarProps) {
+  const showLocaleSwitcher = spec.supported_locales.length > 1;
+
   return (
-    <div className="refero-surface-card mb-8 flex flex-wrap items-center justify-between gap-4 p-4">
+    <div className="awb-surface-card mb-8 flex flex-wrap items-center justify-between gap-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-refero-muted">
+        <span className="text-xs font-semibold uppercase tracking-wider text-awb-muted">
           {t(spec, locale, "theme_label")}:
         </span>
         {ALL_STYLE_THEMES.map((theme) => {
-          const preset = STYLES_REFERO_PRESETS[theme];
+          const preset = DESIGN_THEME_PRESETS[theme];
           const isSelected = activeTheme === theme;
           return (
             <button
@@ -38,10 +40,10 @@ export function ThemeLocaleToolbar({
               onClick={() => onThemeChange(theme)}
               className={`px-3 py-1.5 text-xs font-medium transition ${
                 isSelected
-                  ? "bg-refero-primary text-white"
-                  : "border border-refero-border text-refero-text hover:opacity-80"
+                  ? "bg-awb-primary text-white"
+                  : "border border-awb-border text-awb-text hover:opacity-80"
               }`}
-              style={{ borderRadius: "var(--refero-radius)" }}
+              style={{ borderRadius: "var(--awb-radius)" }}
               title={locale === "es" ? preset.descriptionEs : preset.descriptionEn}
             >
               {preset.label}
@@ -50,33 +52,32 @@ export function ThemeLocaleToolbar({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div
-          className="flex items-center gap-1"
-          role="group"
-          aria-label={t(spec, locale, "locale_label")}
-        >
-          {(spec.supported_locales.length > 0
-            ? spec.supported_locales
-            : (["es", "en"] as LocaleCode[])
-          ).map((loc) => (
-            <button
-              key={loc}
-              type="button"
-              aria-pressed={locale === loc}
-              onClick={() => onLocaleChange(loc)}
-              className={`px-2.5 py-1 text-xs font-bold uppercase ${
-                locale === loc
-                  ? "bg-refero-accent text-slate-950"
-                  : "border border-refero-border text-refero-muted hover:text-refero-text"
-              }`}
-              style={{ borderRadius: "var(--refero-radius)" }}
-            >
-              {loc}
-            </button>
-          ))}
+      {showLocaleSwitcher && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            className="flex items-center gap-1"
+            role="group"
+            aria-label={t(spec, locale, "locale_label")}
+          >
+            {spec.supported_locales.map((loc) => (
+              <button
+                key={loc}
+                type="button"
+                aria-pressed={locale === loc}
+                onClick={() => onLocaleChange(loc)}
+                className={`px-2.5 py-1 text-xs font-semibold uppercase transition ${
+                  locale === loc
+                    ? "bg-awb-accent text-slate-950"
+                    : "border border-awb-border text-awb-muted hover:text-awb-text"
+                }`}
+                style={{ borderRadius: "var(--awb-radius)" }}
+              >
+                {loc}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

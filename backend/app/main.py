@@ -10,6 +10,7 @@ from app.core.exceptions import register_exception_handlers
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.mcp.server import create_mcp_asgi_app, create_mcp_server
 from app.services.gcp_auth import GoogleOidcTokenVerifier
+from app.services.harness_service import HarnessService
 from app.services.ingestion_service import IngestionService
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
@@ -69,6 +70,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         site_service=site_service,
         vault_service=secret_vault_service,
     )
+    harness_service = HarnessService(
+        settings=resolved_settings,
+        gateway=dual_gateway,
+        site_service=site_service,
+        vault_service=secret_vault_service,
+        telegram=telegram_notifier,
+    )
     media_service = MediaService(resolved_settings)
     oidc_verifier = GoogleOidcTokenVerifier(resolved_settings)
     mcp_server = create_mcp_server(
@@ -89,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.rag_service = rag_service
     application.state.sync_service = sync_service
     application.state.planner_service = planner_service
+    application.state.harness_service = harness_service
     application.state.media_service = media_service
     application.state.oidc_verifier = oidc_verifier
     application.state.mcp_server = mcp_server

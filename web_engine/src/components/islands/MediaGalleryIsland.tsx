@@ -32,14 +32,14 @@ export function MediaGalleryIsland({
           return (
             <figure
               key={asset.asset_id}
-              className="refero-surface-card overflow-hidden p-3"
+              className="awb-surface-card overflow-hidden p-3"
             >
               {isVideo ? (
                 <video
                   controls
                   preload="metadata"
                   className="w-full"
-                  style={{ borderRadius: "var(--refero-radius)" }}
+                  style={{ borderRadius: "var(--awb-radius)" }}
                 >
                   <source src={mediaUrl} type={asset.mime_type} />
                 </video>
@@ -49,10 +49,10 @@ export function MediaGalleryIsland({
                   alt={altText}
                   loading="lazy"
                   className="h-56 w-full object-cover"
-                  style={{ borderRadius: "var(--refero-radius)" }}
+                  style={{ borderRadius: "var(--awb-radius)" }}
                 />
               )}
-              <figcaption className="mt-2 flex items-center justify-between text-xs text-refero-muted">
+              <figcaption className="mt-2 flex items-center justify-between text-xs text-awb-muted">
                 <span>{altText}</span>
                 <span>{Math.round(asset.size_bytes / 1024)} KB</span>
               </figcaption>

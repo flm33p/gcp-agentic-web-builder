@@ -8,6 +8,7 @@ from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
     GenerativeProvider,
+    GuardrailFailurePolicy,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
@@ -174,6 +175,27 @@ class FallbackPolicy(StrictBaseModel):
     )
 
 
+class MultimodalAttachment(StrictBaseModel):
+    """Image reference attached to Control Plane prompts or optional Data Plane runtime."""
+
+    source_id: str = Field(..., min_length=1, max_length=128)
+    mime_type: str = Field(..., min_length=3, max_length=128)
+    gcs_object_path: str | None = Field(default=None, max_length=512)
+    cdn_url: str | None = Field(default=None, max_length=2048)
+    inline_base64: str | None = Field(default=None, max_length=8000000, repr=False)
+    alt_text: str = Field(default="", max_length=512)
+
+
+class GlobalDecisionScore(StrictBaseModel):
+    """Weighted global evaluation score computed across all Decision criteria."""
+
+    weighted_score: float = Field(..., ge=0.0, le=1.0)
+    percentage: int = Field(..., ge=0, le=100)
+    semaphore: SemaphoreLevel
+    total_weight: float = Field(..., ge=0.0)
+    criteria_count: int = Field(..., ge=1)
+
+
 class DecisionQuestionSpec(StrictBaseModel):
     """Structured decision question compatible with gemini-decision-1, Clef, and Jev."""
 
@@ -188,6 +210,8 @@ class DecisionQuestionSpec(StrictBaseModel):
         description="Question mode: noul (boolean), choice (single-select), score (rubric).",
     )
     instructions: str = Field(..., min_length=1, max_length=4000)
+    label: str | None = Field(default=None, max_length=200)
+    weight: float = Field(default=1.0, ge=0.0, le=100.0)
     noul_true_description: str | None = Field(
         default=None,
         description="Optional criteria description for true outcome when type='noul'.",
@@ -232,6 +256,7 @@ class InferenceBinding(StrictBaseModel):
     engine_type: InferenceEngineType
     connection_id: str | None = Field(default=None, max_length=128)
     connection_name: str | None = Field(default=None, max_length=128)
+    section_id: str | None = Field(default=None, max_length=128)
     primary_provider: DecisionProvider | GenerativeProvider | Literal["firestore_native"]
     model_name: str = Field(..., min_length=1, max_length=128)
     model_tier: ModelTier = Field(
@@ -248,6 +273,15 @@ class InferenceBinding(StrictBaseModel):
     )
     system_instructions: str | None = Field(default=None, max_length=4000)
     decision_questions: list[DecisionQuestionSpec] = Field(default_factory=list)
+    reference_context_text: str | None = Field(default=None, max_length=16000)
+    reference_images: list[MultimodalAttachment] = Field(default_factory=list)
+    pass_images_at_runtime: bool = Field(default=False)
+    task_guardrail_instructions: str | None = Field(default=None, max_length=4000)
+    guardrail_system1_enabled: bool = Field(default=True)
+    guardrail_connection_id: str | None = Field(default=None, max_length=128)
+    guardrail_failure_policy: GuardrailFailurePolicy = Field(
+        default=GuardrailFailurePolicy.FAIL_OPEN
+    )
     rag_collection: str | None = Field(default=None, max_length=128)
     top_k: int = Field(default=4, ge=1, le=20)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
@@ -294,6 +328,7 @@ class DecisionEvaluationRequest(StrictBaseModel):
         max_length=100000,
         description="Shared context evaluated once across all questions.",
     )
+    multimodal_refs: list[MultimodalAttachment] = Field(default_factory=list)
     questions: list[DecisionQuestionSpec] = Field(..., min_length=1, max_length=1000)
     fallback_providers: list[DecisionProvider] = Field(
         default_factory=lambda: [
@@ -337,6 +372,7 @@ class DecisionEvaluationResponse(StrictBaseModel):
     provider_used: DecisionProvider
     model_used: str
     answers: dict[str, DecisionAnswerResult]
+    global_score: GlobalDecisionScore | None = Field(default=None)
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(
         default=0,
@@ -372,6 +408,7 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     )
     system_instruction: str | None = Field(default=None, max_length=8000)
     prompt: str = Field(..., min_length=1, max_length=100000)
+    multimodal_refs: list[MultimodalAttachment] = Field(default_factory=list)
     rag_context: list[str] = Field(default_factory=list)
     response_locale: LocaleCode = Field(default=LocaleCode.ES)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)

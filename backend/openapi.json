@@ -176,6 +176,63 @@
         "title": "AdminSettingsResponse",
         "type": "object"
       },
+      "ApplyConfigNoAiRequest": {
+        "additionalProperties": false,
+        "description": "Apply non-generative updates directly to a published site at 0 tokens.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "custom_domain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Domain"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "ApplyConfigNoAiRequest",
+        "type": "object"
+      },
+      "ApplyConfigNoAiResponse": {
+        "additionalProperties": false,
+        "description": "Result after updating a published SiteSpec at 0 tokens without AI regeneration.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "collections_updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collections Updated",
+            "type": "array"
+          },
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "blueprint",
+          "site_spec",
+          "version"
+        ],
+        "title": "ApplyConfigNoAiResponse",
+        "type": "object"
+      },
       "BuildSiteRequest": {
         "additionalProperties": false,
         "description": "Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.",
@@ -266,6 +323,30 @@
           }
         },
         "title": "CachePolicy",
+        "type": "object"
+      },
+      "CancelRunResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after requesting cancellation of an active harness run.",
+        "properties": {
+          "message": {
+            "default": "Cancellation requested.",
+            "title": "Message",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HarnessRunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "CancelRunResponse",
         "type": "object"
       },
       "CapabilityReadiness": {
@@ -392,6 +473,106 @@
           }
         },
         "title": "CapabilityReadiness",
+        "type": "object"
+      },
+      "CatalogManualItem": {
+        "additionalProperties": false,
+        "description": "Single catalog item authored 1-by-1 in manual mode (image/video + metadata).",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "link_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Url"
+          },
+          "media_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "title"
+        ],
+        "title": "CatalogManualItem",
+        "type": "object"
+      },
+      "CatalogMode": {
+        "description": "Item authoring mode inside a unified Catalog section.",
+        "enum": [
+          "manual",
+          "ai_auto"
+        ],
+        "title": "CatalogMode",
+        "type": "string"
+      },
+      "CatalogSectionConfig": {
+        "additionalProperties": false,
+        "description": "Unified hybrid catalog configuration (1-by-1 manual items or AI-populated batch).",
+        "properties": {
+          "collection_name": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "manual_items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogManualItem"
+            },
+            "title": "Manual Items",
+            "type": "array"
+          },
+          "media_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Media Sources",
+            "type": "array"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CatalogMode",
+            "default": "manual"
+          }
+        },
+        "title": "CatalogSectionConfig",
         "type": "object"
       },
       "ChaosTriggerRequest": {
@@ -531,6 +712,15 @@
         ],
         "title": "CollectionQueryResponse",
         "type": "object"
+      },
+      "ColorSchemeMode": {
+        "description": "Color scheme polarity for generated theme tokens.",
+        "enum": [
+          "light",
+          "dark"
+        ],
+        "title": "ColorSchemeMode",
+        "type": "string"
       },
       "ComponentSpec": {
         "additionalProperties": false,
@@ -810,6 +1000,13 @@
             ],
             "title": "Model Name"
           },
+          "multimodal_refs": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Multimodal Refs",
+            "type": "array"
+          },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
             "default": "data_plane"
@@ -898,6 +1095,16 @@
             "default": false,
             "title": "Fallback Triggered",
             "type": "boolean"
+          },
+          "global_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlobalDecisionScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "input_tokens": {
             "default": 0,
@@ -1014,6 +1221,18 @@
             "title": "Instructions",
             "type": "string"
           },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "noul_false_description": {
             "anyOf": [
               {
@@ -1063,6 +1282,13 @@
           "type": {
             "$ref": "#/components/schemas/DecisionQuestionType",
             "description": "Question mode: noul (boolean), choice (single-select), score (rubric)."
+          },
+          "weight": {
+            "default": 1.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
           }
         },
         "required": [
@@ -1125,7 +1351,7 @@
       },
       "DesignTokens": {
         "additionalProperties": false,
-        "description": "Styles Refero visual token configuration shared with Astro + Tailwind.",
+        "description": "Visual design token configuration shared across Control Plane, Astro, and ZIP exports.",
         "properties": {
           "accent_color": {
             "default": "#10B981",
@@ -1139,12 +1365,41 @@
             "title": "Background Color",
             "type": "string"
           },
+          "border_color": {
+            "default": "rgba(148, 163, 184, 0.22)",
+            "maxLength": 64,
+            "title": "Border Color",
+            "type": "string"
+          },
           "border_radius_px": {
             "default": 12,
             "maximum": 32.0,
             "minimum": 0.0,
             "title": "Border Radius Px",
             "type": "integer"
+          },
+          "color_scheme": {
+            "$ref": "#/components/schemas/ColorSchemeMode",
+            "default": "dark"
+          },
+          "custom_css_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Custom Css Vars",
+            "type": "object"
+          },
+          "custom_design_md": {
+            "anyOf": [
+              {
+                "maxLength": 32000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Design Md"
           },
           "font_body": {
             "default": "Inter",
@@ -1158,6 +1413,12 @@
             "title": "Font Heading",
             "type": "string"
           },
+          "muted_color": {
+            "default": "#94A3B8",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Muted Color",
+            "type": "string"
+          },
           "primary_color": {
             "default": "#2563EB",
             "pattern": "^#[0-9A-Fa-f]{6}$",
@@ -1168,6 +1429,12 @@
             "default": "#111827",
             "pattern": "^#[0-9A-Fa-f]{6}$",
             "title": "Surface Color",
+            "type": "string"
+          },
+          "text_color": {
+            "default": "#F8FAFC",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Text Color",
             "type": "string"
           },
           "theme": {
@@ -1251,6 +1518,66 @@
           "display_name"
         ],
         "title": "DiscoveredModelInfo",
+        "type": "object"
+      },
+      "DispatchSyncResponse": {
+        "additionalProperties": false,
+        "description": "Summary returned by the single Cloud Scheduler periodic sync dispatcher.",
+        "properties": {
+          "checked_sites": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Checked Sites",
+            "type": "integer"
+          },
+          "details": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "dispatched_at": {
+            "format": "date-time",
+            "title": "Dispatched At",
+            "type": "string"
+          },
+          "due_sections": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Due Sections",
+            "type": "integer"
+          },
+          "failed_sections": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed Sections",
+            "type": "integer"
+          },
+          "patched_sections": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Patched Sections",
+            "type": "integer"
+          },
+          "skipped_rate_limited": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Skipped Rate Limited",
+            "type": "integer"
+          },
+          "skipped_unchanged": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Skipped Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dispatched_at"
+        ],
+        "title": "DispatchSyncResponse",
         "type": "object"
       },
       "DuplicatePlanRequest": {
@@ -1588,6 +1915,71 @@
         "title": "EndpointProbeResponse",
         "type": "object"
       },
+      "EvaluatorCriterionSpec": {
+        "additionalProperties": false,
+        "description": "Weighted decision criterion compiled for a System 1 Evaluator section.",
+        "properties": {
+          "question": {
+            "$ref": "#/components/schemas/DecisionQuestionSpec"
+          },
+          "weight": {
+            "default": 1.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "EvaluatorCriterionSpec",
+        "type": "object"
+      },
+      "EvaluatorSectionConfig": {
+        "additionalProperties": false,
+        "description": "System 1 Decision Evaluator configuration with stored context and global score.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorCriterionSpec"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "decisions_prompt": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Decisions Prompt",
+            "type": "string"
+          },
+          "pass_images_at_runtime": {
+            "default": false,
+            "title": "Pass Images At Runtime",
+            "type": "boolean"
+          },
+          "sample_input_en": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Sample Input En",
+            "type": "string"
+          },
+          "sample_input_es": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Sample Input Es",
+            "type": "string"
+          },
+          "stored_reference_summary": {
+            "default": "",
+            "maxLength": 12000,
+            "title": "Stored Reference Summary",
+            "type": "string"
+          }
+        },
+        "title": "EvaluatorSectionConfig",
+        "type": "object"
+      },
       "ExportConfig": {
         "additionalProperties": false,
         "description": "Static export and deployment target flags.",
@@ -1775,6 +2167,13 @@
             "$ref": "#/components/schemas/ModelTier",
             "default": "low",
             "description": "Model tier when model_name is omitted: low (hydrogen), mid (argon), high (carbon)."
+          },
+          "multimodal_refs": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Multimodal Refs",
+            "type": "array"
           },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
@@ -1966,6 +2365,55 @@
         "title": "GenerativeSynthesisResponse",
         "type": "object"
       },
+      "GlobalDecisionScore": {
+        "additionalProperties": false,
+        "description": "Weighted global evaluation score computed across all Decision criteria.",
+        "properties": {
+          "criteria_count": {
+            "minimum": 1.0,
+            "title": "Criteria Count",
+            "type": "integer"
+          },
+          "percentage": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Percentage",
+            "type": "integer"
+          },
+          "semaphore": {
+            "$ref": "#/components/schemas/SemaphoreLevel"
+          },
+          "total_weight": {
+            "minimum": 0.0,
+            "title": "Total Weight",
+            "type": "number"
+          },
+          "weighted_score": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weighted Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "weighted_score",
+          "percentage",
+          "semaphore",
+          "total_weight",
+          "criteria_count"
+        ],
+        "title": "GlobalDecisionScore",
+        "type": "object"
+      },
+      "GuardrailFailurePolicy": {
+        "description": "Behavior when the optional System 1 task-scope classifier fails or errors.",
+        "enum": [
+          "fail_open",
+          "fail_closed"
+        ],
+        "title": "GuardrailFailurePolicy",
+        "type": "string"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1977,6 +2425,353 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HarnessBudgetLimits": {
+        "additionalProperties": false,
+        "description": "Hard execution limits preventing runaway multi-call loops or timeouts.",
+        "properties": {
+          "max_duration_seconds": {
+            "default": 600,
+            "maximum": 840.0,
+            "minimum": 30.0,
+            "title": "Max Duration Seconds",
+            "type": "integer"
+          },
+          "max_repair_attempts": {
+            "default": 2,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Max Repair Attempts",
+            "type": "integer"
+          },
+          "max_steps": {
+            "default": 12,
+            "maximum": 30.0,
+            "minimum": 2.0,
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "max_total_tokens": {
+            "default": 120000,
+            "maximum": 1000000.0,
+            "minimum": 4000.0,
+            "title": "Max Total Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "HarnessBudgetLimits",
+        "type": "object"
+      },
+      "HarnessEventKind": {
+        "description": "Typed SSE trace events emitted during multi-step LLM harness execution.",
+        "enum": [
+          "run_started",
+          "step_started",
+          "thinking",
+          "tool_call",
+          "tool_result",
+          "checkpoint_saved",
+          "repair_attempt",
+          "heartbeat",
+          "warning",
+          "error",
+          "run_completed"
+        ],
+        "title": "HarnessEventKind",
+        "type": "string"
+      },
+      "HarnessExecuteRequest": {
+        "additionalProperties": false,
+        "description": "Launch or resume a multi-step SSE agentic harness execution for a SiteBlueprint.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "custom_domain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Domain"
+          },
+          "resume_from_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume From Run Id"
+          },
+          "resume_from_step": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume From Step"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "HarnessExecuteRequest",
+        "type": "object"
+      },
+      "HarnessRunRecord": {
+        "additionalProperties": false,
+        "description": "Persisted checkpointed execution record for resuming or auditing harness runs.",
+        "properties": {
+          "blueprint_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Blueprint Id",
+            "type": "string"
+          },
+          "checkpoint_state": {
+            "additionalProperties": true,
+            "title": "Checkpoint State",
+            "type": "object"
+          },
+          "current_step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Current Step",
+            "type": "integer"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessTraceEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "last_completed_step": {
+            "default": -1,
+            "minimum": -1.0,
+            "title": "Last Completed Step",
+            "type": "integer"
+          },
+          "resumable_from_step": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumable From Step"
+          },
+          "run_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "site_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HarnessRunStatus",
+            "default": "running"
+          },
+          "total_input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Input Tokens",
+            "type": "integer"
+          },
+          "total_output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Output Tokens",
+            "type": "integer"
+          },
+          "total_steps_estimate": {
+            "default": 7,
+            "minimum": 1.0,
+            "title": "Total Steps Estimate",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "blueprint_id",
+          "site_id",
+          "started_at",
+          "updated_at"
+        ],
+        "title": "HarnessRunRecord",
+        "type": "object"
+      },
+      "HarnessRunStatus": {
+        "description": "Execution lifecycle state for an agentic generation run.",
+        "enum": [
+          "running",
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted"
+        ],
+        "title": "HarnessRunStatus",
+        "type": "string"
+      },
+      "HarnessTraceEvent": {
+        "additionalProperties": false,
+        "description": "Single real-time SSE trace event emitted by the Control Plane agentic harness.",
+        "properties": {
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "event_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HarnessEventKind"
+          },
+          "latency_ms": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "message": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Message",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "run_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step_index": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "step_name": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Step Name",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "run_id",
+          "seq",
+          "kind",
+          "timestamp"
+        ],
+        "title": "HarnessTraceEvent",
         "type": "object"
       },
       "HealthResponse": {
@@ -2086,6 +2881,27 @@
           "fallback": {
             "$ref": "#/components/schemas/FallbackPolicy"
           },
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
+          "guardrail_failure_policy": {
+            "$ref": "#/components/schemas/GuardrailFailurePolicy",
+            "default": "fail_open"
+          },
+          "guardrail_system1_enabled": {
+            "default": true,
+            "title": "Guardrail System1 Enabled",
+            "type": "boolean"
+          },
           "max_output_tokens": {
             "default": 1024,
             "maximum": 8192.0,
@@ -2103,6 +2919,11 @@
             "$ref": "#/components/schemas/ModelTier",
             "default": "low",
             "description": "Model tier selector: low (hydrogen default), mid (argon), high (carbon)."
+          },
+          "pass_images_at_runtime": {
+            "default": false,
+            "title": "Pass Images At Runtime",
+            "type": "boolean"
           },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
@@ -2149,6 +2970,37 @@
             ],
             "description": "Optional per-model thinking effort applied only when the selected model supports it."
           },
+          "reference_context_text": {
+            "anyOf": [
+              {
+                "maxLength": 16000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Context Text"
+          },
+          "reference_images": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Reference Images",
+            "type": "array"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
           "system_instructions": {
             "anyOf": [
               {
@@ -2160,6 +3012,18 @@
               }
             ],
             "title": "System Instructions"
+          },
+          "task_guardrail_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Guardrail Instructions"
           },
           "temperature": {
             "default": 0.2,
@@ -2377,6 +3241,62 @@
         "title": "ListPlansResponse",
         "type": "object"
       },
+      "ListRunsResponse": {
+        "additionalProperties": false,
+        "description": "Persisted agentic harness run history.",
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessRunRecord"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "ListRunsResponse",
+        "type": "object"
+      },
+      "ListSiteVersionsResponse": {
+        "additionalProperties": false,
+        "description": "Version snapshot catalog for a published website.",
+        "properties": {
+          "active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/SiteVersionSummary"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_id"
+        ],
+        "title": "ListSiteVersionsResponse",
+        "type": "object"
+      },
       "ListSitesResponse": {
         "additionalProperties": false,
         "description": "Paginated list of managed websites.",
@@ -2476,6 +3396,166 @@
         "title": "ModelTier",
         "type": "string"
       },
+      "MultimodalAttachment": {
+        "additionalProperties": false,
+        "description": "Image reference attached to Control Plane prompts or optional Data Plane runtime.",
+        "properties": {
+          "alt_text": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Alt Text",
+            "type": "string"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cdn Url"
+          },
+          "gcs_object_path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcs Object Path"
+          },
+          "inline_base64": {
+            "anyOf": [
+              {
+                "maxLength": 8000000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Base64"
+          },
+          "mime_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "source_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "mime_type"
+        ],
+        "title": "MultimodalAttachment",
+        "type": "object"
+      },
+      "PageBlockKind": {
+        "description": "Rendered page block kinds for hybrid free-form HTML + special React slots.",
+        "enum": [
+          "free_html",
+          "special_slot",
+          "sandbox_iframe"
+        ],
+        "title": "PageBlockKind",
+        "type": "string"
+      },
+      "PageBlockSpec": {
+        "additionalProperties": false,
+        "description": "Hybrid rendered block: sanitized free HTML/CSS, special React slot, or CSP sandbox iframe.",
+        "properties": {
+          "block_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Block Id",
+            "type": "string"
+          },
+          "component": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComponentSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "html_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Html I18N",
+            "type": "object"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageBlockKind"
+          },
+          "order": {
+            "minimum": 0.0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "sandbox_iframe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxIframeConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scoped_css": {
+            "default": "",
+            "maxLength": 32000,
+            "title": "Scoped Css",
+            "type": "string"
+          },
+          "slot_section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Section Id"
+          },
+          "source_section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Section Id"
+          }
+        },
+        "required": [
+          "block_id",
+          "kind",
+          "order"
+        ],
+        "title": "PageBlockSpec",
+        "type": "object"
+      },
       "PageSectionSpec": {
         "additionalProperties": false,
         "description": "Rendered page section with localized titles and validated components.",
@@ -2524,6 +3604,13 @@
         "additionalProperties": false,
         "description": "Routeable page within a published site.",
         "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/PageBlockSpec"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
           "meta_description_i18n": {
             "additionalProperties": {
               "type": "string"
@@ -2565,6 +3652,54 @@
           "meta_description_i18n"
         ],
         "title": "PageSpec",
+        "type": "object"
+      },
+      "ParseDesignMdRequest": {
+        "additionalProperties": false,
+        "description": "Input payload to parse a DESIGN.md or CSS tokens snippet into DesignTokens.",
+        "properties": {
+          "base_theme": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "raw_markdown": {
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Raw Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "raw_markdown"
+        ],
+        "title": "ParseDesignMdRequest",
+        "type": "object"
+      },
+      "ParseDesignMdResponse": {
+        "additionalProperties": false,
+        "description": "Extracted preview tokens and CSS custom properties from DESIGN.md.",
+        "properties": {
+          "design_tokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "extracted_vars_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Extracted Vars Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "design_tokens"
+        ],
+        "title": "ParseDesignMdResponse",
         "type": "object"
       },
       "PlanSiteRequest": {
@@ -2842,6 +3977,40 @@
             "title": "Has Published Site",
             "type": "boolean"
           },
+          "last_run_error": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Error"
+          },
+          "last_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Id"
+          },
+          "last_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "recommended_theme": {
             "$ref": "#/components/schemas/StyleTheme"
           },
@@ -2855,6 +4024,11 @@
             "title": "Site Id",
             "type": "string"
           },
+          "site_id_locked": {
+            "default": false,
+            "title": "Site Id Locked",
+            "type": "boolean"
+          },
           "site_title": {
             "title": "Site Title",
             "type": "string"
@@ -2864,6 +4038,16 @@
             "minimum": 0.0,
             "title": "Sources Count",
             "type": "integer"
+          },
+          "special_sections_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Special Sections Count",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus",
+            "default": "draft"
           },
           "subdomain": {
             "title": "Subdomain",
@@ -3018,6 +4202,18 @@
             "title": "Index Id",
             "type": "string"
           },
+          "section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
           "source_ids": {
             "items": {
               "type": "string"
@@ -3038,6 +4234,64 @@
           "collection_name"
         ],
         "title": "RagIndexConfig",
+        "type": "object"
+      },
+      "RagSectionConfig": {
+        "additionalProperties": false,
+        "description": "Isolated per-instance RAG assistant configuration with task-scoped guardrails.",
+        "properties": {
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
+          "guardrail_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Name"
+          },
+          "guardrail_failure_policy": {
+            "$ref": "#/components/schemas/GuardrailFailurePolicy",
+            "default": "fail_open"
+          },
+          "guardrail_system1_enabled": {
+            "default": true,
+            "title": "Guardrail System1 Enabled",
+            "type": "boolean"
+          },
+          "pass_images_at_runtime": {
+            "default": false,
+            "title": "Pass Images At Runtime",
+            "type": "boolean"
+          },
+          "rag_index_id": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Rag Index Id",
+            "type": "string"
+          },
+          "task_guardrail_instructions": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Task Guardrail Instructions",
+            "type": "string"
+          }
+        },
+        "title": "RagSectionConfig",
         "type": "object"
       },
       "RateLimitPolicy": {
@@ -3152,6 +4406,31 @@
         "title": "ResolveSiteResponse",
         "type": "object"
       },
+      "RestoreVersionResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after restoring a historical SiteSpec snapshot.",
+        "properties": {
+          "restored_from_version": {
+            "minimum": 1.0,
+            "title": "Restored From Version",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          }
+        },
+        "required": [
+          "site_id",
+          "restored_from_version",
+          "site_spec"
+        ],
+        "title": "RestoreVersionResponse",
+        "type": "object"
+      },
       "SandboxIframeConfig": {
         "additionalProperties": false,
         "description": "Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.",
@@ -3175,6 +4454,20 @@
           }
         },
         "title": "SandboxIframeConfig",
+        "type": "object"
+      },
+      "SaveDraftRequest": {
+        "additionalProperties": false,
+        "description": "Persist an editable v3 project blueprint draft without invoking any LLM.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "SaveDraftRequest",
         "type": "object"
       },
       "SecretProviderKey": {
@@ -3392,6 +4685,18 @@
         "additionalProperties": false,
         "description": "Batch request for temporary GCS PUT Signed URLs.",
         "properties": {
+          "blueprint_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blueprint Id"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/SignedUrlFileItem"
@@ -3400,6 +4705,11 @@
             "minItems": 1,
             "title": "Files",
             "type": "array"
+          },
+          "is_draft": {
+            "default": false,
+            "title": "Is Draft",
+            "type": "boolean"
           },
           "site_id": {
             "maxLength": 128,
@@ -3526,6 +4836,18 @@
             ],
             "title": "Creation Connection Name"
           },
+          "custom_design_md": {
+            "anyOf": [
+              {
+                "maxLength": 32000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Design Md"
+          },
           "decision_connection_id": {
             "anyOf": [
               {
@@ -3558,11 +4880,27 @@
             "$ref": "#/components/schemas/DeploymentTarget",
             "default": "gcp_primary"
           },
+          "design_tokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
           "estimated_monthly_cost_usd": {
             "default": 0.0,
             "minimum": 0.0,
             "title": "Estimated Monthly Cost Usd",
             "type": "number"
+          },
+          "general_instructions": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "General Instructions",
+            "type": "string"
+          },
+          "general_reference_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "General Reference Sources",
+            "type": "array"
           },
           "guardrail_connection_id": {
             "anyOf": [
@@ -3588,6 +4926,9 @@
             ],
             "title": "Guardrail Connection Name"
           },
+          "harness_limits": {
+            "$ref": "#/components/schemas/HarnessBudgetLimits"
+          },
           "inference_bindings": {
             "items": {
               "$ref": "#/components/schemas/InferenceBinding"
@@ -3595,9 +4936,43 @@
             "title": "Inference Bindings",
             "type": "array"
           },
+          "last_run_error": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Error"
+          },
+          "last_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Id"
+          },
+          "last_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "planner_rationale": {
+            "default": "",
             "maxLength": 4000,
-            "minLength": 1,
             "title": "Planner Rationale",
             "type": "string"
           },
@@ -3620,8 +4995,8 @@
             "type": "array"
           },
           "site_description": {
+            "default": "",
             "maxLength": 1000,
-            "minLength": 1,
             "title": "Site Description",
             "type": "string"
           },
@@ -3630,6 +5005,11 @@
             "minLength": 1,
             "title": "Site Id",
             "type": "string"
+          },
+          "site_id_locked": {
+            "default": false,
+            "title": "Site Id Locked",
+            "type": "boolean"
           },
           "site_title": {
             "maxLength": 200,
@@ -3643,6 +5023,17 @@
             },
             "title": "Sources",
             "type": "array"
+          },
+          "special_sections": {
+            "items": {
+              "$ref": "#/components/schemas/SpecialSectionSpec"
+            },
+            "title": "Special Sections",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus",
+            "default": "draft"
           },
           "subdomain": {
             "maxLength": 63,
@@ -3701,8 +5092,6 @@
           "site_id",
           "subdomain",
           "site_title",
-          "site_description",
-          "planner_rationale",
           "created_at",
           "updated_at"
         ],
@@ -4107,6 +5496,48 @@
         "title": "SiteSummary",
         "type": "object"
       },
+      "SiteVersionSummary": {
+        "additionalProperties": false,
+        "description": "Compact snapshot descriptor for published SiteSpec version history & rollback.",
+        "properties": {
+          "change_summary": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Change Summary",
+            "type": "string"
+          },
+          "is_active": {
+            "default": false,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "spec_id": {
+            "title": "Spec Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spec_id",
+          "version",
+          "status",
+          "published_at"
+        ],
+        "title": "SiteVersionSummary",
+        "type": "object"
+      },
       "SourceType": {
         "description": "Supported heterogeneous context source types ingested from Flutter Admin.",
         "enum": [
@@ -4119,6 +5550,97 @@
         "title": "SourceType",
         "type": "string"
       },
+      "SpecialSectionKind": {
+        "description": "Repeatable special section types in the unified v3 studio editor.",
+        "enum": [
+          "catalog",
+          "evaluator",
+          "rag",
+          "sync_sources"
+        ],
+        "title": "SpecialSectionKind",
+        "type": "string"
+      },
+      "SpecialSectionSpec": {
+        "additionalProperties": false,
+        "description": "Repeatable special section configured in Block 4 of the unified v3 studio.",
+        "properties": {
+          "catalog_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evaluator_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluatorSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instructions": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SpecialSectionKind"
+          },
+          "rag_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RagSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Reference Sources",
+            "type": "array"
+          },
+          "section_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Section Id",
+            "type": "string"
+          },
+          "sync_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncSourcesSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section_id",
+          "kind"
+        ],
+        "title": "SpecialSectionSpec",
+        "type": "object"
+      },
       "StorageStrategy": {
         "description": "Data persistence strategy chosen during /plan.",
         "enum": [
@@ -4130,14 +5652,30 @@
         "type": "string"
       },
       "StyleTheme": {
-        "description": "Styles Refero design token presets for Astro + React output.",
+        "description": "Curated visual design token presets for Astro + React output.",
         "enum": [
           "minimal",
           "terminal",
           "bento",
-          "brutalist"
+          "brutalist",
+          "obsidian",
+          "editorial",
+          "swiss",
+          "nordic"
         ],
         "title": "StyleTheme",
+        "type": "string"
+      },
+      "SyncInterval": {
+        "description": "Automatic surgical patch schedule for Sync Sources sections.",
+        "enum": [
+          "manual",
+          "6h",
+          "12h",
+          "24h",
+          "7d"
+        ],
+        "title": "SyncInterval",
         "type": "string"
       },
       "SyncSiteRequest": {
@@ -4203,6 +5741,74 @@
           "synced_at"
         ],
         "title": "SyncSiteResponse",
+        "type": "object"
+      },
+      "SyncSourcesSectionConfig": {
+        "additionalProperties": false,
+        "description": "Special URLs/GitHub sources polled periodically for surgical LLM web patches.",
+        "properties": {
+          "last_patched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Patched At"
+          },
+          "max_patches_per_day": {
+            "default": 3,
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "Max Patches Per Day",
+            "type": "integer"
+          },
+          "next_sync_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Sync At"
+          },
+          "patches_day_utc": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patches Day Utc"
+          },
+          "patches_today": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Patches Today",
+            "type": "integer"
+          },
+          "source_urls": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Source Urls",
+            "type": "array"
+          },
+          "sync_interval": {
+            "$ref": "#/components/schemas/SyncInterval",
+            "default": "manual"
+          }
+        },
+        "title": "SyncSourcesSectionConfig",
         "type": "object"
       },
       "UpdateSiteStateRequest": {
@@ -4558,6 +6164,16 @@
             ],
             "title": "Generated Text"
           },
+          "global_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlobalDecisionScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input_tokens": {
             "default": 0,
             "minimum": 0.0,
@@ -4777,6 +6393,53 @@
           }
         ],
         "summary": "Inject Controlled 500 Fault for Chaos Engineering",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/design-tokens/parse": {
+      "post": {
+        "description": "Extract hex colors, typography, radius, and custom CSS variables at 0 LLM tokens.",
+        "operationId": "parse_design_md_api_v1_admin_design_tokens_parse_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseDesignMdRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseDesignMdResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Parse DESIGN.md / CSS Variables into DesignTokens",
         "tags": [
           "Control Plane (Admin)"
         ]
@@ -5113,6 +6776,296 @@
           }
         ],
         "summary": "Duplicate Persisted SiteBlueprint",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/projects/apply-config": {
+      "post": {
+        "description": "Apply theme, connections, rate limit, guardrails, and manual catalog changes at 0 tokens.",
+        "operationId": "apply_project_config_no_ai_api_v1_admin_projects_apply_config_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyConfigNoAiRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyConfigNoAiResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Apply Safe Configuration Changes Without AI",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/projects/draft": {
+      "post": {
+        "description": "Persist or update a SiteBlueprint draft in Firestore at 0 LLM tokens.",
+        "operationId": "save_project_draft_api_v1_admin_projects_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteBlueprint"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Project Draft Blueprint",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/projects/run": {
+      "post": {
+        "description": "Save draft and stream real-time SSE trace events across the bounded 7-step harness.",
+        "operationId": "run_project_harness_api_v1_admin_projects_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarnessExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Execute Unified Agentic Harness (SSE)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/runs": {
+      "get": {
+        "description": "Return recent HarnessRunRecord executions optionally filtered by site_id.",
+        "operationId": "list_harness_runs_api_v1_admin_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListRunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Harness Executions",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/runs/{run_id}": {
+      "get": {
+        "description": "Fetch full trace events and checkpoint state for a single harness run.",
+        "operationId": "get_harness_run_api_v1_admin_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessRunRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Harness Execution Trace",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a running agentic harness execution cleanly while preserving the saved draft.",
+        "operationId": "cancel_harness_run_api_v1_admin_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Active Harness Run",
         "tags": [
           "Control Plane (Admin)"
         ]
@@ -5700,7 +7653,7 @@
     },
     "/api/v1/admin/sites/{site_id}/export.zip": {
       "get": {
-        "description": "Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip.",
+        "description": "Package SiteSpec, dynamic collections, and design tokens assets into a portable .zip.",
         "operationId": "export_site_zip_admin_api_v1_admin_sites__site_id__export_zip_get",
         "parameters": [
           {
@@ -5853,6 +7806,160 @@
           }
         ],
         "summary": "Trigger ETag/SHA-256 Sync",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/versions": {
+      "get": {
+        "description": "Return the retained published SiteSpec versions (up to 10) for rollback.",
+        "operationId": "list_site_versions_api_v1_admin_sites__site_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSiteVersionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Published SiteSpec Version History",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Rollback a published site to an earlier SiteSpec snapshot without invoking LLMs.",
+        "operationId": "restore_site_version_api_v1_admin_sites__site_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Historical SiteSpec Version",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sync/dispatch": {
+      "post": {
+        "description": "Poll due sync_sources sections across published sites and apply surgical LLM patches.",
+        "operationId": "dispatch_due_syncs_api_v1_admin_sync_dispatch_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchSyncResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dispatch Due Sync Sources Across Sites",
         "tags": [
           "Control Plane (Admin)"
         ]

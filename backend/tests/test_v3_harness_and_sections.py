@@ -1,0 +1,683 @@
+"""Tests for Bloque 2: SSE agentic harness, checkpoints, nh3 sanitizer, DESIGN.md, isolated RAG & Global Score."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.core.exceptions import ProviderExecutionError
+from app.main import create_app
+from app.schemas.blueprint import (
+    CatalogManualItem,
+    CatalogSectionConfig,
+    ContextSource,
+    DesignTokens,
+    EvaluatorCriterionSpec,
+    EvaluatorSectionConfig,
+    HarnessBudgetLimits,
+    RagSectionConfig,
+    SiteBlueprint,
+    SpecialSectionSpec,
+)
+from app.schemas.common import (
+    CatalogMode,
+    DecisionProvider,
+    DecisionQuestionType,
+    DeploymentTarget,
+    GenerativeProvider,
+    GuardrailFailurePolicy,
+    HarnessEventKind,
+    HarnessRunStatus,
+    LocaleCode,
+    PageBlockKind,
+    SourceType,
+    SpecialSectionKind,
+    StyleTheme,
+)
+from app.schemas.inference import DecisionQuestionSpec
+from app.services.guardrail_service import DataPlaneGuardrailService
+from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
+from tests.helpers import FakeCreationController, install_fake_creation_llm
+
+
+def _make_settings() -> Settings:
+    return Settings(
+        app_env="test",
+        mcp_admin_token="test-admin-secret",
+        gemini_api_key="test-gemini-key",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+    )
+
+
+def _auth_headers(token: str = "test-admin-secret") -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _parse_sse_events(lines: list[str]) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for line in lines:
+        if line.startswith("data: "):
+            events.append(json.loads(line[6:]))
+    return events
+
+
+def _sample_v3_blueprint(
+    *,
+    site_id: str = "v3-studio-site",
+    blueprint_id: str = "bp-v3-studio",
+    max_steps: int = 12,
+    general_instructions: str = "Crea una web técnica limpia sobre sistemas serverless.",
+) -> SiteBlueprint:
+    return SiteBlueprint(
+        blueprint_id=blueprint_id,
+        site_id=site_id,
+        subdomain=site_id,
+        site_title="V3 Studio Demo",
+        site_description="Unified 1-step site demo",
+        general_instructions=general_instructions,
+        recommended_theme=StyleTheme.BENTO,
+        design_tokens=DesignTokens(theme=StyleTheme.BENTO),
+        deployment_target=DeploymentTarget.HYBRID_LOAD_BALANCED,
+        supported_locales=[LocaleCode.ES, LocaleCode.EN],
+        default_locale=LocaleCode.ES,
+        visitor_rate_limit_per_min=30,
+        harness_limits=HarnessBudgetLimits(
+            max_steps=max_steps,
+            max_total_tokens=180000,
+            max_duration_seconds=300,
+            max_repair_attempts=1,
+        ),
+        special_sections=[
+            SpecialSectionSpec(
+                section_id="cat-manual",
+                kind=SpecialSectionKind.CATALOG,
+                title="Proyectos Destacados",
+                instructions="Lista manual de proyectos",
+                catalog_config=CatalogSectionConfig(
+                    mode=CatalogMode.MANUAL,
+                    collection_name="manual_projects",
+                    manual_items=[
+                        CatalogManualItem(
+                            item_id="proj-1",
+                            title="Cloud Run Zero-Cost",
+                            description="API serverless con escala a cero",
+                            tags=["gcp", "cloud-run"],
+                            media_ref=ContextSource(
+                                source_id="img-m1",
+                                source_type=SourceType.MEDIA_ASSET,
+                                uri_or_ref="https://storage.googleapis.com/demo/arch.png",
+                                title="Diagrama Arquitectura",
+                                metadata={"mime_type": "image/png", "cdn_url": "https://storage.googleapis.com/demo/arch.png"},
+                            ),
+                            link_url="https://example.org/cloud-run",
+                        )
+                    ],
+                ),
+            ),
+            SpecialSectionSpec(
+                section_id="cat-auto",
+                kind=SpecialSectionKind.CATALOG,
+                title="Galería IA",
+                instructions="Empareja las imágenes subidas en ítems descriptivos.",
+                catalog_config=CatalogSectionConfig(
+                    mode=CatalogMode.AI_AUTO,
+                    collection_name="ai_gallery",
+                    media_sources=[
+                        ContextSource(
+                            source_id="media-a1",
+                            source_type=SourceType.MEDIA_ASSET,
+                            uri_or_ref="https://storage.googleapis.com/demo/photo.png",
+                            title="Showcase Photo",
+                            metadata={"mime_type": "image/png", "cdn_url": "https://storage.googleapis.com/demo/photo.png"},
+                        )
+                    ],
+                ),
+            ),
+            SpecialSectionSpec(
+                section_id="eval-fit",
+                kind=SpecialSectionKind.EVALUATOR,
+                title="Evaluador de Encaje",
+                instructions="Evalúa propuestas frente a arquitectura serverless.",
+                reference_sources=[
+                    ContextSource(
+                        source_id="eval-ref-1",
+                        source_type=SourceType.RAW_TEXT,
+                        uri_or_ref="Requisitos mínimos: FastAPI, Firestore Native, presupuesto $0/mes.",
+                        title="Criterios Técnicos",
+                    )
+                ],
+                evaluator_config=EvaluatorSectionConfig(
+                    decisions_prompt="Comprueba mínimos y puntúa encaje global.",
+                    criteria=[
+                        EvaluatorCriterionSpec(
+                            question=DecisionQuestionSpec(
+                                question_id="meets_baseline",
+                                type=DecisionQuestionType.NOUL,
+                                label="Cumple mínimos",
+                                instructions="Comprueba requisitos mínimos.",
+                                noul_true_description="Cumple mínimos",
+                                noul_false_description="No cumple",
+                            ),
+                            weight=1.0,
+                        ),
+                        EvaluatorCriterionSpec(
+                            question=DecisionQuestionSpec(
+                                question_id="overall_fit",
+                                type=DecisionQuestionType.SCORE,
+                                label="Encaje global",
+                                instructions="Evalúa el encaje global.",
+                                score_criteria=["Bajo", "Medio", "Alto"],
+                            ),
+                            weight=2.0,
+                        ),
+                    ],
+                    pass_images_at_runtime=False,
+                ),
+            ),
+            SpecialSectionSpec(
+                section_id="rag-alpha",
+                kind=SpecialSectionKind.RAG,
+                title="Asistente Alpha",
+                instructions="Responde únicamente sobre Kubernetes GKE Autopilot.",
+                reference_sources=[
+                    ContextSource(
+                        source_id="alpha-doc",
+                        source_type=SourceType.RAW_TEXT,
+                        uri_or_ref="ALPHATOKEN_991: Guía exclusiva de GKE Autopilot y Workload Identity.",
+                        title="Doc Alpha",
+                    )
+                ],
+                rag_config=RagSectionConfig(
+                    rag_index_id="rag_alpha",
+                    task_guardrail_instructions="Solo preguntas sobre GKE Autopilot.",
+                    guardrail_system1_enabled=True,
+                    guardrail_failure_policy=GuardrailFailurePolicy.FAIL_OPEN,
+                ),
+            ),
+            SpecialSectionSpec(
+                section_id="rag-beta",
+                kind=SpecialSectionKind.RAG,
+                title="Asistente Beta",
+                instructions="Responde únicamente sobre Terraform Cloud Run.",
+                reference_sources=[
+                    ContextSource(
+                        source_id="beta-doc",
+                        source_type=SourceType.RAW_TEXT,
+                        uri_or_ref="BETATOKEN_772: Módulos de Terraform para Cloud Run y Secret Manager.",
+                        title="Doc Beta",
+                    )
+                ],
+                rag_config=RagSectionConfig(
+                    rag_index_id="rag_beta",
+                    task_guardrail_instructions="Solo preguntas sobre módulos Terraform Cloud Run.",
+                    guardrail_system1_enabled=True,
+                    guardrail_failure_policy=GuardrailFailurePolicy.FAIL_OPEN,
+                ),
+            ),
+        ],
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+
+def test_html_and_css_sanitizer_strips_xss_and_scopes_css() -> None:
+    """nh3 strips dangerous HTML/scripts while keeping semantic tags, and CSS rules stay block-scoped."""
+    dirty_html = (
+        '<section class="awb-hero" onclick="alert(1)">'
+        '<h1>Título Seguro</h1>'
+        '<script>fetch("https://evil.test")</script>'
+        '<a href="javascript:alert(2)" target="_blank">Mal Link</a>'
+        '<a href="https://example.org" target="_blank">Good Link</a>'
+        "</section>"
+    )
+    cleaned_html = sanitize_free_html(dirty_html)
+    assert "<script" not in cleaned_html
+    assert "onclick" not in cleaned_html
+    assert "javascript:" not in cleaned_html
+    assert "awb-hero" in cleaned_html
+    assert "https://example.org" in cleaned_html
+
+    dirty_css = (
+        '@import url("https://evil.test/steal.css");\n'
+        ".awb-hero { background: var(--awb-surface); }\n"
+        ".awb-badge, h1 { color: var(--awb-primary); behavior: url(evil.htc); }"
+    )
+    scoped = sanitize_scoped_css(dirty_css, "hero-1")
+    assert "@import" not in scoped
+    assert "behavior:" not in scoped.lower()
+    assert '[data-awb-block="hero-1"] .awb-hero' in scoped
+    assert '[data-awb-block="hero-1"] .awb-badge' in scoped
+    assert '[data-awb-block="hero-1"] h1' in scoped
+
+
+def test_parse_design_md_and_draft_signed_urls() -> None:
+    """Parse generic DESIGN.md CSS variables at 0 tokens and scope draft uploads to drafts/{bp_id}/."""
+    app = create_app(_make_settings())
+    client = TestClient(app)
+
+    parse_resp = client.post(
+        "/api/v1/admin/design-tokens/parse",
+        headers=_auth_headers(),
+        json={
+            "base_theme": "minimal",
+            "raw_markdown": (
+                "# Custom System\n"
+                "```css\n"
+                ":root {\n"
+                "  --awb-primary: #3b82f6;\n"
+                "  --awb-accent: #10b981;\n"
+                "  --awb-bg: #0f172a;\n"
+                "  --awb-surface: #1e293b;\n"
+                "  --awb-radius: 14px;\n"
+                "  --brand-glow: #38bdf8;\n"
+                "}\n"
+                "```\n"
+                "Heading Font: Space Grotesk\n"
+                "Body Font: Inter\n"
+            ),
+        },
+    )
+    assert parse_resp.status_code == 200
+    parsed = parse_resp.json()
+    tokens = parsed["design_tokens"]
+    assert tokens["primary_color"].upper() == "#3B82F6"
+    assert tokens["background_color"].upper() == "#0F172A"
+    assert tokens["color_scheme"] == "dark"
+    assert tokens["border_radius_px"] == 14
+    assert tokens["font_heading"] == "Space Grotesk"
+    assert tokens["custom_css_vars"]["--brand-glow"] == "#38bdf8"
+
+    signed_resp = client.post(
+        "/api/v1/admin/media/signed-url",
+        headers=_auth_headers(),
+        json={
+            "site_id": "v3-draft-site",
+            "blueprint_id": "bp-draft-42",
+            "is_draft": True,
+            "files": [
+                {
+                    "filename": "Hero Diagram.png",
+                    "content_type": "image/png",
+                    "size_bytes": 1024,
+                }
+            ],
+        },
+    )
+    assert signed_resp.status_code == 200
+    target = signed_resp.json()["targets"][0]
+    assert target["gcs_object_path"].startswith("drafts/bp-draft-42/")
+
+
+@pytest.mark.asyncio
+async def test_sse_harness_happy_path_isolated_rag_global_evaluator_and_mcp() -> None:
+    """Verify full 7-step SSE run, hybrid blocks, isolated RAG sections, weighted global score & MCP trace."""
+    app = create_app(_make_settings())
+    install_fake_creation_llm(app.state.dual_gateway)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint()
+    draft_resp = client.post(
+        "/api/v1/admin/projects/draft",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    )
+    assert draft_resp.status_code == 200
+    assert client.get(f"/api/v1/sites/{bp.site_id}/spec").status_code == 404
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as stream_resp:
+        assert stream_resp.status_code == 200
+        raw_lines = [line for line in stream_resp.iter_lines()]
+
+    events = _parse_sse_events(raw_lines)
+    kinds = [e["kind"] for e in events]
+    assert HarnessEventKind.RUN_STARTED.value in kinds
+    assert HarnessEventKind.CHECKPOINT_SAVED.value in kinds
+    assert kinds[-1] == HarnessEventKind.RUN_COMPLETED.value
+    completed_event = events[-1]
+    assert completed_event["details"]["version"] == 1
+
+    # Blueprint is now locked and saved
+    bp_resp = client.get(f"/api/v1/admin/plans/{bp.blueprint_id}", headers=_auth_headers())
+    assert bp_resp.status_code == 200
+    assert bp_resp.json()["site_id_locked"] is True
+    assert bp_resp.json()["last_run_status"] == HarnessRunStatus.COMPLETED.value
+
+    # SiteSpec has hybrid free_html + special_slot blocks
+    spec_resp = client.get(f"/api/v1/sites/{bp.site_id}/spec")
+    assert spec_resp.status_code == 200
+    spec_data = spec_resp.json()
+    blocks = spec_data["pages"][0]["blocks"]
+    block_kinds = [b["kind"] for b in blocks]
+    assert PageBlockKind.FREE_HTML.value in block_kinds
+    assert block_kinds.count(PageBlockKind.SPECIAL_SLOT.value) == 5
+
+    # Manual & AI_AUTO collections populated
+    manual_col = client.get(f"/api/v1/sites/{bp.site_id}/collections/manual_projects")
+    assert manual_col.status_code == 200
+    assert manual_col.json()["items"][0]["title"] == "Cloud Run Zero-Cost"
+
+    auto_col = client.get(f"/api/v1/sites/{bp.site_id}/collections/ai_gallery")
+    assert auto_col.status_code == 200
+    assert len(auto_col.json()["items"]) >= 1
+
+    # Weighted Evaluator Global Score returned by Data Plane
+    eval_resp = client.post(
+        f"/api/v1/sites/{bp.site_id}/ai-action",
+        json={
+            "widget_id": "eval-fit",
+            "locale": "es",
+            "input_text": "Propuesta con FastAPI y Firestore en Free Tier.",
+        },
+    )
+    assert eval_resp.status_code == 200
+    eval_json = eval_resp.json()
+    assert eval_json["global_score"] is not None
+    assert eval_json["global_score"]["criteria_count"] == 2
+    assert eval_json["global_score"]["total_weight"] == pytest.approx(3.0)
+    assert 0.0 <= eval_json["global_score"]["percentage"] <= 100.0
+
+    # Strict RAG isolation by section_id
+    alpha_chunks = await app.state.rag_service.query(
+        bp.site_id, "ALPHATOKEN_991 BETATOKEN_772", section_id="rag-alpha"
+    )
+    beta_chunks = await app.state.rag_service.query(
+        bp.site_id, "ALPHATOKEN_991 BETATOKEN_772", section_id="rag-beta"
+    )
+    assert any("ALPHATOKEN_991" in c for c in alpha_chunks)
+    assert not any("BETATOKEN_772" in c for c in alpha_chunks)
+    assert any("BETATOKEN_772" in c for c in beta_chunks)
+    assert not any("ALPHATOKEN_991" in c for c in beta_chunks)
+
+    # FastMCP get_run_trace and section-isolated query_site_rag over /mcp/sse
+    trace_resp = client.post(
+        "/mcp/sse",
+        headers=_auth_headers(),
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "get_run_trace", "arguments": {"site_id": bp.site_id}},
+        },
+    )
+    assert trace_resp.status_code == 200
+    trace_payload = trace_resp.json()["result"]["structuredContent"]
+    assert trace_payload["site_id"] == bp.site_id
+    assert trace_payload["status"] == HarnessRunStatus.COMPLETED.value
+    assert len(trace_payload["events"]) >= 5
+
+    rag_mcp_resp = client.post(
+        "/mcp/sse",
+        headers=_auth_headers(),
+        json={
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "query_site_rag",
+                "arguments": {
+                    "site_id": bp.site_id,
+                    "query": "ALPHATOKEN_991",
+                    "top_k": 3,
+                    "section_id": "rag-alpha",
+                },
+            },
+        },
+    )
+    assert rag_mcp_resp.status_code == 200
+    assert any(
+        "ALPHATOKEN_991" in c
+        for c in rag_mcp_resp.json()["result"]["structuredContent"]["result"]
+    )
+
+
+def test_harness_layout_repair_and_failure_preserves_live_site() -> None:
+    """Verify structural repair_attempt triggers on missing slot, and LLM outage preserves v1 live site + draft."""
+    settings = _make_settings()
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    telegram_calls: list[dict[str, str]] = []
+
+    async def _fake_fail_notify(
+        *, site_id: str, run_id: str, step_name: str, error_message: str
+    ) -> bool:
+        telegram_calls.append(
+            {"site_id": site_id, "run_id": run_id, "step_name": step_name, "error": error_message}
+        )
+        return True
+
+    app.state.telegram_notifier.notify_harness_failed = _fake_fail_notify  # type: ignore[method-assign]
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="repair-demo-site", blueprint_id="bp-repair-demo")
+    # Force harness-design to drop all special_slot blocks so step 3 triggers repair_attempt
+    ctrl.raw_override_by_widget["harness-design"] = json.dumps(
+        {
+            "i18n": {
+                "es": {"site_title": "Test", "hero_headline": "H", "hero_subtitle": "S", "meta_description": "M"},
+                "en": {"site_title": "Test", "hero_headline": "H", "hero_subtitle": "S", "meta_description": "M"},
+            },
+            "blocks": [
+                {
+                    "block_id": "only-hero",
+                    "kind": "free_html",
+                    "html_i18n": {"es": "<div class='awb-hero'>Hi</div>", "en": "<div class='awb-hero'>Hi</div>"},
+                }
+            ],
+        }
+    )
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert any(e["kind"] == HarnessEventKind.REPAIR_ATTEMPT.value for e in events)
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+
+    # Now edit instructions on the draft and simulate failure on harness-design -> v1 stays live!
+    ctrl.raw_override_by_widget.pop("harness-design", None)
+    ctrl.fail_on_widgets.add("harness-design")
+    edited_bp = bp.model_copy(update={"general_instructions": "Nueva instrucción v2 que fallará."})
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": edited_bp.model_dump(mode="json")},
+    ) as fail_resp:
+        fail_events = _parse_sse_events([ln for ln in fail_resp.iter_lines()])
+
+    assert fail_events[-1]["kind"] == HarnessEventKind.ERROR.value
+    assert len(telegram_calls) == 1
+    assert telegram_calls[0]["site_id"] == bp.site_id
+
+    # Draft retains failed edit + run status
+    saved_bp = client.get(f"/api/v1/admin/plans/{bp.blueprint_id}", headers=_auth_headers()).json()
+    assert saved_bp["general_instructions"] == "Nueva instrucción v2 que fallará."
+    assert saved_bp["last_run_status"] == HarnessRunStatus.FAILED.value
+
+    # Previously published v1 site stays untouched!
+    live_spec = client.get(f"/api/v1/sites/{bp.site_id}/spec").json()
+    assert live_spec["version"] == 1
+
+
+def test_budget_halt_and_resume_from_checkpoint() -> None:
+    """Tight step budget halts cleanly with saved checkpoint; resume finishes from step N."""
+    app = create_app(_make_settings())
+    install_fake_creation_llm(app.state.dual_gateway)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="resume-demo", blueprint_id="bp-resume", max_steps=2)
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.ERROR.value
+    failed_run_id = events[-1]["details"]["run_id"]
+    run_detail = client.get(f"/api/v1/admin/runs/{failed_run_id}", headers=_auth_headers()).json()
+    assert run_detail["status"] == HarnessRunStatus.FAILED.value
+    assert run_detail["last_completed_step"] == 2
+    assert run_detail["resumable_from_step"] == 3
+
+    # Raise budget & resume from checkpoint step 3
+    resumed_bp = bp.model_copy(
+        update={"harness_limits": HarnessBudgetLimits(max_steps=12, max_total_tokens=180000)}
+    )
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={
+            "blueprint": resumed_bp.model_dump(mode="json"),
+            "resume_from_run_id": failed_run_id,
+            "resume_from_step": 3,
+        },
+    ) as res_resp:
+        res_events = _parse_sse_events([ln for ln in res_resp.iter_lines()])
+
+    assert res_events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    step_started_indices = [
+        e["step_index"] for e in res_events if e["kind"] == HarnessEventKind.STEP_STARTED.value
+    ]
+    assert step_started_indices[0] == 3
+
+    completed_run_id = res_events[-1]["details"]["run_id"]
+    cancel_resp = client.post(
+        f"/api/v1/admin/runs/{completed_run_id}/cancel",
+        headers=_auth_headers(),
+    )
+    assert cancel_resp.status_code == 200
+    assert cancel_resp.json()["run_id"] == completed_run_id
+    assert cancel_resp.json()["status"] == HarnessRunStatus.COMPLETED.value
+
+
+def test_apply_config_no_ai_version_rollback_and_guardrail_policies() -> None:
+    """0-token config apply updates theme/manual catalog, rejects AI changes with 422, and restores v1."""
+    app = create_app(_make_settings())
+    ctrl = install_fake_creation_llm(app.state.dual_gateway)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="config-no-ai-site", blueprint_id="bp-config-no-ai")
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        list(resp.iter_lines())
+
+    calls_after_publish = len(ctrl.calls)
+
+    # Safe edits: change theme + rate limit + add manual item (0 LLM tokens)
+    updated_sections = list(bp.special_sections)
+    updated_sections[0] = updated_sections[0].model_copy(
+        update={
+            "catalog_config": CatalogSectionConfig(
+                mode=CatalogMode.MANUAL,
+                collection_name="manual_projects",
+                manual_items=[
+                    CatalogManualItem(
+                        item_id="proj-2",
+                        title="Manual Item v2",
+                        description="Updated at 0 tokens",
+                        tags=["zero-token"],
+                    )
+                ],
+            )
+        }
+    )
+    safe_bp = bp.model_copy(
+        update={
+            "recommended_theme": StyleTheme.OBSIDIAN,
+            "visitor_rate_limit_per_min": 60,
+            "special_sections": updated_sections,
+        }
+    )
+    cfg_resp = client.post(
+        "/api/v1/admin/projects/apply-config",
+        headers=_auth_headers(),
+        json={"blueprint": safe_bp.model_dump(mode="json")},
+    )
+    assert cfg_resp.status_code == 200
+    assert len(ctrl.calls) == calls_after_publish
+    assert cfg_resp.json()["version"] == 2
+    assert cfg_resp.json()["site_spec"]["design_tokens"]["theme"] == StyleTheme.OBSIDIAN.value
+
+    # Changing general instructions without AI must fail with HTTP 422 requires_ai_regeneration
+    unsafe_bp = safe_bp.model_copy(update={"general_instructions": "Rewrite everything!"})
+    rej_resp = client.post(
+        "/api/v1/admin/projects/apply-config",
+        headers=_auth_headers(),
+        json={"blueprint": unsafe_bp.model_dump(mode="json")},
+    )
+    assert rej_resp.status_code == 422
+    assert rej_resp.json()["error"] == "requires_ai_regeneration"
+
+    # Version history & restore to v1 at 0 tokens
+    versions_resp = client.get(
+        f"/api/v1/admin/sites/{bp.site_id}/versions", headers=_auth_headers()
+    )
+    assert versions_resp.status_code == 200
+    assert versions_resp.json()["active_version"] == 2
+    assert len(versions_resp.json()["versions"]) == 2
+
+    restore_resp = client.post(
+        f"/api/v1/admin/sites/{bp.site_id}/versions/1/restore", headers=_auth_headers()
+    )
+    assert restore_resp.status_code == 200
+    assert restore_resp.json()["site_spec"]["design_tokens"]["theme"] == StyleTheme.BENTO.value
+    assert len(ctrl.calls) == calls_after_publish
+
+
+@pytest.mark.asyncio
+async def test_task_scoped_guardrail_fail_open_vs_fail_closed() -> None:
+    """Verify fail_open allows vs fail_closed blocks when System 1 guardrail provider errors."""
+    app = create_app(_make_settings())
+    gateway = app.state.dual_gateway
+
+    async def _failing_decision(_req: Any) -> Any:
+        raise ProviderExecutionError("Decision engine unreachable")
+
+    gateway.evaluate_decision = _failing_decision  # type: ignore[method-assign]
+
+    open_dec = await DataPlaneGuardrailService.screen_with_system1(
+        gateway,
+        app.state.secret_vault_service,
+        site_id="s1",
+        guardrail_connection_id=None,
+        visitor_text="¿Cómo funciona GKE Autopilot?",
+        task_instructions="Solo preguntas sobre GKE Autopilot.",
+        failure_policy=GuardrailFailurePolicy.FAIL_OPEN,
+    )
+    assert not open_dec.blocked
+
+    closed_dec = await DataPlaneGuardrailService.screen_with_system1(
+        gateway,
+        app.state.secret_vault_service,
+        site_id="s1",
+        guardrail_connection_id=None,
+        visitor_text="¿Cómo funciona GKE Autopilot?",
+        task_instructions="Solo preguntas sobre GKE Autopilot.",
+        failure_policy=GuardrailFailurePolicy.FAIL_CLOSED,
+    )
+    assert closed_dec.blocked is True
+    assert "fail_closed" in closed_dec.reason

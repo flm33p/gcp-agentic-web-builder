@@ -8,26 +8,14 @@ from pydantic import Field
 from app.schemas.blueprint import FirestoreCollectionSchema, RagIndexConfig
 from app.schemas.common import (
     DeploymentTarget,
+    DesignTokens,
     InferenceEngineType,
     LocaleCode,
+    PageBlockKind,
     SiteStatus,
     StrictBaseModel,
-    StyleTheme,
 )
 from app.schemas.inference import InferenceBinding
-
-
-class DesignTokens(StrictBaseModel):
-    """Styles Refero visual token configuration shared with Astro + Tailwind."""
-
-    theme: StyleTheme = Field(default=StyleTheme.BENTO)
-    primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
-    accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
-    background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
-    surface_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
-    font_heading: str = Field(default="Inter", max_length=128)
-    font_body: str = Field(default="Inter", max_length=128)
-    border_radius_px: int = Field(default=12, ge=0, le=32)
 
 
 class MediaAssetRef(StrictBaseModel):
@@ -73,6 +61,20 @@ class PageSectionSpec(StrictBaseModel):
     components: list[ComponentSpec] = Field(default_factory=list)
 
 
+class PageBlockSpec(StrictBaseModel):
+    """Hybrid rendered block: sanitized free HTML/CSS, special React slot, or CSP sandbox iframe."""
+
+    block_id: str = Field(..., min_length=1, max_length=128)
+    kind: PageBlockKind
+    order: int = Field(..., ge=0)
+    source_section_id: str | None = Field(default=None, max_length=128)
+    html_i18n: dict[str, str] = Field(default_factory=dict)
+    scoped_css: str = Field(default="", max_length=32000)
+    slot_section_id: str | None = Field(default=None, max_length=128)
+    component: ComponentSpec | None = Field(default=None)
+    sandbox_iframe: SandboxIframeConfig | None = Field(default=None)
+
+
 class PageSpec(StrictBaseModel):
     """Routeable page within a published site."""
 
@@ -81,6 +83,18 @@ class PageSpec(StrictBaseModel):
     title_i18n: dict[str, str]
     meta_description_i18n: dict[str, str]
     sections: list[PageSectionSpec] = Field(default_factory=list)
+    blocks: list[PageBlockSpec] = Field(default_factory=list)
+
+
+class SiteVersionSummary(StrictBaseModel):
+    """Compact snapshot descriptor for published SiteSpec version history & rollback."""
+
+    spec_id: str
+    version: int = Field(..., ge=1)
+    status: SiteStatus
+    published_at: datetime
+    change_summary: str = Field(default="", max_length=500)
+    is_active: bool = Field(default=False)
 
 
 class ExportConfig(StrictBaseModel):
@@ -143,4 +157,18 @@ class SiteSpec(StrictBaseModel):
     i18n_dictionary: dict[str, dict[str, str]] = Field(default_factory=dict)
     export_config: ExportConfig = Field(default_factory=ExportConfig)
     published_at: datetime
+
+
+__all__ = [
+    "ComponentSpec",
+    "DesignTokens",
+    "ExportConfig",
+    "MediaAssetRef",
+    "PageBlockSpec",
+    "PageSectionSpec",
+    "PageSpec",
+    "SandboxIframeConfig",
+    "SiteSpec",
+    "SiteVersionSummary",
+]
 

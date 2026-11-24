@@ -69,26 +69,28 @@ export function SemaphoreEvaluator({
       const res = await client.runVisitorAIAction(siteId, {
         widget_id: widgetId,
         locale,
-        input_text: inputText,
-        decision_questions:
-          binding?.decision_questions && binding.decision_questions.length > 0
-            ? binding.decision_questions
-            : undefined,
+        input_text: inputText.trim(),
+        decision_questions: binding?.decision_questions ?? null,
       });
       setResult(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Evaluation failed");
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const globalScore = result?.global_score ?? null;
+  const globalStyle = globalScore
+    ? SEMAPHORE_STYLES[globalScore.semaphore]
+    : null;
+
   return (
-    <div className="refero-surface-card space-y-4 p-6">
+    <div className="awb-surface-card space-y-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-semibold">{title}</h3>
-        <span className="refero-badge-accent px-2.5 py-0.5 text-xs font-medium">
-          {t(spec, locale, "decision_badge")} · {binding?.model_name ?? "gemini-decision-1"}
+        <h3 className="text-lg font-bold">{title}</h3>
+        <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-medium">
+          {t(spec, locale, "decision_badge")} · System 1
         </span>
       </div>
 
@@ -98,30 +100,33 @@ export function SemaphoreEvaluator({
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           placeholder={t(spec, locale, "decision_placeholder")}
-          aria-label={title}
-          className="w-full border border-refero-border bg-refero-bg p-3 text-sm text-refero-text placeholder:text-refero-muted focus:outline-none focus:ring-2 focus:ring-refero-primary"
-          style={{ borderRadius: "var(--refero-radius)" }}
+          className="w-full border border-awb-border bg-awb-bg p-3 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
+          style={{ borderRadius: "var(--awb-radius)" }}
         />
+
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="submit"
             disabled={submitting}
-            className="refero-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
+            className="awb-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
           >
             {submitting
-              ? t(spec, locale, "evaluating")
-              : t(spec, locale, "decision_evaluate_cta")}
+              ? locale === "es"
+                ? "Evaluando..."
+                : "Scoring..."
+              : t(spec, locale, "decision_cta")}
           </button>
 
           {result && (
-            <div className="flex items-center gap-3 text-xs text-refero-muted">
+            <div className="flex items-center gap-3 text-xs text-awb-muted">
               <span>
                 {result.provider_used} ({result.model_used})
               </span>
               <span>
-                {t(spec, locale, "latency_label")}: {result.latency_ms.toFixed(1)} ms
+                {t(spec, locale, "latency_label")}:{" "}
+                {result.latency_ms.toFixed(1)} ms
               </span>
-              <span className="font-mono text-refero-accent">
+              <span className="font-mono text-awb-accent">
                 output_tokens={result.output_tokens}
               </span>
             </div>
@@ -130,50 +135,99 @@ export function SemaphoreEvaluator({
       </form>
 
       {errorMsg && (
-        <p role="alert" className="text-sm text-rose-400">
+        <p className="rounded border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-400">
           {errorMsg}
         </p>
       )}
 
+      {globalScore && globalStyle && (
+        <div
+          className="border border-awb-border bg-awb-bg p-4"
+          style={{ borderRadius: "var(--awb-radius)" }}
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs uppercase tracking-wider text-awb-muted">
+                {locale === "es" ? "Score Global Ponderado" : "Weighted Global Score"}
+              </p>
+              <p className="text-2xl font-bold text-awb-primary">
+                {globalScore.percentage}%
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${globalStyle.badgeClass}`}
+            >
+              <span>{globalStyle.dot}</span>
+              <span>{semaphoreLabel(globalScore.semaphore, locale)}</span>
+              <span className="font-mono opacity-80">
+                ({globalScore.criteria_count})
+              </span>
+            </span>
+          </div>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/20">
+            <div
+              className={`h-full transition-all duration-300 ${globalStyle.barClass}`}
+              style={{
+                width: `${Math.max(4, Math.min(100, globalScore.percentage))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {result?.decision_answers && (
-        <div className="grid gap-4 md:grid-cols-2" aria-live="polite">
+        <div className="grid gap-3 md:grid-cols-2">
           {Object.values(result.decision_answers).map((ans) => {
             const style = SEMAPHORE_STYLES[ans.semaphore];
+            const pct = Math.round(ans.normalized_score * 100);
+            const questionDef = binding?.decision_questions.find(
+              (q) => q.question_id === ans.question_id,
+            );
             return (
               <div
                 key={ans.question_id}
-                className="border border-refero-border bg-refero-bg/60 p-4"
-                style={{ borderRadius: "var(--refero-radius)" }}
+                className="border border-awb-border bg-awb-bg/60 p-4"
+                style={{ borderRadius: "var(--awb-radius)" }}
               >
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">{ans.question_id}</span>
-                  <span
-                    className={`border px-2.5 py-0.5 text-xs font-bold ${style.badgeClass}`}
-                    style={{ borderRadius: "var(--refero-radius)" }}
-                  >
-                    {style.dot} {semaphoreLabel(ans.semaphore, locale)} (
-                    {Math.round(ans.confidence * 100)}%)
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold">
+                    {questionDef?.label ?? ans.question_id}
                   </span>
+                  <div className="flex items-center gap-2">
+                    {questionDef && (
+                      <span className="text-[11px] text-awb-muted">
+                        w={questionDef.weight.toFixed(1)}
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${style.badgeClass}`}
+                    >
+                      <span>{style.dot}</span>
+                      <span>{semaphoreLabel(ans.semaphore, locale)}</span>
+                    </span>
+                  </div>
                 </div>
 
-                <div className="space-y-2">
-                  {ans.probabilities.map((opt) => {
-                    const pct = Math.round(opt.probability * 100);
-                    return (
-                      <div key={opt.option_id} className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span>{opt.label ?? opt.option_id}</span>
-                          <span className="font-mono">{pct}%</span>
-                        </div>
-                        <div className="h-2 w-full overflow-hidden bg-slate-800/40">
-                          <div
-                            className={`h-full ${style.barClass}`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div
+                  className="mb-2 h-2 w-full overflow-hidden bg-black/20"
+                  style={{ borderRadius: "var(--awb-radius)" }}
+                >
+                  <div
+                    className={`h-full transition-all duration-300 ${style.barClass}`}
+                    style={{ width: `${Math.max(5, Math.min(100, pct))}%` }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between text-xs text-awb-muted">
+                  <span>
+                    {ans.winning_option ??
+                      (ans.noul_probability !== null
+                        ? `${Math.round(ans.noul_probability * 100)}% YES`
+                        : `${pct}%`)}
+                  </span>
+                  <span className="font-mono">
+                    conf={Math.round(ans.confidence * 100)}%
+                  </span>
                 </div>
               </div>
             );

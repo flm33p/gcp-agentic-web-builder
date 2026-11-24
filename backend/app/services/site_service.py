@@ -14,7 +14,7 @@ import re
 import uuid
 import zipfile
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -24,15 +24,21 @@ from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError, ResourceNotFoundError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
+    ApplyConfigNoAiRequest,
+    ApplyConfigNoAiResponse,
     BuildSiteRequest,
     BuildSiteResponse,
     CollectionQueryResponse,
     DeleteResourceResponse,
+    DispatchSyncResponse,
     DuplicatePlanRequest,
     ListPlansResponse,
+    ListRunsResponse,
     ListSitesResponse,
+    ListSiteVersionsResponse,
     PlanSummary,
     ResolveSiteResponse,
+    RestoreVersionResponse,
     SiteStateUpdateResponse,
     SiteSummary,
     SyncSiteRequest,
@@ -40,23 +46,38 @@ from app.schemas.api import (
     UpdateSiteStateRequest,
 )
 from app.schemas.blueprint import (
+    CatalogManualItem,
+    CatalogSectionConfig,
     ContextSource,
+    EvaluatorCriterionSpec,
+    EvaluatorSectionConfig,
+    HarnessBudgetLimits,
+    HarnessRunRecord,
+    RagSectionConfig,
     SectionBlueprint,
     SiteBlueprint,
+    SpecialSectionSpec,
+    SyncSourcesSectionConfig,
     WidgetBlueprint,
 )
 from app.schemas.common import (
+    CatalogMode,
     ConnectionRole,
     DeploymentTarget,
+    DesignTokens,
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
+    LocaleCode,
     ModelTier,
+    PageBlockKind,
     PlannedSectionType,
     ReasoningEffort,
     SiteStatus,
     SourceType,
+    SpecialSectionKind,
     StyleTheme,
+    SyncInterval,
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
@@ -67,16 +88,19 @@ from app.schemas.inference import (
 )
 from app.schemas.site_spec import (
     ComponentSpec,
-    DesignTokens,
     ExportConfig,
     MediaAssetRef,
+    PageBlockSpec,
     PageSectionSpec,
     PageSpec,
     SandboxIframeConfig,
     SiteSpec,
+    SiteVersionSummary,
 )
+from app.services.design_tokens_service import design_tokens_for_theme
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.readiness import check_connection_ready, check_generative_provider_ready
 from app.services.telegram_service import TelegramNotifier
@@ -90,6 +114,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
+_ADMIN_RUNS_COLLECTION = "_admin_runs"
+_MAX_SITE_VERSION_SNAPSHOTS = 10
 
 _EXTERNAL_SCRIPT_SRC_RE = re.compile(
     r"<script\b[^>]*\bsrc\s*=[^>]*>.*?</script>|<script\b[^>]*\bsrc\s*=[^>]*/?>",
@@ -121,6 +147,10 @@ _THEME_PALETTES: dict[StyleTheme, tuple[str, str, str, str]] = {
     StyleTheme.TERMINAL: ("#22C55E", "#10B981", "#09090B", "#18181B"),
     StyleTheme.BENTO: ("#2563EB", "#10B981", "#0B0F19", "#111827"),
     StyleTheme.BRUTALIST: ("#EF4444", "#FACC15", "#FFFBEB", "#FEF3C7"),
+    StyleTheme.OBSIDIAN: ("#635BFF", "#10B981", "#101319", "#171B23"),
+    StyleTheme.EDITORIAL: ("#9F1239", "#D97706", "#FAF7F2", "#FFFFFF"),
+    StyleTheme.SWISS: ("#DC2626", "#111827", "#F5F5F4", "#FFFFFF"),
+    StyleTheme.NORDIC: ("#0284C7", "#14B8A6", "#F1F5F9", "#FFFFFF"),
 }
 
 
@@ -137,6 +167,9 @@ class InMemorySiteRegistry:
     source_fingerprints: dict[str, dict[str, str]] = field(default_factory=dict)
     source_last_modified: dict[str, dict[str, str]] = field(default_factory=dict)
     source_spec_signatures: dict[str, dict[str, str]] = field(default_factory=dict)
+    versions: dict[str, dict[int, SiteSpec]] = field(default_factory=dict)
+    version_summaries: dict[str, dict[int, SiteVersionSummary]] = field(default_factory=dict)
+    runs: dict[str, HarnessRunRecord] = field(default_factory=dict)
 
     def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
         """Initialize empty lists for declared dynamic collections."""
@@ -417,6 +450,20 @@ def _parse_fingerprint(fp: str) -> tuple[str, str]:
     return etag_part, sha_part
 
 
+_SYNC_INTERVAL_DELTAS: dict[SyncInterval, timedelta | None] = {
+    SyncInterval.MANUAL: None,
+    SyncInterval.EVERY_6H: timedelta(hours=6),
+    SyncInterval.EVERY_12H: timedelta(hours=12),
+    SyncInterval.EVERY_24H: timedelta(hours=24),
+    SyncInterval.EVERY_7D: timedelta(days=7),
+}
+
+
+def _sync_interval_delta(interval: SyncInterval) -> timedelta | None:
+    """Return polling interval timedelta for a SyncInterval enum value, or None for manual."""
+    return _SYNC_INTERVAL_DELTAS.get(interval)
+
+
 def _sanitize_legacy_binding_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Strip removed legacy keys and invalid reasoning_effort from Firestore InferenceBinding dicts."""
     cleaned = {k: v for k, v in raw.items() if k in InferenceBinding.model_fields}
@@ -444,9 +491,68 @@ def _sanitize_legacy_binding_dict(raw: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _sanitize_legacy_design_tokens(raw: Any) -> dict[str, Any]:
+    """Strip unknown fields from legacy DesignTokens dicts stored in Firestore."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if k in DesignTokens.model_fields}
+
+
+def _sanitize_legacy_special_section(raw: dict[str, Any]) -> dict[str, Any]:
+    """Strip unknown fields inside SpecialSectionSpec and nested config objects."""
+    sec_clean = {k: v for k, v in raw.items() if k in SpecialSectionSpec.model_fields}
+    if isinstance(sec_clean.get("catalog_config"), dict):
+        cc = {
+            k: v
+            for k, v in sec_clean["catalog_config"].items()
+            if k in CatalogSectionConfig.model_fields
+        }
+        if isinstance(cc.get("manual_items"), list):
+            cc["manual_items"] = [
+                {k: v for k, v in it.items() if k in CatalogManualItem.model_fields}
+                for it in cc["manual_items"]
+                if isinstance(it, dict)
+            ]
+        sec_clean["catalog_config"] = cc
+    if isinstance(sec_clean.get("evaluator_config"), dict):
+        ec = {
+            k: v
+            for k, v in sec_clean["evaluator_config"].items()
+            if k in EvaluatorSectionConfig.model_fields
+        }
+        if isinstance(ec.get("criteria"), list):
+            ec["criteria"] = [
+                {k: v for k, v in c.items() if k in EvaluatorCriterionSpec.model_fields}
+                for c in ec["criteria"]
+                if isinstance(c, dict)
+            ]
+        sec_clean["evaluator_config"] = ec
+    if isinstance(sec_clean.get("rag_config"), dict):
+        sec_clean["rag_config"] = {
+            k: v
+            for k, v in sec_clean["rag_config"].items()
+            if k in RagSectionConfig.model_fields
+        }
+    if isinstance(sec_clean.get("sync_config"), dict):
+        sec_clean["sync_config"] = {
+            k: v
+            for k, v in sec_clean["sync_config"].items()
+            if k in SyncSourcesSectionConfig.model_fields
+        }
+    return sec_clean
+
+
 def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteBlueprint docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteBlueprint.model_fields}
+    if isinstance(cleaned.get("design_tokens"), dict):
+        cleaned["design_tokens"] = _sanitize_legacy_design_tokens(cleaned["design_tokens"])
+    if isinstance(cleaned.get("harness_limits"), dict):
+        cleaned["harness_limits"] = {
+            k: v
+            for k, v in cleaned["harness_limits"].items()
+            if k in HarnessBudgetLimits.model_fields
+        }
     raw_sections = cleaned.get("sections")
     if isinstance(raw_sections, list):
         migrated_sections: list[dict[str, Any]] = []
@@ -463,6 +569,13 @@ def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
                 ]
             migrated_sections.append(sec_clean)
         cleaned["sections"] = migrated_sections
+    raw_special = cleaned.get("special_sections")
+    if isinstance(raw_special, list):
+        cleaned["special_sections"] = [
+            _sanitize_legacy_special_section(s)
+            for s in raw_special
+            if isinstance(s, dict)
+        ]
     raw_bindings = cleaned.get("inference_bindings")
     if isinstance(raw_bindings, list):
         cleaned["inference_bindings"] = [
@@ -473,9 +586,63 @@ def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _sanitize_legacy_component_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    comp = {k: v for k, v in raw.items() if k in ComponentSpec.model_fields}
+    if isinstance(comp.get("sandbox_iframe"), dict):
+        comp["sandbox_iframe"] = {
+            k: v
+            for k, v in comp["sandbox_iframe"].items()
+            if k in SandboxIframeConfig.model_fields
+        }
+    return comp
+
+
 def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteSpec docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteSpec.model_fields}
+    if isinstance(cleaned.get("design_tokens"), dict):
+        cleaned["design_tokens"] = _sanitize_legacy_design_tokens(cleaned["design_tokens"])
+    raw_pages = cleaned.get("pages")
+    if isinstance(raw_pages, list):
+        migrated_pages: list[dict[str, Any]] = []
+        for pg in raw_pages:
+            if not isinstance(pg, dict):
+                continue
+            pg_clean = {k: v for k, v in pg.items() if k in PageSpec.model_fields}
+            if isinstance(pg_clean.get("sections"), list):
+                sec_list: list[dict[str, Any]] = []
+                for sec in pg_clean["sections"]:
+                    if not isinstance(sec, dict):
+                        continue
+                    sec_clean = {k: v for k, v in sec.items() if k in PageSectionSpec.model_fields}
+                    if isinstance(sec_clean.get("components"), list):
+                        sec_clean["components"] = [
+                            _sanitize_legacy_component_dict(c)
+                            for c in sec_clean["components"]
+                            if isinstance(c, dict)
+                        ]
+                    sec_list.append(sec_clean)
+                pg_clean["sections"] = sec_list
+            if isinstance(pg_clean.get("blocks"), list):
+                blk_list: list[dict[str, Any]] = []
+                for blk in pg_clean["blocks"]:
+                    if not isinstance(blk, dict):
+                        continue
+                    blk_clean = {k: v for k, v in blk.items() if k in PageBlockSpec.model_fields}
+                    if isinstance(blk_clean.get("component"), dict):
+                        blk_clean["component"] = _sanitize_legacy_component_dict(
+                            blk_clean["component"]
+                        )
+                    if isinstance(blk_clean.get("sandbox_iframe"), dict):
+                        blk_clean["sandbox_iframe"] = {
+                            k: v
+                            for k, v in blk_clean["sandbox_iframe"].items()
+                            if k in SandboxIframeConfig.model_fields
+                        }
+                    blk_list.append(blk_clean)
+                pg_clean["blocks"] = blk_list
+            migrated_pages.append(pg_clean)
+        cleaned["pages"] = migrated_pages
     raw_bindings = cleaned.get("inference_bindings")
     if isinstance(raw_bindings, list):
         cleaned["inference_bindings"] = [
@@ -817,11 +984,17 @@ class SiteService:
                 site_id=bp.site_id,
                 subdomain=bp.subdomain,
                 site_title=bp.site_title,
+                status=bp.status,
+                site_id_locked=bp.site_id_locked,
                 recommended_theme=bp.recommended_theme,
                 deployment_target=bp.deployment_target,
                 sections_count=len(bp.sections),
-                sources_count=len(bp.sources),
+                special_sections_count=len(bp.special_sections),
+                sources_count=len(bp.sources) + len(bp.general_reference_sources),
                 has_published_site=bp.site_id in self.registry.specs,
+                last_run_id=bp.last_run_id,
+                last_run_status=bp.last_run_status,
+                last_run_error=bp.last_run_error,
                 created_at=bp.created_at,
                 updated_at=bp.updated_at,
             )
@@ -1221,6 +1394,8 @@ class SiteService:
         chunks_meta: list[dict[str, Any]],
         *,
         connection_id: str | None = None,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
     ) -> list[dict[str, Any]]:
         if not chunks_meta:
             return []
@@ -1237,6 +1412,8 @@ class SiteService:
         for meta, vector in zip(chunks_meta, emb_resp.vectors, strict=True):
             doc = {
                 **meta,
+                "section_id": meta.get("section_id") or section_id or "",
+                "rag_index_id": meta.get("rag_index_id") or rag_index_id or "",
                 "embedding": vector,
                 "indexed_at": datetime.now(UTC).isoformat(),
             }
@@ -1875,6 +2052,54 @@ class SiteService:
             else bp.deployment_target
         )
 
+        base_tokens = design_tokens_for_theme(bp.recommended_theme)
+        merged_tokens = bp.design_tokens.model_copy(
+            update={
+                "theme": bp.recommended_theme,
+                "primary_color": (
+                    bp.design_tokens.primary_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else primary
+                ),
+                "accent_color": (
+                    bp.design_tokens.accent_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else accent
+                ),
+                "background_color": (
+                    bp.design_tokens.background_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else bg
+                ),
+                "surface_color": (
+                    bp.design_tokens.surface_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else surface
+                ),
+                "text_color": (
+                    bp.design_tokens.text_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.text_color
+                ),
+                "muted_color": (
+                    bp.design_tokens.muted_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.muted_color
+                ),
+                "border_color": (
+                    bp.design_tokens.border_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.border_color
+                ),
+                "color_scheme": (
+                    bp.design_tokens.color_scheme
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.color_scheme
+                ),
+                "custom_design_md": bp.design_tokens.custom_design_md or bp.custom_design_md,
+            }
+        )
+
         spec = self._with_computed_live_urls(
             SiteSpec(
                 spec_id=f"spec-{bp.site_id}-v{next_version}",
@@ -1889,13 +2114,7 @@ class SiteService:
                 maintenance_mode=preserved_maintenance,
                 supported_locales=bp.supported_locales,
                 default_locale=bp.default_locale,
-                design_tokens=DesignTokens(
-                    theme=bp.recommended_theme,
-                    primary_color=primary,
-                    accent_color=accent,
-                    background_color=bg,
-                    surface_color=surface,
-                ),
+                design_tokens=merged_tokens,
                 pages=pages,
                 collections=bp.collections,
                 rag_indexes=bp.rag_indexes,
@@ -1916,10 +2135,17 @@ class SiteService:
             )
         )
 
-        updated_bp = bp.model_copy(update={"inference_bindings": updated_bindings})
+        updated_bp = bp.model_copy(
+            update={
+                "inference_bindings": updated_bindings,
+                "status": spec.status,
+                "site_id_locked": True,
+            }
+        )
         self.registry.plans[updated_bp.blueprint_id] = updated_bp
         self.registry.blueprints[updated_bp.site_id] = updated_bp
         self.registry.specs[updated_bp.site_id] = spec
+        await self.record_site_version(spec, change_summary="Publicación vía /build")
 
         indexed_chunks = await self._index_site_rag_chunks(
             bp.site_id,
@@ -2021,6 +2247,8 @@ class SiteService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
     ) -> list[str]:
         """Execute vector similarity search (find_nearest) over site RAG chunks."""
         if site_id not in self.registry.blueprints and site_id not in self.registry.specs:
@@ -2034,6 +2262,24 @@ class SiteService:
             chunks = await self.firestore.list_documents(f"sites/{site_id}/rag_chunks")
             if chunks:
                 self.registry.rag_chunks[site_id] = chunks
+
+        if not chunks:
+            return []
+
+        if section_id:
+            chunks = [
+                c
+                for c in chunks
+                if str(c.get("section_id") or "") == section_id
+            ]
+        elif rag_index_id and rag_index_id != "rag_chunks":
+            scoped = [
+                c
+                for c in chunks
+                if str(c.get("rag_index_id") or "") == rag_index_id
+            ]
+            if scoped:
+                chunks = scoped
 
         if not chunks:
             return []
@@ -2272,6 +2518,523 @@ class SiteService:
             await self.telegram.notify_site_synced(sync_result)
         return sync_result
 
+    async def _persist_sync_section_config(
+        self,
+        bp: SiteBlueprint,
+        section_id: str,
+        updated_cfg: SyncSourcesSectionConfig,
+    ) -> SiteBlueprint:
+        """Persist updated SyncSourcesSectionConfig on blueprint in memory and Firestore."""
+        updated_sections = [
+            sec.model_copy(update={"sync_config": updated_cfg})
+            if sec.section_id == section_id
+            else sec
+            for sec in bp.special_sections
+        ]
+        updated_bp = bp.model_copy(
+            update={"special_sections": updated_sections, "updated_at": datetime.now(UTC)}
+        )
+        self.registry.plans[updated_bp.blueprint_id] = updated_bp
+        self.registry.blueprints[updated_bp.site_id] = updated_bp
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
+                updated_bp.model_dump(mode="json"),
+            )
+            await self._persist_site_state(updated_bp.site_id)
+        return updated_bp
+
+    async def _detect_sync_section_delta(
+        self,
+        site_id: str,
+        section_id: str,
+        cfg: SyncSourcesSectionConfig,
+        *,
+        force: bool,
+    ) -> dict[str, Any]:
+        """Run Stage 1 (ETag/304) and Stage 2 (SHA-256) delta checks for a sync_sources section."""
+        fingerprints = self.registry.source_fingerprints.setdefault(site_id, {})
+        last_mods = self.registry.source_last_modified.setdefault(site_id, {})
+        spec_sigs = self.registry.source_spec_signatures.setdefault(site_id, {})
+
+        existing_chunks = self.registry.rag_chunks.get(site_id)
+        if existing_chunks is None and self.firestore.is_remote_enabled():
+            existing_chunks = await self.firestore.list_documents(f"sites/{site_id}/rag_chunks")
+            if existing_chunks:
+                self.registry.rag_chunks[site_id] = existing_chunks
+        existing_chunks = list(existing_chunks or [])
+
+        changed_sources: list[tuple[ContextSource, ExtractedSourceResult]] = []
+        delta_rag_chunks: list[dict[str, Any]] = []
+        replaced_source_ids: set[str] = set()
+        retained_chunk_ids: dict[str, set[str]] = {}
+        staged_fingerprints: dict[str, str] = {}
+        staged_last_mods: dict[str, str] = {}
+        staged_spec_sigs: dict[str, str] = {}
+        skipped_count = 0
+
+        for src in cfg.source_urls:
+            prev_etag, prev_sha = _parse_fingerprint(fingerprints.get(src.source_id, ""))
+            cur_spec_sig = _source_spec_signature(src)
+            admin_mutated = (
+                src.source_id in spec_sigs and spec_sigs[src.source_id] != cur_spec_sig
+            )
+
+            extracted = await self.ingestion_service.extract_source(
+                src,
+                stored_etag=None if admin_mutated else (prev_etag or None),
+                stored_last_modified=last_mods.get(src.source_id),
+                force=force,
+            )
+
+            if extracted.not_modified and not force:
+                if extracted.etag:
+                    fingerprints[src.source_id] = f"{extracted.etag}:{prev_sha}"
+                if extracted.last_modified:
+                    last_mods[src.source_id] = extracted.last_modified
+                spec_sigs[src.source_id] = cur_spec_sig
+                skipped_count += 1
+                continue
+
+            new_etag = extracted.etag if extracted.etag is not None else prev_etag
+            if not force and prev_sha and prev_sha == extracted.content_sha256:
+                fingerprints[src.source_id] = f"{new_etag}:{extracted.content_sha256}"
+                if extracted.last_modified:
+                    last_mods[src.source_id] = extracted.last_modified
+                spec_sigs[src.source_id] = cur_spec_sig
+                skipped_count += 1
+                continue
+
+            changed_sources.append((src, extracted))
+            replaced_source_ids.add(src.source_id)
+            retained_chunk_ids[src.source_id] = {c.chunk_id for c in extracted.chunks}
+            staged_fingerprints[src.source_id] = f"{new_etag}:{extracted.content_sha256}"
+            if extracted.last_modified:
+                staged_last_mods[src.source_id] = extracted.last_modified
+            staged_spec_sigs[src.source_id] = cur_spec_sig
+
+            existing_for_source = {
+                str(c.get("chunk_id")): c
+                for c in existing_chunks
+                if c.get("source_id") == src.source_id
+            }
+            for chunk in extracted.chunks:
+                prev_chunk = existing_for_source.get(chunk.chunk_id)
+                prev_chunk_sha = str(prev_chunk.get("content_sha256", "")) if prev_chunk else ""
+                if force or prev_chunk is None or prev_chunk_sha != chunk.content_sha256:
+                    delta_rag_chunks.append(
+                        {
+                            "chunk_id": chunk.chunk_id,
+                            "site_id": site_id,
+                            "source_id": src.source_id,
+                            "section_id": section_id,
+                            "rag_index_id": f"sync_{section_id}",
+                            "section_title": chunk.section_title,
+                            "text": chunk.text,
+                            "content_sha256": chunk.content_sha256,
+                        }
+                    )
+
+        return {
+            "existing_chunks": existing_chunks,
+            "changed_sources": changed_sources,
+            "delta_rag_chunks": delta_rag_chunks,
+            "replaced_source_ids": replaced_source_ids,
+            "retained_chunk_ids": retained_chunk_ids,
+            "staged_fingerprints": staged_fingerprints,
+            "staged_last_mods": staged_last_mods,
+            "staged_spec_sigs": staged_spec_sigs,
+            "skipped_count": skipped_count,
+        }
+
+    @staticmethod
+    def _build_surgical_patched_blocks(
+        raw_blocks: Any,
+        *,
+        section_id: str,
+        supported_locales: list[LocaleCode],
+        default_locale: LocaleCode,
+        used_other_block_ids: set[str],
+    ) -> list[PageBlockSpec]:
+        """Validate, sanitize with nh3, and normalize surgically patched free_html blocks."""
+        if not isinstance(raw_blocks, list) or not raw_blocks:
+            return []
+        locales = [loc.value for loc in supported_locales] or ["es"]
+        default_loc = default_locale.value
+        seen_ids = set(used_other_block_ids)
+        patched: list[PageBlockSpec] = []
+
+        for idx, entry in enumerate(raw_blocks[:8]):
+            if not isinstance(entry, dict):
+                continue
+            raw_id = str(entry.get("block_id") or f"sync-{section_id}-{idx + 1}")
+            clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_id).strip("-") or f"sync-{section_id}-{idx + 1}"
+            if clean_id in seen_ids:
+                clean_id = f"{clean_id}-{idx + 1}"
+            raw_i18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
+            raw_fallback = str(entry.get("html") or raw_i18n.get(default_loc) or "")
+            clean_i18n: dict[str, str] = {}
+            first_clean = ""
+            for loc in locales:
+                candidate = sanitize_free_html(str(raw_i18n.get(loc) or raw_fallback))
+                if candidate.strip():
+                    clean_i18n[loc] = candidate
+                    if not first_clean:
+                        first_clean = candidate
+            if not first_clean:
+                continue
+            for loc in locales:
+                clean_i18n.setdefault(loc, first_clean)
+            safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), clean_id)
+            seen_ids.add(clean_id)
+            patched.append(
+                PageBlockSpec(
+                    block_id=clean_id,
+                    kind=PageBlockKind.FREE_HTML,
+                    order=idx,
+                    source_section_id=section_id,
+                    html_i18n=clean_i18n,
+                    scoped_css=safe_css,
+                )
+            )
+        return patched
+
+    @staticmethod
+    def _splice_patched_blocks(
+        existing_blocks: list[PageBlockSpec],
+        section_id: str,
+        patched_blocks: list[PageBlockSpec],
+    ) -> list[PageBlockSpec]:
+        """Replace only blocks tagged with section_id while preserving all sibling blocks intact."""
+        inserted = False
+        rebuilt: list[PageBlockSpec] = []
+        for blk in existing_blocks:
+            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id:
+                if not inserted:
+                    rebuilt.extend(patched_blocks)
+                    inserted = True
+                continue
+            rebuilt.append(blk)
+        if not inserted:
+            rebuilt.extend(patched_blocks)
+        return [blk.model_copy(update={"order": idx}) for idx, blk in enumerate(rebuilt)]
+
+    async def sync_sync_sources_section(
+        self,
+        site_id: str,
+        section_id: str,
+        *,
+        force: bool = False,
+        notify_telegram: bool = True,
+    ) -> dict[str, Any]:
+        """Detect ETag/SHA-256 deltas on a sync_sources section and apply surgical LLM patches."""
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            hydrated = await self._hydrate_site_from_firestore(site_id)
+            if not hydrated:
+                raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id) or (
+            self.registry.plans.get(spec.blueprint_id) if spec else None
+        )
+        if spec is None or bp is None or not spec.pages:
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "failed",
+                "reason": "site_not_published",
+            }
+
+        target_sec = next(
+            (
+                sec
+                for sec in bp.special_sections
+                if sec.section_id == section_id
+                and sec.kind == SpecialSectionKind.SYNC_SOURCES
+                and sec.sync_config is not None
+            ),
+            None,
+        )
+        if target_sec is None or target_sec.sync_config is None:
+            raise ResourceNotFoundError(
+                f"Sync sources section '{section_id}' not found in site '{site_id}'."
+            )
+
+        cfg = target_sec.sync_config
+        now = datetime.now(UTC)
+        today_utc = now.strftime("%Y-%m-%d")
+        delta_interval = _sync_interval_delta(cfg.sync_interval)
+        next_due = (now + delta_interval) if delta_interval is not None else None
+
+        delta = await self._detect_sync_section_delta(
+            site_id, section_id, cfg, force=force
+        )
+        changed_sources: list[tuple[ContextSource, ExtractedSourceResult]] = delta["changed_sources"]
+        if not changed_sources:
+            await self._persist_sync_section_config(
+                bp,
+                section_id,
+                cfg.model_copy(update={"next_sync_at": next_due}),
+            )
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "skipped_unchanged",
+                "llm_tokens_used": 0,
+                "version": spec.version,
+            }
+
+        patches_today = cfg.patches_today if cfg.patches_day_utc == today_utc else 0
+        if not force and patches_today >= cfg.max_patches_per_day:
+            await self._persist_sync_section_config(
+                bp,
+                section_id,
+                cfg.model_copy(
+                    update={
+                        "patches_today": patches_today,
+                        "patches_day_utc": today_utc,
+                        "next_sync_at": next_due,
+                    }
+                ),
+            )
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "skipped_rate_limited",
+                "patches_today": patches_today,
+                "max_patches_per_day": cfg.max_patches_per_day,
+                "version": spec.version,
+            }
+
+        page = spec.pages[0]
+        target_blocks = [
+            blk
+            for blk in page.blocks
+            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id
+        ]
+        other_block_ids = {
+            blk.block_id
+            for blk in page.blocks
+            if not (blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id)
+        }
+        delta_text = "\n\n".join(
+            f"[{src.title or src.source_id}]\n{res.cleaned_markdown[:2500]}"
+            for src, res in changed_sources
+        )
+        existing_blocks_payload = [
+            {
+                "block_id": blk.block_id,
+                "html_i18n": blk.html_i18n,
+                "scoped_css": blk.scoped_css,
+            }
+            for blk in target_blocks
+        ]
+        prompt = (
+            "Apply a surgical HTML5/CSS content update ONLY to the blocks below belonging to this synced section.\n"
+            "Use clean `.awb-*` classes and CSS custom properties `--awb-*`. Do NOT output `<script>`.\n"
+            "Return ONLY valid JSON: {\"blocks\": [{\"block_id\": \"...\", \"html_i18n\": {\"es\": \"...\", \"en\": \"...\"}, \"scoped_css\": \"...\"}]}\n\n"
+            f"section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
+            f"locales={[loc.value for loc in spec.supported_locales]}\n"
+            f"current_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:3000]}\n"
+            "Updated external content:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:6000])}"
+        )
+        llm_data = await self._try_creation_llm_json(
+            site_id=site_id,
+            widget_id="sync-patch",
+            system_instruction=(
+                "You apply surgical HTML5/CSS updates ONLY to the provided synced section blocks "
+                "using .awb-* classes and --awb-* variables. Never use <script>. Output strict JSON only."
+            ),
+            prompt=prompt,
+            max_output_tokens=2048,
+            connection_id=bp.creation_connection_id,
+        )
+        patched_blocks = self._build_surgical_patched_blocks(
+            llm_data.get("blocks") if isinstance(llm_data, dict) else None,
+            section_id=section_id,
+            supported_locales=spec.supported_locales,
+            default_locale=spec.default_locale,
+            used_other_block_ids=other_block_ids,
+        )
+        if not patched_blocks:
+            # Rollback safety: keep live SiteSpec and source fingerprints untouched when patch fails
+            return {
+                "site_id": site_id,
+                "section_id": section_id,
+                "status": "failed",
+                "reason": "invalid_or_failed_llm_patch",
+                "version": spec.version,
+            }
+
+        self.registry.source_fingerprints.setdefault(site_id, {}).update(
+            delta["staged_fingerprints"]
+        )
+        self.registry.source_last_modified.setdefault(site_id, {}).update(
+            delta["staged_last_mods"]
+        )
+        self.registry.source_spec_signatures.setdefault(site_id, {}).update(
+            delta["staged_spec_sigs"]
+        )
+
+        embeddings_recomputed = 0
+        delta_rag_chunks: list[dict[str, Any]] = delta["delta_rag_chunks"]
+        if delta_rag_chunks:
+            web_conn_id = bp.web_connection_id or spec.web_connection_id
+            new_indexed = await self._index_site_rag_chunks(
+                site_id,
+                delta_rag_chunks,
+                connection_id=web_conn_id,
+                section_id=section_id,
+                rag_index_id=f"sync_{section_id}",
+            )
+            embeddings_recomputed = len(new_indexed)
+            replaced_source_ids: set[str] = delta["replaced_source_ids"]
+            retained_chunk_ids: dict[str, set[str]] = delta["retained_chunk_ids"]
+            by_id: dict[str, dict[str, Any]] = {}
+            for chunk in delta["existing_chunks"]:
+                cid = str(chunk.get("chunk_id"))
+                sid = str(chunk.get("source_id", ""))
+                if (
+                    str(chunk.get("section_id") or "") == section_id
+                    and sid in replaced_source_ids
+                    and cid not in retained_chunk_ids.get(sid, set())
+                ):
+                    continue
+                by_id[cid] = chunk
+            for item in new_indexed:
+                by_id[str(item["chunk_id"])] = item
+            self.registry.rag_chunks[site_id] = list(by_id.values())
+
+        updated_page = page.model_copy(
+            update={"blocks": self._splice_patched_blocks(page.blocks, section_id, patched_blocks)}
+        )
+        next_version = spec.version + 1
+        updated_spec = self._with_computed_live_urls(
+            spec.model_copy(
+                update={
+                    "spec_id": f"spec-{site_id}-v{next_version}",
+                    "version": next_version,
+                    "pages": [updated_page, *spec.pages[1:]],
+                    "published_at": now,
+                }
+            )
+        )
+        self.registry.specs[site_id] = updated_spec
+        self.registry.record_sync(site_id)
+
+        updated_cfg = cfg.model_copy(
+            update={
+                "patches_today": patches_today + 1,
+                "patches_day_utc": today_utc,
+                "last_patched_at": now,
+                "next_sync_at": next_due,
+            }
+        )
+        await self._persist_sync_section_config(bp, section_id, updated_cfg)
+        await self.record_site_version(
+            updated_spec,
+            change_summary=f"Parche incremental sync_sources ({section_id})",
+        )
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/specs/{updated_spec.spec_id}",
+                updated_spec.model_dump(mode="json"),
+            )
+
+        if notify_telegram:
+            await self.telegram.notify_site_synced(
+                SyncSiteResponse(
+                    site_id=site_id,
+                    checked_sources=len(cfg.source_urls),
+                    updated_sources=len(changed_sources),
+                    skipped_unchanged=delta["skipped_count"],
+                    embeddings_recomputed=embeddings_recomputed,
+                    synced_at=now,
+                )
+            )
+        return {
+            "site_id": site_id,
+            "section_id": section_id,
+            "status": "patched",
+            "updated_sources": len(changed_sources),
+            "patched_blocks": len(patched_blocks),
+            "embeddings_recomputed": embeddings_recomputed,
+            "version": next_version,
+        }
+
+    async def dispatch_due_syncs(self, *, force: bool = False) -> DispatchSyncResponse:
+        """Scan published sites and execute surgical patches only for due sync_sources sections."""
+        if self.firestore.is_remote_enabled() and not self.registry.specs:
+            await self._hydrate_all_sites_from_firestore()
+
+        now = datetime.now(UTC)
+        checked_sites = 0
+        due_sections = 0
+        patched_sections = 0
+        skipped_unchanged = 0
+        skipped_rate_limited = 0
+        failed_sections = 0
+        details: list[dict[str, Any]] = []
+
+        for site_id, spec in list(self.registry.specs.items()):
+            if spec.status != SiteStatus.PUBLISHED:
+                continue
+            checked_sites += 1
+            bp = self.registry.blueprints.get(site_id) or self.registry.plans.get(
+                spec.blueprint_id
+            )
+            if bp is None:
+                continue
+            for sec in bp.special_sections:
+                if sec.kind != SpecialSectionKind.SYNC_SOURCES or sec.sync_config is None:
+                    continue
+                if sec.sync_config.sync_interval == SyncInterval.MANUAL and not force:
+                    continue
+                is_due = (
+                    force
+                    or sec.sync_config.next_sync_at is None
+                    or sec.sync_config.next_sync_at <= now
+                )
+                if not is_due:
+                    continue
+                due_sections += 1
+                try:
+                    result = await self.sync_sync_sources_section(
+                        site_id,
+                        sec.section_id,
+                        force=force,
+                        notify_telegram=True,
+                    )
+                except (DomainError, ProviderExecutionError, ValueError, RuntimeError) as exc:
+                    result = {
+                        "site_id": site_id,
+                        "section_id": sec.section_id,
+                        "status": "failed",
+                        "reason": str(exc),
+                    }
+                status_val = str(result.get("status") or "failed")
+                if status_val == "patched":
+                    patched_sections += 1
+                elif status_val == "skipped_unchanged":
+                    skipped_unchanged += 1
+                elif status_val == "skipped_rate_limited":
+                    skipped_rate_limited += 1
+                else:
+                    failed_sections += 1
+                details.append(result)
+
+        return DispatchSyncResponse(
+            checked_sites=checked_sites,
+            due_sections=due_sections,
+            patched_sections=patched_sections,
+            skipped_unchanged=skipped_unchanged,
+            skipped_rate_limited=skipped_rate_limited,
+            failed_sections=failed_sections,
+            details=details,
+            dispatched_at=datetime.now(UTC),
+        )
+
     def _build_static_site_files(
         self,
         spec: SiteSpec,
@@ -2279,23 +3042,86 @@ class SiteService:
     ) -> dict[str, tuple[bytes, str]]:
         """Render portable HTML/CSS/JSON static assets for ZIP export & Cloudflare Pages."""
         tokens = spec.design_tokens
-        refero_css = (
+        design_tokens_css = (
             ":root {\n"
-            f"  --refero-primary: {tokens.primary_color};\n"
-            f"  --refero-accent: {tokens.accent_color};\n"
-            f"  --refero-bg: {tokens.background_color};\n"
-            f"  --refero-surface: {tokens.surface_color};\n"
-            f"  --refero-radius: {tokens.border_radius_px}px;\n"
-            f"  --refero-font-heading: '{tokens.font_heading}', system-ui, sans-serif;\n"
-            f"  --refero-font-body: '{tokens.font_body}', system-ui, sans-serif;\n"
+            f"  --awb-primary: {tokens.primary_color};\n"
+            f"  --awb-accent: {tokens.accent_color};\n"
+            f"  --awb-bg: {tokens.background_color};\n"
+            f"  --awb-surface: {tokens.surface_color};\n"
+            f"  --awb-text: {tokens.text_color};\n"
+            f"  --awb-muted: {tokens.muted_color};\n"
+            f"  --awb-border: {tokens.border_color};\n"
+            f"  --awb-radius: {tokens.border_radius_px}px;\n"
+            f"  --awb-font-heading: '{tokens.font_heading}', system-ui, sans-serif;\n"
+            f"  --awb-font-body: '{tokens.font_body}', system-ui, sans-serif;\n"
             "}\n"
-            "body { margin: 0; padding: 2rem; background: var(--refero-bg); color: #f8fafc; font-family: var(--refero-font-body); line-height: 1.6; }\n"
+            "body { margin: 0; padding: 2rem; background: var(--awb-bg); color: var(--awb-text); font-family: var(--awb-font-body); line-height: 1.6; }\n"
             "main { max-width: 1080px; margin: 0 auto; }\n"
-            ".grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }\n"
-            ".refero-card { background: var(--refero-surface); border-radius: var(--refero-radius); padding: 1.25rem; border: 1px solid rgba(148,163,184,0.2); }\n"
-            ".refero-tag { display: inline-block; padding: 0.15rem 0.5rem; margin-right: 0.35rem; font-size: 0.75rem; border-radius: 999px; background: rgba(37,99,235,0.18); color: var(--refero-accent); }\n"
-            "img, video { max-width: 100%; border-radius: var(--refero-radius); margin-top: 0.5rem; }\n"
+            ".grid, .awb-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }\n"
+            ".awb-hero { background: var(--awb-surface); border-radius: var(--awb-radius); padding: 2rem; border: 1px solid var(--awb-border); margin-bottom: 1.5rem; }\n"
+            ".awb-card { background: var(--awb-surface); border-radius: var(--awb-radius); padding: 1.25rem; border: 1px solid var(--awb-border); }\n"
+            ".awb-tag, .awb-badge { display: inline-block; padding: 0.15rem 0.5rem; margin-right: 0.35rem; font-size: 0.75rem; border-radius: 999px; background: rgba(37,99,235,0.18); color: var(--awb-accent); }\n"
+            "img, video { max-width: 100%; border-radius: var(--awb-radius); margin-top: 0.5rem; }\n"
         )
+
+        def _render_component_html(comp: ComponentSpec, locale_str: str) -> str:
+            c_title = html.escape(
+                str(
+                    comp.props.get(f"title_{locale_str}")
+                    or comp.props.get("title")
+                    or comp.component_kind
+                )
+            )
+            extra_items = ""
+            if comp.collection_name and comp.collection_name in collections_data:
+                cards: list[str] = []
+                for item in collections_data[comp.collection_name][:12]:
+                    i_title = html.escape(
+                        str(item.get("title") or item.get("name") or item.get("id") or "")
+                    )
+                    i_desc = html.escape(
+                        str(item.get("summary") or item.get("description") or "")
+                    )
+                    raw_tags = item.get("tags") or []
+                    tags_html = "".join(
+                        f'<span class="awb-tag">{html.escape(str(tag))}</span>'
+                        for tag in raw_tags[:5]
+                    )
+                    cards.append(
+                        f'<div class="awb-card"><h4>{i_title}</h4>'
+                        f"<p>{i_desc}</p>{tags_html}</div>"
+                    )
+                if cards:
+                    extra_items = f'<div class="grid">{"".join(cards)}</div>'
+            elif comp.component_kind == "MediaGalleryIsland" and spec.media_catalogue:
+                media_cards: list[str] = []
+                for asset in spec.media_catalogue[:12]:
+                    alt = html.escape(
+                        asset.alt_text_es if locale_str == "es" else asset.alt_text_en
+                    )
+                    safe_url = html.escape(asset.cdn_url, quote=True)
+                    if asset.mime_type.startswith("video/"):
+                        media_tag = f'<video controls src="{safe_url}"></video>'
+                    else:
+                        media_tag = f'<img src="{safe_url}" alt="{alt}" loading="lazy" />'
+                    media_cards.append(f'<div class="awb-card">{media_tag}</div>')
+                extra_items = f'<div class="grid">{"".join(media_cards)}</div>'
+            elif (
+                comp.sandbox_iframe
+                and comp.sandbox_iframe.enabled
+                and comp.sandbox_iframe.html_content
+            ):
+                safe_srcdoc = html.escape(comp.sandbox_iframe.html_content, quote=True)
+                extra_items = (
+                    '<iframe sandbox="allow-scripts" '
+                    f'srcdoc="{safe_srcdoc}" '
+                    'style="width:100%;min-height:240px;border:0;border-radius:var(--awb-radius)"></iframe>'
+                )
+            return (
+                f'<article class="awb-card"><h3>{c_title}</h3>'
+                f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p>"
+                f"{extra_items}</article>"
+            )
 
         def _render_locale_html(locale_str: str) -> str:
             page = spec.pages[0] if spec.pages else None
@@ -2310,77 +3136,34 @@ class SiteService:
                 else ""
             )
             sec_blocks: list[str] = []
-            if page:
+            if page and page.blocks:
+                for blk in sorted(page.blocks, key=lambda b: b.order):
+                    if blk.kind == PageBlockKind.FREE_HTML:
+                        raw_h = blk.html_i18n.get(locale_str) or blk.html_i18n.get(spec.default_locale.value) or ""
+                        style_tag = f"<style>{blk.scoped_css}</style>" if blk.scoped_css else ""
+                        sec_blocks.append(f'<section data-awb-block="{html.escape(blk.block_id)}">{style_tag}{raw_h}</section>')
+                    elif blk.kind == PageBlockKind.SPECIAL_SLOT and blk.component:
+                        sec_blocks.append(_render_component_html(blk.component, locale_str))
+                    elif blk.kind == PageBlockKind.SANDBOX_IFRAME and blk.sandbox_iframe and blk.sandbox_iframe.enabled:
+                        safe_src = html.escape(blk.sandbox_iframe.html_content, quote=True)
+                        sec_blocks.append(f'<iframe sandbox="allow-scripts" srcdoc="{safe_src}" style="width:100%;min-height:240px;border:0;border-radius:var(--awb-radius)"></iframe>')
+            elif page:
                 for sec in sorted(page.sections, key=lambda s: s.order):
                     sec_title = html.escape(sec.title_i18n.get(locale_str) or sec.section_id)
-                    comp_html: list[str] = []
-                    for comp in sec.components:
-                        c_title = html.escape(
-                            str(comp.props.get(f"title_{locale_str}") or comp.component_kind)
-                        )
-                        extra_items = ""
-                        if comp.collection_name and comp.collection_name in collections_data:
-                            cards: list[str] = []
-                            for item in collections_data[comp.collection_name][:12]:
-                                i_title = html.escape(
-                                    str(item.get("title") or item.get("name") or item.get("id") or "")
-                                )
-                                i_desc = html.escape(
-                                    str(item.get("summary") or item.get("description") or "")
-                                )
-                                raw_tags = item.get("tags") or []
-                                tags_html = "".join(
-                                    f'<span class="refero-tag">{html.escape(str(tag))}</span>'
-                                    for tag in raw_tags[:5]
-                                )
-                                cards.append(
-                                    f'<div class="refero-card"><h4>{i_title}</h4>'
-                                    f"<p>{i_desc}</p>{tags_html}</div>"
-                                )
-                            if cards:
-                                extra_items = f'<div class="grid">{"".join(cards)}</div>'
-                        elif comp.component_kind == "MediaGalleryIsland" and spec.media_catalogue:
-                            media_cards: list[str] = []
-                            for asset in spec.media_catalogue[:12]:
-                                alt = html.escape(
-                                    asset.alt_text_es if locale_str == "es" else asset.alt_text_en
-                                )
-                                safe_url = html.escape(asset.cdn_url, quote=True)
-                                if asset.mime_type.startswith("video/"):
-                                    media_tag = f'<video controls src="{safe_url}"></video>'
-                                else:
-                                    media_tag = f'<img src="{safe_url}" alt="{alt}" loading="lazy" />'
-                                media_cards.append(f'<div class="refero-card">{media_tag}</div>')
-                            extra_items = f'<div class="grid">{"".join(media_cards)}</div>'
-                        elif (
-                            comp.sandbox_iframe
-                            and comp.sandbox_iframe.enabled
-                            and comp.sandbox_iframe.html_content
-                        ):
-                            safe_srcdoc = html.escape(comp.sandbox_iframe.html_content, quote=True)
-                            extra_items = (
-                                '<iframe sandbox="allow-scripts" '
-                                f'srcdoc="{safe_srcdoc}" '
-                                'style="width:100%;min-height:240px;border:0;border-radius:var(--refero-radius)"></iframe>'
-                            )
-                        comp_html.append(
-                            f'<article class="refero-card"><h3>{c_title}</h3>'
-                            f"<p>Engine: <code>{html.escape(comp.engine_type.value)}</code></p>"
-                            f"{extra_items}</article>"
-                        )
+                    comp_html = [_render_component_html(comp, locale_str) for comp in sec.components]
                     sec_blocks.append(
                         f"<section><h2>{sec_title}</h2>"
                         f'<div class="grid">{"".join(comp_html)}</div></section>'
                     )
             return (
                 "<!doctype html>\n"
-                f'<html lang="{html.escape(locale_str)}" data-theme="{html.escape(tokens.theme.value)}">\n'
+                f'<html lang="{html.escape(locale_str)}" data-awb-theme="{html.escape(tokens.theme.value)}">\n'
                 "<head>\n"
                 '  <meta charset="utf-8" />\n'
                 '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
                 f"  <title>{html.escape(page_title)}</title>\n"
                 f'  <meta name="description" content="{html.escape(page_desc)}" />\n'
-                '  <link rel="stylesheet" href="/styles/refero-theme.css" />\n'
+                '  <link rel="stylesheet" href="/styles/design-tokens.css" />\n'
                 "</head>\n"
                 "<body>\n"
                 f"  <main><h1>{html.escape(page_title)}</h1>{''.join(sec_blocks)}</main>\n"
@@ -2389,7 +3172,7 @@ class SiteService:
             )
 
         files: dict[str, tuple[bytes, str]] = {
-            "styles/refero-theme.css": (refero_css.encode("utf-8"), "text/css; charset=utf-8"),
+            "styles/design-tokens.css": (design_tokens_css.encode("utf-8"), "text/css; charset=utf-8"),
             "data/site-spec.json": (
                 spec.model_dump_json(indent=2).encode("utf-8"),
                 "application/json",
@@ -2413,7 +3196,7 @@ class SiteService:
         return files
 
     async def export_site_zip(self, site_id: str) -> bytes:
-        """Package a published SiteSpec, collections, and Styles Refero assets as a portable .zip."""
+        """Package a published SiteSpec, collections, and Design Tokens assets as a portable .zip."""
         spec = await self.get_published_spec(site_id)
         collections_data: dict[str, list[dict[str, Any]]] = {}
         for col in spec.collections:
@@ -2443,7 +3226,7 @@ class SiteService:
         readme_md = (
             f"# {spec.subdomain} (Exported Site Package)\n\n"
             f"- Site ID: `{spec.site_id}`\n"
-            f"- Theme (*Styles Refero*): `{tokens.theme.value}`\n"
+            f"- Design Tokens Theme: `{tokens.theme.value}`\n"
             f"- Locales: `{', '.join(loc.value for loc in spec.supported_locales)}`\n"
         )
 
@@ -2464,6 +3247,444 @@ class SiteService:
         return buf.getvalue()
 
 
+    async def save_draft(self, blueprint: SiteBlueprint) -> SiteBlueprint:
+        """Persist an editable v3 project draft without calling any LLM."""
+        clean_slug = re.sub(r"[^a-z0-9-]+", "-", blueprint.site_id.strip().lower()).strip("-")[:63].strip("-")
+        if not clean_slug:
+            raise DomainError(
+                "site_id must contain lowercase alphanumeric characters or hyphens.",
+                status_code=422,
+                error_code="invalid_site_id",
+            )
+        existing_bp = self.registry.plans.get(blueprint.blueprint_id)
+        if existing_bp is None and self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}"
+            )
+            if isinstance(doc, dict) and doc.get("blueprint_id"):
+                with contextlib.suppress(ValidationError):
+                    existing_bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(doc))
+
+        locked = (existing_bp is not None and existing_bp.site_id_locked) or blueprint.site_id_locked
+        if locked and existing_bp is not None and clean_slug != existing_bp.site_id:
+            raise DomainError(
+                f"El site_id '{existing_bp.site_id}' queda fijado tras la primera publicación. Duplica el proyecto para usar otro ID.",
+                status_code=409,
+                error_code="site_id_locked",
+                details={"locked_site_id": existing_bp.site_id, "requested_site_id": clean_slug},
+            )
+        if not locked and clean_slug in self.registry.specs:
+            locked = True
+
+        normalized = blueprint.model_copy(
+            update={
+                "site_id": clean_slug,
+                "subdomain": clean_slug,
+                "site_id_locked": locked,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        return await self.save_blueprint(normalized)
+
+    async def record_site_version(
+        self,
+        spec: SiteSpec,
+        *,
+        change_summary: str = "",
+    ) -> None:
+        """Store a SiteSpec snapshot keeping at most the latest 10 versions per site."""
+        site_versions = self.registry.versions.setdefault(spec.site_id, {})
+        site_summaries = self.registry.version_summaries.setdefault(spec.site_id, {})
+        site_versions[spec.version] = spec
+        site_summaries[spec.version] = SiteVersionSummary(
+            spec_id=spec.spec_id,
+            version=spec.version,
+            status=spec.status,
+            published_at=spec.published_at,
+            change_summary=change_summary[:500],
+            is_active=True,
+        )
+        for ver_num, summ in list(site_summaries.items()):
+            if ver_num != spec.version and summ.is_active:
+                site_summaries[ver_num] = summ.model_copy(update={"is_active": False})
+
+        ordered_versions = sorted(site_versions.keys(), reverse=True)
+        for stale_ver in ordered_versions[_MAX_SITE_VERSION_SNAPSHOTS:]:
+            site_versions.pop(stale_ver, None)
+            site_summaries.pop(stale_ver, None)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.delete_document(
+                    f"sites/{spec.site_id}/versions/v{stale_ver}"
+                )
+
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{spec.site_id}/versions/v{spec.version}",
+                {
+                    "version": spec.version,
+                    "change_summary": change_summary[:500],
+                    "site_spec": spec.model_dump(mode="json"),
+                },
+            )
+
+    async def list_site_versions(self, site_id: str) -> ListSiteVersionsResponse:
+        """List stored SiteSpec snapshots for rollback in Mis Sitios Web."""
+        active_spec = await self.get_published_spec(site_id)
+        if self.firestore.is_remote_enabled() and not self.registry.versions.get(site_id):
+            docs = await self.firestore.list_documents(f"sites/{site_id}/versions")
+            for doc in docs:
+                raw_spec = doc.get("site_spec") if isinstance(doc, dict) else None
+                if not isinstance(raw_spec, dict):
+                    continue
+                with contextlib.suppress(ValidationError):
+                    parsed = SiteSpec.model_validate(_sanitize_legacy_site_spec_dict(raw_spec))
+                    self.registry.versions.setdefault(site_id, {})[parsed.version] = parsed
+                    self.registry.version_summaries.setdefault(site_id, {})[parsed.version] = (
+                        SiteVersionSummary(
+                            spec_id=parsed.spec_id,
+                            version=parsed.version,
+                            status=parsed.status,
+                            published_at=parsed.published_at,
+                            change_summary=str(doc.get("change_summary") or ""),
+                            is_active=(parsed.version == active_spec.version),
+                        )
+                    )
+        if active_spec.version not in self.registry.versions.get(site_id, {}):
+            self.registry.versions.setdefault(site_id, {})[active_spec.version] = active_spec
+            self.registry.version_summaries.setdefault(site_id, {})[active_spec.version] = (
+                SiteVersionSummary(
+                    spec_id=active_spec.spec_id,
+                    version=active_spec.version,
+                    status=active_spec.status,
+                    published_at=active_spec.published_at,
+                    change_summary="Versión activa",
+                    is_active=True,
+                )
+            )
+
+        summaries = sorted(
+            (
+                summ.model_copy(update={"is_active": summ.version == active_spec.version})
+                for summ in self.registry.version_summaries.get(site_id, {}).values()
+            ),
+            key=lambda s: s.version,
+            reverse=True,
+        )
+        return ListSiteVersionsResponse(
+            site_id=site_id,
+            active_version=active_spec.version,
+            versions=summaries,
+        )
+
+    async def restore_site_version(self, site_id: str, version: int) -> RestoreVersionResponse:
+        """Restore a historical SiteSpec snapshot as a new active published version."""
+        await self.list_site_versions(site_id)
+        current_spec = await self.get_published_spec(site_id)
+        target_spec = self.registry.versions.get(site_id, {}).get(version)
+        if target_spec is None:
+            raise ResourceNotFoundError(f"Version v{version} not found for site '{site_id}'.")
+
+        next_version = current_spec.version + 1
+        restored = self._with_computed_live_urls(
+            target_spec.model_copy(
+                update={
+                    "spec_id": f"spec-{site_id}-v{next_version}",
+                    "version": next_version,
+                    "status": SiteStatus.PUBLISHED,
+                    "is_root_portfolio": current_spec.is_root_portfolio,
+                    "maintenance_mode": current_spec.maintenance_mode,
+                    "published_at": datetime.now(UTC),
+                }
+            )
+        )
+        self.registry.specs[site_id] = restored
+        await self.record_site_version(restored, change_summary=f"Restaurada desde v{version}")
+        if self.firestore.is_remote_enabled():
+            await self._persist_site_state(site_id)
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/specs/{restored.spec_id}",
+                restored.model_dump(mode="json"),
+            )
+        return RestoreVersionResponse(
+            site_id=site_id,
+            restored_from_version=version,
+            site_spec=restored,
+        )
+
+    async def apply_config_no_ai(self, body: ApplyConfigNoAiRequest) -> ApplyConfigNoAiResponse:
+        """Apply non-generative updates directly to a published site at 0 tokens."""
+        bp = body.blueprint
+        spec = await self.get_published_spec(bp.site_id)
+        prev_bp = self.registry.blueprints.get(bp.site_id) or self.registry.plans.get(
+            bp.blueprint_id
+        )
+
+        reasons_requiring_ai: list[str] = []
+        if prev_bp is not None:
+            if bp.general_instructions.strip() != prev_bp.general_instructions.strip():
+                reasons_requiring_ai.append("general_instructions")
+            prev_secs = {s.section_id: s for s in prev_bp.special_sections}
+            next_secs = {s.section_id: s for s in bp.special_sections}
+            if set(prev_secs.keys()) != set(next_secs.keys()):
+                reasons_requiring_ai.append("special_sections_membership")
+            else:
+                for sid, sec in next_secs.items():
+                    old_sec = prev_secs[sid]
+                    if sec.kind != old_sec.kind:
+                        reasons_requiring_ai.append(f"{sid}:kind")
+                    elif sec.kind in {
+                        SpecialSectionKind.EVALUATOR,
+                        SpecialSectionKind.RAG,
+                        SpecialSectionKind.SYNC_SOURCES,
+                    } and (
+                        sec.instructions.strip() != old_sec.instructions.strip()
+                        or [r.source_id for r in sec.reference_sources]
+                        != [r.source_id for r in old_sec.reference_sources]
+                    ):
+                        reasons_requiring_ai.append(f"{sid}:instructions_or_sources")
+                    elif (
+                        sec.kind == SpecialSectionKind.EVALUATOR
+                        and sec.evaluator_config
+                        and old_sec.evaluator_config
+                        and sec.evaluator_config.decisions_prompt.strip()
+                        != old_sec.evaluator_config.decisions_prompt.strip()
+                    ):
+                        reasons_requiring_ai.append(f"{sid}:decisions_prompt")
+                    elif (
+                        sec.kind == SpecialSectionKind.CATALOG
+                        and sec.catalog_config
+                        and sec.catalog_config.mode == CatalogMode.AI_AUTO
+                        and old_sec.catalog_config
+                        and (
+                            sec.instructions.strip() != old_sec.instructions.strip()
+                            or [m.source_id for m in sec.catalog_config.media_sources]
+                            != [m.source_id for m in old_sec.catalog_config.media_sources]
+                        )
+                    ):
+                        reasons_requiring_ai.append(f"{sid}:ai_catalog_sources")
+
+        added_locales = set(bp.supported_locales) - set(spec.supported_locales)
+        if added_locales:
+            reasons_requiring_ai.append("added_locales")
+
+        if reasons_requiring_ai:
+            raise DomainError(
+                "Los cambios seleccionados requieren regenerar contenido con IA.",
+                status_code=422,
+                error_code="requires_ai_regeneration",
+                details={"reasons": reasons_requiring_ai},
+            )
+
+        base_theme_tokens = design_tokens_for_theme(bp.recommended_theme)
+        if bp.design_tokens.custom_design_md or bp.custom_design_md:
+            next_tokens = bp.design_tokens.model_copy(
+                update={
+                    "theme": bp.recommended_theme,
+                    "custom_design_md": bp.design_tokens.custom_design_md or bp.custom_design_md,
+                }
+            )
+        else:
+            next_tokens = base_theme_tokens.model_copy(
+                update={
+                    "border_radius_px": bp.design_tokens.border_radius_px,
+                    "font_heading": bp.design_tokens.font_heading or base_theme_tokens.font_heading,
+                    "font_body": bp.design_tokens.font_body or base_theme_tokens.font_body,
+                }
+            )
+
+        special_by_id = {s.section_id: s for s in bp.special_sections}
+        collections_updated: list[str] = []
+        updated_bindings = []
+        for binding in spec.inference_bindings:
+            sec = special_by_id.get(binding.section_id or "")
+            if sec is None:
+                updated_bindings.append(binding)
+                continue
+            if sec.kind == SpecialSectionKind.EVALUATOR and sec.evaluator_config:
+                ev = sec.evaluator_config
+                updated_qs = (
+                    [c.question.model_copy(update={"weight": c.weight}) for c in ev.criteria]
+                    if ev.criteria
+                    else binding.decision_questions
+                )
+                updated_bindings.append(
+                    binding.model_copy(
+                        update={
+                            "connection_id": bp.decision_connection_id or binding.connection_id,
+                            "connection_name": bp.decision_connection_name or binding.connection_name,
+                            "decision_questions": updated_qs,
+                            "pass_images_at_runtime": ev.pass_images_at_runtime,
+                        }
+                    )
+                )
+            elif sec.kind == SpecialSectionKind.RAG and sec.rag_config:
+                rg = sec.rag_config
+                updated_bindings.append(
+                    binding.model_copy(
+                        update={
+                            "connection_id": bp.web_connection_id or binding.connection_id,
+                            "connection_name": bp.web_connection_name or binding.connection_name,
+                            "task_guardrail_instructions": rg.task_guardrail_instructions,
+                            "guardrail_system1_enabled": rg.guardrail_system1_enabled,
+                            "guardrail_connection_id": rg.guardrail_connection_id
+                            or bp.decision_connection_id,
+                            "guardrail_failure_policy": rg.guardrail_failure_policy,
+                            "pass_images_at_runtime": rg.pass_images_at_runtime,
+                        }
+                    )
+                )
+            else:
+                updated_bindings.append(binding)
+
+        # Sync manual catalog items at 0 tokens directly to Firestore
+        site_cols = self.registry.collections.setdefault(bp.site_id, {})
+        for sec in bp.special_sections:
+            if (
+                sec.kind == SpecialSectionKind.CATALOG
+                and sec.catalog_config
+                and sec.catalog_config.mode == CatalogMode.MANUAL
+            ):
+                col_name = sec.catalog_config.collection_name or f"catalog_{sec.section_id}"
+                col_items: list[dict[str, Any]] = []
+                for idx, item in enumerate(sec.catalog_config.manual_items):
+                    record: dict[str, Any] = {
+                        "id": item.item_id or f"item-{idx + 1}",
+                        "title": item.title,
+                        "summary": item.description,
+                        "description": item.description,
+                        "tags": list(item.tags),
+                    }
+                    if item.link_url:
+                        record["url"] = item.link_url
+                    if item.media_ref is not None:
+                        record["media_url"] = item.media_ref.uri_or_ref
+                        record["media_mime_type"] = item.media_ref.metadata.get(
+                            "mime_type", "image/webp"
+                        )
+                        record["media_alt"] = item.media_ref.title or item.title
+                    col_items.append(record)
+                    if self.firestore.is_remote_enabled():
+                        await self.firestore.upsert_document(
+                            f"sites/{bp.site_id}/collections/{col_name}/{record['id']}",
+                            record,
+                        )
+                site_cols[col_name] = col_items
+                collections_updated.append(col_name)
+
+        next_version = spec.version + 1
+        effective_target = (
+            DeploymentTarget.HYBRID_LOAD_BALANCED
+            if spec.is_root_portfolio
+            else bp.deployment_target
+        )
+        updated_spec = self._with_computed_live_urls(
+            spec.model_copy(
+                update={
+                    "spec_id": f"spec-{bp.site_id}-v{next_version}",
+                    "version": next_version,
+                    "custom_domain": body.custom_domain or spec.custom_domain,
+                    "deployment_target": effective_target,
+                    "supported_locales": bp.supported_locales,
+                    "default_locale": bp.default_locale,
+                    "design_tokens": next_tokens,
+                    "inference_bindings": updated_bindings,
+                    "creation_connection_id": bp.creation_connection_id,
+                    "creation_connection_name": bp.creation_connection_name,
+                    "web_connection_id": bp.web_connection_id,
+                    "web_connection_name": bp.web_connection_name,
+                    "decision_connection_id": bp.decision_connection_id,
+                    "decision_connection_name": bp.decision_connection_name,
+                    "guardrail_connection_id": bp.guardrail_connection_id,
+                    "guardrail_connection_name": bp.guardrail_connection_name,
+                    "visitor_rate_limit_per_min": bp.visitor_rate_limit_per_min,
+                    "export_config": spec.export_config.model_copy(
+                        update={"deployment_target": effective_target}
+                    ),
+                    "published_at": datetime.now(UTC),
+                }
+            )
+        )
+        updated_bp = bp.model_copy(
+            update={
+                "status": updated_spec.status,
+                "site_id_locked": True,
+                "design_tokens": next_tokens,
+                "inference_bindings": updated_bindings,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        self.registry.plans[updated_bp.blueprint_id] = updated_bp
+        self.registry.blueprints[updated_bp.site_id] = updated_bp
+        self.registry.specs[updated_bp.site_id] = updated_spec
+        await self.record_site_version(
+            updated_spec, change_summary="Actualización de configuración sin IA (0 tokens)"
+        )
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
+                updated_bp.model_dump(mode="json"),
+            )
+            await self._persist_site_state(updated_bp.site_id)
+            await self.firestore.upsert_document(
+                f"sites/{updated_bp.site_id}/specs/{updated_spec.spec_id}",
+                updated_spec.model_dump(mode="json"),
+            )
+
+        return ApplyConfigNoAiResponse(
+            blueprint=updated_bp,
+            site_spec=updated_spec,
+            collections_updated=collections_updated,
+            version=next_version,
+        )
+
+    async def save_run_record(self, run: HarnessRunRecord) -> HarnessRunRecord:
+        """Persist a HarnessRunRecord checkpoint in memory and Firestore."""
+        self.registry.runs[run.run_id] = run
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_RUNS_COLLECTION}/{run.run_id}",
+                run.model_dump(mode="json"),
+            )
+        return run
+
+    async def get_run_record(self, run_id: str) -> HarnessRunRecord:
+        """Fetch a persisted HarnessRunRecord by run_id."""
+        run = self.registry.runs.get(run_id)
+        if run is None and self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(f"{_ADMIN_RUNS_COLLECTION}/{run_id}")
+            if isinstance(doc, dict) and doc.get("run_id"):
+                with contextlib.suppress(ValidationError):
+                    run = HarnessRunRecord.model_validate(doc)
+                    self.registry.runs[run_id] = run
+        if run is None:
+            raise ResourceNotFoundError(f"Harness run '{run_id}' not found.")
+        return run
+
+    async def list_run_records(self, *, site_id: str | None = None) -> ListRunsResponse:
+        """List persisted harness runs ordered by updated_at descending."""
+        if self.firestore.is_remote_enabled():
+            docs = await self.firestore.list_documents(_ADMIN_RUNS_COLLECTION)
+            for doc in docs:
+                if isinstance(doc, dict) and doc.get("run_id"):
+                    with contextlib.suppress(ValidationError):
+                        parsed = HarnessRunRecord.model_validate(doc)
+                        self.registry.runs.setdefault(parsed.run_id, parsed)
+        runs = [
+            r
+            for r in self.registry.runs.values()
+            if site_id is None or r.site_id == site_id
+        ]
+        runs.sort(key=lambda r: r.updated_at, reverse=True)
+        return ListRunsResponse(runs=runs, total=len(runs))
+
+    async def get_latest_run_trace_for_site(self, site_id: str) -> dict[str, Any]:
+        """Return latest HarnessRunRecord trace dictionary for FastMCP auditing."""
+        listing = await self.list_run_records(site_id=site_id)
+        if not listing.runs:
+            raise ResourceNotFoundError(f"No harness runs found for site '{site_id}'.")
+        return listing.runs[0].model_dump(mode="json")
+
+
 class RAGService:
     """Facade exposing site-scoped RAG vector indexing and retrieval."""
 
@@ -2477,6 +3698,8 @@ class RAGService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
     ) -> list[str]:
         """Run similarity search over indexed site context chunks."""
         return await self._site_service.query_site_rag(
@@ -2484,6 +3707,8 @@ class RAGService:
             query,
             top_k=top_k,
             connection_id=connection_id,
+            section_id=section_id,
+            rag_index_id=rag_index_id,
         )
 
 
@@ -2502,3 +3727,23 @@ class SyncService:
     ) -> SyncSiteResponse:
         """Synchronize sources and update Firestore/RAG chunks only on delta."""
         return await self._site_service.sync_site(site_id, body, notify_telegram=notify_telegram)
+
+    async def sync_sync_sources_section(
+        self,
+        site_id: str,
+        section_id: str,
+        *,
+        force: bool = False,
+        notify_telegram: bool = True,
+    ) -> dict[str, Any]:
+        """Synchronize one sync_sources special section and apply surgical LLM patch on delta."""
+        return await self._site_service.sync_sync_sources_section(
+            site_id,
+            section_id,
+            force=force,
+            notify_telegram=notify_telegram,
+        )
+
+    async def dispatch_due_syncs(self, *, force: bool = False) -> DispatchSyncResponse:
+        """Poll all due sync_sources sections across published sites."""
+        return await self._site_service.dispatch_due_syncs(force=force)

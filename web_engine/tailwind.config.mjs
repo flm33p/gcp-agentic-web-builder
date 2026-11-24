@@ -4,22 +4,22 @@ export default {
   theme: {
     extend: {
       colors: {
-        refero: {
-          primary: "var(--refero-primary)",
-          accent: "var(--refero-accent)",
-          bg: "var(--refero-bg)",
-          surface: "var(--refero-surface)",
-          text: "var(--refero-text)",
-          muted: "var(--refero-muted)",
-          border: "var(--refero-border)",
+        awb: {
+          primary: "var(--awb-primary)",
+          accent: "var(--awb-accent)",
+          bg: "var(--awb-bg)",
+          surface: "var(--awb-surface)",
+          text: "var(--awb-text)",
+          muted: "var(--awb-muted)",
+          border: "var(--awb-border)",
         },
       },
       borderRadius: {
-        refero: "var(--refero-radius)",
+        awb: "var(--awb-radius)",
       },
       fontFamily: {
-        heading: ["var(--refero-font-heading)", "system-ui", "sans-serif"],
-        body: ["var(--refero-font-body)", "system-ui", "sans-serif"],
+        heading: ["var(--awb-font-heading)", "system-ui", "sans-serif"],
+        body: ["var(--awb-font-body)", "system-ui", "sans-serif"],
       },
     },
   },

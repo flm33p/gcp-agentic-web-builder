@@ -2,14 +2,16 @@ import { useMemo, useState } from "react";
 import type {
   ComponentSpec,
   LocaleCode,
+  PageBlockSpec,
   SiteSpec,
   StyleTheme,
 } from "../../types/openapi.ts";
-import { pickLocalizedText, t } from "../../lib/i18n.ts";
+import { pickLocalizedText } from "../../lib/i18n.ts";
 import {
   designTokensToCssVars,
   resolveDesignTokens,
-} from "../../lib/styles-refero.ts";
+} from "../../lib/design-tokens.ts";
+import { CatalogIsland } from "./CatalogIsland.tsx";
 import { FilterableCardGrid } from "./FilterableCardGrid.tsx";
 import { MediaGalleryIsland } from "./MediaGalleryIsland.tsx";
 import { RagSynthesisBox } from "./RagSynthesisBox.tsx";
@@ -57,45 +59,44 @@ export function SiteExperience({
     : "";
 
   const bindingById = useMemo(() => {
-    const map = new Map(spec.inference_bindings.map((b) => [b.binding_id, b]));
-    return map;
+    return new Map(spec.inference_bindings.map((b) => [b.binding_id, b]));
   }, [spec.inference_bindings]);
 
   const renderComponent = (comp: ComponentSpec) => {
     const compTitle = String(
       comp.props[`title_${locale}`] ??
+        comp.props.title ??
         comp.props.title_es ??
         comp.props.title_en ??
         comp.component_kind,
     );
     const binding = bindingById.get(comp.binding_id);
 
-    if (comp.sandbox_iframe?.enabled) {
+    if (comp.component_kind === "CatalogIsland") {
+      const colName =
+        comp.collection_name ??
+        (typeof comp.props.collection_name === "string"
+          ? comp.props.collection_name
+          : "items");
       return (
-        <SandboxIframeBlock
+        <CatalogIsland
           key={comp.component_id}
+          siteId={spec.site_id}
+          collectionName={colName}
           title={compTitle}
-          config={comp.sandbox_iframe}
-          tokens={activeTokens}
-          spec={spec}
           locale={locale}
-        />
-      );
-    }
-
-    if (comp.component_kind === "MediaGalleryIsland") {
-      return (
-        <MediaGalleryIsland
-          key={comp.component_id}
           spec={spec}
-          assets={spec.media_catalogue}
-          locale={locale}
+          items={initialCollections[colName] ?? []}
+          mediaCatalogue={spec.media_catalogue}
           cdnBaseUrl={cdnBaseUrl}
         />
       );
     }
 
-    if (comp.engine_type === "DATABASE_ONLY" && comp.collection_name) {
+    if (
+      comp.component_kind === "FilterableCardGrid" &&
+      comp.collection_name
+    ) {
       return (
         <FilterableCardGrid
           key={comp.component_id}
@@ -110,7 +111,7 @@ export function SiteExperience({
       );
     }
 
-    if (comp.engine_type === "DECISION_MODEL") {
+    if (comp.component_kind === "SemaphoreEvaluator") {
       const sampleInput =
         typeof comp.props[`sample_input_${locale}`] === "string"
           ? String(comp.props[`sample_input_${locale}`])
@@ -130,55 +131,124 @@ export function SiteExperience({
       );
     }
 
-    return (
-      <RagSynthesisBox
-        key={comp.component_id}
-        siteId={spec.site_id}
-        widgetId={comp.widget_id}
-        title={compTitle}
-        locale={locale}
-        spec={spec}
-        binding={binding}
-        apiBaseUrl={apiBaseUrl}
-      />
-    );
+    if (comp.component_kind === "RagSynthesisBox") {
+      return (
+        <RagSynthesisBox
+          key={comp.component_id}
+          siteId={spec.site_id}
+          widgetId={comp.widget_id}
+          title={compTitle}
+          locale={locale}
+          spec={spec}
+          binding={binding}
+          apiBaseUrl={apiBaseUrl}
+        />
+      );
+    }
+
+    if (comp.component_kind === "MediaGalleryIsland") {
+      return (
+        <MediaGalleryIsland
+          key={comp.component_id}
+          spec={spec}
+          assets={spec.media_catalogue}
+          locale={locale}
+          cdnBaseUrl={cdnBaseUrl}
+        />
+      );
+    }
+
+    if (comp.sandbox_iframe?.enabled) {
+      return (
+        <SandboxIframeBlock
+          key={comp.component_id}
+          title={compTitle}
+          config={comp.sandbox_iframe}
+          tokens={activeTokens}
+          spec={spec}
+          locale={locale}
+        />
+      );
+    }
+
+    return null;
   };
 
-  const hasDedicatedMediaSection = (activePage?.sections ?? []).some((s) =>
-    s.components.some((c) => c.component_kind === "MediaGalleryIsland"),
-  );
+  const renderBlock = (block: PageBlockSpec) => {
+    if (block.kind === "free_html") {
+      const rawHtml = pickLocalizedText(
+        block.html_i18n,
+        locale,
+        block.html_i18n[spec.default_locale] ?? "",
+      );
+      if (!rawHtml.trim()) return null;
+      return (
+        <section
+          key={block.block_id}
+          data-awb-block={block.block_id}
+          className="space-y-4"
+        >
+          {block.scoped_css.trim().length > 0 && (
+            <style>{block.scoped_css}</style>
+          )}
+          <div dangerouslySetInnerHTML={{ __html: rawHtml }} />
+        </section>
+      );
+    }
 
-  const badgeHost =
-    displayHost &&
-    !displayHost.endsWith(".run.app") &&
-    !displayHost.endsWith(".pages.dev")
-      ? displayHost
-      : spec.custom_domain ||
-        spec.live_urls?.[0]?.replace(/^https?:\/\//, "") ||
-        `/sites/${spec.site_id}`;
+    if (block.kind === "special_slot" && block.component) {
+      return (
+        <div key={block.block_id} data-awb-slot={block.slot_section_id ?? block.block_id}>
+          {renderComponent(block.component)}
+        </div>
+      );
+    }
+
+    if (block.kind === "sandbox_iframe" && block.sandbox_iframe?.enabled) {
+      return (
+        <SandboxIframeBlock
+          key={block.block_id}
+          title={block.block_id}
+          config={block.sandbox_iframe}
+          tokens={activeTokens}
+          spec={spec}
+          locale={locale}
+        />
+      );
+    }
+
+    return null;
+  };
+
+  const blocks = [...(activePage?.blocks ?? [])].sort(
+    (a, b) => a.order - b.order,
+  );
+  const legacySections = [...(activePage?.sections ?? [])].sort(
+    (a, b) => a.order - b.order,
+  );
 
   return (
     <div
-      data-refero-theme={activeTheme}
+      data-awb-theme={activeTheme}
       style={cssVars as React.CSSProperties}
-      className="min-h-screen bg-refero-bg text-refero-text transition-colors duration-200"
+      className="min-h-screen bg-awb-bg text-awb-text transition-colors duration-200"
     >
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="refero-badge-accent px-2.5 py-0.5 text-xs font-semibold">
-                {badgeHost} · v{spec.version}
+              <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-semibold">
+                {displayHost ?? spec.subdomain}
               </span>
-              <span className="text-xs text-refero-muted">
-                {t(spec, locale, "data_plane_isolated")}
+              <span className="text-xs text-awb-muted">
+                v{spec.version} · {spec.deployment_target}
               </span>
             </div>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
+            <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
               {pageTitle}
             </h1>
             {pageDesc && (
-              <p className="max-w-3xl text-sm text-refero-muted sm:text-base">
+              <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
                 {pageDesc}
               </p>
             )}
@@ -194,32 +264,27 @@ export function SiteExperience({
         />
 
         <main className="space-y-10">
-          {(activePage?.sections ?? [])
-            .slice()
-            .sort((a, b) => a.order - b.order)
-            .map((section) => (
-              <section key={section.section_id} className="space-y-4">
-                <h2 className="text-xl font-bold sm:text-2xl">
-                  {pickLocalizedText(
-                    section.title_i18n,
-                    locale,
-                    section.section_id,
-                  )}
-                </h2>
-                <div className="space-y-4">
-                  {section.components.map((comp) => renderComponent(comp))}
-                </div>
-              </section>
-            ))}
-
-          {!hasDedicatedMediaSection && (
-            <MediaGalleryIsland
-              spec={spec}
-              assets={spec.media_catalogue}
-              locale={locale}
-              cdnBaseUrl={cdnBaseUrl}
-            />
-          )}
+          {blocks.length > 0
+            ? blocks.map((blk) => renderBlock(blk))
+            : legacySections.map((section) => {
+                const secTitle = pickLocalizedText(
+                  section.title_i18n,
+                  locale,
+                  section.section_id,
+                );
+                return (
+                  <section key={section.section_id} className="space-y-4">
+                    <div className="border-b border-awb-border pb-2">
+                      <h2 className="font-heading text-2xl font-semibold">
+                        {secTitle}
+                      </h2>
+                    </div>
+                    <div className="space-y-6">
+                      {section.components.map((comp) => renderComponent(comp))}
+                    </div>
+                  </section>
+                );
+              })}
         </main>
       </div>
     </div>

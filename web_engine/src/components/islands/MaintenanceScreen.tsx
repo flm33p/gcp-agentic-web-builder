@@ -156,14 +156,14 @@ const ATMOSPHERE_THEMES: Record<
     labelEn: "Orbital",
     scheme: "dark",
     vars: {
-      "--refero-bg": "#060913",
-      "--refero-surface": "#0f172a",
-      "--refero-text": "#f8fafc",
-      "--refero-muted": "#94a3b8",
-      "--refero-primary": "#38bdf8",
-      "--refero-accent": "#10b981",
-      "--refero-border": "rgba(148, 163, 184, 0.24)",
-      "--refero-radius": "18px",
+      "--awb-bg": "#060913",
+      "--awb-surface": "#0f172a",
+      "--awb-text": "#f8fafc",
+      "--awb-muted": "#94a3b8",
+      "--awb-primary": "#38bdf8",
+      "--awb-accent": "#10b981",
+      "--awb-border": "rgba(148, 163, 184, 0.24)",
+      "--awb-radius": "18px",
       colorScheme: "dark",
     } as CSSProperties,
   },
@@ -172,14 +172,14 @@ const ATMOSPHERE_THEMES: Record<
     labelEn: "Terminal",
     scheme: "dark",
     vars: {
-      "--refero-bg": "#070b08",
-      "--refero-surface": "#0f1812",
-      "--refero-text": "#e4f5ea",
-      "--refero-muted": "#86efac",
-      "--refero-primary": "#22c55e",
-      "--refero-accent": "#34d399",
-      "--refero-border": "rgba(34, 197, 94, 0.34)",
-      "--refero-radius": "6px",
+      "--awb-bg": "#070b08",
+      "--awb-surface": "#0f1812",
+      "--awb-text": "#e4f5ea",
+      "--awb-muted": "#86efac",
+      "--awb-primary": "#22c55e",
+      "--awb-accent": "#34d399",
+      "--awb-border": "rgba(34, 197, 94, 0.34)",
+      "--awb-radius": "6px",
       colorScheme: "dark",
     } as CSSProperties,
   },
@@ -188,14 +188,14 @@ const ATMOSPHERE_THEMES: Record<
     labelEn: "Minimal",
     scheme: "light",
     vars: {
-      "--refero-bg": "#f8fafc",
-      "--refero-surface": "#ffffff",
-      "--refero-text": "#0f172a",
-      "--refero-muted": "#475569",
-      "--refero-primary": "#0f172a",
-      "--refero-accent": "#0284c7",
-      "--refero-border": "rgba(15, 23, 42, 0.14)",
-      "--refero-radius": "12px",
+      "--awb-bg": "#f8fafc",
+      "--awb-surface": "#ffffff",
+      "--awb-text": "#0f172a",
+      "--awb-muted": "#475569",
+      "--awb-primary": "#0f172a",
+      "--awb-accent": "#0284c7",
+      "--awb-border": "rgba(15, 23, 42, 0.14)",
+      "--awb-radius": "12px",
       colorScheme: "light",
     } as CSSProperties,
   },
@@ -299,7 +299,7 @@ export function MaintenanceScreen({
       ? "#10b981"
       : probeState === "unreachable"
         ? "#f59e0b"
-        : "var(--refero-primary)";
+        : "var(--awb-primary)";
 
   const headline = siteTitle
     ? `${siteTitle} · ${reasonInfo.title}`
@@ -309,12 +309,12 @@ export function MaintenanceScreen({
     <div
       data-maintenance-mood={atmosphere}
       style={activeAtmosphere.vars}
-      className="awb-grid-backdrop relative min-h-screen overflow-hidden bg-refero-bg text-refero-text transition-colors duration-200"
+      className="awb-grid-backdrop relative min-h-screen overflow-hidden bg-awb-bg text-awb-text transition-colors duration-200"
     >
       <main className="mx-auto flex min-h-screen max-w-5xl flex-col justify-between px-4 py-8 sm:px-6 lg:px-8">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="refero-badge-accent inline-flex items-center gap-2 px-3 py-1 text-xs font-semibold">
+            <span className="awb-badge-accent inline-flex items-center gap-2 px-3 py-1 text-xs font-semibold">
               <span
                 className="inline-block h-2 w-2 rounded-full"
                 style={{ backgroundColor: statusTone }}
@@ -322,14 +322,14 @@ export function MaintenanceScreen({
               />
               {copy.statusBadge}
             </span>
-            <span className="text-xs font-mono text-refero-muted">
+            <span className="text-xs font-mono text-awb-muted">
               {hostLabel}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <div
-              className="flex items-center gap-1 rounded-lg border border-refero-border bg-refero-surface p-1"
+              className="flex items-center gap-1 rounded-lg border border-awb-border bg-awb-surface p-1"
               role="group"
               aria-label={copy.atmosphereLabel}
             >
@@ -345,10 +345,10 @@ export function MaintenanceScreen({
                       onClick={() => setAtmosphere(key)}
                       className={`px-2.5 py-1 text-xs font-medium transition ${
                         active
-                          ? "bg-refero-primary text-white"
-                          : "text-refero-muted hover:text-refero-text"
+                          ? "bg-awb-primary text-white"
+                          : "text-awb-muted hover:text-awb-text"
                       }`}
-                      style={{ borderRadius: "var(--refero-radius)" }}
+                      style={{ borderRadius: "var(--awb-radius)" }}
                     >
                       {locale === "es" ? item.labelEs : item.labelEn}
                     </button>
@@ -358,7 +358,7 @@ export function MaintenanceScreen({
             </div>
 
             <div
-              className="flex items-center gap-1 rounded-lg border border-refero-border bg-refero-surface p-1"
+              className="flex items-center gap-1 rounded-lg border border-awb-border bg-awb-surface p-1"
               role="group"
               aria-label="Locale"
             >
@@ -370,10 +370,10 @@ export function MaintenanceScreen({
                   onClick={() => setLocale(loc)}
                   className={`px-2.5 py-1 text-xs font-bold uppercase ${
                     locale === loc
-                      ? "bg-refero-accent text-slate-950"
-                      : "text-refero-muted hover:text-refero-text"
+                      ? "bg-awb-accent text-slate-950"
+                      : "text-awb-muted hover:text-awb-text"
                   }`}
-                  style={{ borderRadius: "var(--refero-radius)" }}
+                  style={{ borderRadius: "var(--awb-radius)" }}
                 >
                   {loc}
                 </button>
@@ -385,19 +385,19 @@ export function MaintenanceScreen({
         <section
           onPointerMove={handlePointerMove}
           onPointerLeave={() => setTilt({ x: 0, y: 0 })}
-          className="refero-surface-card my-8 grid items-center gap-8 p-6 shadow-2xl sm:p-10 lg:grid-cols-[1.25fr_0.95fr]"
+          className="awb-surface-card my-8 grid items-center gap-8 p-6 shadow-2xl sm:p-10 lg:grid-cols-[1.25fr_0.95fr]"
         >
           <div className="space-y-5">
-            <p className="text-xs font-mono uppercase tracking-widest text-refero-accent">
+            <p className="text-xs font-mono uppercase tracking-widest text-awb-accent">
               {copy.eyebrow}
             </p>
             <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
               {headline}
             </h1>
-            <p className="text-sm leading-relaxed text-refero-muted sm:text-base">
+            <p className="text-sm leading-relaxed text-awb-muted sm:text-base">
               {reasonInfo.detail}
             </p>
-            <p className="text-xs text-refero-muted">{copy.subtitle}</p>
+            <p className="text-xs text-awb-muted">{copy.subtitle}</p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
@@ -407,7 +407,7 @@ export function MaintenanceScreen({
                   setPulseCount((c) => c + 1);
                   void checkAvailability();
                 }}
-                className="refero-btn-primary px-4 py-2.5 text-sm font-semibold shadow-sm transition hover:opacity-90 disabled:opacity-60"
+                className="awb-btn-primary px-4 py-2.5 text-sm font-semibold shadow-sm transition hover:opacity-90 disabled:opacity-60"
               >
                 {probeState === "checking" ? copy.checkingNow : copy.checkNow}
               </button>
@@ -418,10 +418,10 @@ export function MaintenanceScreen({
                 onClick={() => setAutoRetry((prev) => !prev)}
                 className={`border px-3.5 py-2.5 text-xs font-semibold transition ${
                   autoRetry
-                    ? "border-refero-accent bg-refero-accent/15 text-refero-accent"
-                    : "border-refero-border text-refero-muted hover:text-refero-text"
+                    ? "border-awb-accent bg-awb-accent/15 text-awb-accent"
+                    : "border-awb-border text-awb-muted hover:text-awb-text"
                 }`}
-                style={{ borderRadius: "var(--refero-radius)" }}
+                style={{ borderRadius: "var(--awb-radius)" }}
               >
                 {autoRetry
                   ? `${copy.autoRetryOn} ${countdown}s`
@@ -432,15 +432,15 @@ export function MaintenanceScreen({
             <div
               role="status"
               aria-live="polite"
-              className="border border-refero-border bg-refero-bg/60 p-3.5 text-xs text-refero-muted"
-              style={{ borderRadius: "var(--refero-radius)" }}
+              className="border border-awb-border bg-awb-bg/60 p-3.5 text-xs text-awb-muted"
+              style={{ borderRadius: "var(--awb-radius)" }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-refero-text">
+                <span className="font-medium text-awb-text">
                   {copy.probeMessages[probeState]}
                 </span>
                 {latencyMs !== null && (
-                  <span className="font-mono text-refero-accent">
+                  <span className="font-mono text-awb-accent">
                     {latencyMs} ms
                   </span>
                 )}
@@ -448,38 +448,38 @@ export function MaintenanceScreen({
             </div>
 
             <details
-              className="border border-refero-border bg-refero-bg/40 p-3 text-xs"
-              style={{ borderRadius: "var(--refero-radius)" }}
+              className="border border-awb-border bg-awb-bg/40 p-3 text-xs"
+              style={{ borderRadius: "var(--awb-radius)" }}
             >
-              <summary className="cursor-pointer font-semibold text-refero-text">
+              <summary className="cursor-pointer font-semibold text-awb-text">
                 {copy.diagnosticsTitle}
               </summary>
               <dl className="mt-3 grid gap-2 sm:grid-cols-2">
                 <div>
-                  <dt className="text-refero-muted">{copy.labels.httpCode}</dt>
+                  <dt className="text-awb-muted">{copy.labels.httpCode}</dt>
                   <dd className="font-mono font-semibold">503 Service Unavailable</dd>
                 </div>
                 <div>
-                  <dt className="text-refero-muted">{copy.labels.host}</dt>
+                  <dt className="text-awb-muted">{copy.labels.host}</dt>
                   <dd className="font-mono">{hostLabel}</dd>
                 </div>
                 <div>
-                  <dt className="text-refero-muted">{copy.labels.reasonCode}</dt>
+                  <dt className="text-awb-muted">{copy.labels.reasonCode}</dt>
                   <dd className="font-mono">{reason}</dd>
                 </div>
                 <div>
-                  <dt className="text-refero-muted">{copy.labels.routeMode}</dt>
+                  <dt className="text-awb-muted">{copy.labels.routeMode}</dt>
                   <dd className="font-mono">
                     {queryKind}
                     {queryValue ? `=${queryValue}` : ""}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-refero-muted">{copy.labels.architecture}</dt>
+                  <dt className="text-awb-muted">{copy.labels.architecture}</dt>
                   <dd className="font-mono">Cloud Run min=0 · CF Edge</dd>
                 </div>
                 <div>
-                  <dt className="text-refero-muted">{copy.labels.checkedAt}</dt>
+                  <dt className="text-awb-muted">{copy.labels.checkedAt}</dt>
                   <dd className="font-mono">{checkedAtIso ?? "SSR initial"}</dd>
                 </div>
               </dl>
@@ -491,8 +491,8 @@ export function MaintenanceScreen({
               type="button"
               aria-label="Edge telemetry radar"
               onClick={() => setPulseCount((c) => c + 1)}
-              className="group relative flex w-full max-w-[320px] items-center justify-center border border-refero-border bg-refero-bg/60 p-4 transition hover:border-refero-primary focus:outline-none focus:ring-2 focus:ring-refero-primary"
-              style={{ borderRadius: "var(--refero-radius)" }}
+              className="group relative flex w-full max-w-[320px] items-center justify-center border border-awb-border bg-awb-bg/60 p-4 transition hover:border-awb-primary focus:outline-none focus:ring-2 focus:ring-awb-primary"
+              style={{ borderRadius: "var(--awb-radius)" }}
             >
               <svg
                 viewBox="0 0 320 320"
@@ -527,13 +527,13 @@ export function MaintenanceScreen({
                     cx="160"
                     cy="38"
                     r="7"
-                    fill="var(--refero-primary)"
+                    fill="var(--awb-primary)"
                   />
                   <circle
                     cx="266"
                     cy="221"
                     r="5"
-                    fill="var(--refero-accent)"
+                    fill="var(--awb-accent)"
                   />
                 </g>
 
@@ -542,13 +542,13 @@ export function MaintenanceScreen({
                     cx="160"
                     cy="248"
                     r="6"
-                    fill="var(--refero-accent)"
+                    fill="var(--awb-accent)"
                   />
                   <circle
                     cx="72"
                     cy="160"
                     r="4.5"
-                    fill="var(--refero-primary)"
+                    fill="var(--awb-primary)"
                   />
                 </g>
 
@@ -588,7 +588,7 @@ export function MaintenanceScreen({
           </div>
         </section>
 
-        <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-refero-muted">
+        <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-awb-muted">
           <span>{copy.title}</span>
           <span className="font-mono">
             AI Web &amp; Portfolio Engine · Data Plane Standby

@@ -558,5 +558,122 @@ void main() {
         equals('http://localhost:8080'),
       );
     });
+
+    test(
+        'Unified v3 flows: saveDraft, isDraft signed URL, streamHarnessRun, applyConfigNoAi, parseDesignMd, versions & restore',
+        () async {
+      final MockClient mockHttp = MockClient((http.Request request) async {
+        if (request.url.path == '/api/v1/admin/projects/draft') {
+          final Map<String, dynamic> body =
+              jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode(body['blueprint']), 200);
+        }
+        if (request.url.path == '/api/v1/admin/design-tokens/parse') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'design_tokens': const DesignTokens(
+                theme: StyleTheme.obsidian,
+                primaryColor: '#8B5CF6',
+              ).toJson(),
+              'extracted_vars_count': 3,
+              'warnings': <String>[],
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/v1/admin/sites/v3-site/versions') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'site_id': 'v3-site',
+              'active_version': 2,
+              'versions': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'spec_id': 'spec-v3-site-v2',
+                  'version': 2,
+                  'status': 'published',
+                  'published_at': '2026-11-24T10:00:00Z',
+                  'change_summary': 'No-AI config',
+                  'is_active': true,
+                },
+                <String, dynamic>{
+                  'spec_id': 'spec-v3-site-v1',
+                  'version': 1,
+                  'status': 'published',
+                  'published_at': '2026-11-24T09:00:00Z',
+                  'change_summary': 'Initial publish',
+                  'is_active': false,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final AdminRepository liveRepo = AdminRepository(
+        apiClient: AdminApiClient(httpClient: mockHttp),
+        authService: authService,
+      );
+
+      final DateTime now = DateTime.now().toUtc();
+      final SiteBlueprint draft = SiteBlueprint(
+        blueprintId: 'bp-v3-test',
+        siteId: 'v3-site',
+        subdomain: 'v3-site',
+        siteTitle: 'V3 Site',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final SiteBlueprint saved = await liveRepo.saveDraft(draft);
+      expect(saved.blueprintId, equals('bp-v3-test'));
+
+      final ParseDesignMdResponse parsed = await liveRepo.parseDesignMd(
+        rawMarkdown: ':root { --awb-primary: #8B5CF6; }',
+        baseTheme: StyleTheme.obsidian,
+      );
+      expect(parsed.designTokens.primaryColor, equals('#8B5CF6'));
+      expect(parsed.extractedVarsCount, equals(3));
+
+      final ListSiteVersionsResponse vers =
+          await liveRepo.listSiteVersions('v3-site');
+      expect(vers.activeVersion, equals(2));
+      expect(vers.versions.length, equals(2));
+
+      // Also verify offline Demo SSE harness stream + no-AI apply + draft GCS prefix
+      final AuthService demoAuth = AuthService();
+      demoAuth.signInDemo();
+      final AdminRepository demoRepo = AdminRepository(
+        apiClient: AdminApiClient(httpClient: mockHttp),
+        authService: demoAuth,
+      );
+      final UploadedMediaRecord draftUpload =
+          await demoRepo.uploadMediaViaSignedUrl(
+        siteId: 'v3-demo',
+        blueprintId: 'bp-v3-demo',
+        isDraft: true,
+        filename: 'hero.png',
+        contentType: 'image/png',
+        bytes: Uint8List.fromList(<int>[1, 2, 3]),
+      );
+      expect(
+        draftUpload.asset.gcsObjectPath,
+        startsWith('drafts/bp-v3-demo/'),
+      );
+
+      final List<HarnessTraceEvent> events = await demoRepo
+          .streamHarnessRun(
+            HarnessExecuteRequest(
+              blueprint: draft.copyWith(
+                blueprintId: 'bp-v3-demo',
+                siteId: 'v3-demo',
+                subdomain: 'v3-demo',
+              ),
+            ),
+          )
+          .toList();
+      expect(events.first.kind, equals(HarnessEventKind.runStarted));
+      expect(events.last.kind, equals(HarnessEventKind.runCompleted));
+    });
   });
 }
