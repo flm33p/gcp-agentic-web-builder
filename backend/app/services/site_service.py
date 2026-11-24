@@ -24,15 +24,20 @@ from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError, ResourceNotFoundError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
+    ApplyConfigNoAiRequest,
+    ApplyConfigNoAiResponse,
     BuildSiteRequest,
     BuildSiteResponse,
     CollectionQueryResponse,
     DeleteResourceResponse,
     DuplicatePlanRequest,
     ListPlansResponse,
+    ListRunsResponse,
     ListSitesResponse,
+    ListSiteVersionsResponse,
     PlanSummary,
     ResolveSiteResponse,
+    RestoreVersionResponse,
     SiteStateUpdateResponse,
     SiteSummary,
     SyncSiteRequest,
@@ -46,6 +51,7 @@ from app.schemas.blueprint import (
     EvaluatorCriterionSpec,
     EvaluatorSectionConfig,
     HarnessBudgetLimits,
+    HarnessRunRecord,
     RagSectionConfig,
     SectionBlueprint,
     SiteBlueprint,
@@ -54,6 +60,7 @@ from app.schemas.blueprint import (
     WidgetBlueprint,
 )
 from app.schemas.common import (
+    CatalogMode,
     ConnectionRole,
     DeploymentTarget,
     DesignTokens,
@@ -65,6 +72,7 @@ from app.schemas.common import (
     ReasoningEffort,
     SiteStatus,
     SourceType,
+    SpecialSectionKind,
     StyleTheme,
 )
 from app.schemas.inference import (
@@ -83,7 +91,9 @@ from app.schemas.site_spec import (
     PageSpec,
     SandboxIframeConfig,
     SiteSpec,
+    SiteVersionSummary,
 )
+from app.services.design_tokens_service import design_tokens_for_theme
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
@@ -99,6 +109,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
+_ADMIN_RUNS_COLLECTION = "_admin_runs"
+_MAX_SITE_VERSION_SNAPSHOTS = 10
 
 _EXTERNAL_SCRIPT_SRC_RE = re.compile(
     r"<script\b[^>]*\bsrc\s*=[^>]*>.*?</script>|<script\b[^>]*\bsrc\s*=[^>]*/?>",
@@ -150,6 +162,9 @@ class InMemorySiteRegistry:
     source_fingerprints: dict[str, dict[str, str]] = field(default_factory=dict)
     source_last_modified: dict[str, dict[str, str]] = field(default_factory=dict)
     source_spec_signatures: dict[str, dict[str, str]] = field(default_factory=dict)
+    versions: dict[str, dict[int, SiteSpec]] = field(default_factory=dict)
+    version_summaries: dict[str, dict[int, SiteVersionSummary]] = field(default_factory=dict)
+    runs: dict[str, HarnessRunRecord] = field(default_factory=dict)
 
     def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
         """Initialize empty lists for declared dynamic collections."""
@@ -1360,6 +1375,8 @@ class SiteService:
         chunks_meta: list[dict[str, Any]],
         *,
         connection_id: str | None = None,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
     ) -> list[dict[str, Any]]:
         if not chunks_meta:
             return []
@@ -1376,6 +1393,8 @@ class SiteService:
         for meta, vector in zip(chunks_meta, emb_resp.vectors, strict=True):
             doc = {
                 **meta,
+                "section_id": meta.get("section_id") or section_id or "",
+                "rag_index_id": meta.get("rag_index_id") or rag_index_id or "",
                 "embedding": vector,
                 "indexed_at": datetime.now(UTC).isoformat(),
             }
@@ -2014,6 +2033,54 @@ class SiteService:
             else bp.deployment_target
         )
 
+        base_tokens = design_tokens_for_theme(bp.recommended_theme)
+        merged_tokens = bp.design_tokens.model_copy(
+            update={
+                "theme": bp.recommended_theme,
+                "primary_color": (
+                    bp.design_tokens.primary_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else primary
+                ),
+                "accent_color": (
+                    bp.design_tokens.accent_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else accent
+                ),
+                "background_color": (
+                    bp.design_tokens.background_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else bg
+                ),
+                "surface_color": (
+                    bp.design_tokens.surface_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else surface
+                ),
+                "text_color": (
+                    bp.design_tokens.text_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.text_color
+                ),
+                "muted_color": (
+                    bp.design_tokens.muted_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.muted_color
+                ),
+                "border_color": (
+                    bp.design_tokens.border_color
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.border_color
+                ),
+                "color_scheme": (
+                    bp.design_tokens.color_scheme
+                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    else base_tokens.color_scheme
+                ),
+                "custom_design_md": bp.design_tokens.custom_design_md or bp.custom_design_md,
+            }
+        )
+
         spec = self._with_computed_live_urls(
             SiteSpec(
                 spec_id=f"spec-{bp.site_id}-v{next_version}",
@@ -2028,13 +2095,7 @@ class SiteService:
                 maintenance_mode=preserved_maintenance,
                 supported_locales=bp.supported_locales,
                 default_locale=bp.default_locale,
-                design_tokens=DesignTokens(
-                    theme=bp.recommended_theme,
-                    primary_color=primary,
-                    accent_color=accent,
-                    background_color=bg,
-                    surface_color=surface,
-                ),
+                design_tokens=merged_tokens,
                 pages=pages,
                 collections=bp.collections,
                 rag_indexes=bp.rag_indexes,
@@ -2055,10 +2116,17 @@ class SiteService:
             )
         )
 
-        updated_bp = bp.model_copy(update={"inference_bindings": updated_bindings})
+        updated_bp = bp.model_copy(
+            update={
+                "inference_bindings": updated_bindings,
+                "status": spec.status,
+                "site_id_locked": True,
+            }
+        )
         self.registry.plans[updated_bp.blueprint_id] = updated_bp
         self.registry.blueprints[updated_bp.site_id] = updated_bp
         self.registry.specs[updated_bp.site_id] = spec
+        await self.record_site_version(spec, change_summary="Publicación vía /build")
 
         indexed_chunks = await self._index_site_rag_chunks(
             bp.site_id,
@@ -2160,6 +2228,8 @@ class SiteService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
     ) -> list[str]:
         """Execute vector similarity search (find_nearest) over site RAG chunks."""
         if site_id not in self.registry.blueprints and site_id not in self.registry.specs:
@@ -2173,6 +2243,24 @@ class SiteService:
             chunks = await self.firestore.list_documents(f"sites/{site_id}/rag_chunks")
             if chunks:
                 self.registry.rag_chunks[site_id] = chunks
+
+        if not chunks:
+            return []
+
+        if section_id:
+            chunks = [
+                c
+                for c in chunks
+                if str(c.get("section_id") or "") == section_id
+            ]
+        elif rag_index_id and rag_index_id != "rag_chunks":
+            scoped = [
+                c
+                for c in chunks
+                if str(c.get("rag_index_id") or "") == rag_index_id
+            ]
+            if scoped:
+                chunks = scoped
 
         if not chunks:
             return []
@@ -2603,6 +2691,444 @@ class SiteService:
         return buf.getvalue()
 
 
+    async def save_draft(self, blueprint: SiteBlueprint) -> SiteBlueprint:
+        """Persist an editable v3 project draft without calling any LLM."""
+        clean_slug = re.sub(r"[^a-z0-9-]+", "-", blueprint.site_id.strip().lower()).strip("-")[:63].strip("-")
+        if not clean_slug:
+            raise DomainError(
+                "site_id must contain lowercase alphanumeric characters or hyphens.",
+                status_code=422,
+                error_code="invalid_site_id",
+            )
+        existing_bp = self.registry.plans.get(blueprint.blueprint_id)
+        if existing_bp is None and self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}"
+            )
+            if isinstance(doc, dict) and doc.get("blueprint_id"):
+                with contextlib.suppress(ValidationError):
+                    existing_bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(doc))
+
+        locked = (existing_bp is not None and existing_bp.site_id_locked) or blueprint.site_id_locked
+        if locked and existing_bp is not None and clean_slug != existing_bp.site_id:
+            raise DomainError(
+                f"El site_id '{existing_bp.site_id}' queda fijado tras la primera publicación. Duplica el proyecto para usar otro ID.",
+                status_code=409,
+                error_code="site_id_locked",
+                details={"locked_site_id": existing_bp.site_id, "requested_site_id": clean_slug},
+            )
+        if not locked and clean_slug in self.registry.specs:
+            locked = True
+
+        normalized = blueprint.model_copy(
+            update={
+                "site_id": clean_slug,
+                "subdomain": clean_slug,
+                "site_id_locked": locked,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        return await self.save_blueprint(normalized)
+
+    async def record_site_version(
+        self,
+        spec: SiteSpec,
+        *,
+        change_summary: str = "",
+    ) -> None:
+        """Store a SiteSpec snapshot keeping at most the latest 10 versions per site."""
+        site_versions = self.registry.versions.setdefault(spec.site_id, {})
+        site_summaries = self.registry.version_summaries.setdefault(spec.site_id, {})
+        site_versions[spec.version] = spec
+        site_summaries[spec.version] = SiteVersionSummary(
+            spec_id=spec.spec_id,
+            version=spec.version,
+            status=spec.status,
+            published_at=spec.published_at,
+            change_summary=change_summary[:500],
+            is_active=True,
+        )
+        for ver_num, summ in list(site_summaries.items()):
+            if ver_num != spec.version and summ.is_active:
+                site_summaries[ver_num] = summ.model_copy(update={"is_active": False})
+
+        ordered_versions = sorted(site_versions.keys(), reverse=True)
+        for stale_ver in ordered_versions[_MAX_SITE_VERSION_SNAPSHOTS:]:
+            site_versions.pop(stale_ver, None)
+            site_summaries.pop(stale_ver, None)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.delete_document(
+                    f"sites/{spec.site_id}/versions/v{stale_ver}"
+                )
+
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{spec.site_id}/versions/v{spec.version}",
+                {
+                    "version": spec.version,
+                    "change_summary": change_summary[:500],
+                    "site_spec": spec.model_dump(mode="json"),
+                },
+            )
+
+    async def list_site_versions(self, site_id: str) -> ListSiteVersionsResponse:
+        """List stored SiteSpec snapshots for rollback in Mis Sitios Web."""
+        active_spec = await self.get_published_spec(site_id)
+        if self.firestore.is_remote_enabled() and not self.registry.versions.get(site_id):
+            docs = await self.firestore.list_documents(f"sites/{site_id}/versions")
+            for doc in docs:
+                raw_spec = doc.get("site_spec") if isinstance(doc, dict) else None
+                if not isinstance(raw_spec, dict):
+                    continue
+                with contextlib.suppress(ValidationError):
+                    parsed = SiteSpec.model_validate(_sanitize_legacy_site_spec_dict(raw_spec))
+                    self.registry.versions.setdefault(site_id, {})[parsed.version] = parsed
+                    self.registry.version_summaries.setdefault(site_id, {})[parsed.version] = (
+                        SiteVersionSummary(
+                            spec_id=parsed.spec_id,
+                            version=parsed.version,
+                            status=parsed.status,
+                            published_at=parsed.published_at,
+                            change_summary=str(doc.get("change_summary") or ""),
+                            is_active=(parsed.version == active_spec.version),
+                        )
+                    )
+        if active_spec.version not in self.registry.versions.get(site_id, {}):
+            self.registry.versions.setdefault(site_id, {})[active_spec.version] = active_spec
+            self.registry.version_summaries.setdefault(site_id, {})[active_spec.version] = (
+                SiteVersionSummary(
+                    spec_id=active_spec.spec_id,
+                    version=active_spec.version,
+                    status=active_spec.status,
+                    published_at=active_spec.published_at,
+                    change_summary="Versión activa",
+                    is_active=True,
+                )
+            )
+
+        summaries = sorted(
+            (
+                summ.model_copy(update={"is_active": summ.version == active_spec.version})
+                for summ in self.registry.version_summaries.get(site_id, {}).values()
+            ),
+            key=lambda s: s.version,
+            reverse=True,
+        )
+        return ListSiteVersionsResponse(
+            site_id=site_id,
+            active_version=active_spec.version,
+            versions=summaries,
+        )
+
+    async def restore_site_version(self, site_id: str, version: int) -> RestoreVersionResponse:
+        """Restore a historical SiteSpec snapshot as a new active published version."""
+        await self.list_site_versions(site_id)
+        current_spec = await self.get_published_spec(site_id)
+        target_spec = self.registry.versions.get(site_id, {}).get(version)
+        if target_spec is None:
+            raise ResourceNotFoundError(f"Version v{version} not found for site '{site_id}'.")
+
+        next_version = current_spec.version + 1
+        restored = self._with_computed_live_urls(
+            target_spec.model_copy(
+                update={
+                    "spec_id": f"spec-{site_id}-v{next_version}",
+                    "version": next_version,
+                    "status": SiteStatus.PUBLISHED,
+                    "is_root_portfolio": current_spec.is_root_portfolio,
+                    "maintenance_mode": current_spec.maintenance_mode,
+                    "published_at": datetime.now(UTC),
+                }
+            )
+        )
+        self.registry.specs[site_id] = restored
+        await self.record_site_version(restored, change_summary=f"Restaurada desde v{version}")
+        if self.firestore.is_remote_enabled():
+            await self._persist_site_state(site_id)
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/specs/{restored.spec_id}",
+                restored.model_dump(mode="json"),
+            )
+        return RestoreVersionResponse(
+            site_id=site_id,
+            restored_from_version=version,
+            site_spec=restored,
+        )
+
+    async def apply_config_no_ai(self, body: ApplyConfigNoAiRequest) -> ApplyConfigNoAiResponse:
+        """Apply non-generative updates directly to a published site at 0 tokens."""
+        bp = body.blueprint
+        spec = await self.get_published_spec(bp.site_id)
+        prev_bp = self.registry.blueprints.get(bp.site_id) or self.registry.plans.get(
+            bp.blueprint_id
+        )
+
+        reasons_requiring_ai: list[str] = []
+        if prev_bp is not None:
+            if bp.general_instructions.strip() != prev_bp.general_instructions.strip():
+                reasons_requiring_ai.append("general_instructions")
+            prev_secs = {s.section_id: s for s in prev_bp.special_sections}
+            next_secs = {s.section_id: s for s in bp.special_sections}
+            if set(prev_secs.keys()) != set(next_secs.keys()):
+                reasons_requiring_ai.append("special_sections_membership")
+            else:
+                for sid, sec in next_secs.items():
+                    old_sec = prev_secs[sid]
+                    if sec.kind != old_sec.kind:
+                        reasons_requiring_ai.append(f"{sid}:kind")
+                    elif sec.kind in {
+                        SpecialSectionKind.EVALUATOR,
+                        SpecialSectionKind.RAG,
+                        SpecialSectionKind.SYNC_SOURCES,
+                    } and (
+                        sec.instructions.strip() != old_sec.instructions.strip()
+                        or [r.source_id for r in sec.reference_sources]
+                        != [r.source_id for r in old_sec.reference_sources]
+                    ):
+                        reasons_requiring_ai.append(f"{sid}:instructions_or_sources")
+                    elif (
+                        sec.kind == SpecialSectionKind.EVALUATOR
+                        and sec.evaluator_config
+                        and old_sec.evaluator_config
+                        and sec.evaluator_config.decisions_prompt.strip()
+                        != old_sec.evaluator_config.decisions_prompt.strip()
+                    ):
+                        reasons_requiring_ai.append(f"{sid}:decisions_prompt")
+                    elif (
+                        sec.kind == SpecialSectionKind.CATALOG
+                        and sec.catalog_config
+                        and sec.catalog_config.mode == CatalogMode.AI_AUTO
+                        and old_sec.catalog_config
+                        and (
+                            sec.instructions.strip() != old_sec.instructions.strip()
+                            or [m.source_id for m in sec.catalog_config.media_sources]
+                            != [m.source_id for m in old_sec.catalog_config.media_sources]
+                        )
+                    ):
+                        reasons_requiring_ai.append(f"{sid}:ai_catalog_sources")
+
+        added_locales = set(bp.supported_locales) - set(spec.supported_locales)
+        if added_locales:
+            reasons_requiring_ai.append("added_locales")
+
+        if reasons_requiring_ai:
+            raise DomainError(
+                "Los cambios seleccionados requieren regenerar contenido con IA.",
+                status_code=422,
+                error_code="requires_ai_regeneration",
+                details={"reasons": reasons_requiring_ai},
+            )
+
+        base_theme_tokens = design_tokens_for_theme(bp.recommended_theme)
+        if bp.design_tokens.custom_design_md or bp.custom_design_md:
+            next_tokens = bp.design_tokens.model_copy(
+                update={
+                    "theme": bp.recommended_theme,
+                    "custom_design_md": bp.design_tokens.custom_design_md or bp.custom_design_md,
+                }
+            )
+        else:
+            next_tokens = base_theme_tokens.model_copy(
+                update={
+                    "border_radius_px": bp.design_tokens.border_radius_px,
+                    "font_heading": bp.design_tokens.font_heading or base_theme_tokens.font_heading,
+                    "font_body": bp.design_tokens.font_body or base_theme_tokens.font_body,
+                }
+            )
+
+        special_by_id = {s.section_id: s for s in bp.special_sections}
+        collections_updated: list[str] = []
+        updated_bindings = []
+        for binding in spec.inference_bindings:
+            sec = special_by_id.get(binding.section_id or "")
+            if sec is None:
+                updated_bindings.append(binding)
+                continue
+            if sec.kind == SpecialSectionKind.EVALUATOR and sec.evaluator_config:
+                ev = sec.evaluator_config
+                updated_qs = (
+                    [c.question.model_copy(update={"weight": c.weight}) for c in ev.criteria]
+                    if ev.criteria
+                    else binding.decision_questions
+                )
+                updated_bindings.append(
+                    binding.model_copy(
+                        update={
+                            "connection_id": bp.decision_connection_id or binding.connection_id,
+                            "connection_name": bp.decision_connection_name or binding.connection_name,
+                            "decision_questions": updated_qs,
+                            "pass_images_at_runtime": ev.pass_images_at_runtime,
+                        }
+                    )
+                )
+            elif sec.kind == SpecialSectionKind.RAG and sec.rag_config:
+                rg = sec.rag_config
+                updated_bindings.append(
+                    binding.model_copy(
+                        update={
+                            "connection_id": bp.web_connection_id or binding.connection_id,
+                            "connection_name": bp.web_connection_name or binding.connection_name,
+                            "task_guardrail_instructions": rg.task_guardrail_instructions,
+                            "guardrail_system1_enabled": rg.guardrail_system1_enabled,
+                            "guardrail_connection_id": rg.guardrail_connection_id
+                            or bp.decision_connection_id,
+                            "guardrail_failure_policy": rg.guardrail_failure_policy,
+                            "pass_images_at_runtime": rg.pass_images_at_runtime,
+                        }
+                    )
+                )
+            else:
+                updated_bindings.append(binding)
+
+        # Sync manual catalog items at 0 tokens directly to Firestore
+        site_cols = self.registry.collections.setdefault(bp.site_id, {})
+        for sec in bp.special_sections:
+            if (
+                sec.kind == SpecialSectionKind.CATALOG
+                and sec.catalog_config
+                and sec.catalog_config.mode == CatalogMode.MANUAL
+            ):
+                col_name = sec.catalog_config.collection_name or f"catalog_{sec.section_id}"
+                col_items: list[dict[str, Any]] = []
+                for idx, item in enumerate(sec.catalog_config.manual_items):
+                    record: dict[str, Any] = {
+                        "id": item.item_id or f"item-{idx + 1}",
+                        "title": item.title,
+                        "summary": item.description,
+                        "description": item.description,
+                        "tags": list(item.tags),
+                    }
+                    if item.link_url:
+                        record["url"] = item.link_url
+                    if item.media_ref is not None:
+                        record["media_url"] = item.media_ref.uri_or_ref
+                        record["media_mime_type"] = item.media_ref.metadata.get(
+                            "mime_type", "image/webp"
+                        )
+                        record["media_alt"] = item.media_ref.title or item.title
+                    col_items.append(record)
+                    if self.firestore.is_remote_enabled():
+                        await self.firestore.upsert_document(
+                            f"sites/{bp.site_id}/collections/{col_name}/{record['id']}",
+                            record,
+                        )
+                site_cols[col_name] = col_items
+                collections_updated.append(col_name)
+
+        next_version = spec.version + 1
+        effective_target = (
+            DeploymentTarget.HYBRID_LOAD_BALANCED
+            if spec.is_root_portfolio
+            else bp.deployment_target
+        )
+        updated_spec = self._with_computed_live_urls(
+            spec.model_copy(
+                update={
+                    "spec_id": f"spec-{bp.site_id}-v{next_version}",
+                    "version": next_version,
+                    "custom_domain": body.custom_domain or spec.custom_domain,
+                    "deployment_target": effective_target,
+                    "supported_locales": bp.supported_locales,
+                    "default_locale": bp.default_locale,
+                    "design_tokens": next_tokens,
+                    "inference_bindings": updated_bindings,
+                    "creation_connection_id": bp.creation_connection_id,
+                    "creation_connection_name": bp.creation_connection_name,
+                    "web_connection_id": bp.web_connection_id,
+                    "web_connection_name": bp.web_connection_name,
+                    "decision_connection_id": bp.decision_connection_id,
+                    "decision_connection_name": bp.decision_connection_name,
+                    "guardrail_connection_id": bp.guardrail_connection_id,
+                    "guardrail_connection_name": bp.guardrail_connection_name,
+                    "visitor_rate_limit_per_min": bp.visitor_rate_limit_per_min,
+                    "export_config": spec.export_config.model_copy(
+                        update={"deployment_target": effective_target}
+                    ),
+                    "published_at": datetime.now(UTC),
+                }
+            )
+        )
+        updated_bp = bp.model_copy(
+            update={
+                "status": updated_spec.status,
+                "site_id_locked": True,
+                "design_tokens": next_tokens,
+                "inference_bindings": updated_bindings,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        self.registry.plans[updated_bp.blueprint_id] = updated_bp
+        self.registry.blueprints[updated_bp.site_id] = updated_bp
+        self.registry.specs[updated_bp.site_id] = updated_spec
+        await self.record_site_version(
+            updated_spec, change_summary="Actualización de configuración sin IA (0 tokens)"
+        )
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
+                updated_bp.model_dump(mode="json"),
+            )
+            await self._persist_site_state(updated_bp.site_id)
+            await self.firestore.upsert_document(
+                f"sites/{updated_bp.site_id}/specs/{updated_spec.spec_id}",
+                updated_spec.model_dump(mode="json"),
+            )
+
+        return ApplyConfigNoAiResponse(
+            blueprint=updated_bp,
+            site_spec=updated_spec,
+            collections_updated=collections_updated,
+            version=next_version,
+        )
+
+    async def save_run_record(self, run: HarnessRunRecord) -> HarnessRunRecord:
+        """Persist a HarnessRunRecord checkpoint in memory and Firestore."""
+        self.registry.runs[run.run_id] = run
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_RUNS_COLLECTION}/{run.run_id}",
+                run.model_dump(mode="json"),
+            )
+        return run
+
+    async def get_run_record(self, run_id: str) -> HarnessRunRecord:
+        """Fetch a persisted HarnessRunRecord by run_id."""
+        run = self.registry.runs.get(run_id)
+        if run is None and self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(f"{_ADMIN_RUNS_COLLECTION}/{run_id}")
+            if isinstance(doc, dict) and doc.get("run_id"):
+                with contextlib.suppress(ValidationError):
+                    run = HarnessRunRecord.model_validate(doc)
+                    self.registry.runs[run_id] = run
+        if run is None:
+            raise ResourceNotFoundError(f"Harness run '{run_id}' not found.")
+        return run
+
+    async def list_run_records(self, *, site_id: str | None = None) -> ListRunsResponse:
+        """List persisted harness runs ordered by updated_at descending."""
+        if self.firestore.is_remote_enabled():
+            docs = await self.firestore.list_documents(_ADMIN_RUNS_COLLECTION)
+            for doc in docs:
+                if isinstance(doc, dict) and doc.get("run_id"):
+                    with contextlib.suppress(ValidationError):
+                        parsed = HarnessRunRecord.model_validate(doc)
+                        self.registry.runs.setdefault(parsed.run_id, parsed)
+        runs = [
+            r
+            for r in self.registry.runs.values()
+            if site_id is None or r.site_id == site_id
+        ]
+        runs.sort(key=lambda r: r.updated_at, reverse=True)
+        return ListRunsResponse(runs=runs, total=len(runs))
+
+    async def get_latest_run_trace_for_site(self, site_id: str) -> dict[str, Any]:
+        """Return latest HarnessRunRecord trace dictionary for FastMCP auditing."""
+        listing = await self.list_run_records(site_id=site_id)
+        if not listing.runs:
+            raise ResourceNotFoundError(f"No harness runs found for site '{site_id}'.")
+        return listing.runs[0].model_dump(mode="json")
+
+
 class RAGService:
     """Facade exposing site-scoped RAG vector indexing and retrieval."""
 
@@ -2616,6 +3142,8 @@ class RAGService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
     ) -> list[str]:
         """Run similarity search over indexed site context chunks."""
         return await self._site_service.query_site_rag(
@@ -2623,6 +3151,8 @@ class RAGService:
             query,
             top_k=top_k,
             connection_id=connection_id,
+            section_id=section_id,
+            rag_index_id=rag_index_id,
         )
 
 

@@ -363,3 +363,112 @@ export interface VisitorAIActionResponse {
   generated_text: string | null;
   records: Record<string, unknown>[] | null;
 }
+
+export type HarnessRunStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export type HarnessEventKind =
+  | "run_started"
+  | "step_started"
+  | "thinking"
+  | "tool_call"
+  | "tool_result"
+  | "checkpoint_saved"
+  | "repair_attempt"
+  | "heartbeat"
+  | "warning"
+  | "error"
+  | "run_completed";
+
+export interface HarnessTraceEvent {
+  event_id: string;
+  run_id: string;
+  seq: number;
+  kind: HarnessEventKind;
+  step_index: number;
+  step_name: string;
+  message: string;
+  provider?: string | null;
+  model_name?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  latency_ms?: number | null;
+  details: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface HarnessRunRecord {
+  run_id: string;
+  blueprint_id: string;
+  site_id: string;
+  status: HarnessRunStatus;
+  current_step: number;
+  total_steps_estimate: number;
+  last_completed_step: number;
+  resumable_from_step?: number | null;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  error_message?: string | null;
+  events: HarnessTraceEvent[];
+  checkpoint_state: Record<string, unknown>;
+  started_at: string;
+  updated_at: string;
+  finished_at?: string | null;
+}
+
+export interface HarnessExecuteRequest {
+  blueprint: Record<string, unknown>;
+  resume_from_run_id?: string | null;
+  resume_from_step?: number | null;
+  custom_domain?: string | null;
+}
+
+export interface CancelRunResponse {
+  run_id: string;
+  status: HarnessRunStatus;
+  message: string;
+}
+
+export interface ListRunsResponse {
+  runs: HarnessRunRecord[];
+  total: number;
+}
+
+export interface ListSiteVersionsResponse {
+  site_id: string;
+  active_version: number;
+  versions: SiteVersionSummary[];
+}
+
+export interface RestoreVersionResponse {
+  site_id: string;
+  restored_from_version: number;
+  site_spec: SiteSpec;
+}
+
+export interface ApplyConfigNoAiRequest {
+  blueprint: Record<string, unknown>;
+  custom_domain?: string | null;
+}
+
+export interface ApplyConfigNoAiResponse {
+  blueprint: Record<string, unknown>;
+  site_spec: SiteSpec;
+  collections_updated: string[];
+  version: number;
+}
+
+export interface ParseDesignMdRequest {
+  raw_markdown: string;
+  base_theme?: StyleTheme;
+}
+
+export interface ParseDesignMdResponse {
+  design_tokens: DesignTokens;
+  extracted_vars_count: number;
+  warnings: string[];
+}

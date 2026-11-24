@@ -1,0 +1,2377 @@
+"""Checkpointed SSE agentic harness service for unified 1-step site creation & publishing."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import copy
+import hashlib
+import html
+import json
+import logging
+import re
+import time
+import uuid
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from pydantic import ValidationError
+
+from app.core.config import Settings
+from app.core.exceptions import DomainError, ProviderExecutionError
+from app.gateways.dual_gateway import DualInferenceGateway
+from app.gateways.generative_gateway import resolve_image_attachments
+from app.schemas.api import (
+    CancelRunResponse,
+    HarnessExecuteRequest,
+)
+from app.schemas.blueprint import (
+    CatalogSectionConfig,
+    CollectionFieldSpec,
+    ContextSource,
+    EvaluatorSectionConfig,
+    HarnessRunRecord,
+    HarnessTraceEvent,
+    RagIndexConfig,
+    RagSectionConfig,
+    SiteBlueprint,
+    SpecialSectionSpec,
+)
+from app.schemas.common import (
+    CatalogMode,
+    ConnectionRole,
+    DecisionProvider,
+    DecisionQuestionType,
+    DeploymentTarget,
+    GenerativeProvider,
+    HarnessEventKind,
+    HarnessRunStatus,
+    InferenceEngineType,
+    InferencePlane,
+    LocaleCode,
+    ModelTier,
+    PageBlockKind,
+    PlannedSectionType,
+    ReasoningEffort,
+    SiteStatus,
+    SourceType,
+    SpecialSectionKind,
+    SyncInterval,
+)
+from app.schemas.inference import (
+    DecisionQuestionSpec,
+    GenerativeSynthesisRequest,
+    InferenceBinding,
+    MultimodalAttachment,
+    RateLimitPolicy,
+    supported_efforts_for_model,
+)
+from app.schemas.site_spec import (
+    ComponentSpec,
+    ExportConfig,
+    FirestoreCollectionSchema,
+    MediaAssetRef,
+    PageBlockSpec,
+    PageSectionSpec,
+    PageSpec,
+    SandboxIframeConfig,
+    SiteSpec,
+)
+from app.services.design_tokens_service import (
+    THEME_PRESETS,
+    design_tokens_for_theme,
+)
+from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
+from app.services.ingestion_service import ExtractedSourceResult, chunk_markdown_by_sections
+from app.services.readiness import (
+    check_connection_ready,
+    check_decision_provider_ready,
+    check_generative_provider_ready,
+)
+from app.services.secret_vault_service import (
+    ResolvedConnectionCredentials,
+    SecretVaultService,
+)
+from app.services.site_service import (
+    _ADMIN_PLANS_COLLECTION,
+    SiteService,
+)
+from app.services.telegram_service import TelegramNotifier
+
+logger = logging.getLogger(__name__)
+
+_TOTAL_STEPS = 7
+_STEP_NAMES: dict[int, str] = {
+    1: "validate_and_save_draft",
+    2: "ingest_and_analyze_sources",
+    3: "design_layout_and_free_blocks",
+    4: "populate_catalogs",
+    5: "compile_evaluators",
+    6: "index_rag_sections",
+    7: "validate_publish_and_version",
+}
+
+_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+_VIDEO_EXTENSIONS = (".mp4", ".webm", ".mov", ".m4v")
+
+
+class _HarnessBudgetExceeded(RuntimeError):
+    """Raised when token, step, or wall-clock budget limits are reached."""
+
+
+class _HarnessCancelled(RuntimeError):
+    """Raised when user cancels an active harness run."""
+
+
+class _HarnessInterrupted(RuntimeError):
+    """Raised when client SSE stream disconnects mid-execution."""
+
+
+@dataclass
+class _HarnessRunContext:
+    """Mutable execution state carried across the 7 bounded harness steps."""
+
+    run: HarnessRunRecord
+    blueprint: SiteBlueprint
+    request: HarnessExecuteRequest
+    started_mono: float
+    queue: asyncio.Queue[HarnessTraceEvent | None]
+    emit_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    seq_counter: int = 0
+    is_disconnected: Callable[[], Awaitable[bool]] | None = None
+
+    # Resolved connections & providers
+    creation_provider: GenerativeProvider = GenerativeProvider.GEMINI_AI_STUDIO
+    creation_model: str = "gemini-2.5-pro"
+    creation_effort: ReasoningEffort | None = ReasoningEffort.HIGH
+    creation_conn: ResolvedConnectionCredentials | None = None
+
+    web_provider: GenerativeProvider = GenerativeProvider.GEMINI_AI_STUDIO
+    web_model: str = "gemini-2.5-flash"
+    web_effort: ReasoningEffort | None = ReasoningEffort.MEDIUM
+    web_conn: ResolvedConnectionCredentials | None = None
+
+    decision_provider: DecisionProvider = DecisionProvider.GEMINI_DECISIONS
+    decision_model: str = "gemini-decision-1"
+    decision_conn: ResolvedConnectionCredentials | None = None
+
+    # Step 2 artifacts
+    special_sections: list[SpecialSectionSpec] = field(default_factory=list)
+    extracted_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
+    general_context_text: str = ""
+    general_multimodal: list[MultimodalAttachment] = field(default_factory=list)
+    analysis_summary: dict[str, Any] = field(default_factory=dict)
+
+    # Step 3 artifacts
+    planned_blocks: list[dict[str, Any]] = field(default_factory=list)
+    i18n_copy: dict[str, dict[str, str]] = field(default_factory=dict)
+    site_description: str = ""
+
+    # Step 4 artifacts
+    collections: list[FirestoreCollectionSchema] = field(default_factory=list)
+    catalog_docs_by_collection: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    media_catalogue: list[MediaAssetRef] = field(default_factory=list)
+
+    # Step 5 artifacts
+    evaluator_questions_by_section: dict[str, list[DecisionQuestionSpec]] = field(
+        default_factory=dict
+    )
+    evaluator_summary_by_section: dict[str, str] = field(default_factory=dict)
+    evaluator_images_by_section: dict[str, list[MultimodalAttachment]] = field(
+        default_factory=dict
+    )
+
+    # Step 6 artifacts
+    rag_indexes: list[RagIndexConfig] = field(default_factory=list)
+    rag_chunks: list[dict[str, Any]] = field(default_factory=list)
+    rag_images_by_section: dict[str, list[MultimodalAttachment]] = field(
+        default_factory=dict
+    )
+
+
+def _slugify_id(raw: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", (raw or "").strip().lower()).strip("-")
+    return cleaned[:48] or fallback
+
+
+def _snake_id(raw: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_]+", "_", (raw or "").strip().lower()).strip("_")
+    if not cleaned or not cleaned[0].isalpha():
+        return fallback
+    return cleaned[:48]
+
+
+def _guess_media_mime(uri_or_ref: str, explicit_mime: Any = None) -> str:
+    if isinstance(explicit_mime, str) and explicit_mime.strip():
+        return explicit_mime.strip()
+    lower = uri_or_ref.lower()
+    if lower.startswith("data:"):
+        header = lower[5:].split(";", 1)[0].split(",", 1)[0].strip()
+        if header:
+            return header
+    for ext, mime in (
+        (".png", "image/png"),
+        (".jpg", "image/jpeg"),
+        (".jpeg", "image/jpeg"),
+        (".webp", "image/webp"),
+        (".gif", "image/gif"),
+        (".mp4", "video/mp4"),
+        (".webm", "video/webm"),
+        (".mov", "video/quicktime"),
+        (".pdf", "application/pdf"),
+    ):
+        if ext in lower:
+            return mime
+    return "application/octet-stream"
+
+
+def _is_image_source(src: ContextSource) -> bool:
+    mime = _guess_media_mime(src.uri_or_ref, src.metadata.get("mime_type"))
+    return mime.startswith("image/") or any(
+        ext in src.uri_or_ref.lower() for ext in _IMAGE_EXTENSIONS
+    )
+
+
+def _is_video_source(src: ContextSource) -> bool:
+    mime = _guess_media_mime(src.uri_or_ref, src.metadata.get("mime_type"))
+    return mime.startswith("video/") or any(
+        ext in src.uri_or_ref.lower() for ext in _VIDEO_EXTENSIONS
+    )
+
+
+def _source_to_attachment(src: ContextSource) -> MultimodalAttachment | None:
+    uri = src.uri_or_ref.strip()
+    if not uri:
+        return None
+    mime = _guess_media_mime(uri, src.metadata.get("mime_type"))
+    if not mime.startswith("image/"):
+        return None
+    cdn_url = str(src.metadata.get("cdn_url") or (uri if uri.startswith(("http://", "https://")) else "")).strip() or None
+    gcs_path = str(src.metadata.get("gcs_object_path") or "").strip() or None
+    inline_b64 = None
+    if uri.startswith("data:") and ";base64," in uri:
+        inline_b64 = uri.split(";base64,", 1)[1].strip()
+    return MultimodalAttachment(
+        source_id=src.source_id,
+        mime_type=mime,
+        gcs_object_path=gcs_path,
+        cdn_url=cdn_url,
+        inline_base64=inline_b64,
+        alt_text=(src.title or src.source_id)[:240],
+    )
+
+
+def _source_to_media_ref(src: ContextSource) -> MediaAssetRef:
+    mime = _guess_media_mime(src.uri_or_ref, src.metadata.get("mime_type"))
+    cdn_url = str(src.metadata.get("cdn_url") or src.uri_or_ref).strip()
+    gcs_path = str(src.metadata.get("gcs_object_path") or f"media/{src.source_id}").strip()
+    raw_size = src.metadata.get("size_bytes")
+    size_bytes = int(raw_size) if isinstance(raw_size, int) and raw_size >= 0 else 0
+    return MediaAssetRef(
+        asset_id=src.source_id,
+        gcs_object_path=gcs_path,
+        cdn_url=cdn_url,
+        mime_type=mime,
+        size_bytes=size_bytes,
+        alt_text_es=(src.title or src.source_id)[:240],
+        alt_text_en=(src.title or src.source_id)[:240],
+    )
+
+
+def _interval_delta(interval: SyncInterval) -> timedelta | None:
+    if interval == SyncInterval.EVERY_6H:
+        return timedelta(hours=6)
+    if interval == SyncInterval.EVERY_12H:
+        return timedelta(hours=12)
+    if interval == SyncInterval.EVERY_24H:
+        return timedelta(hours=24)
+    if interval == SyncInterval.EVERY_7D:
+        return timedelta(days=7)
+    return None
+
+
+def _convert_legacy_sections(bp: SiteBlueprint) -> list[SpecialSectionSpec]:
+    """Build v3 SpecialSectionSpec entries when a legacy blueprint omits special_sections."""
+    converted: list[SpecialSectionSpec] = []
+    for sec in sorted(bp.sections, key=lambda s: s.order):
+        if not sec.enabled:
+            continue
+        title = sec.title_es or sec.title_en or sec.section_id
+        if sec.section_type == PlannedSectionType.CATALOG_DB:
+            mode = CatalogMode.AI_AUTO
+            media_srcs = [s for s in sec.reference_sources if s.source_type == SourceType.MEDIA_ASSET]
+            col_name = next(
+                (w.collection_name for w in sec.widgets if w.collection_name),
+                _snake_id(sec.section_id, "catalog_items"),
+            )
+            converted.append(
+                SpecialSectionSpec(
+                    section_id=sec.section_id,
+                    kind=SpecialSectionKind.CATALOG,
+                    title=title,
+                    instructions=sec.purpose_instructions,
+                    reference_sources=[s for s in sec.reference_sources if s.source_type != SourceType.MEDIA_ASSET],
+                    catalog_config=CatalogSectionConfig(
+                        mode=mode,
+                        collection_name=col_name,
+                        media_sources=media_srcs,
+                    ),
+                )
+            )
+        elif sec.section_type == PlannedSectionType.DECISION_EVALUATOR:
+            converted.append(
+                SpecialSectionSpec(
+                    section_id=sec.section_id,
+                    kind=SpecialSectionKind.EVALUATOR,
+                    title=title,
+                    instructions=sec.purpose_instructions,
+                    reference_sources=list(sec.reference_sources),
+                    evaluator_config=EvaluatorSectionConfig(
+                        decisions_prompt=sec.purpose_instructions or title,
+                    ),
+                )
+            )
+        elif sec.section_type == PlannedSectionType.RAG_ASSISTANT:
+            rag_id = next(
+                (w.rag_index_id for w in sec.widgets if w.rag_index_id),
+                f"rag_{_snake_id(sec.section_id, 'assistant')}",
+            )
+            converted.append(
+                SpecialSectionSpec(
+                    section_id=sec.section_id,
+                    kind=SpecialSectionKind.RAG,
+                    title=title,
+                    instructions=sec.purpose_instructions,
+                    reference_sources=list(sec.reference_sources),
+                    rag_config=RagSectionConfig(
+                        rag_index_id=rag_id,
+                        task_guardrail_instructions=sec.purpose_instructions,
+                        guardrail_connection_id=bp.guardrail_connection_id,
+                        guardrail_connection_name=bp.guardrail_connection_name,
+                    ),
+                )
+            )
+    return converted
+
+
+class HarnessService:
+    """Executes the unified 1-step multi-call agentic harness with SSE streaming & checkpoints."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        gateway: DualInferenceGateway,
+        site_service: SiteService,
+        vault_service: SecretVaultService | None = None,
+        telegram: TelegramNotifier | None = None,
+        heartbeat_interval_seconds: float = 15.0,
+    ) -> None:
+        self.settings = settings
+        self.gateway = gateway
+        self.site_service = site_service
+        self.vault_service = vault_service
+        self.telegram = telegram
+        self.heartbeat_interval_seconds = max(0.05, float(heartbeat_interval_seconds))
+        self._cancelled_runs: set[str] = set()
+
+    async def cancel_run(self, run_id: str) -> CancelRunResponse:
+        """Mark an active harness run as cancelled so it halts cleanly on next checkpoint/poll."""
+        record = await self.site_service.get_run_record(run_id)
+        self._cancelled_runs.add(run_id)
+        if record.status == HarnessRunStatus.RUNNING:
+            updated = record.model_copy(
+                update={
+                    "status": HarnessRunStatus.CANCELLED,
+                    "error_message": "Ejecución cancelada por el usuario.",
+                    "updated_at": datetime.now(UTC),
+                    "finished_at": datetime.now(UTC),
+                }
+            )
+            await self.site_service.save_run_record(updated)
+            bp = self.site_service.registry.plans.get(record.blueprint_id)
+            if bp is not None:
+                await self.site_service.save_draft(
+                    bp.model_copy(
+                        update={
+                            "last_run_id": run_id,
+                            "last_run_status": HarnessRunStatus.CANCELLED,
+                            "last_run_error": updated.error_message,
+                        }
+                    )
+                )
+            return CancelRunResponse(
+                run_id=run_id,
+                status=HarnessRunStatus.CANCELLED,
+                message="Cancelación solicitada; el borrador previo permanece guardado.",
+            )
+        return CancelRunResponse(
+            run_id=run_id,
+            status=record.status,
+            message=f"La ejecución ya estaba en estado '{record.status.value}'.",
+        )
+
+    @staticmethod
+    def _format_sse(event: HarnessTraceEvent) -> str:
+        return (
+            f"id: {event.seq}\n"
+            f"event: {event.kind.value}\n"
+            f"data: {event.model_dump_json()}\n\n"
+        )
+
+    async def _emit(
+        self,
+        ctx: _HarnessRunContext,
+        *,
+        kind: HarnessEventKind,
+        step_index: int,
+        message: str,
+        provider: str | None = None,
+        model_name: str | None = None,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        latency_ms: float | None = None,
+        details: dict[str, Any] | None = None,
+        persist_event: bool = True,
+    ) -> HarnessTraceEvent:
+        async with ctx.emit_lock:
+            ctx.seq_counter += 1
+            event = HarnessTraceEvent(
+                event_id=f"evt-{ctx.run.run_id}-{ctx.seq_counter}",
+                run_id=ctx.run.run_id,
+                seq=ctx.seq_counter,
+                kind=kind,
+                step_index=step_index,
+                step_name=_STEP_NAMES.get(step_index, "harness"),
+                message=message,
+                provider=provider,
+                model_name=model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                latency_ms=0.0 if latency_ms is None else float(latency_ms),
+                details=details or {},
+                timestamp=datetime.now(UTC),
+            )
+            if persist_event and kind != HarnessEventKind.HEARTBEAT:
+                events = [*ctx.run.events[-199:], event]
+                ctx.run = ctx.run.model_copy(
+                    update={"events": events, "updated_at": datetime.now(UTC)}
+                )
+            await ctx.queue.put(event)
+            return event
+
+    async def _check_control_signals(self, ctx: _HarnessRunContext) -> None:
+        if ctx.run.run_id in self._cancelled_runs:
+            raise _HarnessCancelled("Ejecución cancelada por el usuario.")
+        stored = self.site_service.registry.runs.get(ctx.run.run_id)
+        if stored is not None and stored.status == HarnessRunStatus.CANCELLED:
+            raise _HarnessCancelled("Ejecución cancelada por el usuario.")
+        if ctx.is_disconnected is not None and await ctx.is_disconnected():
+            raise _HarnessInterrupted("Cliente SSE desconectado durante la ejecución.")
+
+    def _check_budget(self, ctx: _HarnessRunContext, step_index: int) -> None:
+        limits = ctx.blueprint.harness_limits
+        if step_index > limits.max_steps:
+            raise _HarnessBudgetExceeded(
+                f"Presupuesto de pasos superado ({step_index} > {limits.max_steps})."
+            )
+        used_tokens = ctx.run.total_input_tokens + ctx.run.total_output_tokens
+        if used_tokens > limits.max_total_tokens:
+            raise _HarnessBudgetExceeded(
+                f"Presupuesto de tokens superado ({used_tokens} > {limits.max_total_tokens})."
+            )
+        elapsed = time.monotonic() - ctx.started_mono
+        if elapsed > limits.max_duration_seconds:
+            raise _HarnessBudgetExceeded(
+                f"Tiempo máximo de ejecución superado ({int(elapsed)}s > {limits.max_duration_seconds}s)."
+            )
+
+    def _resolve_optional_connection(
+        self,
+        connection_id: str | None,
+        role: ConnectionRole,
+    ) -> ResolvedConnectionCredentials | None:
+        if self.vault_service is None:
+            return None
+        if connection_id:
+            try:
+                return self.vault_service.resolve_connection(connection_id)
+            except DomainError:
+                return None
+        for item in self.vault_service.list_connections(role=role):
+            if item.configured:
+                try:
+                    return self.vault_service.resolve_connection(item.connection_id)
+                except DomainError:
+                    continue
+        return None
+
+    async def _invoke_creation_json(
+        self,
+        ctx: _HarnessRunContext,
+        *,
+        step_index: int,
+        widget_id: str,
+        system_instruction: str,
+        prompt: str,
+        multimodal_refs: list[tuple[bytes, str]] | None = None,
+        max_output_tokens: int = 4096,
+        temperature: float = 0.25,
+    ) -> dict[str, Any]:
+        await self._check_control_signals(ctx)
+        self._check_budget(ctx, step_index)
+
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.TOOL_CALL,
+            step_index=step_index,
+            message=f"Invocando LLM de Creación ({widget_id})...",
+            provider=ctx.creation_provider.value,
+            model_name=ctx.creation_model,
+            details={"widget_id": widget_id, "images": len(multimodal_refs or [])},
+        )
+        req = GenerativeSynthesisRequest(
+            site_id=ctx.blueprint.site_id,
+            widget_id=widget_id,
+            plane=InferencePlane.CONTROL_PLANE,
+            connection_id=ctx.creation_conn.connection_id if ctx.creation_conn else ctx.blueprint.creation_connection_id,
+            provider=ctx.creation_provider,
+            model_name=ctx.creation_model,
+            model_tier=ModelTier.HIGH,
+            reasoning_effort=ctx.creation_effort,
+            use_vertex_ai=ctx.creation_conn.use_vertex_ai if ctx.creation_conn else None,
+            system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
+                system_instruction
+            ),
+            prompt=prompt,
+            multimodal_refs=list(multimodal_refs or []),
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            fallback_providers=[],
+            use_cache=False,
+        )
+        parsed, resp = await ControlPlaneStructuredHarness.invoke_json_with_repair(
+            self.gateway,
+            req,
+            max_repair_attempts=ctx.blueprint.harness_limits.max_repair_attempts,
+        )
+        ctx.run = ctx.run.model_copy(
+            update={
+                "total_input_tokens": ctx.run.total_input_tokens + resp.input_tokens,
+                "total_output_tokens": ctx.run.total_output_tokens + resp.output_tokens,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.TOOL_RESULT,
+            step_index=step_index,
+            message=f"Respuesta estructurada recibida de {widget_id}.",
+            provider=resp.provider_used.value,
+            model_name=resp.model_used,
+            input_tokens=resp.input_tokens,
+            output_tokens=resp.output_tokens,
+            latency_ms=resp.latency_ms,
+            details={"widget_id": widget_id},
+        )
+        self._check_budget(ctx, step_index)
+        return parsed
+
+    async def execute_stream(
+        self,
+        body: HarnessExecuteRequest,
+        *,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncGenerator[str, None]:
+        """Execute (or resume) the bounded 7-step harness and yield real-time SSE frames."""
+        start_step = 1
+        checkpoint: dict[str, Any] = {}
+        prior_input_tokens = 0
+        prior_output_tokens = 0
+
+        if body.resume_from_run_id:
+            prior = await self.site_service.get_run_record(body.resume_from_run_id)
+            checkpoint = copy.deepcopy(prior.checkpoint_state)
+            start_step = (
+                body.resume_from_step
+                if body.resume_from_step is not None
+                else (prior.resumable_from_step or (prior.last_completed_step + 1))
+            )
+            start_step = max(1, min(_TOTAL_STEPS, start_step))
+            prior_input_tokens = prior.total_input_tokens
+            prior_output_tokens = prior.total_output_tokens
+
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
+        bp = await self.site_service.save_draft(
+            body.blueprint.model_copy(
+                update={
+                    "last_run_id": run_id,
+                    "last_run_status": HarnessRunStatus.RUNNING,
+                    "last_run_error": None,
+                }
+            )
+        )
+        effective_total = min(_TOTAL_STEPS, bp.harness_limits.max_steps)
+        run_record = HarnessRunRecord(
+            run_id=run_id,
+            blueprint_id=bp.blueprint_id,
+            site_id=bp.site_id,
+            status=HarnessRunStatus.RUNNING,
+            current_step=start_step,
+            total_steps_estimate=effective_total,
+            last_completed_step=max(0, start_step - 1),
+            resumable_from_step=start_step,
+            total_input_tokens=prior_input_tokens,
+            total_output_tokens=prior_output_tokens,
+            checkpoint_state=checkpoint,
+            started_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+        await self.site_service.save_run_record(run_record)
+
+        ctx = _HarnessRunContext(
+            run=run_record,
+            blueprint=bp,
+            request=body,
+            started_mono=time.monotonic(),
+            queue=asyncio.Queue(),
+            is_disconnected=is_disconnected,
+        )
+        ctx.special_sections = (
+            list(bp.special_sections)
+            if bp.special_sections
+            else _convert_legacy_sections(bp)
+        )
+        if checkpoint:
+            self._hydrate_context_from_checkpoint(ctx, checkpoint)
+
+        worker_task = asyncio.create_task(self._execute_pipeline(ctx, start_step))
+        try:
+            while True:
+                if worker_task.done() and ctx.queue.empty():
+                    break
+                try:
+                    item = await asyncio.wait_for(
+                        ctx.queue.get(),
+                        timeout=self.heartbeat_interval_seconds,
+                    )
+                except TimeoutError:
+                    if is_disconnected is not None and await is_disconnected():
+                        self._cancelled_runs.add(run_id)
+                        await self._mark_interrupted(ctx)
+                        worker_task.cancel()
+                        break
+                    if run_id in self._cancelled_runs:
+                        worker_task.cancel()
+                        break
+                    async with ctx.emit_lock:
+                        ctx.seq_counter += 1
+                        item = HarnessTraceEvent(
+                            event_id=f"evt-{ctx.run.run_id}-{ctx.seq_counter}",
+                            run_id=ctx.run.run_id,
+                            seq=ctx.seq_counter,
+                            kind=HarnessEventKind.HEARTBEAT,
+                            step_index=ctx.run.current_step,
+                            step_name=_STEP_NAMES.get(ctx.run.current_step, "harness"),
+                            message="Heartbeat SSE activo durante operación LLM.",
+                            timestamp=datetime.now(UTC),
+                        )
+                if item is None:
+                    break
+                yield self._format_sse(item)
+
+            if not worker_task.done():
+                worker_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker_task
+        finally:
+            self._cancelled_runs.discard(run_id)
+
+    async def _mark_interrupted(self, ctx: _HarnessRunContext) -> None:
+        resume_step = max(1, min(_TOTAL_STEPS, ctx.run.last_completed_step + 1))
+        ctx.run = ctx.run.model_copy(
+            update={
+                "status": HarnessRunStatus.INTERRUPTED,
+                "resumable_from_step": resume_step,
+                "error_message": f"Conexión SSE interrumpida; reanudable desde el paso {resume_step}.",
+                "updated_at": datetime.now(UTC),
+                "finished_at": datetime.now(UTC),
+            }
+        )
+        await self.site_service.save_run_record(ctx.run)
+        await self.site_service.save_draft(
+            ctx.blueprint.model_copy(
+                update={
+                    "last_run_id": ctx.run.run_id,
+                    "last_run_status": HarnessRunStatus.INTERRUPTED,
+                    "last_run_error": ctx.run.error_message,
+                }
+            )
+        )
+
+    async def _execute_pipeline(self, ctx: _HarnessRunContext, start_step: int) -> None:
+        try:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.RUN_STARTED,
+                step_index=start_step,
+                message=(
+                    f"Reanudando harness desde paso {start_step}/{_TOTAL_STEPS}."
+                    if ctx.request.resume_from_run_id
+                    else f"Iniciando harness agéntico para '{ctx.blueprint.site_id}' ({ctx.blueprint.site_title})."
+                ),
+                details={
+                    "run_id": ctx.run.run_id,
+                    "blueprint_id": ctx.blueprint.blueprint_id,
+                    "site_id": ctx.blueprint.site_id,
+                    "start_step": start_step,
+                },
+            )
+
+            if ctx.blueprint.site_id not in self.site_service.registry.specs and self.site_service.firestore.is_remote_enabled():
+                await self.site_service._hydrate_site_from_firestore(ctx.blueprint.site_id)
+
+            if start_step > 1:
+                self._resolve_connections(ctx)
+
+            step_handlers: list[tuple[int, str, Callable[[_HarnessRunContext], Awaitable[None]]]] = [
+                (1, "Validando prerrequisitos y asegurando borrador...", self._step_1_validate_and_save_draft),
+                (2, "Ingiriendo fuentes de referencia y analizando contexto...", self._step_2_ingest_and_analyze),
+                (3, "Diseñando estructura híbrida HTML/CSS + slots especiales...", self._step_3_design_layout_and_blocks),
+                (4, "Poblando catálogos multimedia y manuales...", self._step_4_populate_catalogs),
+                (5, "Compilando evaluadores System 1 y pesos de score global...", self._step_5_compile_evaluators),
+                (6, "Indexando secciones RAG aisladas y fuentes sincronizables...", self._step_6_index_rag_sections),
+                (7, "Validando, publicando SiteSpec y guardando versión...", self._step_7_publish_and_version),
+            ]
+
+            for step_idx, label, handler in step_handlers:
+                await self._check_control_signals(ctx)
+                if step_idx < start_step:
+                    continue
+                self._check_budget(ctx, step_idx)
+                ctx.run = ctx.run.model_copy(
+                    update={"current_step": step_idx, "updated_at": datetime.now(UTC)}
+                )
+                await self._emit(
+                    ctx,
+                    kind=HarnessEventKind.STEP_STARTED,
+                    step_index=step_idx,
+                    message=label,
+                )
+                await handler(ctx)
+                await self._save_step_checkpoint(ctx, step_idx)
+
+        except _HarnessCancelled as exc:
+            ctx.run = ctx.run.model_copy(
+                update={
+                    "status": HarnessRunStatus.CANCELLED,
+                    "error_message": str(exc),
+                    "resumable_from_step": max(1, ctx.run.last_completed_step + 1),
+                    "updated_at": datetime.now(UTC),
+                    "finished_at": datetime.now(UTC),
+                }
+            )
+            await self.site_service.save_run_record(ctx.run)
+            await self.site_service.save_draft(
+                ctx.blueprint.model_copy(
+                    update={
+                        "last_run_id": ctx.run.run_id,
+                        "last_run_status": HarnessRunStatus.CANCELLED,
+                        "last_run_error": ctx.run.error_message,
+                    }
+                )
+            )
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.WARNING,
+                step_index=ctx.run.current_step,
+                message=str(exc),
+                details={"status": HarnessRunStatus.CANCELLED.value},
+            )
+        except _HarnessInterrupted:
+            await self._mark_interrupted(ctx)
+        except asyncio.CancelledError:
+            await self._mark_interrupted(ctx)
+        except (DomainError, ProviderExecutionError, _HarnessBudgetExceeded, ValidationError, ValueError, RuntimeError) as exc:
+            err_msg = str(exc)
+            resume_step = max(1, ctx.run.last_completed_step + 1)
+            ctx.run = ctx.run.model_copy(
+                update={
+                    "status": HarnessRunStatus.FAILED,
+                    "error_message": err_msg,
+                    "resumable_from_step": resume_step,
+                    "updated_at": datetime.now(UTC),
+                    "finished_at": datetime.now(UTC),
+                }
+            )
+            await self.site_service.save_run_record(ctx.run)
+            await self.site_service.save_draft(
+                ctx.blueprint.model_copy(
+                    update={
+                        "last_run_id": ctx.run.run_id,
+                        "last_run_status": HarnessRunStatus.FAILED,
+                        "last_run_error": err_msg,
+                    }
+                )
+            )
+            if self.telegram is not None:
+                await self.telegram.notify_harness_failed(
+                    site_id=ctx.blueprint.site_id,
+                    run_id=ctx.run.run_id,
+                    step_name=_STEP_NAMES.get(ctx.run.current_step, "unknown"),
+                    error_message=err_msg,
+                )
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.ERROR,
+                step_index=ctx.run.current_step,
+                message=err_msg,
+                details={
+                    "run_id": ctx.run.run_id,
+                    "blueprint_id": ctx.blueprint.blueprint_id,
+                    "resumable_from_step": resume_step,
+                    "error_code": exc.error_code if isinstance(exc, DomainError) else "harness_failed",
+                },
+            )
+        finally:
+            await ctx.queue.put(None)
+
+    async def _save_step_checkpoint(self, ctx: _HarnessRunContext, step_idx: int) -> None:
+        cp = dict(ctx.run.checkpoint_state)
+        if step_idx == 1:
+            cp["step_1"] = {"validated": True}
+        elif step_idx == 2:
+            cp["step_2"] = {
+                "extracted_sources": ctx.extracted_sources,
+                "general_context_text": ctx.general_context_text,
+                "general_multimodal": [m.model_dump(mode="json") for m in ctx.general_multimodal],
+                "analysis_summary": ctx.analysis_summary,
+            }
+        elif step_idx == 3:
+            cp["step_3"] = {
+                "planned_blocks": ctx.planned_blocks,
+                "i18n_copy": ctx.i18n_copy,
+                "site_description": ctx.site_description,
+            }
+        elif step_idx == 4:
+            cp["step_4"] = {
+                "collections": [c.model_dump(mode="json") for c in ctx.collections],
+                "catalog_docs_by_collection": ctx.catalog_docs_by_collection,
+                "media_catalogue": [m.model_dump(mode="json") for m in ctx.media_catalogue],
+            }
+        elif step_idx == 5:
+            cp["step_5"] = {
+                "evaluator_questions_by_section": {
+                    k: [q.model_dump(mode="json") for q in v]
+                    for k, v in ctx.evaluator_questions_by_section.items()
+                },
+                "evaluator_summary_by_section": ctx.evaluator_summary_by_section,
+                "evaluator_images_by_section": {
+                    k: [m.model_dump(mode="json") for m in v]
+                    for k, v in ctx.evaluator_images_by_section.items()
+                },
+            }
+        elif step_idx == 6:
+            cp["step_6"] = {
+                "rag_indexes": [r.model_dump(mode="json") for r in ctx.rag_indexes],
+                "rag_chunks": ctx.rag_chunks,
+                "rag_images_by_section": {
+                    k: [m.model_dump(mode="json") for m in v]
+                    for k, v in ctx.rag_images_by_section.items()
+                },
+            }
+
+        ctx.run = ctx.run.model_copy(
+            update={
+                "last_completed_step": step_idx,
+                "resumable_from_step": min(_TOTAL_STEPS, step_idx + 1),
+                "checkpoint_state": cp,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        await self.site_service.save_run_record(ctx.run)
+        if step_idx < _TOTAL_STEPS:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.CHECKPOINT_SAVED,
+                step_index=step_idx,
+                message=f"Checkpoint paso {step_idx} guardado ({_STEP_NAMES[step_idx]}).",
+                details={"last_completed_step": step_idx},
+            )
+
+    def _hydrate_context_from_checkpoint(
+        self, ctx: _HarnessRunContext, cp: dict[str, Any]
+    ) -> None:
+        s2 = cp.get("step_2")
+        if isinstance(s2, dict):
+            ctx.extracted_sources = dict(s2.get("extracted_sources") or {})
+            ctx.general_context_text = str(s2.get("general_context_text") or "")
+            ctx.general_multimodal = [
+                MultimodalAttachment.model_validate(m)
+                for m in (s2.get("general_multimodal") or [])
+            ]
+            ctx.analysis_summary = dict(s2.get("analysis_summary") or {})
+
+        s3 = cp.get("step_3")
+        if isinstance(s3, dict):
+            ctx.planned_blocks = list(s3.get("planned_blocks") or [])
+            ctx.i18n_copy = dict(s3.get("i18n_copy") or {})
+            ctx.site_description = str(s3.get("site_description") or "")
+
+        s4 = cp.get("step_4")
+        if isinstance(s4, dict):
+            ctx.collections = [
+                FirestoreCollectionSchema.model_validate(c)
+                for c in (s4.get("collections") or [])
+            ]
+            ctx.catalog_docs_by_collection = {
+                str(k): list(v)
+                for k, v in (s4.get("catalog_docs_by_collection") or {}).items()
+            }
+            ctx.media_catalogue = [
+                MediaAssetRef.model_validate(m)
+                for m in (s4.get("media_catalogue") or [])
+            ]
+
+        s5 = cp.get("step_5")
+        if isinstance(s5, dict):
+            ctx.evaluator_questions_by_section = {
+                str(k): [DecisionQuestionSpec.model_validate(q) for q in v]
+                for k, v in (s5.get("evaluator_questions_by_section") or {}).items()
+            }
+            ctx.evaluator_summary_by_section = {
+                str(k): str(v)
+                for k, v in (s5.get("evaluator_summary_by_section") or {}).items()
+            }
+            ctx.evaluator_images_by_section = {
+                str(k): [MultimodalAttachment.model_validate(m) for m in v]
+                for k, v in (s5.get("evaluator_images_by_section") or {}).items()
+            }
+
+        s6 = cp.get("step_6")
+        if isinstance(s6, dict):
+            ctx.rag_indexes = [
+                RagIndexConfig.model_validate(r) for r in (s6.get("rag_indexes") or [])
+            ]
+            ctx.rag_chunks = list(s6.get("rag_chunks") or [])
+            ctx.rag_images_by_section = {
+                str(k): [MultimodalAttachment.model_validate(m) for m in v]
+                for k, v in (s6.get("rag_images_by_section") or {}).items()
+            }
+
+    def _resolve_connections(
+        self, ctx: _HarnessRunContext
+    ) -> tuple[bool, list[str], bool, list[str], bool, list[str]]:
+        bp = ctx.blueprint
+        creation_conn = self._resolve_optional_connection(
+            bp.creation_connection_id, ConnectionRole.CREATION
+        )
+        if creation_conn is not None:
+            ctx.creation_conn = creation_conn
+            ctx.creation_provider = GenerativeProvider(creation_conn.provider)
+            ctx.creation_model = creation_conn.model_name
+            ctx.creation_effort = creation_conn.reasoning_effort
+            creation_ok, creation_miss = check_connection_ready(
+                creation_conn.provider,
+                endpoint_url=creation_conn.endpoint_url,
+                model_name=ctx.creation_model,
+                api_key=creation_conn.api_key,
+                cloudflare_account_id=creation_conn.cloudflare_account_id,
+                gcp_project_id=creation_conn.gcp_project_id,
+                settings=self.settings,
+            )
+        else:
+            ctx.creation_provider = self.settings.creation_default_provider
+            ctx.creation_model = (
+                self.settings.creation_default_model.strip()
+                or self.gateway.generative_gateway.default_model_for(
+                    ctx.creation_provider, InferencePlane.CONTROL_PLANE, ModelTier.HIGH
+                )
+            )
+            ctx.creation_effort = self.settings.creation_default_effort
+            creation_ok, creation_miss = check_generative_provider_ready(
+                self.settings, ctx.creation_provider
+            )
+        allowed_c = supported_efforts_for_model(
+            ctx.creation_model, ModelTier.HIGH, provider=ctx.creation_provider.value
+        )
+        if not allowed_c:
+            ctx.creation_effort = None
+        elif ctx.creation_effort is not None and ctx.creation_effort not in allowed_c:
+            ctx.creation_effort = allowed_c[0]
+
+        web_conn = self._resolve_optional_connection(bp.web_connection_id, ConnectionRole.WEB)
+        if web_conn is not None:
+            ctx.web_conn = web_conn
+            ctx.web_provider = GenerativeProvider(web_conn.provider)
+            ctx.web_model = web_conn.model_name
+            ctx.web_effort = web_conn.reasoning_effort
+            web_ok, web_miss = check_connection_ready(
+                web_conn.provider,
+                endpoint_url=web_conn.endpoint_url,
+                model_name=ctx.web_model,
+                api_key=web_conn.api_key,
+                cloudflare_account_id=web_conn.cloudflare_account_id,
+                gcp_project_id=web_conn.gcp_project_id,
+                settings=self.settings,
+            )
+        else:
+            ctx.web_provider = self.settings.rag_default_provider
+            ctx.web_model = (
+                self.settings.rag_default_model.strip()
+                or self.gateway.generative_gateway.default_model_for(
+                    ctx.web_provider, InferencePlane.DATA_PLANE, ModelTier.LOW
+                )
+            )
+            ctx.web_effort = self.settings.rag_default_effort
+            web_ok, web_miss = check_generative_provider_ready(self.settings, ctx.web_provider)
+
+        dec_conn = self._resolve_optional_connection(
+            bp.decision_connection_id, ConnectionRole.DECISION
+        )
+        if dec_conn is not None:
+            ctx.decision_conn = dec_conn
+            ctx.decision_provider = DecisionProvider(dec_conn.provider)
+            ctx.decision_model = dec_conn.model_name
+            dec_ok, dec_miss = check_connection_ready(
+                dec_conn.provider,
+                endpoint_url=dec_conn.endpoint_url,
+                model_name=ctx.decision_model,
+                api_key=dec_conn.api_key,
+                cloudflare_account_id=dec_conn.cloudflare_account_id,
+                gcp_project_id=dec_conn.gcp_project_id,
+                settings=self.settings,
+            )
+        else:
+            ctx.decision_provider = self.settings.decision_default_provider
+            ctx.decision_model = (
+                self.settings.decision_default_model.strip()
+                or self.gateway.decision_gateway.default_model_for(ctx.decision_provider)
+            )
+            dec_ok, dec_miss = check_decision_provider_ready(
+                self.settings, ctx.decision_provider
+            )
+
+        return creation_ok, creation_miss, web_ok, web_miss, dec_ok, dec_miss
+
+    async def _step_1_validate_and_save_draft(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        errors: list[str] = []
+        missing: list[str] = []
+
+        creation_ok, creation_miss, web_ok, web_miss, dec_ok, dec_miss = (
+            self._resolve_connections(ctx)
+        )
+        if not creation_ok:
+            missing.extend(creation_miss)
+            errors.append(
+                f"Motor de Creación ({ctx.creation_provider.value}) no configurado: faltan {', '.join(creation_miss)}."
+            )
+
+        if (
+            bp.deployment_target
+            in {DeploymentTarget.CLOUDFLARE_EDGE, DeploymentTarget.HYBRID_LOAD_BALANCED}
+            and not bp.subdomain
+        ):
+            missing.append("SUBDOMAIN")
+            errors.append(
+                f"Se requiere un subdominio válido para la topología {bp.deployment_target.value}."
+            )
+
+        needs_rag = any(s.kind == SpecialSectionKind.RAG for s in ctx.special_sections)
+        needs_decision = any(
+            s.kind == SpecialSectionKind.EVALUATOR
+            or (
+                s.kind == SpecialSectionKind.RAG
+                and s.rag_config is not None
+                and s.rag_config.guardrail_system1_enabled
+            )
+            for s in ctx.special_sections
+        )
+
+        if needs_rag and not web_ok:
+            missing.extend(web_miss)
+            errors.append(
+                f"Motor de Webs ({ctx.web_provider.value}) no configurado: faltan {', '.join(web_miss)}."
+            )
+
+        if needs_decision and not dec_ok:
+            missing.extend(dec_miss)
+            errors.append(
+                f"Motor de Decisiones ({ctx.decision_provider.value}) no configurado: faltan {', '.join(dec_miss)}."
+            )
+
+        if errors:
+            raise DomainError(
+                " ".join(errors),
+                status_code=422,
+                error_code="missing_prerequisites",
+                details={"missing": list(dict.fromkeys(missing)), "errors": errors},
+            )
+
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=1,
+            message=(
+                f"Motores listos — Creación: {ctx.creation_provider.value}/{ctx.creation_model}; "
+                f"Secciones especiales: {len(ctx.special_sections)}."
+            ),
+        )
+
+    async def _extract_sources_list(
+        self,
+        ctx: _HarnessRunContext,
+        sources: list[ContextSource],
+        *,
+        step_index: int,
+    ) -> tuple[list[tuple[ContextSource, ExtractedSourceResult]], list[MultimodalAttachment]]:
+        extracted: list[tuple[ContextSource, ExtractedSourceResult]] = []
+        images: list[MultimodalAttachment] = []
+        for src in sources:
+            await self._check_control_signals(ctx)
+            if _is_image_source(src):
+                att = _source_to_attachment(src)
+                if att is not None:
+                    images.append(att)
+                continue
+            if _is_video_source(src):
+                continue
+            if src.source_type == SourceType.MEDIA_ASSET:
+                continue
+            cached = ctx.extracted_sources.get(src.source_id)
+            if isinstance(cached, dict) and cached.get("cleaned_markdown"):
+                extracted.append((src, ExtractedSourceResult.model_validate(cached)))
+                continue
+            try:
+                res = await self.site_service.ingestion_service.extract_source(src)
+                ctx.extracted_sources[src.source_id] = res.model_dump(mode="json")
+                extracted.append((src, res))
+            except (DomainError, ProviderExecutionError, ValueError, OSError) as exc:
+                await self._emit(
+                    ctx,
+                    kind=HarnessEventKind.WARNING,
+                    step_index=step_index,
+                    message=f"Fuente '{src.title or src.source_id}' omitida tras error de ingesta: {exc}",
+                )
+        return extracted, images
+
+    async def _step_2_ingest_and_analyze(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        general_sources = [*bp.general_reference_sources, *bp.sources]
+        extracted_general, gen_images = await self._extract_sources_list(
+            ctx, general_sources, step_index=2
+        )
+
+        # Also pre-ingest SyncSources URLs so Creation AI inspects real external content!
+        sync_snippets: list[str] = []
+        for sec in ctx.special_sections:
+            if sec.kind != SpecialSectionKind.SYNC_SOURCES or sec.sync_config is None:
+                continue
+            sync_extracted, _ = await self._extract_sources_list(
+                ctx, sec.sync_config.source_urls, step_index=2
+            )
+            for src, res in sync_extracted:
+                sync_snippets.append(
+                    f"[SyncSource:{sec.section_id}/{src.title or src.source_id}]\n{res.cleaned_markdown[:2000]}"
+                )
+
+        text_parts = [
+            f"[{src.title or src.source_id}]\n{res.cleaned_markdown[:2500]}"
+            for src, res in extracted_general
+            if res.cleaned_markdown.strip()
+        ] + sync_snippets
+        ctx.general_context_text = "\n\n".join(text_parts)[:10000]
+        ctx.general_multimodal = gen_images[:4]
+
+        mm_bytes: list[tuple[bytes, str]] = []
+        if ctx.general_multimodal:
+            mm_bytes = await resolve_image_attachments(
+                ctx.general_multimodal[:3],
+                gcs_emulator_host=self.settings.gcs_emulator_host,
+            )
+
+        special_desc = [
+            {
+                "section_id": s.section_id,
+                "kind": s.kind.value,
+                "title": s.title,
+                "instructions": s.instructions[:300],
+            }
+            for s in ctx.special_sections
+        ]
+        prompt = (
+            "Analyze the website brief, ingested reference documents, synced external URLs, "
+            "and attached reference images (if any). Return ONLY valid JSON with:\n"
+            "{\n"
+            '  "site_description": "concise summary <= 240 chars",\n'
+            '  "hero_headline_es": "impactful headline ES",\n'
+            '  "hero_headline_en": "impactful headline EN",\n'
+            '  "hero_subtitle_es": "clear subtitle ES",\n'
+            '  "hero_subtitle_en": "clear subtitle EN",\n'
+            '  "design_direction": "concrete visual layout notes",\n'
+            '  "key_facts": ["fact 1", "fact 2"]\n'
+            "}\n\n"
+            f"site_id={bp.site_id} | site_title={bp.site_title}\n"
+            f"locales={[loc.value for loc in bp.supported_locales]} (default={bp.default_locale.value})\n"
+            f"general_instructions={bp.general_instructions or bp.site_description}\n"
+            f"special_sections={json.dumps(special_desc, ensure_ascii=False)}\n"
+            "Reference material:\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('general_references', ctx.general_context_text[:5000])}"
+        )
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=2,
+            message="Sintetizando arquitectura y hechos clave con LLM de Creación...",
+        )
+        parsed = await self._invoke_creation_json(
+            ctx,
+            step_index=2,
+            widget_id="harness-analyze",
+            system_instruction=(
+                "You are a web architect analyzing project instructions and ingested references. "
+                "Output strict JSON only."
+            ),
+            prompt=prompt,
+            multimodal_refs=mm_bytes,
+            max_output_tokens=2048,
+        )
+        ctx.analysis_summary = parsed
+        ctx.site_description = (
+            str(parsed.get("site_description") or bp.site_description or bp.general_instructions or bp.site_title)
+            .strip()[:300]
+        )
+
+    def _build_default_free_blocks(self, ctx: _HarnessRunContext) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
+        bp = ctx.blueprint
+        analysis = ctx.analysis_summary
+        hero_h_es = html.escape(str(analysis.get("hero_headline_es") or bp.site_title))
+        hero_h_en = html.escape(str(analysis.get("hero_headline_en") or bp.site_title))
+        hero_s_es = html.escape(
+            str(analysis.get("hero_subtitle_es") or ctx.site_description or bp.general_instructions or bp.site_title)
+        )
+        hero_s_en = html.escape(
+            str(analysis.get("hero_subtitle_en") or ctx.site_description or bp.general_instructions or bp.site_title)
+        )
+        hero_block: dict[str, Any] = {
+            "block_id": "hero",
+            "kind": PageBlockKind.FREE_HTML.value,
+            "source_section_id": None,
+            "html_i18n": {
+                "es": (
+                    "<header class=\"awb-hero\">"
+                    f"<span class=\"awb-badge\">{html.escape(bp.recommended_theme.value.upper())}</span>"
+                    f"<h1 class=\"awb-title\">{hero_h_es}</h1>"
+                    f"<p class=\"awb-subtitle\">{hero_s_es}</p>"
+                    "</header>"
+                ),
+                "en": (
+                    "<header class=\"awb-hero\">"
+                    f"<span class=\"awb-badge\">{html.escape(bp.recommended_theme.value.upper())}</span>"
+                    f"<h1 class=\"awb-title\">{hero_h_en}</h1>"
+                    f"<p class=\"awb-subtitle\">{hero_s_en}</p>"
+                    "</header>"
+                ),
+            },
+            "scoped_css": ".awb-hero { padding: 2.5rem 1.75rem; border-radius: var(--awb-radius); }",
+        }
+        blocks: list[dict[str, Any]] = [hero_block]
+        for sec in ctx.special_sections:
+            if sec.kind == SpecialSectionKind.SYNC_SOURCES:
+                urls = [s.title or s.uri_or_ref for s in (sec.sync_config.source_urls if sec.sync_config else [])]
+                joined = html.escape(", ".join(urls) or sec.instructions or sec.title)
+                blocks.append(
+                    {
+                        "block_id": f"sync-{sec.section_id}",
+                        "kind": PageBlockKind.FREE_HTML.value,
+                        "source_section_id": sec.section_id,
+                        "html_i18n": {
+                            "es": f"<section class=\"awb-card\"><h2>{html.escape(sec.title)}</h2><p>{joined}</p></section>",
+                            "en": f"<section class=\"awb-card\"><h2>{html.escape(sec.title)}</h2><p>{joined}</p></section>",
+                        },
+                        "scoped_css": "",
+                    }
+                )
+            else:
+                blocks.append(
+                    {
+                        "block_id": f"slot-{sec.section_id}",
+                        "kind": PageBlockKind.SPECIAL_SLOT.value,
+                        "slot_section_id": sec.section_id,
+                    }
+                )
+        i18n_copy = {
+            "es": {
+                "site_title": bp.site_title,
+                "hero_headline": str(analysis.get("hero_headline_es") or bp.site_title),
+                "hero_subtitle": str(analysis.get("hero_subtitle_es") or ctx.site_description),
+                "meta_description": str(ctx.site_description or bp.site_title),
+            },
+            "en": {
+                "site_title": bp.site_title,
+                "hero_headline": str(analysis.get("hero_headline_en") or bp.site_title),
+                "hero_subtitle": str(analysis.get("hero_subtitle_en") or ctx.site_description),
+                "meta_description": str(ctx.site_description or bp.site_title),
+            },
+        }
+        return blocks, i18n_copy
+
+    def _normalize_and_sanitize_blocks(
+        self,
+        ctx: _HarnessRunContext,
+        raw_blocks: Any,
+        *,
+        fallback_blocks: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        locales = [loc.value for loc in ctx.blueprint.supported_locales]
+        default_loc = ctx.blueprint.default_locale.value
+        slot_targets = {
+            s.section_id
+            for s in ctx.special_sections
+            if s.kind != SpecialSectionKind.SYNC_SOURCES
+        }
+        sync_targets = {
+            s.section_id
+            for s in ctx.special_sections
+            if s.kind == SpecialSectionKind.SYNC_SOURCES
+        }
+
+        normalized: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_slots: set[str] = set()
+        seen_sync_blocks: set[str] = set()
+
+        items = raw_blocks if isinstance(raw_blocks, list) else []
+        for idx, entry in enumerate(items[:24]):
+            if not isinstance(entry, dict):
+                continue
+            kind_raw = str(entry.get("kind") or PageBlockKind.FREE_HTML.value).strip().lower()
+            block_id = _slugify_id(str(entry.get("block_id") or f"blk-{idx + 1}"), f"blk-{idx + 1}")
+            if block_id in seen_ids:
+                block_id = f"{block_id}-{idx + 1}"
+
+            if kind_raw == PageBlockKind.SPECIAL_SLOT.value:
+                slot_id = str(entry.get("slot_section_id") or "").strip()
+                if slot_id not in slot_targets or slot_id in seen_slots:
+                    continue
+                seen_ids.add(block_id)
+                seen_slots.add(slot_id)
+                normalized.append(
+                    {
+                        "block_id": block_id,
+                        "kind": PageBlockKind.SPECIAL_SLOT.value,
+                        "slot_section_id": slot_id,
+                    }
+                )
+            elif kind_raw == PageBlockKind.SANDBOX_IFRAME.value:
+                raw_html = str(entry.get("html_content") or "")
+                safe_html = self.site_service._sanitize_sandbox_html(raw_html)
+                if not safe_html.strip():
+                    continue
+                seen_ids.add(block_id)
+                normalized.append(
+                    {
+                        "block_id": block_id,
+                        "kind": PageBlockKind.SANDBOX_IFRAME.value,
+                        "html_content": safe_html,
+                    }
+                )
+            else:
+                raw_i18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
+                raw_fallback = str(entry.get("html") or raw_i18n.get(default_loc) or "")
+                clean_i18n: dict[str, str] = {}
+                first_clean = ""
+                for loc in locales:
+                    cand = sanitize_free_html(str(raw_i18n.get(loc) or raw_fallback))
+                    if cand.strip():
+                        clean_i18n[loc] = cand
+                        if not first_clean:
+                            first_clean = cand
+                if not first_clean:
+                    continue
+                for loc in locales:
+                    clean_i18n.setdefault(loc, first_clean)
+                safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), block_id)
+                src_sec = entry.get("source_section_id")
+                src_sec_clean = str(src_sec).strip() if src_sec else None
+                if src_sec_clean in sync_targets:
+                    seen_sync_blocks.add(src_sec_clean)
+                else:
+                    src_sec_clean = None
+                seen_ids.add(block_id)
+                normalized.append(
+                    {
+                        "block_id": block_id,
+                        "kind": PageBlockKind.FREE_HTML.value,
+                        "source_section_id": src_sec_clean,
+                        "html_i18n": clean_i18n,
+                        "scoped_css": safe_css,
+                    }
+                )
+
+        if not any(b["kind"] == PageBlockKind.FREE_HTML.value for b in normalized):
+            normalized.insert(0, fallback_blocks[0])
+
+        # Ensure every SyncSources section has at least one tagged free_html block for surgical patching
+        for sync_id in sync_targets - seen_sync_blocks:
+            for blk in fallback_blocks:
+                if blk.get("source_section_id") == sync_id:
+                    if blk["block_id"] in seen_ids:
+                        blk = {**blk, "block_id": f"{blk['block_id']}-sync"}
+                    normalized.append(blk)
+                    break
+
+        missing_slots = [sid for sid in slot_targets if sid not in seen_slots]
+        return normalized, missing_slots
+
+    async def _step_3_design_layout_and_blocks(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        fallback_blocks, fallback_i18n = self._build_default_free_blocks(ctx)
+        slot_specs = [
+            {
+                "section_id": s.section_id,
+                "kind": s.kind.value,
+                "title": s.title,
+                "instructions": s.instructions[:240],
+            }
+            for s in ctx.special_sections
+        ]
+        mm_bytes: list[tuple[bytes, str]] = []
+        if ctx.general_multimodal:
+            mm_bytes = await resolve_image_attachments(
+                ctx.general_multimodal[:3],
+                gcs_emulator_host=self.settings.gcs_emulator_host,
+            )
+
+        design_prompt = (
+            "Design the visual web layout using sanitized HTML5 blocks with semantic `.awb-*` classes "
+            "(`.awb-hero`, `.awb-section`, `.awb-card`, `.awb-grid`, `.awb-badge`, `.awb-cta`, `.awb-kpi`), "
+            "CSS custom properties `--awb-primary`, `--awb-accent`, `--awb-bg`, `--awb-surface`, `--awb-text`, "
+            "`--awb-muted`, `--awb-border`, `--awb-radius`, plus ordered `special_slot` placements for EVERY "
+            "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks only when genuine JS interactivity helps.\n"
+            "Do NOT use `<script>` inside `free_html`; write `scoped_css` with simple selectors if needed.\n"
+            "Tag any `free_html` block summarizing an entry of kind='sync_sources' with `source_section_id` equal to that sync section's `section_id`.\n"
+            "Return ONLY valid JSON:\n"
+            "{\n"
+            '  "i18n": {"es": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}, "en": {...}},\n'
+            '  "blocks": [\n'
+            '    {"block_id": "hero", "kind": "free_html", "source_section_id": null, "html_i18n": {"es": "...", "en": "..."}, "scoped_css": "..."},\n'
+            '    {"block_id": "slot-1", "kind": "special_slot", "slot_section_id": "<exact section_id>"},\n'
+            '    {"block_id": "widget-1", "kind": "sandbox_iframe", "html_content": "<div>...</div>"}\n'
+            "  ]\n"
+            "}\n\n"
+            f"site_id={bp.site_id} | title={bp.site_title} | theme={bp.recommended_theme.value}\n"
+            f"locales={[loc.value for loc in bp.supported_locales]} | default={bp.default_locale.value}\n"
+            f"general_instructions={bp.general_instructions or ctx.site_description}\n"
+            f"analysis={json.dumps(ctx.analysis_summary, ensure_ascii=False)[:1800]}\n"
+            f"special_sections={json.dumps(slot_specs, ensure_ascii=False)}\n"
+            f"design_md={ControlPlaneStructuredHarness.wrap_untrusted_source('design_md', (bp.custom_design_md or bp.design_tokens.custom_design_md or '')[:1500])}"
+        )
+
+        parsed = await self._invoke_creation_json(
+            ctx,
+            step_index=3,
+            widget_id="harness-design",
+            system_instruction=(
+                "You are an expert UI architect crafting clean HTML5, scoped CSS variables (--awb-*), "
+                "and slot placement JSON. Output strict JSON only."
+            ),
+            prompt=design_prompt,
+            multimodal_refs=mm_bytes,
+            max_output_tokens=4096,
+        )
+
+        blocks, missing_slots = self._normalize_and_sanitize_blocks(
+            ctx, parsed.get("blocks"), fallback_blocks=fallback_blocks
+        )
+
+        if missing_slots and ctx.blueprint.harness_limits.max_repair_attempts > 0:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.REPAIR_ATTEMPT,
+                step_index=3,
+                message=f"Faltan slots especiales {missing_slots}; solicitando reparación estructural al LLM.",
+                details={"missing_slots": missing_slots},
+            )
+            repair_prompt = (
+                f"Your previous blocks JSON missed special_slot blocks for section_ids={missing_slots}. "
+                "Return ONLY valid JSON with key 'blocks' containing ALL blocks including every missing special_slot.\n"
+                f"Current blocks={json.dumps(blocks, ensure_ascii=False)[:2500]}\n"
+                f"Required section_ids={missing_slots}"
+            )
+            try:
+                repaired = await self._invoke_creation_json(
+                    ctx,
+                    step_index=3,
+                    widget_id="harness-repair-layout",
+                    system_instruction="Repair layout JSON to include every required special_slot. Strict JSON only.",
+                    prompt=repair_prompt,
+                    max_output_tokens=3072,
+                    temperature=0.1,
+                )
+                blocks, missing_slots = self._normalize_and_sanitize_blocks(
+                    ctx, repaired.get("blocks"), fallback_blocks=fallback_blocks
+                )
+            except (ProviderExecutionError, ValueError, _HarnessBudgetExceeded) as exc:
+                if isinstance(exc, _HarnessBudgetExceeded):
+                    raise
+                await self._emit(
+                    ctx,
+                    kind=HarnessEventKind.WARNING,
+                    step_index=3,
+                    message=f"Reparación LLM omitida ({exc}); inyectando slots faltantes determinísticamente.",
+                )
+
+        # Deterministic guarantee: append any remaining required slots
+        for miss_id in missing_slots:
+            blocks.append(
+                {
+                    "block_id": f"slot-{miss_id}",
+                    "kind": PageBlockKind.SPECIAL_SLOT.value,
+                    "slot_section_id": miss_id,
+                }
+            )
+
+        ctx.planned_blocks = blocks
+
+        raw_i18n = parsed.get("i18n") if isinstance(parsed.get("i18n"), dict) else {}
+        merged_i18n: dict[str, dict[str, str]] = {}
+        for loc in ("es", "en"):
+            src_dict = raw_i18n.get(loc) if isinstance(raw_i18n.get(loc), dict) else {}
+            fb_dict = fallback_i18n[loc]
+            merged_i18n[loc] = {
+                key: str(src_dict.get(key) or fb_dict.get(key) or "")[:500]
+                for key in fb_dict
+            }
+        ctx.i18n_copy = merged_i18n
+
+    async def _step_4_populate_catalogs(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        media_seen: dict[str, MediaAssetRef] = {}
+        for src in [*bp.general_reference_sources, *bp.sources]:
+            if src.source_type == SourceType.MEDIA_ASSET or _is_image_source(src) or _is_video_source(src):
+                ref = _source_to_media_ref(src)
+                media_seen[ref.asset_id] = ref
+
+        collections: list[FirestoreCollectionSchema] = []
+        docs_by_col: dict[str, list[dict[str, Any]]] = {}
+
+        for sec in ctx.special_sections:
+            if sec.kind != SpecialSectionKind.CATALOG:
+                continue
+            cfg = sec.catalog_config or CatalogSectionConfig(mode=CatalogMode.AI_AUTO)
+            col_name = _snake_id(cfg.collection_name or sec.section_id, f"catalog_{sec.section_id}")
+            for msrc in cfg.media_sources:
+                ref = _source_to_media_ref(msrc)
+                media_seen[ref.asset_id] = ref
+
+            fields = [
+                {
+                    "name": "title",
+                    "field_type": "string",
+                    "filterable": True,
+                    "sortable": True,
+                    "required": True,
+                    "description": "Item title",
+                },
+                {
+                    "name": "summary",
+                    "field_type": "string",
+                    "filterable": False,
+                    "sortable": False,
+                    "required": True,
+                    "description": "Concise description",
+                },
+                {
+                    "name": "tags",
+                    "field_type": "string_array",
+                    "filterable": True,
+                    "sortable": False,
+                    "required": True,
+                    "description": "Filter tags",
+                },
+            ]
+            col_schema = FirestoreCollectionSchema(
+                collection_name=col_name,
+                firestore_path_template=f"sites/{bp.site_id}/collections/{col_name}/{{doc_id}}",
+                purpose=sec.instructions or sec.title,
+                fields=[
+                    CollectionFieldSpec(
+                        name=str(f["name"]),
+                        field_type=f["field_type"],
+                        filterable=bool(f["filterable"]),
+                        sortable=bool(f["sortable"]),
+                        required=bool(f["required"]),
+                        description=str(f["description"]),
+                    )
+                    for f in fields
+                ],
+                zero_token_runtime=True,
+            )
+            collections.append(col_schema)
+
+            items: list[dict[str, Any]] = []
+            if cfg.mode == CatalogMode.MANUAL:
+                for idx, man in enumerate(cfg.manual_items):
+                    media_url = ""
+                    media_type = ""
+                    if man.media_ref is not None:
+                        ref = _source_to_media_ref(man.media_ref)
+                        media_seen[ref.asset_id] = ref
+                        media_url = ref.cdn_url
+                        media_type = ref.mime_type
+                    items.append(
+                        {
+                            "id": _slugify_id(man.item_id, f"manual-{idx + 1}"),
+                            "section_id": sec.section_id,
+                            "title": man.title,
+                            "summary": man.description,
+                            "tags": list(man.tags),
+                            "media_url": media_url,
+                            "media_type": media_type,
+                            "link_url": man.link_url or "",
+                        }
+                    )
+            else:
+                extracted_docs, cat_images = await self._extract_sources_list(
+                    ctx, [*sec.reference_sources, *cfg.media_sources], step_index=4
+                )
+                for msrc in cfg.media_sources:
+                    att = _source_to_attachment(msrc)
+                    if att is not None and len(cat_images) < 4:
+                        cat_images.append(att)
+                mm_bytes = (
+                    await resolve_image_attachments(
+                        cat_images[:4],
+                        gcs_emulator_host=self.settings.gcs_emulator_host,
+                    )
+                    if cat_images
+                    else []
+                )
+                doc_text = "\n\n".join(
+                    f"[{s.title or s.source_id}]\n{r.cleaned_markdown[:2200]}"
+                    for s, r in extracted_docs
+                    if r.cleaned_markdown.strip()
+                )
+                media_summary = [
+                    {
+                        "source_id": m.source_id,
+                        "title": m.title or m.source_id,
+                        "mime_type": _guess_media_mime(m.uri_or_ref, m.metadata.get("mime_type")),
+                        "media_url": str(m.metadata.get("cdn_url") or m.uri_or_ref),
+                    }
+                    for m in cfg.media_sources
+                ]
+                prompt = (
+                    f"Generate structured catalog items for collection '{col_name}' (section '{sec.title}'). "
+                    "Use both the text sources and the uploaded media assets list; attach matching media_url and media_type to items when appropriate. "
+                    'Return ONLY valid JSON: {"items": [{"id": "slug-1", "title": "...", "summary": "...", "tags": ["tag"], "media_url": "", "media_type": "", "link_url": ""}]}\n'
+                    f"Section instructions: {sec.instructions or bp.general_instructions}\n"
+                    f"Media assets: {json.dumps(media_summary, ensure_ascii=False)}\n"
+                    f"Reference text:\n{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_refs', doc_text[:4500])}"
+                )
+                data = await self._invoke_creation_json(
+                    ctx,
+                    step_index=4,
+                    widget_id="harness-catalog",
+                    system_instruction="Structure accurate catalog items paired with uploaded media assets. Output strict JSON only.",
+                    prompt=prompt,
+                    multimodal_refs=mm_bytes,
+                    max_output_tokens=3072,
+                )
+                raw_items = data.get("items") if isinstance(data, dict) else []
+                if isinstance(raw_items, list):
+                    for idx, entry in enumerate(raw_items[:25]):
+                        if not isinstance(entry, dict):
+                            continue
+                        title = str(entry.get("title") or entry.get("name") or "").strip()
+                        if not title:
+                            continue
+                        tags_raw = entry.get("tags")
+                        tags = (
+                            [str(t).strip() for t in tags_raw if str(t).strip()][:10]
+                            if isinstance(tags_raw, list)
+                            else []
+                        )
+                        items.append(
+                            {
+                                "id": _slugify_id(str(entry.get("id") or f"item-{idx + 1}"), f"item-{idx + 1}"),
+                                "section_id": sec.section_id,
+                                "title": title[:200],
+                                "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
+                                "tags": tags,
+                                "media_url": str(entry.get("media_url") or ""),
+                                "media_type": str(entry.get("media_type") or ""),
+                                "link_url": str(entry.get("link_url") or ""),
+                            }
+                        )
+                if not items and cfg.media_sources:
+                    for idx, m in enumerate(cfg.media_sources):
+                        ref = _source_to_media_ref(m)
+                        items.append(
+                            {
+                                "id": _slugify_id(ref.asset_id, f"media-{idx + 1}"),
+                                "section_id": sec.section_id,
+                                "title": ref.alt_text_es or ref.asset_id,
+                                "summary": sec.instructions or bp.site_title,
+                                "tags": ["media"],
+                                "media_url": ref.cdn_url,
+                                "media_type": ref.mime_type,
+                                "link_url": "",
+                            }
+                        )
+            docs_by_col[col_name] = items
+
+        ctx.collections = collections
+        ctx.catalog_docs_by_collection = docs_by_col
+        ctx.media_catalogue = list(media_seen.values())
+
+    async def _step_5_compile_evaluators(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        q_by_sec: dict[str, list[DecisionQuestionSpec]] = {}
+        sum_by_sec: dict[str, str] = {}
+        img_by_sec: dict[str, list[MultimodalAttachment]] = {}
+
+        for sec in ctx.special_sections:
+            if sec.kind != SpecialSectionKind.EVALUATOR:
+                continue
+            cfg = sec.evaluator_config or EvaluatorSectionConfig(
+                decisions_prompt=sec.instructions or sec.title
+            )
+            extracted_docs, eval_images = await self._extract_sources_list(
+                ctx, sec.reference_sources, step_index=5
+            )
+            ref_text = "\n\n".join(
+                f"[{s.title or s.source_id}]\n{r.cleaned_markdown[:2200]}"
+                for s, r in extracted_docs
+                if r.cleaned_markdown.strip()
+            )
+            summary_text = (ref_text or cfg.stored_reference_summary or "").strip()[:3500]
+            sum_by_sec[sec.section_id] = summary_text
+            img_by_sec[sec.section_id] = eval_images[:4]
+
+            mm_bytes = (
+                await resolve_image_attachments(
+                    eval_images[:3],
+                    gcs_emulator_host=self.settings.gcs_emulator_host,
+                )
+                if eval_images
+                else []
+            )
+            explicit_criteria = [
+                {"question": c.question.model_dump(mode="json"), "weight": c.weight}
+                for c in cfg.criteria
+            ]
+            prompt = (
+                "Compile weighted System 1 decision criteria for the public evaluator widget. "
+                "Include typed questions ('noul', 'choice', 'score') with positive numeric `weight` values so individual scores "
+                "and a weighted global percentage score can be calculated.\n"
+                "Return ONLY valid JSON:\n"
+                '{"decision_questions": [{"question_id": "fit_score", "type": "score", "label": "Global Fit", "weight": 2.0, "instructions": "...", "noul_true_description": null, "noul_false_description": null, "choice_criteria": null, "score_criteria": ["Weak", "Medium", "Strong"]}]}\n\n'
+                f"Section title: {sec.title}\n"
+                f"Instructions: {sec.instructions}\n"
+                f"Decisions to perform: {cfg.decisions_prompt}\n"
+                f"Optional weighted hints: {json.dumps(explicit_criteria, ensure_ascii=False)}\n"
+                f"Reference docs:\n{ControlPlaneStructuredHarness.wrap_untrusted_source('eval_refs', summary_text[:4000])}"
+            )
+            data = await self._invoke_creation_json(
+                ctx,
+                step_index=5,
+                widget_id="harness-evaluator",
+                system_instruction="Design weighted calibrated System 1 decision questions. Output strict JSON only.",
+                prompt=prompt,
+                multimodal_refs=mm_bytes,
+                max_output_tokens=2048,
+            )
+            compiled: list[DecisionQuestionSpec] = []
+            seen_qids: set[str] = set()
+            raw_qs = data.get("decision_questions") if isinstance(data, dict) else []
+            if isinstance(raw_qs, list):
+                for idx, item in enumerate(raw_qs[:12]):
+                    if not isinstance(item, dict):
+                        continue
+                    qid = _snake_id(str(item.get("question_id") or f"q_{idx + 1}"), f"q_{idx + 1}")
+                    if qid in seen_qids:
+                        qid = f"{qid}_{idx + 1}"
+                    seen_qids.add(qid)
+                    weight_val = item.get("weight")
+                    if weight_val is None and idx < len(cfg.criteria):
+                        weight_val = cfg.criteria[idx].weight
+                    try:
+                        weight = max(0.1, float(weight_val if weight_val is not None else 1.0))
+                    except (TypeError, ValueError):
+                        weight = 1.0
+                    cand = {
+                        "question_id": qid,
+                        "type": str(item.get("type") or "score").strip().lower(),
+                        "label": str(item.get("label") or item.get("instructions") or qid)[:120],
+                        "weight": weight,
+                        "instructions": str(item.get("instructions") or cfg.decisions_prompt or sec.instructions or sec.title)[:4000],
+                        "noul_true_description": item.get("noul_true_description"),
+                        "noul_false_description": item.get("noul_false_description"),
+                        "choice_criteria": item.get("choice_criteria"),
+                        "score_criteria": item.get("score_criteria"),
+                    }
+                    try:
+                        compiled.append(DecisionQuestionSpec.model_validate(cand))
+                    except ValidationError:
+                        continue
+
+            if not compiled:
+                if cfg.criteria:
+                    for crit in cfg.criteria:
+                        compiled.append(
+                            crit.question.model_copy(update={"weight": crit.weight})
+                        )
+                else:
+                    compiled.append(
+                        DecisionQuestionSpec(
+                            question_id="overall_alignment",
+                            type=DecisionQuestionType.SCORE,
+                            label=sec.title[:120],
+                            weight=1.0,
+                            instructions=cfg.decisions_prompt or sec.instructions or bp.site_title,
+                            score_criteria=["Weak", "Medium", "Strong"],
+                        )
+                    )
+            q_by_sec[sec.section_id] = compiled
+
+        ctx.evaluator_questions_by_section = q_by_sec
+        ctx.evaluator_summary_by_section = sum_by_sec
+        ctx.evaluator_images_by_section = img_by_sec
+
+    async def _step_6_index_rag_sections(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        rag_indexes: list[RagIndexConfig] = []
+        all_indexed_chunks: list[dict[str, Any]] = []
+        rag_images: dict[str, list[MultimodalAttachment]] = {}
+
+        for sec in ctx.special_sections:
+            if sec.kind == SpecialSectionKind.RAG:
+                cfg = sec.rag_config or RagSectionConfig(
+                    rag_index_id=f"rag_{_snake_id(sec.section_id, 'assistant')}",
+                    task_guardrail_instructions=sec.instructions,
+                )
+                index_id = cfg.rag_index_id or f"rag_{_snake_id(sec.section_id, 'assistant')}"
+                extracted_docs, sec_images = await self._extract_sources_list(
+                    ctx, sec.reference_sources, step_index=6
+                )
+                rag_images[sec.section_id] = sec_images[:4]
+                raw_chunks: list[dict[str, Any]] = []
+                for src, res in extracted_docs:
+                    if not res.chunks and res.cleaned_markdown.strip():
+                        for ch in chunk_markdown_by_sections(src.source_id, res.cleaned_markdown):
+                            raw_chunks.append(
+                                {
+                                    "chunk_id": f"{sec.section_id}-{ch.chunk_id}",
+                                    "site_id": bp.site_id,
+                                    "section_id": sec.section_id,
+                                    "rag_index_id": index_id,
+                                    "source_id": src.source_id,
+                                    "section_title": ch.section_title,
+                                    "text": ch.text,
+                                    "content_sha256": ch.content_sha256,
+                                }
+                            )
+                    else:
+                        for idx, ch in enumerate(res.chunks):
+                            raw_chunks.append(
+                                {
+                                    "chunk_id": f"{sec.section_id}-{ch.chunk_id}-{idx}",
+                                    "site_id": bp.site_id,
+                                    "section_id": sec.section_id,
+                                    "rag_index_id": index_id,
+                                    "source_id": src.source_id,
+                                    "section_title": ch.section_title,
+                                    "text": ch.text,
+                                    "content_sha256": ch.content_sha256,
+                                }
+                            )
+                if not raw_chunks:
+                    fallback_text = (
+                        f"{sec.title}: {sec.instructions or bp.site_description or bp.site_title}"
+                    )
+                    raw_chunks.append(
+                        {
+                            "chunk_id": f"{sec.section_id}-overview",
+                            "site_id": bp.site_id,
+                            "section_id": sec.section_id,
+                            "rag_index_id": index_id,
+                            "source_id": f"section:{sec.section_id}",
+                            "section_title": sec.title,
+                            "text": fallback_text,
+                            "content_sha256": hashlib.sha256(
+                                fallback_text.encode("utf-8")
+                            ).hexdigest(),
+                        }
+                    )
+                indexed = await self.site_service._index_site_rag_chunks(
+                    bp.site_id,
+                    raw_chunks,
+                    connection_id=bp.web_connection_id,
+                    section_id=sec.section_id,
+                    rag_index_id=index_id,
+                )
+                all_indexed_chunks.extend(indexed)
+                rag_indexes.append(
+                    RagIndexConfig(
+                        index_id=index_id,
+                        collection_name=f"sites/{bp.site_id}/rag_chunks",
+                        section_id=sec.section_id,
+                        source_ids=[s.source_id for s in sec.reference_sources],
+                    )
+                )
+            elif sec.kind == SpecialSectionKind.SYNC_SOURCES and sec.sync_config is not None:
+                extracted_docs, _ = await self._extract_sources_list(
+                    ctx, sec.sync_config.source_urls, step_index=6
+                )
+                sync_chunks: list[dict[str, Any]] = []
+                for src, res in extracted_docs:
+                    for idx, ch in enumerate(res.chunks):
+                        sync_chunks.append(
+                            {
+                                "chunk_id": f"{sec.section_id}-{ch.chunk_id}-{idx}",
+                                "site_id": bp.site_id,
+                                "section_id": sec.section_id,
+                                "rag_index_id": f"sync_{sec.section_id}",
+                                "source_id": src.source_id,
+                                "section_title": ch.section_title,
+                                "text": ch.text,
+                                "content_sha256": ch.content_sha256,
+                            }
+                        )
+                if sync_chunks:
+                    indexed = await self.site_service._index_site_rag_chunks(
+                        bp.site_id,
+                        sync_chunks,
+                        connection_id=bp.web_connection_id,
+                        section_id=sec.section_id,
+                        rag_index_id=f"sync_{sec.section_id}",
+                    )
+                    all_indexed_chunks.extend(indexed)
+                delta = _interval_delta(sec.sync_config.sync_interval)
+                if delta is not None:
+                    sec.sync_config = sec.sync_config.model_copy(
+                        update={"next_sync_at": datetime.now(UTC) + delta}
+                    )
+
+        ctx.rag_indexes = rag_indexes
+        ctx.rag_chunks = all_indexed_chunks
+        ctx.rag_images_by_section = rag_images
+
+    async def _step_7_publish_and_version(self, ctx: _HarnessRunContext) -> None:
+        bp = ctx.blueprint
+        existing_spec = self.site_service.registry.specs.get(bp.site_id)
+        next_version = (existing_spec.version + 1) if existing_spec else 1
+        preserved_is_root = existing_spec.is_root_portfolio if existing_spec else False
+        preserved_maintenance = existing_spec.maintenance_mode if existing_spec else False
+
+        effective_target = (
+            bp.deployment_target
+            if existing_spec is None
+            else existing_spec.deployment_target
+        )
+        custom_domain = (
+            ctx.request.custom_domain
+            or (existing_spec.custom_domain if existing_spec else None)
+        )
+
+        # Persist catalog collections in registry (+ Firestore when configured)
+        col_names = [c.collection_name for c in ctx.collections]
+        self.site_service.registry.ensure_site_collections(bp.site_id, col_names)
+        for col_name, items in ctx.catalog_docs_by_collection.items():
+            self.site_service.registry.collections[bp.site_id][col_name] = list(items)
+            if self.site_service.firestore.is_remote_enabled():
+                for item in items:
+                    await self.site_service.firestore.upsert_document(
+                        f"sites/{bp.site_id}/collections/{col_name}/{item['id']}",
+                        item,
+                    )
+
+        # Build InferenceBindings & ComponentSpecs per SpecialSection
+        sec_map = {s.section_id: s for s in ctx.special_sections}
+        bindings: list[InferenceBinding] = []
+        comp_by_section: dict[str, ComponentSpec] = {}
+        updated_special_sections: list[SpecialSectionSpec] = []
+
+        for sec in ctx.special_sections:
+            binding_id = f"bind-{sec.section_id}"
+            if sec.kind == SpecialSectionKind.CATALOG:
+                cfg = sec.catalog_config or CatalogSectionConfig(mode=CatalogMode.AI_AUTO)
+                col_name = _snake_id(cfg.collection_name or sec.section_id, f"catalog_{sec.section_id}")
+                bindings.append(
+                    InferenceBinding(
+                        binding_id=binding_id,
+                        widget_id=sec.section_id,
+                        plane=InferencePlane.DATA_PLANE,
+                        engine_type=InferenceEngineType.DATABASE_ONLY,
+                        section_id=sec.section_id,
+                        primary_provider="firestore_native",
+                        model_name="firestore-native",
+                        system_instructions=sec.instructions,
+                        rate_limit=RateLimitPolicy(
+                            requests_per_minute=bp.visitor_rate_limit_per_min,
+                            requests_per_day=max(bp.visitor_rate_limit_per_min * 60, 1000),
+                        ),
+                    )
+                )
+                comp_by_section[sec.section_id] = ComponentSpec(
+                    component_id=f"comp-{sec.section_id}",
+                    widget_id=sec.section_id,
+                    component_kind="CatalogIsland",
+                    engine_type=InferenceEngineType.DATABASE_ONLY,
+                    binding_id=binding_id,
+                    collection_name=col_name,
+                    props={
+                        "section_id": sec.section_id,
+                        "title": sec.title,
+                        "instructions": sec.instructions,
+                        "mode": cfg.mode.value,
+                        "collection_name": col_name,
+                        "supported_locales": [loc.value for loc in bp.supported_locales],
+                        "default_locale": bp.default_locale.value,
+                    },
+                )
+                updated_special_sections.append(sec)
+
+            elif sec.kind == SpecialSectionKind.EVALUATOR:
+                cfg = sec.evaluator_config or EvaluatorSectionConfig(decisions_prompt=sec.title)
+                compiled_qs = ctx.evaluator_questions_by_section.get(sec.section_id, [])
+                ref_summary = ctx.evaluator_summary_by_section.get(sec.section_id, "")
+                eval_imgs = ctx.evaluator_images_by_section.get(sec.section_id, [])
+                bindings.append(
+                    InferenceBinding(
+                        binding_id=binding_id,
+                        widget_id=sec.section_id,
+                        plane=InferencePlane.DATA_PLANE,
+                        engine_type=InferenceEngineType.DECISION_MODEL,
+                        connection_id=bp.decision_connection_id,
+                        connection_name=bp.decision_connection_name,
+                        section_id=sec.section_id,
+                        primary_provider=ctx.decision_provider.value,
+                        model_name=ctx.decision_model,
+                        system_instructions=sec.instructions or cfg.decisions_prompt,
+                        decision_questions=compiled_qs,
+                        reference_context_text=ref_summary or None,
+                        reference_images=eval_imgs,
+                        pass_images_at_runtime=cfg.pass_images_at_runtime,
+                        rate_limit=RateLimitPolicy(
+                            requests_per_minute=bp.visitor_rate_limit_per_min,
+                            requests_per_day=max(bp.visitor_rate_limit_per_min * 60, 1000),
+                        ),
+                    )
+                )
+                comp_by_section[sec.section_id] = ComponentSpec(
+                    component_id=f"comp-{sec.section_id}",
+                    widget_id=sec.section_id,
+                    component_kind="SemaphoreEvaluator",
+                    engine_type=InferenceEngineType.DECISION_MODEL,
+                    binding_id=binding_id,
+                    props={
+                        "section_id": sec.section_id,
+                        "title": sec.title,
+                        "instructions": sec.instructions,
+                        "decisions_prompt": cfg.decisions_prompt,
+                        "criteria": [q.model_dump(mode="json") for q in compiled_qs],
+                        "sample_input_es": cfg.sample_input_es,
+                        "sample_input_en": cfg.sample_input_en,
+                        "supported_locales": [loc.value for loc in bp.supported_locales],
+                        "default_locale": bp.default_locale.value,
+                    },
+                )
+                updated_special_sections.append(
+                    sec.model_copy(
+                        update={
+                            "evaluator_config": cfg.model_copy(
+                                update={"stored_reference_summary": ref_summary or None}
+                            )
+                        }
+                    )
+                )
+
+            elif sec.kind == SpecialSectionKind.RAG:
+                cfg = sec.rag_config or RagSectionConfig(
+                    rag_index_id=f"rag_{_snake_id(sec.section_id, 'assistant')}",
+                    task_guardrail_instructions=sec.instructions,
+                )
+                rag_id = cfg.rag_index_id or f"rag_{_snake_id(sec.section_id, 'assistant')}"
+                rag_imgs = ctx.rag_images_by_section.get(sec.section_id, [])
+                bindings.append(
+                    InferenceBinding(
+                        binding_id=binding_id,
+                        widget_id=sec.section_id,
+                        plane=InferencePlane.DATA_PLANE,
+                        engine_type=InferenceEngineType.GENERATIVE_RAG,
+                        connection_id=bp.web_connection_id,
+                        connection_name=bp.web_connection_name,
+                        section_id=sec.section_id,
+                        primary_provider=ctx.web_provider.value,
+                        model_name=ctx.web_model,
+                        reasoning_effort=ctx.web_effort,
+                        use_vertex_ai=(
+                            bool(ctx.web_conn.use_vertex_ai)
+                            if ctx.web_conn and ctx.web_conn.use_vertex_ai is not None
+                            else (ctx.web_provider == GenerativeProvider.VERTEX_AI)
+                        ),
+                        system_instructions=sec.instructions or cfg.task_guardrail_instructions,
+                        reference_images=rag_imgs,
+                        pass_images_at_runtime=cfg.pass_images_at_runtime,
+                        task_guardrail_instructions=cfg.task_guardrail_instructions or sec.instructions,
+                        guardrail_system1_enabled=cfg.guardrail_system1_enabled,
+                        guardrail_connection_id=(cfg.guardrail_connection_id or bp.guardrail_connection_id),
+                        guardrail_failure_policy=cfg.guardrail_failure_policy,
+                        rag_collection=rag_id,
+                        rate_limit=RateLimitPolicy(
+                            requests_per_minute=bp.visitor_rate_limit_per_min,
+                            requests_per_day=max(bp.visitor_rate_limit_per_min * 60, 1000),
+                        ),
+                    )
+                )
+                comp_by_section[sec.section_id] = ComponentSpec(
+                    component_id=f"comp-{sec.section_id}",
+                    widget_id=sec.section_id,
+                    component_kind="RagSynthesisBox",
+                    engine_type=InferenceEngineType.GENERATIVE_RAG,
+                    binding_id=binding_id,
+                    props={
+                        "section_id": sec.section_id,
+                        "title": sec.title,
+                        "instructions": sec.instructions,
+                        "rag_index_id": rag_id,
+                        "task_guardrail_instructions": cfg.task_guardrail_instructions or sec.instructions,
+                        "guardrail_system1_enabled": cfg.guardrail_system1_enabled,
+                        "guardrail_failure_policy": cfg.guardrail_failure_policy.value,
+                        "supported_locales": [loc.value for loc in bp.supported_locales],
+                        "default_locale": bp.default_locale.value,
+                    },
+                )
+                updated_special_sections.append(sec)
+
+            else:
+                updated_special_sections.append(sec)
+
+        # Assemble PageBlockSpec + compatibility PageSectionSpec
+        page_blocks: list[PageBlockSpec] = []
+        compat_sections: list[PageSectionSpec] = []
+        for idx, raw_blk in enumerate(ctx.planned_blocks):
+            kind = PageBlockKind(raw_blk["kind"])
+            if kind == PageBlockKind.FREE_HTML:
+                page_blocks.append(
+                    PageBlockSpec(
+                        block_id=raw_blk["block_id"],
+                        kind=PageBlockKind.FREE_HTML,
+                        order=idx,
+                        source_section_id=raw_blk.get("source_section_id"),
+                        html_i18n=dict(raw_blk.get("html_i18n") or {}),
+                        scoped_css=str(raw_blk.get("scoped_css") or ""),
+                    )
+                )
+            elif kind == PageBlockKind.SPECIAL_SLOT:
+                slot_id = str(raw_blk.get("slot_section_id") or "")
+                comp = comp_by_section.get(slot_id)
+                sec_obj = sec_map.get(slot_id)
+                if comp is None or sec_obj is None:
+                    continue
+                page_blocks.append(
+                    PageBlockSpec(
+                        block_id=raw_blk["block_id"],
+                        kind=PageBlockKind.SPECIAL_SLOT,
+                        order=idx,
+                        slot_section_id=slot_id,
+                        component=comp,
+                    )
+                )
+                compat_sections.append(
+                    PageSectionSpec(
+                        section_id=slot_id,
+                        order=idx,
+                        title_i18n={
+                            LocaleCode.ES.value: sec_obj.title,
+                            LocaleCode.EN.value: sec_obj.title,
+                        },
+                        layout_variant="interactive-island",
+                        components=[comp],
+                    )
+                )
+            elif kind == PageBlockKind.SANDBOX_IFRAME:
+                sb_cfg = SandboxIframeConfig(
+                    enabled=True,
+                    html_content=str(raw_blk.get("html_content") or ""),
+                )
+                page_blocks.append(
+                    PageBlockSpec(
+                        block_id=raw_blk["block_id"],
+                        kind=PageBlockKind.SANDBOX_IFRAME,
+                        order=idx,
+                        sandbox_iframe=sb_cfg,
+                    )
+                )
+
+        default_loc = bp.default_locale.value
+        es_copy = ctx.i18n_copy.get("es") or {"site_title": bp.site_title, "meta_description": ctx.site_description or bp.site_title}
+        en_copy = ctx.i18n_copy.get("en") or {"site_title": bp.site_title, "meta_description": ctx.site_description or bp.site_title}
+        page = PageSpec(
+            page_id="home",
+            slug="/",
+            title_i18n={
+                "es": es_copy.get("site_title", bp.site_title),
+                "en": en_copy.get("site_title", bp.site_title),
+            },
+            meta_description_i18n={
+                "es": es_copy.get("meta_description", ctx.site_description or bp.site_title),
+                "en": en_copy.get("meta_description", ctx.site_description or bp.site_title),
+            },
+            sections=compat_sections,
+            blocks=page_blocks,
+        )
+
+        # Design tokens: preserve custom tokens/css_vars when provided, otherwise apply preset
+        base_tokens = design_tokens_for_theme(bp.recommended_theme)
+        has_custom_tokens = bool(
+            bp.custom_design_md
+            or bp.design_tokens.custom_design_md
+            or bp.design_tokens.custom_css_vars
+        )
+        if has_custom_tokens:
+            merged_tokens = bp.design_tokens.model_copy(
+                update={
+                    "theme": bp.recommended_theme,
+                    "custom_design_md": bp.custom_design_md or bp.design_tokens.custom_design_md,
+                }
+            )
+        elif bp.design_tokens.theme == bp.recommended_theme:
+            merged_tokens = bp.design_tokens
+        else:
+            palette = THEME_PRESETS[bp.recommended_theme]
+            merged_tokens = base_tokens.model_copy(
+                update={
+                    "primary_color": palette.primary_color,
+                    "accent_color": palette.accent_color,
+                    "background_color": palette.background_color,
+                    "surface_color": palette.surface_color,
+                    "text_color": palette.text_color,
+                    "muted_color": palette.muted_color,
+                    "border_color": palette.border_color,
+                }
+            )
+
+        spec = self.site_service._with_computed_live_urls(
+            SiteSpec(
+                spec_id=f"spec-{bp.site_id}-v{next_version}",
+                site_id=bp.site_id,
+                blueprint_id=bp.blueprint_id,
+                version=next_version,
+                status=SiteStatus.PUBLISHED,
+                subdomain=bp.subdomain,
+                custom_domain=custom_domain,
+                deployment_target=effective_target,
+                is_root_portfolio=preserved_is_root,
+                maintenance_mode=preserved_maintenance,
+                supported_locales=bp.supported_locales,
+                default_locale=LocaleCode(default_loc),
+                design_tokens=merged_tokens,
+                pages=[page],
+                collections=ctx.collections,
+                rag_indexes=ctx.rag_indexes,
+                inference_bindings=bindings,
+                creation_connection_id=bp.creation_connection_id,
+                creation_connection_name=bp.creation_connection_name,
+                web_connection_id=bp.web_connection_id,
+                web_connection_name=bp.web_connection_name,
+                decision_connection_id=bp.decision_connection_id,
+                decision_connection_name=bp.decision_connection_name,
+                guardrail_connection_id=bp.guardrail_connection_id,
+                guardrail_connection_name=bp.guardrail_connection_name,
+                visitor_rate_limit_per_min=bp.visitor_rate_limit_per_min,
+                media_catalogue=ctx.media_catalogue,
+                i18n_dictionary={"es": es_copy, "en": en_copy},
+                export_config=ExportConfig(deployment_target=effective_target),
+                published_at=datetime.now(UTC),
+            )
+        )
+
+        # Save RAG chunks & sync source baselines before exposing live SiteSpec
+        self.site_service.registry.rag_chunks[bp.site_id] = list(ctx.rag_chunks)
+        fp_map = self.site_service.registry.source_fingerprints.setdefault(bp.site_id, {})
+        for sid, res_dict in ctx.extracted_sources.items():
+            sha = str(res_dict.get("content_sha256") or "")
+            if sha:
+                fp_map[sid] = sha
+
+        ctx.run = ctx.run.model_copy(
+            update={
+                "status": HarnessRunStatus.COMPLETED,
+                "last_completed_step": _TOTAL_STEPS,
+                "resumable_from_step": _TOTAL_STEPS,
+                "updated_at": datetime.now(UTC),
+                "finished_at": datetime.now(UTC),
+            }
+        )
+        await self.site_service.save_run_record(ctx.run)
+
+        updated_bp = bp.model_copy(
+            update={
+                "site_description": ctx.site_description or bp.site_description,
+                "design_tokens": merged_tokens,
+                "collections": ctx.collections,
+                "rag_indexes": ctx.rag_indexes,
+                "special_sections": updated_special_sections,
+                "inference_bindings": bindings,
+                "status": SiteStatus.PUBLISHED,
+                "site_id_locked": True,
+                "last_run_id": ctx.run.run_id,
+                "last_run_status": HarnessRunStatus.COMPLETED,
+                "last_run_error": None,
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        ctx.blueprint = updated_bp
+        self.site_service.registry.plans[updated_bp.blueprint_id] = updated_bp
+        self.site_service.registry.blueprints[updated_bp.site_id] = updated_bp
+        self.site_service.registry.specs[updated_bp.site_id] = spec
+        await self.site_service.record_site_version(
+            spec,
+            change_summary="Generación y publicación con Harness Agéntico v3",
+        )
+
+        if self.site_service.firestore.is_remote_enabled():
+            await self.site_service.firestore.upsert_document(
+                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
+                updated_bp.model_dump(mode="json"),
+            )
+            await self.site_service._persist_site_state(bp.site_id)
+            await self.site_service.firestore.upsert_document(
+                f"sites/{bp.site_id}/specs/{spec.spec_id}",
+                spec.model_dump(mode="json"),
+            )
+            for col in ctx.collections:
+                await self.site_service.firestore.upsert_document(
+                    f"sites/{bp.site_id}/collection_schemas/{col.collection_name}",
+                    col.model_dump(mode="json"),
+                )
+
+        if self.telegram is not None:
+            await self.telegram.notify_site_built(spec)
+
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.RUN_COMPLETED,
+            step_index=_TOTAL_STEPS,
+            message=f"Sitio '{spec.site_id}' publicado en versión v{spec.version}.",
+            details={
+                "run_id": ctx.run.run_id,
+                "site_id": spec.site_id,
+                "spec_id": spec.spec_id,
+                "version": spec.version,
+                "live_urls": spec.live_urls,
+                "site_spec": spec.model_dump(mode="json"),
+                "blueprint": updated_bp.model_dump(mode="json"),
+            },
+        )
+
+
+__all__ = ["HarnessService"]

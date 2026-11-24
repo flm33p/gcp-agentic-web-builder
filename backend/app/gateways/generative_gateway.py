@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
+import ipaddress
 import math
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import httpx
 from google import genai
@@ -21,8 +25,92 @@ from app.schemas.common import (
 from app.schemas.inference import (
     EmbeddingRequest,
     GenerativeSynthesisRequest,
+    MultimodalAttachment,
     supported_efforts_for_model,
 )
+
+_MAX_IMAGE_BYTES = 4 * 1024 * 1024
+_MAX_MULTIMODAL_IMAGES = 6
+
+
+def _is_safe_public_image_url(raw_url: str, *, gcs_emulator_host: str | None = None) -> bool:
+    try:
+        parsed = urlparse(raw_url.strip())
+    except ValueError:
+        return False
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if gcs_emulator_host and raw_url.strip().startswith(("http://", "https://")):
+        emu_host = urlparse(
+            gcs_emulator_host
+            if gcs_emulator_host.startswith(("http://", "https://"))
+            else f"http://{gcs_emulator_host}"
+        ).hostname
+        if emu_host and host == emu_host.lower():
+            return True
+    if scheme != "https":
+        return False
+    if host in {"localhost", "metadata.google.internal"} or host.endswith(
+        (".local", ".internal")
+    ):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+        ):
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+async def resolve_image_attachments(
+    attachments: list[MultimodalAttachment],
+    *,
+    http_client: httpx.AsyncClient | None = None,
+    gcs_emulator_host: str | None = None,
+) -> list[tuple[bytes, str]]:
+    """Decode inline base64 or safely fetch public HTTPS image attachments (max 6, 4 MB each)."""
+    loaded: list[tuple[bytes, str]] = []
+    for att in attachments:
+        if len(loaded) >= _MAX_MULTIMODAL_IMAGES:
+            break
+        mime = (att.mime_type or "").strip().lower()
+        if not mime.startswith("image/"):
+            continue
+        if att.inline_base64:
+            raw_b64 = att.inline_base64.split(",", 1)[-1].strip()
+            try:
+                decoded = base64.b64decode(raw_b64, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+            if 0 < len(decoded) <= _MAX_IMAGE_BYTES:
+                loaded.append((decoded, mime))
+            continue
+        if att.cdn_url and _is_safe_public_image_url(
+            att.cdn_url, gcs_emulator_host=gcs_emulator_host
+        ):
+            try:
+                if http_client is not None:
+                    resp = await http_client.get(att.cdn_url, timeout=10.0)
+                else:
+                    async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
+                        resp = await client.get(att.cdn_url)
+                if resp.status_code < 400 and 0 < len(resp.content) <= _MAX_IMAGE_BYTES:
+                    resp_mime = (
+                        resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    )
+                    loaded.append((resp.content, resp_mime if resp_mime.startswith("image/") else mime))
+            except httpx.HTTPError:
+                continue
+    return loaded
 
 if TYPE_CHECKING:
     from app.services.secret_vault_service import (
@@ -167,6 +255,15 @@ class GenerativeGateway:
         Returns (output_text, input_tokens, output_tokens).
         """
         full_prompt = self._compose_prompt(request)
+        resolved_images = (
+            await resolve_image_attachments(
+                request.multimodal_refs,
+                http_client=self._http_client,
+                gcs_emulator_host=self._settings.gcs_emulator_host,
+            )
+            if request.multimodal_refs
+            else []
+        )
         if provider == GenerativeProvider.GEMINI_AI_STUDIO:
             return await self._synthesize_google_genai(
                 full_prompt,
@@ -183,6 +280,7 @@ class GenerativeGateway:
                     or (connection.api_key if connection else None)
                     or self._settings.gemini_api_key
                 ),
+                multimodal_images=resolved_images,
             )
         if provider == GenerativeProvider.VERTEX_AI:
             return await self._synthesize_google_genai(
@@ -198,6 +296,7 @@ class GenerativeGateway:
                 api_key=None,
                 gcp_project_id=connection.gcp_project_id if connection else None,
                 gcp_region=connection.gcp_region if connection else None,
+                multimodal_images=resolved_images,
             )
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return await self._synthesize_ollama(
@@ -209,6 +308,7 @@ class GenerativeGateway:
                 reasoning_effort=request.reasoning_effort,
                 response_mime_type=request.response_mime_type,
                 base_url=connection.endpoint_url if connection else None,
+                multimodal_images=resolved_images,
             )
         return await self._synthesize_byok_openai(
             full_prompt,
@@ -220,6 +320,7 @@ class GenerativeGateway:
             response_mime_type=request.response_mime_type,
             byok_api_key=request.byok_api_key or (connection.api_key if connection else None),
             base_url=connection.endpoint_url if connection else None,
+            multimodal_images=resolved_images,
         )
 
     async def embed_texts(
@@ -410,6 +511,7 @@ class GenerativeGateway:
         api_key: str | None,
         gcp_project_id: str | None = None,
         gcp_region: str | None = None,
+        multimodal_images: list[tuple[bytes, str]] | None = None,
     ) -> tuple[str, int, int]:
         provider = (
             GenerativeProvider.VERTEX_AI
@@ -480,17 +582,40 @@ class GenerativeGateway:
             config_kwargs["safety_settings"] = safety_settings
         config = genai_types.GenerateContentConfig(**config_kwargs)
 
+        contents_payload: Any = prompt
+        if multimodal_images:
+            contents_payload = [
+                prompt,
+                *[
+                    genai_types.Part.from_bytes(data=img_bytes, mime_type=mime)
+                    for img_bytes, mime in multimodal_images
+                ],
+            ]
+
         try:
             response = await client.aio.models.generate_content(
                 model=model_name,
-                contents=prompt,
+                contents=contents_payload,
                 config=config,
             )
         except Exception as exc:
-            raise ProviderExecutionError(
-                f"google-genai call failed ({provider.value}): {exc}",
-                details={"provider": provider.value},
-            ) from exc
+            if multimodal_images:
+                try:
+                    response = await client.aio.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=config,
+                    )
+                except Exception as text_exc:
+                    raise ProviderExecutionError(
+                        f"google-genai call failed ({provider.value}): {text_exc}",
+                        details={"provider": provider.value},
+                    ) from text_exc
+            else:
+                raise ProviderExecutionError(
+                    f"google-genai call failed ({provider.value}): {exc}",
+                    details={"provider": provider.value},
+                ) from exc
 
         text = ""
         try:
@@ -524,6 +649,7 @@ class GenerativeGateway:
         reasoning_effort: ReasoningEffort | None = None,
         response_mime_type: str | None = None,
         base_url: str | None = None,
+        multimodal_images: list[tuple[bytes, str]] | None = None,
     ) -> tuple[str, int, int]:
         effective_base = _normalize_ollama_base_url(
             base_url or self._settings.ollama_base_url or ""
@@ -534,6 +660,10 @@ class GenerativeGateway:
                 details={"provider": GenerativeProvider.OLLAMA_LOCAL.value},
             )
         url = f"{effective_base}/api/generate"
+        encoded_images = [
+            base64.b64encode(img_bytes).decode("ascii")
+            for img_bytes, _ in (multimodal_images or [])
+        ]
         payload: dict[str, Any] = {
             "model": model_name,
             "prompt": prompt,
@@ -545,6 +675,8 @@ class GenerativeGateway:
                 "num_ctx": 4096,
             },
         }
+        if encoded_images:
+            payload["images"] = encoded_images
         if response_mime_type == "application/json":
             payload["format"] = "json"
         allowed_efforts = supported_efforts_for_model(
@@ -567,7 +699,10 @@ class GenerativeGateway:
         try:
             data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
-            if "think" in payload and "400" in str(exc):
+            if "images" in payload and "400" in str(exc):
+                payload.pop("images", None)
+                data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
+            elif "think" in payload and "400" in str(exc):
                 payload.pop("think", None)
                 data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
             else:
@@ -715,6 +850,7 @@ class GenerativeGateway:
         response_mime_type: str | None = None,
         byok_api_key: str | None,
         base_url: str | None = None,
+        multimodal_images: list[tuple[bytes, str]] | None = None,
     ) -> tuple[str, int, int]:
         effective_key = byok_api_key or self._settings.byok_api_key
         if not effective_key:
@@ -729,10 +865,19 @@ class GenerativeGateway:
                 details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
             )
         chat_url = _resolve_openai_chat_url(raw_url)
-        messages: list[dict[str, str]] = []
+        messages: list[dict[str, Any]] = []
         if system_instruction:
             messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
+        if multimodal_images:
+            content_parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for img_bytes, mime in multimodal_images:
+                b64 = base64.b64encode(img_bytes).decode("ascii")
+                content_parts.append(
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+                )
+            messages.append({"role": "user", "content": content_parts})
+        else:
+            messages.append({"role": "user", "content": prompt})
 
         payload: dict[str, Any] = {
             "model": model_name,
@@ -761,7 +906,19 @@ class GenerativeGateway:
                 GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
             )
         except ProviderExecutionError as exc:
-            if "response_format" in payload and "400" in str(exc):
+            if multimodal_images and "400" in str(exc):
+                text_only_msgs: list[dict[str, Any]] = []
+                if system_instruction:
+                    text_only_msgs.append({"role": "system", "content": system_instruction})
+                text_only_msgs.append({"role": "user", "content": prompt})
+                payload["messages"] = text_only_msgs
+                data = await self._post_json(
+                    chat_url,
+                    headers,
+                    payload,
+                    GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                )
+            elif "response_format" in payload and "400" in str(exc):
                 payload.pop("response_format", None)
                 data = await self._post_json(
                     chat_url,

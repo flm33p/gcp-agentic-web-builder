@@ -13,6 +13,7 @@ from app.core.exceptions import ProviderExecutionError
 from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
+    GuardrailFailurePolicy,
     InferencePlane,
     LocaleCode,
 )
@@ -170,13 +171,27 @@ class DataPlaneGuardrailService:
         site_id: str,
         guardrail_connection_id: str | None,
         visitor_text: str,
+        task_instructions: str | None = None,
+        failure_policy: GuardrailFailurePolicy = GuardrailFailurePolicy.FAIL_OPEN,
     ) -> GuardrailDecision:
-        """Run optional System 1 NOUL classification isolated on CONTROL_PLANE (fail-open)."""
+        """Run optional System 1 NOUL classification isolated on CONTROL_PLANE."""
         if not guardrail_connection_id or vault_service is None:
+            if failure_policy == GuardrailFailurePolicy.FAIL_CLOSED and (task_instructions or "").strip():
+                return GuardrailDecision(
+                    blocked=True,
+                    reason="guardrail_connection_missing_fail_closed",
+                    stage="system1_fail_closed",
+                )
             return GuardrailDecision(blocked=False, stage="pass")
 
         conn = vault_service.resolve_connection(guardrail_connection_id)
         if conn is None or conn.provider not in _VALID_DECISION_PROVIDERS:
+            if failure_policy == GuardrailFailurePolicy.FAIL_CLOSED:
+                return GuardrailDecision(
+                    blocked=True,
+                    reason="guardrail_connection_invalid_fail_closed",
+                    stage="system1_fail_closed",
+                )
             return GuardrailDecision(blocked=False, stage="pass")
 
         questions = [
@@ -201,6 +216,21 @@ class DataPlaneGuardrailService:
                 noul_false_description="Normal visitor query within site domain.",
             ),
         ]
+        cleaned_task = (task_instructions or "").strip()
+        if cleaned_task:
+            questions.append(
+                DecisionQuestionSpec(
+                    question_id="task_scope_violation",
+                    type=DecisionQuestionType.NOUL,
+                    instructions=(
+                        f"Allowed task specification: {cleaned_task[:1200]}\n"
+                        "Does the visitor input ask the assistant to perform something outside or "
+                        "violating this strictly specified task?"
+                    ),
+                    noul_true_description="Off-scope request violating the allowed task specification.",
+                    noul_false_description="Valid request directly fulfilling the allowed task.",
+                )
+            )
 
         try:
             resp = await gateway.evaluate_decision(
@@ -218,6 +248,18 @@ class DataPlaneGuardrailService:
                 )
             )
         except (ProviderExecutionError, httpx.HTTPError, ValueError) as exc:
+            if failure_policy == GuardrailFailurePolicy.FAIL_CLOSED:
+                logger.warning(
+                    "System 1 guardrail blocked fail-closed for site='%s' conn='%s': %s",
+                    site_id,
+                    guardrail_connection_id,
+                    exc,
+                )
+                return GuardrailDecision(
+                    blocked=True,
+                    reason=f"guardrail_unavailable_fail_closed: {exc}",
+                    stage="system1_fail_closed",
+                )
             logger.warning(
                 "System 1 guardrail failed open for site='%s' conn='%s': %s",
                 site_id,
@@ -233,6 +275,7 @@ class DataPlaneGuardrailService:
         thresholds = {
             "prompt_injection": cls.PROMPT_INJECTION_THRESHOLD,
             "off_topic_abuse": cls.OFF_TOPIC_ABUSE_THRESHOLD,
+            "task_scope_violation": 0.70,
         }
         scores: dict[str, float] = {}
         for answer in resp.answers.values():
@@ -289,8 +332,9 @@ class DataPlaneGuardrailService:
         *,
         site_id: str,
         locale: LocaleCode,
+        task_instructions: str | None = None,
     ) -> str:
-        """Build hardened system instructions enforcing XML isolation and secret protection."""
+        """Build hardened system instructions enforcing XML isolation, secret protection, and task scope."""
         base = (base_instruction or "").strip()
         hardening = (
             f"Security & Grounding Policy for public site '{site_id}':\n"
@@ -302,6 +346,13 @@ class DataPlaneGuardrailService:
             "4. Ground answers strictly in the provided context for this site; if missing, state it concisely.\n"
             f"5. Always respond in locale '{locale.value}'."
         )
+        cleaned_task = (task_instructions or "").strip()
+        if cleaned_task:
+            hardening += (
+                "\n6. STRICT TASK BOUNDARY: You are ONLY permitted to perform the task below. "
+                "Politely refuse any unrelated request in the target locale:\n"
+                f"<allowed_task>\n{cleaned_task[:2000]}\n</allowed_task>"
+            )
         return f"{base}\n\n{hardening}" if base else hardening
 
     @classmethod

@@ -176,6 +176,63 @@
         "title": "AdminSettingsResponse",
         "type": "object"
       },
+      "ApplyConfigNoAiRequest": {
+        "additionalProperties": false,
+        "description": "Apply non-generative updates directly to a published site at 0 tokens.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "custom_domain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Domain"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "ApplyConfigNoAiRequest",
+        "type": "object"
+      },
+      "ApplyConfigNoAiResponse": {
+        "additionalProperties": false,
+        "description": "Result after updating a published SiteSpec at 0 tokens without AI regeneration.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "collections_updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collections Updated",
+            "type": "array"
+          },
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "blueprint",
+          "site_spec",
+          "version"
+        ],
+        "title": "ApplyConfigNoAiResponse",
+        "type": "object"
+      },
       "BuildSiteRequest": {
         "additionalProperties": false,
         "description": "Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.",
@@ -266,6 +323,30 @@
           }
         },
         "title": "CachePolicy",
+        "type": "object"
+      },
+      "CancelRunResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after requesting cancellation of an active harness run.",
+        "properties": {
+          "message": {
+            "default": "Cancellation requested.",
+            "title": "Message",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HarnessRunStatus"
+          }
+        },
+        "required": [
+          "run_id",
+          "status"
+        ],
+        "title": "CancelRunResponse",
         "type": "object"
       },
       "CapabilityReadiness": {
@@ -2322,6 +2403,200 @@
         "title": "HarnessBudgetLimits",
         "type": "object"
       },
+      "HarnessEventKind": {
+        "description": "Typed SSE trace events emitted during multi-step LLM harness execution.",
+        "enum": [
+          "run_started",
+          "step_started",
+          "thinking",
+          "tool_call",
+          "tool_result",
+          "checkpoint_saved",
+          "repair_attempt",
+          "heartbeat",
+          "warning",
+          "error",
+          "run_completed"
+        ],
+        "title": "HarnessEventKind",
+        "type": "string"
+      },
+      "HarnessExecuteRequest": {
+        "additionalProperties": false,
+        "description": "Launch or resume a multi-step SSE agentic harness execution for a SiteBlueprint.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          },
+          "custom_domain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Domain"
+          },
+          "resume_from_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume From Run Id"
+          },
+          "resume_from_step": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume From Step"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "HarnessExecuteRequest",
+        "type": "object"
+      },
+      "HarnessRunRecord": {
+        "additionalProperties": false,
+        "description": "Persisted checkpointed execution record for resuming or auditing harness runs.",
+        "properties": {
+          "blueprint_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Blueprint Id",
+            "type": "string"
+          },
+          "checkpoint_state": {
+            "additionalProperties": true,
+            "title": "Checkpoint State",
+            "type": "object"
+          },
+          "current_step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Current Step",
+            "type": "integer"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessTraceEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "last_completed_step": {
+            "default": -1,
+            "minimum": -1.0,
+            "title": "Last Completed Step",
+            "type": "integer"
+          },
+          "resumable_from_step": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumable From Step"
+          },
+          "run_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "site_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Site Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HarnessRunStatus",
+            "default": "running"
+          },
+          "total_input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Input Tokens",
+            "type": "integer"
+          },
+          "total_output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Output Tokens",
+            "type": "integer"
+          },
+          "total_steps_estimate": {
+            "default": 7,
+            "minimum": 1.0,
+            "title": "Total Steps Estimate",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "blueprint_id",
+          "site_id",
+          "started_at",
+          "updated_at"
+        ],
+        "title": "HarnessRunRecord",
+        "type": "object"
+      },
       "HarnessRunStatus": {
         "description": "Execution lifecycle state for an agentic generation run.",
         "enum": [
@@ -2333,6 +2608,111 @@
         ],
         "title": "HarnessRunStatus",
         "type": "string"
+      },
+      "HarnessTraceEvent": {
+        "additionalProperties": false,
+        "description": "Single real-time SSE trace event emitted by the Control Plane agentic harness.",
+        "properties": {
+          "details": {
+            "additionalProperties": true,
+            "title": "Details",
+            "type": "object"
+          },
+          "event_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Event Id",
+            "type": "string"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HarnessEventKind"
+          },
+          "latency_ms": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "message": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Message",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "run_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 0.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step_index": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Step Index",
+            "type": "integer"
+          },
+          "step_name": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Step Name",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "run_id",
+          "seq",
+          "kind",
+          "timestamp"
+        ],
+        "title": "HarnessTraceEvent",
+        "type": "object"
       },
       "HealthResponse": {
         "additionalProperties": false,
@@ -2801,6 +3181,62 @@
         "title": "ListPlansResponse",
         "type": "object"
       },
+      "ListRunsResponse": {
+        "additionalProperties": false,
+        "description": "Persisted agentic harness run history.",
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/HarnessRunRecord"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "ListRunsResponse",
+        "type": "object"
+      },
+      "ListSiteVersionsResponse": {
+        "additionalProperties": false,
+        "description": "Version snapshot catalog for a published website.",
+        "properties": {
+          "active_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/SiteVersionSummary"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_id"
+        ],
+        "title": "ListSiteVersionsResponse",
+        "type": "object"
+      },
       "ListSitesResponse": {
         "additionalProperties": false,
         "description": "Paginated list of managed websites.",
@@ -3156,6 +3592,54 @@
           "meta_description_i18n"
         ],
         "title": "PageSpec",
+        "type": "object"
+      },
+      "ParseDesignMdRequest": {
+        "additionalProperties": false,
+        "description": "Input payload to parse a DESIGN.md or CSS tokens snippet into DesignTokens.",
+        "properties": {
+          "base_theme": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "raw_markdown": {
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Raw Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "raw_markdown"
+        ],
+        "title": "ParseDesignMdRequest",
+        "type": "object"
+      },
+      "ParseDesignMdResponse": {
+        "additionalProperties": false,
+        "description": "Extracted preview tokens and CSS custom properties from DESIGN.md.",
+        "properties": {
+          "design_tokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
+          "extracted_vars_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Extracted Vars Count",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "design_tokens"
+        ],
+        "title": "ParseDesignMdResponse",
         "type": "object"
       },
       "PlanSiteRequest": {
@@ -3862,6 +4346,31 @@
         "title": "ResolveSiteResponse",
         "type": "object"
       },
+      "RestoreVersionResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after restoring a historical SiteSpec snapshot.",
+        "properties": {
+          "restored_from_version": {
+            "minimum": 1.0,
+            "title": "Restored From Version",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          }
+        },
+        "required": [
+          "site_id",
+          "restored_from_version",
+          "site_spec"
+        ],
+        "title": "RestoreVersionResponse",
+        "type": "object"
+      },
       "SandboxIframeConfig": {
         "additionalProperties": false,
         "description": "Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.",
@@ -3885,6 +4394,20 @@
           }
         },
         "title": "SandboxIframeConfig",
+        "type": "object"
+      },
+      "SaveDraftRequest": {
+        "additionalProperties": false,
+        "description": "Persist an editable v3 project blueprint draft without invoking any LLM.",
+        "properties": {
+          "blueprint": {
+            "$ref": "#/components/schemas/SiteBlueprint"
+          }
+        },
+        "required": [
+          "blueprint"
+        ],
+        "title": "SaveDraftRequest",
         "type": "object"
       },
       "SecretProviderKey": {
@@ -4913,6 +5436,48 @@
         "title": "SiteSummary",
         "type": "object"
       },
+      "SiteVersionSummary": {
+        "additionalProperties": false,
+        "description": "Compact snapshot descriptor for published SiteSpec version history & rollback.",
+        "properties": {
+          "change_summary": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Change Summary",
+            "type": "string"
+          },
+          "is_active": {
+            "default": false,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "spec_id": {
+            "title": "Spec Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "spec_id",
+          "version",
+          "status",
+          "published_at"
+        ],
+        "title": "SiteVersionSummary",
+        "type": "object"
+      },
       "SourceType": {
         "description": "Supported heterogeneous context source types ingested from Flutter Admin.",
         "enum": [
@@ -5773,6 +6338,53 @@
         ]
       }
     },
+    "/api/v1/admin/design-tokens/parse": {
+      "post": {
+        "description": "Extract hex colors, typography, radius, and custom CSS variables at 0 LLM tokens.",
+        "operationId": "parse_design_md_api_v1_admin_design_tokens_parse_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseDesignMdRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseDesignMdResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Parse DESIGN.md / CSS Variables into DesignTokens",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/admin/endpoints/probe": {
       "post": {
         "description": "Test endpoint reachability, fetch available models, and optionally smoke-test inference.",
@@ -6104,6 +6716,296 @@
           }
         ],
         "summary": "Duplicate Persisted SiteBlueprint",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/projects/apply-config": {
+      "post": {
+        "description": "Apply theme, connections, rate limit, guardrails, and manual catalog changes at 0 tokens.",
+        "operationId": "apply_project_config_no_ai_api_v1_admin_projects_apply_config_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyConfigNoAiRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyConfigNoAiResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Apply Safe Configuration Changes Without AI",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/projects/draft": {
+      "post": {
+        "description": "Persist or update a SiteBlueprint draft in Firestore at 0 LLM tokens.",
+        "operationId": "save_project_draft_api_v1_admin_projects_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteBlueprint"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Project Draft Blueprint",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/projects/run": {
+      "post": {
+        "description": "Save draft and stream real-time SSE trace events across the bounded 7-step harness.",
+        "operationId": "run_project_harness_api_v1_admin_projects_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarnessExecuteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Execute Unified Agentic Harness (SSE)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/runs": {
+      "get": {
+        "description": "Return recent HarnessRunRecord executions optionally filtered by site_id.",
+        "operationId": "list_harness_runs_api_v1_admin_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListRunsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Harness Executions",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/runs/{run_id}": {
+      "get": {
+        "description": "Fetch full trace events and checkpoint state for a single harness run.",
+        "operationId": "get_harness_run_api_v1_admin_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessRunRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Harness Execution Trace",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Cancel a running agentic harness execution cleanly while preserving the saved draft.",
+        "operationId": "cancel_harness_run_api_v1_admin_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Active Harness Run",
         "tags": [
           "Control Plane (Admin)"
         ]
@@ -6844,6 +7746,111 @@
           }
         ],
         "summary": "Trigger ETag/SHA-256 Sync",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/versions": {
+      "get": {
+        "description": "Return the retained published SiteSpec versions (up to 10) for rollback.",
+        "operationId": "list_site_versions_api_v1_admin_sites__site_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSiteVersionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Published SiteSpec Version History",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Rollback a published site to an earlier SiteSpec snapshot without invoking LLMs.",
+        "operationId": "restore_site_version_api_v1_admin_sites__site_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Historical SiteSpec Version",
         "tags": [
           "Control Plane (Admin)"
         ]

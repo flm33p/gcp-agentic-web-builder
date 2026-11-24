@@ -199,6 +199,35 @@ enum GuardrailFailurePolicy {
   }
 }
 
+/// Typed SSE trace events emitted during multi-step LLM harness execution.
+enum HarnessEventKind {
+  runStarted('run_started'),
+  stepStarted('step_started'),
+  thinking('thinking'),
+  toolCall('tool_call'),
+  toolResult('tool_result'),
+  checkpointSaved('checkpoint_saved'),
+  repairAttempt('repair_attempt'),
+  heartbeat('heartbeat'),
+  warning('warning'),
+  error('error'),
+  runCompleted('run_completed');
+
+  const HarnessEventKind(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static HarnessEventKind fromJson(String raw) {
+    for (final HarnessEventKind item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'HarnessEventKind', 'Unknown HarnessEventKind value: $raw');
+  }
+}
+
 /// Execution lifecycle state for an agentic generation run.
 enum HarnessRunStatus {
   running('running'),
@@ -982,6 +1011,88 @@ class AdminSettingsResponse {
   }
 }
 
+/// Apply non-generative updates directly to a published site at 0 tokens.
+class ApplyConfigNoAiRequest {
+  const ApplyConfigNoAiRequest({
+    required this.blueprint,
+    this.customDomain,
+  });
+
+  final SiteBlueprint blueprint;
+  final String? customDomain;
+
+  factory ApplyConfigNoAiRequest.fromJson(Map<String, dynamic> json) {
+    return ApplyConfigNoAiRequest(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+      customDomain: json['custom_domain'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+      if (customDomain case final v?) 'custom_domain': v,
+    };
+  }
+
+  ApplyConfigNoAiRequest copyWith({
+    SiteBlueprint? blueprint,
+    Object? customDomain = _unset,
+  }) {
+    return ApplyConfigNoAiRequest(
+      blueprint: blueprint ?? this.blueprint,
+      customDomain: identical(customDomain, _unset) ? this.customDomain : customDomain as String?,
+    );
+  }
+}
+
+/// Result after updating a published SiteSpec at 0 tokens without AI regeneration.
+class ApplyConfigNoAiResponse {
+  const ApplyConfigNoAiResponse({
+    required this.blueprint,
+    this.collectionsUpdated = const <String>[],
+    required this.siteSpec,
+    required this.version,
+  });
+
+  final SiteBlueprint blueprint;
+  final List<String> collectionsUpdated;
+  final SiteSpec siteSpec;
+  final int version;
+
+  factory ApplyConfigNoAiResponse.fromJson(Map<String, dynamic> json) {
+    return ApplyConfigNoAiResponse(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+      collectionsUpdated: json['collections_updated'] == null ? const <String>[] : (json['collections_updated'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+      version: (json['version'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+      'collections_updated': collectionsUpdated,
+      'site_spec': siteSpec.toJson(),
+      'version': version,
+    };
+  }
+
+  ApplyConfigNoAiResponse copyWith({
+    SiteBlueprint? blueprint,
+    List<String>? collectionsUpdated,
+    SiteSpec? siteSpec,
+    int? version,
+  }) {
+    return ApplyConfigNoAiResponse(
+      blueprint: blueprint ?? this.blueprint,
+      collectionsUpdated: collectionsUpdated ?? this.collectionsUpdated,
+      siteSpec: siteSpec ?? this.siteSpec,
+      version: version ?? this.version,
+    );
+  }
+}
+
 /// Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.
 class BuildSiteRequest {
   const BuildSiteRequest({
@@ -1107,6 +1218,47 @@ class CachePolicy {
       enabled: enabled ?? this.enabled,
       hashAlgorithm: hashAlgorithm ?? this.hashAlgorithm,
       ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+    );
+  }
+}
+
+/// Confirmation payload after requesting cancellation of an active harness run.
+class CancelRunResponse {
+  const CancelRunResponse({
+    this.message = 'Cancellation requested.',
+    required this.runId,
+    required this.status,
+  });
+
+  final String message;
+  final String runId;
+  final HarnessRunStatus status;
+
+  factory CancelRunResponse.fromJson(Map<String, dynamic> json) {
+    return CancelRunResponse(
+      message: json['message'] as String? ?? 'Cancellation requested.',
+      runId: json['run_id'] as String,
+      status: HarnessRunStatus.fromJson(json['status'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'message': message,
+      'run_id': runId,
+      'status': status.toJson(),
+    };
+  }
+
+  CancelRunResponse copyWith({
+    String? message,
+    String? runId,
+    HarnessRunStatus? status,
+  }) {
+    return CancelRunResponse(
+      message: message ?? this.message,
+      runId: runId ?? this.runId,
+      status: status ?? this.status,
     );
   }
 }
@@ -3220,6 +3372,279 @@ class HarnessBudgetLimits {
   }
 }
 
+/// Launch or resume a multi-step SSE agentic harness execution for a SiteBlueprint.
+class HarnessExecuteRequest {
+  const HarnessExecuteRequest({
+    required this.blueprint,
+    this.customDomain,
+    this.resumeFromRunId,
+    this.resumeFromStep,
+  });
+
+  final SiteBlueprint blueprint;
+  final String? customDomain;
+  final String? resumeFromRunId;
+  final int? resumeFromStep;
+
+  factory HarnessExecuteRequest.fromJson(Map<String, dynamic> json) {
+    return HarnessExecuteRequest(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+      customDomain: json['custom_domain'] as String?,
+      resumeFromRunId: json['resume_from_run_id'] as String?,
+      resumeFromStep: (json['resume_from_step'] as num?)?.toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+      if (customDomain case final v?) 'custom_domain': v,
+      if (resumeFromRunId case final v?) 'resume_from_run_id': v,
+      if (resumeFromStep case final v?) 'resume_from_step': v,
+    };
+  }
+
+  HarnessExecuteRequest copyWith({
+    SiteBlueprint? blueprint,
+    Object? customDomain = _unset,
+    Object? resumeFromRunId = _unset,
+    Object? resumeFromStep = _unset,
+  }) {
+    return HarnessExecuteRequest(
+      blueprint: blueprint ?? this.blueprint,
+      customDomain: identical(customDomain, _unset) ? this.customDomain : customDomain as String?,
+      resumeFromRunId: identical(resumeFromRunId, _unset) ? this.resumeFromRunId : resumeFromRunId as String?,
+      resumeFromStep: identical(resumeFromStep, _unset) ? this.resumeFromStep : resumeFromStep as int?,
+    );
+  }
+}
+
+/// Persisted checkpointed execution record for resuming or auditing harness runs.
+class HarnessRunRecord {
+  const HarnessRunRecord({
+    required this.blueprintId,
+    this.checkpointState = const <String, dynamic>{},
+    this.currentStep = 0,
+    this.errorMessage,
+    this.events = const <HarnessTraceEvent>[],
+    this.finishedAt,
+    this.lastCompletedStep = -1,
+    this.resumableFromStep,
+    required this.runId,
+    required this.siteId,
+    required this.startedAt,
+    this.status = HarnessRunStatus.running,
+    this.totalInputTokens = 0,
+    this.totalOutputTokens = 0,
+    this.totalStepsEstimate = 7,
+    required this.updatedAt,
+  });
+
+  final String blueprintId;
+  final Map<String, dynamic> checkpointState;
+  final int currentStep;
+  final String? errorMessage;
+  final List<HarnessTraceEvent> events;
+  final DateTime? finishedAt;
+  final int lastCompletedStep;
+  final int? resumableFromStep;
+  final String runId;
+  final String siteId;
+  final DateTime startedAt;
+  final HarnessRunStatus status;
+  final int totalInputTokens;
+  final int totalOutputTokens;
+  final int totalStepsEstimate;
+  final DateTime updatedAt;
+
+  factory HarnessRunRecord.fromJson(Map<String, dynamic> json) {
+    return HarnessRunRecord(
+      blueprintId: json['blueprint_id'] as String,
+      checkpointState: json['checkpoint_state'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['checkpoint_state'] as Map<dynamic, dynamic>),
+      currentStep: (json['current_step'] as num?)?.toInt() ?? 0,
+      errorMessage: json['error_message'] as String?,
+      events: json['events'] == null ? const <HarnessTraceEvent>[] : (json['events'] as List<dynamic>).map<HarnessTraceEvent>((dynamic e) => HarnessTraceEvent.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      finishedAt: json['finished_at'] == null ? null : DateTime.parse(json['finished_at'] as String),
+      lastCompletedStep: (json['last_completed_step'] as num?)?.toInt() ?? -1,
+      resumableFromStep: (json['resumable_from_step'] as num?)?.toInt(),
+      runId: json['run_id'] as String,
+      siteId: json['site_id'] as String,
+      startedAt: DateTime.parse(json['started_at'] as String),
+      status: json['status'] == null ? HarnessRunStatus.running : HarnessRunStatus.fromJson(json['status'] as String),
+      totalInputTokens: (json['total_input_tokens'] as num?)?.toInt() ?? 0,
+      totalOutputTokens: (json['total_output_tokens'] as num?)?.toInt() ?? 0,
+      totalStepsEstimate: (json['total_steps_estimate'] as num?)?.toInt() ?? 7,
+      updatedAt: DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint_id': blueprintId,
+      'checkpoint_state': checkpointState,
+      'current_step': currentStep,
+      if (errorMessage case final v?) 'error_message': v,
+      'events': events.map((HarnessTraceEvent e) => e.toJson()).toList(),
+      if (finishedAt case final v?) 'finished_at': v.toUtc().toIso8601String(),
+      'last_completed_step': lastCompletedStep,
+      if (resumableFromStep case final v?) 'resumable_from_step': v,
+      'run_id': runId,
+      'site_id': siteId,
+      'started_at': startedAt.toUtc().toIso8601String(),
+      'status': status.toJson(),
+      'total_input_tokens': totalInputTokens,
+      'total_output_tokens': totalOutputTokens,
+      'total_steps_estimate': totalStepsEstimate,
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
+  HarnessRunRecord copyWith({
+    String? blueprintId,
+    Map<String, dynamic>? checkpointState,
+    int? currentStep,
+    Object? errorMessage = _unset,
+    List<HarnessTraceEvent>? events,
+    Object? finishedAt = _unset,
+    int? lastCompletedStep,
+    Object? resumableFromStep = _unset,
+    String? runId,
+    String? siteId,
+    DateTime? startedAt,
+    HarnessRunStatus? status,
+    int? totalInputTokens,
+    int? totalOutputTokens,
+    int? totalStepsEstimate,
+    DateTime? updatedAt,
+  }) {
+    return HarnessRunRecord(
+      blueprintId: blueprintId ?? this.blueprintId,
+      checkpointState: checkpointState ?? this.checkpointState,
+      currentStep: currentStep ?? this.currentStep,
+      errorMessage: identical(errorMessage, _unset) ? this.errorMessage : errorMessage as String?,
+      events: events ?? this.events,
+      finishedAt: identical(finishedAt, _unset) ? this.finishedAt : finishedAt as DateTime?,
+      lastCompletedStep: lastCompletedStep ?? this.lastCompletedStep,
+      resumableFromStep: identical(resumableFromStep, _unset) ? this.resumableFromStep : resumableFromStep as int?,
+      runId: runId ?? this.runId,
+      siteId: siteId ?? this.siteId,
+      startedAt: startedAt ?? this.startedAt,
+      status: status ?? this.status,
+      totalInputTokens: totalInputTokens ?? this.totalInputTokens,
+      totalOutputTokens: totalOutputTokens ?? this.totalOutputTokens,
+      totalStepsEstimate: totalStepsEstimate ?? this.totalStepsEstimate,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+}
+
+/// Single real-time SSE trace event emitted by the Control Plane agentic harness.
+class HarnessTraceEvent {
+  const HarnessTraceEvent({
+    this.details = const <String, dynamic>{},
+    required this.eventId,
+    this.inputTokens = 0,
+    required this.kind,
+    this.latencyMs = 0.0,
+    this.message = '',
+    this.modelName,
+    this.outputTokens = 0,
+    this.provider,
+    required this.runId,
+    required this.seq,
+    this.stepIndex = 0,
+    this.stepName = '',
+    required this.timestamp,
+  });
+
+  final Map<String, dynamic> details;
+  final String eventId;
+  final int inputTokens;
+  final HarnessEventKind kind;
+  final double latencyMs;
+  final String message;
+  final String? modelName;
+  final int outputTokens;
+  final String? provider;
+  final String runId;
+  final int seq;
+  final int stepIndex;
+  final String stepName;
+  final DateTime timestamp;
+
+  factory HarnessTraceEvent.fromJson(Map<String, dynamic> json) {
+    return HarnessTraceEvent(
+      details: json['details'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['details'] as Map<dynamic, dynamic>),
+      eventId: json['event_id'] as String,
+      inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
+      kind: HarnessEventKind.fromJson(json['kind'] as String),
+      latencyMs: (json['latency_ms'] as num?)?.toDouble() ?? 0.0,
+      message: json['message'] as String? ?? '',
+      modelName: json['model_name'] as String?,
+      outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
+      provider: json['provider'] as String?,
+      runId: json['run_id'] as String,
+      seq: (json['seq'] as num).toInt(),
+      stepIndex: (json['step_index'] as num?)?.toInt() ?? 0,
+      stepName: json['step_name'] as String? ?? '',
+      timestamp: DateTime.parse(json['timestamp'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'details': details,
+      'event_id': eventId,
+      'input_tokens': inputTokens,
+      'kind': kind.toJson(),
+      'latency_ms': latencyMs,
+      'message': message,
+      if (modelName case final v?) 'model_name': v,
+      'output_tokens': outputTokens,
+      if (provider case final v?) 'provider': v,
+      'run_id': runId,
+      'seq': seq,
+      'step_index': stepIndex,
+      'step_name': stepName,
+      'timestamp': timestamp.toUtc().toIso8601String(),
+    };
+  }
+
+  HarnessTraceEvent copyWith({
+    Map<String, dynamic>? details,
+    String? eventId,
+    int? inputTokens,
+    HarnessEventKind? kind,
+    double? latencyMs,
+    String? message,
+    Object? modelName = _unset,
+    int? outputTokens,
+    Object? provider = _unset,
+    String? runId,
+    int? seq,
+    int? stepIndex,
+    String? stepName,
+    DateTime? timestamp,
+  }) {
+    return HarnessTraceEvent(
+      details: details ?? this.details,
+      eventId: eventId ?? this.eventId,
+      inputTokens: inputTokens ?? this.inputTokens,
+      kind: kind ?? this.kind,
+      latencyMs: latencyMs ?? this.latencyMs,
+      message: message ?? this.message,
+      modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
+      outputTokens: outputTokens ?? this.outputTokens,
+      provider: identical(provider, _unset) ? this.provider : provider as String?,
+      runId: runId ?? this.runId,
+      seq: seq ?? this.seq,
+      stepIndex: stepIndex ?? this.stepIndex,
+      stepName: stepName ?? this.stepName,
+      timestamp: timestamp ?? this.timestamp,
+    );
+  }
+}
+
 /// Service healthcheck payload for Cloud Run and Admin dashboard.
 class HealthResponse {
   const HealthResponse({
@@ -3642,6 +4067,82 @@ class ListPlansResponse {
   }
 }
 
+/// Persisted agentic harness run history.
+class ListRunsResponse {
+  const ListRunsResponse({
+    this.runs = const <HarnessRunRecord>[],
+    required this.total,
+  });
+
+  final List<HarnessRunRecord> runs;
+  final int total;
+
+  factory ListRunsResponse.fromJson(Map<String, dynamic> json) {
+    return ListRunsResponse(
+      runs: json['runs'] == null ? const <HarnessRunRecord>[] : (json['runs'] as List<dynamic>).map<HarnessRunRecord>((dynamic e) => HarnessRunRecord.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'runs': runs.map((HarnessRunRecord e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  ListRunsResponse copyWith({
+    List<HarnessRunRecord>? runs,
+    int? total,
+  }) {
+    return ListRunsResponse(
+      runs: runs ?? this.runs,
+      total: total ?? this.total,
+    );
+  }
+}
+
+/// Version snapshot catalog for a published website.
+class ListSiteVersionsResponse {
+  const ListSiteVersionsResponse({
+    this.activeVersion,
+    required this.siteId,
+    this.versions = const <SiteVersionSummary>[],
+  });
+
+  final int? activeVersion;
+  final String siteId;
+  final List<SiteVersionSummary> versions;
+
+  factory ListSiteVersionsResponse.fromJson(Map<String, dynamic> json) {
+    return ListSiteVersionsResponse(
+      activeVersion: (json['active_version'] as num?)?.toInt(),
+      siteId: json['site_id'] as String,
+      versions: json['versions'] == null ? const <SiteVersionSummary>[] : (json['versions'] as List<dynamic>).map<SiteVersionSummary>((dynamic e) => SiteVersionSummary.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (activeVersion case final v?) 'active_version': v,
+      'site_id': siteId,
+      'versions': versions.map((SiteVersionSummary e) => e.toJson()).toList(),
+    };
+  }
+
+  ListSiteVersionsResponse copyWith({
+    Object? activeVersion = _unset,
+    String? siteId,
+    List<SiteVersionSummary>? versions,
+  }) {
+    return ListSiteVersionsResponse(
+      activeVersion: identical(activeVersion, _unset) ? this.activeVersion : activeVersion as int?,
+      siteId: siteId ?? this.siteId,
+      versions: versions ?? this.versions,
+    );
+  }
+}
+
 /// Paginated list of managed websites.
 class ListSitesResponse {
   const ListSitesResponse({
@@ -3986,6 +4487,82 @@ class PageSpec {
       sections: sections ?? this.sections,
       slug: slug ?? this.slug,
       titleI18n: titleI18n ?? this.titleI18n,
+    );
+  }
+}
+
+/// Input payload to parse a DESIGN.md or CSS tokens snippet into DesignTokens.
+class ParseDesignMdRequest {
+  const ParseDesignMdRequest({
+    this.baseTheme = StyleTheme.bento,
+    required this.rawMarkdown,
+  });
+
+  final StyleTheme baseTheme;
+  final String rawMarkdown;
+
+  factory ParseDesignMdRequest.fromJson(Map<String, dynamic> json) {
+    return ParseDesignMdRequest(
+      baseTheme: json['base_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['base_theme'] as String),
+      rawMarkdown: json['raw_markdown'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'base_theme': baseTheme.toJson(),
+      'raw_markdown': rawMarkdown,
+    };
+  }
+
+  ParseDesignMdRequest copyWith({
+    StyleTheme? baseTheme,
+    String? rawMarkdown,
+  }) {
+    return ParseDesignMdRequest(
+      baseTheme: baseTheme ?? this.baseTheme,
+      rawMarkdown: rawMarkdown ?? this.rawMarkdown,
+    );
+  }
+}
+
+/// Extracted preview tokens and CSS custom properties from DESIGN.md.
+class ParseDesignMdResponse {
+  const ParseDesignMdResponse({
+    required this.designTokens,
+    this.extractedVarsCount = 0,
+    this.warnings = const <String>[],
+  });
+
+  final DesignTokens designTokens;
+  final int extractedVarsCount;
+  final List<String> warnings;
+
+  factory ParseDesignMdResponse.fromJson(Map<String, dynamic> json) {
+    return ParseDesignMdResponse(
+      designTokens: DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
+      extractedVarsCount: (json['extracted_vars_count'] as num?)?.toInt() ?? 0,
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'design_tokens': designTokens.toJson(),
+      'extracted_vars_count': extractedVarsCount,
+      'warnings': warnings,
+    };
+  }
+
+  ParseDesignMdResponse copyWith({
+    DesignTokens? designTokens,
+    int? extractedVarsCount,
+    List<String>? warnings,
+  }) {
+    return ParseDesignMdResponse(
+      designTokens: designTokens ?? this.designTokens,
+      extractedVarsCount: extractedVarsCount ?? this.extractedVarsCount,
+      warnings: warnings ?? this.warnings,
     );
   }
 }
@@ -4677,6 +5254,47 @@ class ResolveSiteResponse {
   }
 }
 
+/// Confirmation payload after restoring a historical SiteSpec snapshot.
+class RestoreVersionResponse {
+  const RestoreVersionResponse({
+    required this.restoredFromVersion,
+    required this.siteId,
+    required this.siteSpec,
+  });
+
+  final int restoredFromVersion;
+  final String siteId;
+  final SiteSpec siteSpec;
+
+  factory RestoreVersionResponse.fromJson(Map<String, dynamic> json) {
+    return RestoreVersionResponse(
+      restoredFromVersion: (json['restored_from_version'] as num).toInt(),
+      siteId: json['site_id'] as String,
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'restored_from_version': restoredFromVersion,
+      'site_id': siteId,
+      'site_spec': siteSpec.toJson(),
+    };
+  }
+
+  RestoreVersionResponse copyWith({
+    int? restoredFromVersion,
+    String? siteId,
+    SiteSpec? siteSpec,
+  }) {
+    return RestoreVersionResponse(
+      restoredFromVersion: restoredFromVersion ?? this.restoredFromVersion,
+      siteId: siteId ?? this.siteId,
+      siteSpec: siteSpec ?? this.siteSpec,
+    );
+  }
+}
+
 /// Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.
 class SandboxIframeConfig {
   const SandboxIframeConfig({
@@ -4714,6 +5332,35 @@ class SandboxIframeConfig {
       enabled: enabled ?? this.enabled,
       htmlContent: htmlContent ?? this.htmlContent,
       sandboxAttributes: sandboxAttributes ?? this.sandboxAttributes,
+    );
+  }
+}
+
+/// Persist an editable v3 project blueprint draft without invoking any LLM.
+class SaveDraftRequest {
+  const SaveDraftRequest({
+    required this.blueprint,
+  });
+
+  final SiteBlueprint blueprint;
+
+  factory SaveDraftRequest.fromJson(Map<String, dynamic> json) {
+    return SaveDraftRequest(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+    };
+  }
+
+  SaveDraftRequest copyWith({
+    SiteBlueprint? blueprint,
+  }) {
+    return SaveDraftRequest(
+      blueprint: blueprint ?? this.blueprint,
     );
   }
 }
@@ -5670,6 +6317,65 @@ class SiteSummary {
       status: status ?? this.status,
       subdomain: subdomain ?? this.subdomain,
       theme: theme ?? this.theme,
+    );
+  }
+}
+
+/// Compact snapshot descriptor for published SiteSpec version history & rollback.
+class SiteVersionSummary {
+  const SiteVersionSummary({
+    this.changeSummary = '',
+    this.isActive = false,
+    required this.publishedAt,
+    required this.specId,
+    required this.status,
+    required this.version,
+  });
+
+  final String changeSummary;
+  final bool isActive;
+  final DateTime publishedAt;
+  final String specId;
+  final SiteStatus status;
+  final int version;
+
+  factory SiteVersionSummary.fromJson(Map<String, dynamic> json) {
+    return SiteVersionSummary(
+      changeSummary: json['change_summary'] as String? ?? '',
+      isActive: json['is_active'] as bool? ?? false,
+      publishedAt: DateTime.parse(json['published_at'] as String),
+      specId: json['spec_id'] as String,
+      status: SiteStatus.fromJson(json['status'] as String),
+      version: (json['version'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'change_summary': changeSummary,
+      'is_active': isActive,
+      'published_at': publishedAt.toUtc().toIso8601String(),
+      'spec_id': specId,
+      'status': status.toJson(),
+      'version': version,
+    };
+  }
+
+  SiteVersionSummary copyWith({
+    String? changeSummary,
+    bool? isActive,
+    DateTime? publishedAt,
+    String? specId,
+    SiteStatus? status,
+    int? version,
+  }) {
+    return SiteVersionSummary(
+      changeSummary: changeSummary ?? this.changeSummary,
+      isActive: isActive ?? this.isActive,
+      publishedAt: publishedAt ?? this.publishedAt,
+      specId: specId ?? this.specId,
+      status: status ?? this.status,
+      version: version ?? this.version,
     );
   }
 }
