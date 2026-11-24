@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class StrictBaseModel(BaseModel):
@@ -24,12 +24,42 @@ class LocaleCode(StrEnum):
 
 
 class StyleTheme(StrEnum):
-    """Styles Refero design token presets for Astro + React output."""
+    """Curated visual design token presets for Astro + React output."""
 
     MINIMAL = "minimal"
     TERMINAL = "terminal"
     BENTO = "bento"
     BRUTALIST = "brutalist"
+    OBSIDIAN = "obsidian"
+    EDITORIAL = "editorial"
+    SWISS = "swiss"
+    NORDIC = "nordic"
+
+
+class ColorSchemeMode(StrEnum):
+    """Color scheme polarity for generated theme tokens."""
+
+    LIGHT = "light"
+    DARK = "dark"
+
+
+class DesignTokens(StrictBaseModel):
+    """Visual design token configuration shared across Control Plane, Astro, and ZIP exports."""
+
+    theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
+    background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
+    surface_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
+    text_color: str = Field(default="#F8FAFC", pattern=r"^#[0-9A-Fa-f]{6}$")
+    muted_color: str = Field(default="#94A3B8", pattern=r"^#[0-9A-Fa-f]{6}$")
+    border_color: str = Field(default="rgba(148, 163, 184, 0.22)", max_length=64)
+    font_heading: str = Field(default="Inter", max_length=128)
+    font_body: str = Field(default="Inter", max_length=128)
+    border_radius_px: int = Field(default=12, ge=0, le=32)
+    color_scheme: ColorSchemeMode = Field(default=ColorSchemeMode.DARK)
+    custom_design_md: str | None = Field(default=None, max_length=32000)
+    custom_css_vars: dict[str, str] = Field(default_factory=dict)
 
 
 class StorageStrategy(StrEnum):
@@ -173,4 +203,71 @@ class PlannedSectionType(StrEnum):
     RAG_ASSISTANT = "rag_assistant"
     MEDIA_GALLERY = "media_gallery"
     SANDBOX_HTML = "sandbox_html"
+
+
+class SpecialSectionKind(StrEnum):
+    """Repeatable special section types in the unified v3 studio editor."""
+
+    CATALOG = "catalog"
+    EVALUATOR = "evaluator"
+    RAG = "rag"
+    SYNC_SOURCES = "sync_sources"
+
+
+class CatalogMode(StrEnum):
+    """Item authoring mode inside a unified Catalog section."""
+
+    MANUAL = "manual"
+    AI_AUTO = "ai_auto"
+
+
+class SyncInterval(StrEnum):
+    """Automatic surgical patch schedule for Sync Sources sections."""
+
+    MANUAL = "manual"
+    EVERY_6H = "6h"
+    EVERY_12H = "12h"
+    EVERY_24H = "24h"
+    EVERY_7D = "7d"
+
+
+class GuardrailFailurePolicy(StrEnum):
+    """Behavior when the optional System 1 task-scope classifier fails or errors."""
+
+    FAIL_OPEN = "fail_open"
+    FAIL_CLOSED = "fail_closed"
+
+
+class HarnessRunStatus(StrEnum):
+    """Execution lifecycle state for an agentic generation run."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+
+
+class HarnessEventKind(StrEnum):
+    """Typed SSE trace events emitted during multi-step LLM harness execution."""
+
+    RUN_STARTED = "run_started"
+    STEP_STARTED = "step_started"
+    THINKING = "thinking"
+    TOOL_CALL = "tool_call"
+    TOOL_RESULT = "tool_result"
+    CHECKPOINT_SAVED = "checkpoint_saved"
+    REPAIR_ATTEMPT = "repair_attempt"
+    HEARTBEAT = "heartbeat"
+    WARNING = "warning"
+    ERROR = "error"
+    RUN_COMPLETED = "run_completed"
+
+
+class PageBlockKind(StrEnum):
+    """Rendered page block kinds for hybrid free-form HTML + special React slots."""
+
+    FREE_HTML = "free_html"
+    SPECIAL_SLOT = "special_slot"
+    SANDBOX_IFRAME = "sandbox_iframe"
 

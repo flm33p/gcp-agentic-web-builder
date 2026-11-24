@@ -394,6 +394,106 @@
         "title": "CapabilityReadiness",
         "type": "object"
       },
+      "CatalogManualItem": {
+        "additionalProperties": false,
+        "description": "Single catalog item authored 1-by-1 in manual mode (image/video + metadata).",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "link_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Url"
+          },
+          "media_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "title"
+        ],
+        "title": "CatalogManualItem",
+        "type": "object"
+      },
+      "CatalogMode": {
+        "description": "Item authoring mode inside a unified Catalog section.",
+        "enum": [
+          "manual",
+          "ai_auto"
+        ],
+        "title": "CatalogMode",
+        "type": "string"
+      },
+      "CatalogSectionConfig": {
+        "additionalProperties": false,
+        "description": "Unified hybrid catalog configuration (1-by-1 manual items or AI-populated batch).",
+        "properties": {
+          "collection_name": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "manual_items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogManualItem"
+            },
+            "title": "Manual Items",
+            "type": "array"
+          },
+          "media_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Media Sources",
+            "type": "array"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CatalogMode",
+            "default": "manual"
+          }
+        },
+        "title": "CatalogSectionConfig",
+        "type": "object"
+      },
       "ChaosTriggerRequest": {
         "additionalProperties": false,
         "description": "Controlled fault-injection payload for Chaos Engineering tests.",
@@ -531,6 +631,15 @@
         ],
         "title": "CollectionQueryResponse",
         "type": "object"
+      },
+      "ColorSchemeMode": {
+        "description": "Color scheme polarity for generated theme tokens.",
+        "enum": [
+          "light",
+          "dark"
+        ],
+        "title": "ColorSchemeMode",
+        "type": "string"
       },
       "ComponentSpec": {
         "additionalProperties": false,
@@ -810,6 +919,13 @@
             ],
             "title": "Model Name"
           },
+          "multimodal_refs": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Multimodal Refs",
+            "type": "array"
+          },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
             "default": "data_plane"
@@ -898,6 +1014,16 @@
             "default": false,
             "title": "Fallback Triggered",
             "type": "boolean"
+          },
+          "global_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlobalDecisionScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "input_tokens": {
             "default": 0,
@@ -1014,6 +1140,18 @@
             "title": "Instructions",
             "type": "string"
           },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "noul_false_description": {
             "anyOf": [
               {
@@ -1063,6 +1201,13 @@
           "type": {
             "$ref": "#/components/schemas/DecisionQuestionType",
             "description": "Question mode: noul (boolean), choice (single-select), score (rubric)."
+          },
+          "weight": {
+            "default": 1.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
           }
         },
         "required": [
@@ -1125,7 +1270,7 @@
       },
       "DesignTokens": {
         "additionalProperties": false,
-        "description": "Styles Refero visual token configuration shared with Astro + Tailwind.",
+        "description": "Visual design token configuration shared across Control Plane, Astro, and ZIP exports.",
         "properties": {
           "accent_color": {
             "default": "#10B981",
@@ -1139,12 +1284,41 @@
             "title": "Background Color",
             "type": "string"
           },
+          "border_color": {
+            "default": "rgba(148, 163, 184, 0.22)",
+            "maxLength": 64,
+            "title": "Border Color",
+            "type": "string"
+          },
           "border_radius_px": {
             "default": 12,
             "maximum": 32.0,
             "minimum": 0.0,
             "title": "Border Radius Px",
             "type": "integer"
+          },
+          "color_scheme": {
+            "$ref": "#/components/schemas/ColorSchemeMode",
+            "default": "dark"
+          },
+          "custom_css_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Custom Css Vars",
+            "type": "object"
+          },
+          "custom_design_md": {
+            "anyOf": [
+              {
+                "maxLength": 32000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Design Md"
           },
           "font_body": {
             "default": "Inter",
@@ -1158,6 +1332,12 @@
             "title": "Font Heading",
             "type": "string"
           },
+          "muted_color": {
+            "default": "#94A3B8",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Muted Color",
+            "type": "string"
+          },
           "primary_color": {
             "default": "#2563EB",
             "pattern": "^#[0-9A-Fa-f]{6}$",
@@ -1168,6 +1348,12 @@
             "default": "#111827",
             "pattern": "^#[0-9A-Fa-f]{6}$",
             "title": "Surface Color",
+            "type": "string"
+          },
+          "text_color": {
+            "default": "#F8FAFC",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Text Color",
             "type": "string"
           },
           "theme": {
@@ -1588,6 +1774,71 @@
         "title": "EndpointProbeResponse",
         "type": "object"
       },
+      "EvaluatorCriterionSpec": {
+        "additionalProperties": false,
+        "description": "Weighted decision criterion compiled for a System 1 Evaluator section.",
+        "properties": {
+          "question": {
+            "$ref": "#/components/schemas/DecisionQuestionSpec"
+          },
+          "weight": {
+            "default": 1.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "EvaluatorCriterionSpec",
+        "type": "object"
+      },
+      "EvaluatorSectionConfig": {
+        "additionalProperties": false,
+        "description": "System 1 Decision Evaluator configuration with stored context and global score.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorCriterionSpec"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "decisions_prompt": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Decisions Prompt",
+            "type": "string"
+          },
+          "pass_images_at_runtime": {
+            "default": false,
+            "title": "Pass Images At Runtime",
+            "type": "boolean"
+          },
+          "sample_input_en": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Sample Input En",
+            "type": "string"
+          },
+          "sample_input_es": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Sample Input Es",
+            "type": "string"
+          },
+          "stored_reference_summary": {
+            "default": "",
+            "maxLength": 12000,
+            "title": "Stored Reference Summary",
+            "type": "string"
+          }
+        },
+        "title": "EvaluatorSectionConfig",
+        "type": "object"
+      },
       "ExportConfig": {
         "additionalProperties": false,
         "description": "Static export and deployment target flags.",
@@ -1775,6 +2026,13 @@
             "$ref": "#/components/schemas/ModelTier",
             "default": "low",
             "description": "Model tier when model_name is omitted: low (hydrogen), mid (argon), high (carbon)."
+          },
+          "multimodal_refs": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Multimodal Refs",
+            "type": "array"
           },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
@@ -1966,6 +2224,55 @@
         "title": "GenerativeSynthesisResponse",
         "type": "object"
       },
+      "GlobalDecisionScore": {
+        "additionalProperties": false,
+        "description": "Weighted global evaluation score computed across all Decision criteria.",
+        "properties": {
+          "criteria_count": {
+            "minimum": 1.0,
+            "title": "Criteria Count",
+            "type": "integer"
+          },
+          "percentage": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Percentage",
+            "type": "integer"
+          },
+          "semaphore": {
+            "$ref": "#/components/schemas/SemaphoreLevel"
+          },
+          "total_weight": {
+            "minimum": 0.0,
+            "title": "Total Weight",
+            "type": "number"
+          },
+          "weighted_score": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weighted Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "weighted_score",
+          "percentage",
+          "semaphore",
+          "total_weight",
+          "criteria_count"
+        ],
+        "title": "GlobalDecisionScore",
+        "type": "object"
+      },
+      "GuardrailFailurePolicy": {
+        "description": "Behavior when the optional System 1 task-scope classifier fails or errors.",
+        "enum": [
+          "fail_open",
+          "fail_closed"
+        ],
+        "title": "GuardrailFailurePolicy",
+        "type": "string"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1978,6 +2285,54 @@
         },
         "title": "HTTPValidationError",
         "type": "object"
+      },
+      "HarnessBudgetLimits": {
+        "additionalProperties": false,
+        "description": "Hard execution limits preventing runaway multi-call loops or timeouts.",
+        "properties": {
+          "max_duration_seconds": {
+            "default": 600,
+            "maximum": 840.0,
+            "minimum": 30.0,
+            "title": "Max Duration Seconds",
+            "type": "integer"
+          },
+          "max_repair_attempts": {
+            "default": 2,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Max Repair Attempts",
+            "type": "integer"
+          },
+          "max_steps": {
+            "default": 12,
+            "maximum": 30.0,
+            "minimum": 2.0,
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "max_total_tokens": {
+            "default": 120000,
+            "maximum": 1000000.0,
+            "minimum": 4000.0,
+            "title": "Max Total Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "HarnessBudgetLimits",
+        "type": "object"
+      },
+      "HarnessRunStatus": {
+        "description": "Execution lifecycle state for an agentic generation run.",
+        "enum": [
+          "running",
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted"
+        ],
+        "title": "HarnessRunStatus",
+        "type": "string"
       },
       "HealthResponse": {
         "additionalProperties": false,
@@ -2086,6 +2441,27 @@
           "fallback": {
             "$ref": "#/components/schemas/FallbackPolicy"
           },
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
+          "guardrail_failure_policy": {
+            "$ref": "#/components/schemas/GuardrailFailurePolicy",
+            "default": "fail_open"
+          },
+          "guardrail_system1_enabled": {
+            "default": true,
+            "title": "Guardrail System1 Enabled",
+            "type": "boolean"
+          },
           "max_output_tokens": {
             "default": 1024,
             "maximum": 8192.0,
@@ -2103,6 +2479,11 @@
             "$ref": "#/components/schemas/ModelTier",
             "default": "low",
             "description": "Model tier selector: low (hydrogen default), mid (argon), high (carbon)."
+          },
+          "pass_images_at_runtime": {
+            "default": false,
+            "title": "Pass Images At Runtime",
+            "type": "boolean"
           },
           "plane": {
             "$ref": "#/components/schemas/InferencePlane",
@@ -2149,6 +2530,37 @@
             ],
             "description": "Optional per-model thinking effort applied only when the selected model supports it."
           },
+          "reference_context_text": {
+            "anyOf": [
+              {
+                "maxLength": 16000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Context Text"
+          },
+          "reference_images": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Reference Images",
+            "type": "array"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
           "system_instructions": {
             "anyOf": [
               {
@@ -2160,6 +2572,18 @@
               }
             ],
             "title": "System Instructions"
+          },
+          "task_guardrail_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Guardrail Instructions"
           },
           "temperature": {
             "default": 0.2,
@@ -2476,6 +2900,166 @@
         "title": "ModelTier",
         "type": "string"
       },
+      "MultimodalAttachment": {
+        "additionalProperties": false,
+        "description": "Image reference attached to Control Plane prompts or optional Data Plane runtime.",
+        "properties": {
+          "alt_text": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Alt Text",
+            "type": "string"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cdn Url"
+          },
+          "gcs_object_path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gcs Object Path"
+          },
+          "inline_base64": {
+            "anyOf": [
+              {
+                "maxLength": 8000000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Base64"
+          },
+          "mime_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "source_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "mime_type"
+        ],
+        "title": "MultimodalAttachment",
+        "type": "object"
+      },
+      "PageBlockKind": {
+        "description": "Rendered page block kinds for hybrid free-form HTML + special React slots.",
+        "enum": [
+          "free_html",
+          "special_slot",
+          "sandbox_iframe"
+        ],
+        "title": "PageBlockKind",
+        "type": "string"
+      },
+      "PageBlockSpec": {
+        "additionalProperties": false,
+        "description": "Hybrid rendered block: sanitized free HTML/CSS, special React slot, or CSP sandbox iframe.",
+        "properties": {
+          "block_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Block Id",
+            "type": "string"
+          },
+          "component": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComponentSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "html_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Html I18N",
+            "type": "object"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageBlockKind"
+          },
+          "order": {
+            "minimum": 0.0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "sandbox_iframe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxIframeConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scoped_css": {
+            "default": "",
+            "maxLength": 32000,
+            "title": "Scoped Css",
+            "type": "string"
+          },
+          "slot_section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Section Id"
+          },
+          "source_section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Section Id"
+          }
+        },
+        "required": [
+          "block_id",
+          "kind",
+          "order"
+        ],
+        "title": "PageBlockSpec",
+        "type": "object"
+      },
       "PageSectionSpec": {
         "additionalProperties": false,
         "description": "Rendered page section with localized titles and validated components.",
@@ -2524,6 +3108,13 @@
         "additionalProperties": false,
         "description": "Routeable page within a published site.",
         "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/PageBlockSpec"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
           "meta_description_i18n": {
             "additionalProperties": {
               "type": "string"
@@ -2842,6 +3433,40 @@
             "title": "Has Published Site",
             "type": "boolean"
           },
+          "last_run_error": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Error"
+          },
+          "last_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Id"
+          },
+          "last_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "recommended_theme": {
             "$ref": "#/components/schemas/StyleTheme"
           },
@@ -2855,6 +3480,11 @@
             "title": "Site Id",
             "type": "string"
           },
+          "site_id_locked": {
+            "default": false,
+            "title": "Site Id Locked",
+            "type": "boolean"
+          },
           "site_title": {
             "title": "Site Title",
             "type": "string"
@@ -2864,6 +3494,16 @@
             "minimum": 0.0,
             "title": "Sources Count",
             "type": "integer"
+          },
+          "special_sections_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Special Sections Count",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus",
+            "default": "draft"
           },
           "subdomain": {
             "title": "Subdomain",
@@ -3018,6 +3658,18 @@
             "title": "Index Id",
             "type": "string"
           },
+          "section_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
           "source_ids": {
             "items": {
               "type": "string"
@@ -3038,6 +3690,64 @@
           "collection_name"
         ],
         "title": "RagIndexConfig",
+        "type": "object"
+      },
+      "RagSectionConfig": {
+        "additionalProperties": false,
+        "description": "Isolated per-instance RAG assistant configuration with task-scoped guardrails.",
+        "properties": {
+          "guardrail_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Id"
+          },
+          "guardrail_connection_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Connection Name"
+          },
+          "guardrail_failure_policy": {
+            "$ref": "#/components/schemas/GuardrailFailurePolicy",
+            "default": "fail_open"
+          },
+          "guardrail_system1_enabled": {
+            "default": true,
+            "title": "Guardrail System1 Enabled",
+            "type": "boolean"
+          },
+          "pass_images_at_runtime": {
+            "default": false,
+            "title": "Pass Images At Runtime",
+            "type": "boolean"
+          },
+          "rag_index_id": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Rag Index Id",
+            "type": "string"
+          },
+          "task_guardrail_instructions": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Task Guardrail Instructions",
+            "type": "string"
+          }
+        },
+        "title": "RagSectionConfig",
         "type": "object"
       },
       "RateLimitPolicy": {
@@ -3392,6 +4102,18 @@
         "additionalProperties": false,
         "description": "Batch request for temporary GCS PUT Signed URLs.",
         "properties": {
+          "blueprint_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blueprint Id"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/SignedUrlFileItem"
@@ -3400,6 +4122,11 @@
             "minItems": 1,
             "title": "Files",
             "type": "array"
+          },
+          "is_draft": {
+            "default": false,
+            "title": "Is Draft",
+            "type": "boolean"
           },
           "site_id": {
             "maxLength": 128,
@@ -3526,6 +4253,18 @@
             ],
             "title": "Creation Connection Name"
           },
+          "custom_design_md": {
+            "anyOf": [
+              {
+                "maxLength": 32000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Design Md"
+          },
           "decision_connection_id": {
             "anyOf": [
               {
@@ -3558,11 +4297,27 @@
             "$ref": "#/components/schemas/DeploymentTarget",
             "default": "gcp_primary"
           },
+          "design_tokens": {
+            "$ref": "#/components/schemas/DesignTokens"
+          },
           "estimated_monthly_cost_usd": {
             "default": 0.0,
             "minimum": 0.0,
             "title": "Estimated Monthly Cost Usd",
             "type": "number"
+          },
+          "general_instructions": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "General Instructions",
+            "type": "string"
+          },
+          "general_reference_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "General Reference Sources",
+            "type": "array"
           },
           "guardrail_connection_id": {
             "anyOf": [
@@ -3588,6 +4343,9 @@
             ],
             "title": "Guardrail Connection Name"
           },
+          "harness_limits": {
+            "$ref": "#/components/schemas/HarnessBudgetLimits"
+          },
           "inference_bindings": {
             "items": {
               "$ref": "#/components/schemas/InferenceBinding"
@@ -3595,9 +4353,43 @@
             "title": "Inference Bindings",
             "type": "array"
           },
+          "last_run_error": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Error"
+          },
+          "last_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run Id"
+          },
+          "last_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HarnessRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "planner_rationale": {
+            "default": "",
             "maxLength": 4000,
-            "minLength": 1,
             "title": "Planner Rationale",
             "type": "string"
           },
@@ -3620,8 +4412,8 @@
             "type": "array"
           },
           "site_description": {
+            "default": "",
             "maxLength": 1000,
-            "minLength": 1,
             "title": "Site Description",
             "type": "string"
           },
@@ -3630,6 +4422,11 @@
             "minLength": 1,
             "title": "Site Id",
             "type": "string"
+          },
+          "site_id_locked": {
+            "default": false,
+            "title": "Site Id Locked",
+            "type": "boolean"
           },
           "site_title": {
             "maxLength": 200,
@@ -3643,6 +4440,17 @@
             },
             "title": "Sources",
             "type": "array"
+          },
+          "special_sections": {
+            "items": {
+              "$ref": "#/components/schemas/SpecialSectionSpec"
+            },
+            "title": "Special Sections",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SiteStatus",
+            "default": "draft"
           },
           "subdomain": {
             "maxLength": 63,
@@ -3701,8 +4509,6 @@
           "site_id",
           "subdomain",
           "site_title",
-          "site_description",
-          "planner_rationale",
           "created_at",
           "updated_at"
         ],
@@ -4119,6 +4925,97 @@
         "title": "SourceType",
         "type": "string"
       },
+      "SpecialSectionKind": {
+        "description": "Repeatable special section types in the unified v3 studio editor.",
+        "enum": [
+          "catalog",
+          "evaluator",
+          "rag",
+          "sync_sources"
+        ],
+        "title": "SpecialSectionKind",
+        "type": "string"
+      },
+      "SpecialSectionSpec": {
+        "additionalProperties": false,
+        "description": "Repeatable special section configured in Block 4 of the unified v3 studio.",
+        "properties": {
+          "catalog_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evaluator_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluatorSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instructions": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SpecialSectionKind"
+          },
+          "rag_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RagSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Reference Sources",
+            "type": "array"
+          },
+          "section_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Section Id",
+            "type": "string"
+          },
+          "sync_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncSourcesSectionConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section_id",
+          "kind"
+        ],
+        "title": "SpecialSectionSpec",
+        "type": "object"
+      },
       "StorageStrategy": {
         "description": "Data persistence strategy chosen during /plan.",
         "enum": [
@@ -4130,14 +5027,30 @@
         "type": "string"
       },
       "StyleTheme": {
-        "description": "Styles Refero design token presets for Astro + React output.",
+        "description": "Curated visual design token presets for Astro + React output.",
         "enum": [
           "minimal",
           "terminal",
           "bento",
-          "brutalist"
+          "brutalist",
+          "obsidian",
+          "editorial",
+          "swiss",
+          "nordic"
         ],
         "title": "StyleTheme",
+        "type": "string"
+      },
+      "SyncInterval": {
+        "description": "Automatic surgical patch schedule for Sync Sources sections.",
+        "enum": [
+          "manual",
+          "6h",
+          "12h",
+          "24h",
+          "7d"
+        ],
+        "title": "SyncInterval",
         "type": "string"
       },
       "SyncSiteRequest": {
@@ -4203,6 +5116,74 @@
           "synced_at"
         ],
         "title": "SyncSiteResponse",
+        "type": "object"
+      },
+      "SyncSourcesSectionConfig": {
+        "additionalProperties": false,
+        "description": "Special URLs/GitHub sources polled periodically for surgical LLM web patches.",
+        "properties": {
+          "last_patched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Patched At"
+          },
+          "max_patches_per_day": {
+            "default": 3,
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "Max Patches Per Day",
+            "type": "integer"
+          },
+          "next_sync_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Sync At"
+          },
+          "patches_day_utc": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patches Day Utc"
+          },
+          "patches_today": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Patches Today",
+            "type": "integer"
+          },
+          "source_urls": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Source Urls",
+            "type": "array"
+          },
+          "sync_interval": {
+            "$ref": "#/components/schemas/SyncInterval",
+            "default": "manual"
+          }
+        },
+        "title": "SyncSourcesSectionConfig",
         "type": "object"
       },
       "UpdateSiteStateRequest": {
@@ -4557,6 +5538,16 @@
               }
             ],
             "title": "Generated Text"
+          },
+          "global_score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GlobalDecisionScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "input_tokens": {
             "default": 0,

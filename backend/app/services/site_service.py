@@ -40,14 +40,23 @@ from app.schemas.api import (
     UpdateSiteStateRequest,
 )
 from app.schemas.blueprint import (
+    CatalogManualItem,
+    CatalogSectionConfig,
     ContextSource,
+    EvaluatorCriterionSpec,
+    EvaluatorSectionConfig,
+    HarnessBudgetLimits,
+    RagSectionConfig,
     SectionBlueprint,
     SiteBlueprint,
+    SpecialSectionSpec,
+    SyncSourcesSectionConfig,
     WidgetBlueprint,
 )
 from app.schemas.common import (
     ConnectionRole,
     DeploymentTarget,
+    DesignTokens,
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
@@ -67,9 +76,9 @@ from app.schemas.inference import (
 )
 from app.schemas.site_spec import (
     ComponentSpec,
-    DesignTokens,
     ExportConfig,
     MediaAssetRef,
+    PageBlockSpec,
     PageSectionSpec,
     PageSpec,
     SandboxIframeConfig,
@@ -121,6 +130,10 @@ _THEME_PALETTES: dict[StyleTheme, tuple[str, str, str, str]] = {
     StyleTheme.TERMINAL: ("#22C55E", "#10B981", "#09090B", "#18181B"),
     StyleTheme.BENTO: ("#2563EB", "#10B981", "#0B0F19", "#111827"),
     StyleTheme.BRUTALIST: ("#EF4444", "#FACC15", "#FFFBEB", "#FEF3C7"),
+    StyleTheme.OBSIDIAN: ("#635BFF", "#10B981", "#101319", "#171B23"),
+    StyleTheme.EDITORIAL: ("#9F1239", "#D97706", "#FAF7F2", "#FFFFFF"),
+    StyleTheme.SWISS: ("#DC2626", "#111827", "#F5F5F4", "#FFFFFF"),
+    StyleTheme.NORDIC: ("#0284C7", "#14B8A6", "#F1F5F9", "#FFFFFF"),
 }
 
 
@@ -444,9 +457,68 @@ def _sanitize_legacy_binding_dict(raw: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _sanitize_legacy_design_tokens(raw: Any) -> dict[str, Any]:
+    """Strip unknown fields from legacy DesignTokens dicts stored in Firestore."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if k in DesignTokens.model_fields}
+
+
+def _sanitize_legacy_special_section(raw: dict[str, Any]) -> dict[str, Any]:
+    """Strip unknown fields inside SpecialSectionSpec and nested config objects."""
+    sec_clean = {k: v for k, v in raw.items() if k in SpecialSectionSpec.model_fields}
+    if isinstance(sec_clean.get("catalog_config"), dict):
+        cc = {
+            k: v
+            for k, v in sec_clean["catalog_config"].items()
+            if k in CatalogSectionConfig.model_fields
+        }
+        if isinstance(cc.get("manual_items"), list):
+            cc["manual_items"] = [
+                {k: v for k, v in it.items() if k in CatalogManualItem.model_fields}
+                for it in cc["manual_items"]
+                if isinstance(it, dict)
+            ]
+        sec_clean["catalog_config"] = cc
+    if isinstance(sec_clean.get("evaluator_config"), dict):
+        ec = {
+            k: v
+            for k, v in sec_clean["evaluator_config"].items()
+            if k in EvaluatorSectionConfig.model_fields
+        }
+        if isinstance(ec.get("criteria"), list):
+            ec["criteria"] = [
+                {k: v for k, v in c.items() if k in EvaluatorCriterionSpec.model_fields}
+                for c in ec["criteria"]
+                if isinstance(c, dict)
+            ]
+        sec_clean["evaluator_config"] = ec
+    if isinstance(sec_clean.get("rag_config"), dict):
+        sec_clean["rag_config"] = {
+            k: v
+            for k, v in sec_clean["rag_config"].items()
+            if k in RagSectionConfig.model_fields
+        }
+    if isinstance(sec_clean.get("sync_config"), dict):
+        sec_clean["sync_config"] = {
+            k: v
+            for k, v in sec_clean["sync_config"].items()
+            if k in SyncSourcesSectionConfig.model_fields
+        }
+    return sec_clean
+
+
 def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteBlueprint docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteBlueprint.model_fields}
+    if isinstance(cleaned.get("design_tokens"), dict):
+        cleaned["design_tokens"] = _sanitize_legacy_design_tokens(cleaned["design_tokens"])
+    if isinstance(cleaned.get("harness_limits"), dict):
+        cleaned["harness_limits"] = {
+            k: v
+            for k, v in cleaned["harness_limits"].items()
+            if k in HarnessBudgetLimits.model_fields
+        }
     raw_sections = cleaned.get("sections")
     if isinstance(raw_sections, list):
         migrated_sections: list[dict[str, Any]] = []
@@ -463,6 +535,13 @@ def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
                 ]
             migrated_sections.append(sec_clean)
         cleaned["sections"] = migrated_sections
+    raw_special = cleaned.get("special_sections")
+    if isinstance(raw_special, list):
+        cleaned["special_sections"] = [
+            _sanitize_legacy_special_section(s)
+            for s in raw_special
+            if isinstance(s, dict)
+        ]
     raw_bindings = cleaned.get("inference_bindings")
     if isinstance(raw_bindings, list):
         cleaned["inference_bindings"] = [
@@ -473,9 +552,63 @@ def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _sanitize_legacy_component_dict(raw: dict[str, Any]) -> dict[str, Any]:
+    comp = {k: v for k, v in raw.items() if k in ComponentSpec.model_fields}
+    if isinstance(comp.get("sandbox_iframe"), dict):
+        comp["sandbox_iframe"] = {
+            k: v
+            for k, v in comp["sandbox_iframe"].items()
+            if k in SandboxIframeConfig.model_fields
+        }
+    return comp
+
+
 def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteSpec docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteSpec.model_fields}
+    if isinstance(cleaned.get("design_tokens"), dict):
+        cleaned["design_tokens"] = _sanitize_legacy_design_tokens(cleaned["design_tokens"])
+    raw_pages = cleaned.get("pages")
+    if isinstance(raw_pages, list):
+        migrated_pages: list[dict[str, Any]] = []
+        for pg in raw_pages:
+            if not isinstance(pg, dict):
+                continue
+            pg_clean = {k: v for k, v in pg.items() if k in PageSpec.model_fields}
+            if isinstance(pg_clean.get("sections"), list):
+                sec_list: list[dict[str, Any]] = []
+                for sec in pg_clean["sections"]:
+                    if not isinstance(sec, dict):
+                        continue
+                    sec_clean = {k: v for k, v in sec.items() if k in PageSectionSpec.model_fields}
+                    if isinstance(sec_clean.get("components"), list):
+                        sec_clean["components"] = [
+                            _sanitize_legacy_component_dict(c)
+                            for c in sec_clean["components"]
+                            if isinstance(c, dict)
+                        ]
+                    sec_list.append(sec_clean)
+                pg_clean["sections"] = sec_list
+            if isinstance(pg_clean.get("blocks"), list):
+                blk_list: list[dict[str, Any]] = []
+                for blk in pg_clean["blocks"]:
+                    if not isinstance(blk, dict):
+                        continue
+                    blk_clean = {k: v for k, v in blk.items() if k in PageBlockSpec.model_fields}
+                    if isinstance(blk_clean.get("component"), dict):
+                        blk_clean["component"] = _sanitize_legacy_component_dict(
+                            blk_clean["component"]
+                        )
+                    if isinstance(blk_clean.get("sandbox_iframe"), dict):
+                        blk_clean["sandbox_iframe"] = {
+                            k: v
+                            for k, v in blk_clean["sandbox_iframe"].items()
+                            if k in SandboxIframeConfig.model_fields
+                        }
+                    blk_list.append(blk_clean)
+                pg_clean["blocks"] = blk_list
+            migrated_pages.append(pg_clean)
+        cleaned["pages"] = migrated_pages
     raw_bindings = cleaned.get("inference_bindings")
     if isinstance(raw_bindings, list):
         cleaned["inference_bindings"] = [
@@ -817,11 +950,17 @@ class SiteService:
                 site_id=bp.site_id,
                 subdomain=bp.subdomain,
                 site_title=bp.site_title,
+                status=bp.status,
+                site_id_locked=bp.site_id_locked,
                 recommended_theme=bp.recommended_theme,
                 deployment_target=bp.deployment_target,
                 sections_count=len(bp.sections),
-                sources_count=len(bp.sources),
+                special_sections_count=len(bp.special_sections),
+                sources_count=len(bp.sources) + len(bp.general_reference_sources),
                 has_published_site=bp.site_id in self.registry.specs,
+                last_run_id=bp.last_run_id,
+                last_run_status=bp.last_run_status,
+                last_run_error=bp.last_run_error,
                 created_at=bp.created_at,
                 updated_at=bp.updated_at,
             )

@@ -5,12 +5,14 @@ from typing import Any
 
 from pydantic import Field, field_validator, model_validator
 
-from app.schemas.blueprint import ContextSource, SiteBlueprint
+from app.schemas.blueprint import ContextSource, HarnessRunRecord, SiteBlueprint
 from app.schemas.common import (
     ConnectionRole,
     DecisionProvider,
     DeploymentTarget,
+    DesignTokens,
     GenerativeProvider,
+    HarnessRunStatus,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
@@ -26,9 +28,10 @@ from app.schemas.common import (
 from app.schemas.inference import (
     DecisionAnswerResult,
     DecisionQuestionSpec,
+    GlobalDecisionScore,
     validate_model_and_effort,
 )
-from app.schemas.site_spec import SiteSpec
+from app.schemas.site_spec import SiteSpec, SiteVersionSummary
 
 
 class ProviderHealthStatus(StrictBaseModel):
@@ -98,11 +101,17 @@ class PlanSummary(StrictBaseModel):
     site_id: str
     subdomain: str
     site_title: str
+    status: SiteStatus = Field(default=SiteStatus.DRAFT)
+    site_id_locked: bool = Field(default=False)
     recommended_theme: StyleTheme
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
     sections_count: int = Field(default=0, ge=0)
+    special_sections_count: int = Field(default=0, ge=0)
     sources_count: int = Field(default=0, ge=0)
     has_published_site: bool = Field(default=False)
+    last_run_id: str | None = Field(default=None, max_length=128)
+    last_run_status: HarnessRunStatus | None = Field(default=None)
+    last_run_error: str | None = Field(default=None, max_length=2000)
     created_at: datetime
     updated_at: datetime
 
@@ -296,6 +305,8 @@ class SignedUrlRequest(StrictBaseModel):
 
     site_id: str = Field(..., min_length=1, max_length=128)
     files: list[SignedUrlFileItem] = Field(..., min_length=1, max_length=20)
+    is_draft: bool = Field(default=False)
+    blueprint_id: str | None = Field(default=None, max_length=128)
 
 
 class SignedUrlUploadTarget(StrictBaseModel):
@@ -547,6 +558,10 @@ class AdminSettingsPayload(StrictBaseModel):
             StyleTheme.TERMINAL,
             StyleTheme.BENTO,
             StyleTheme.BRUTALIST,
+            StyleTheme.OBSIDIAN,
+            StyleTheme.EDITORIAL,
+            StyleTheme.SWISS,
+            StyleTheme.NORDIC,
         ]
     )
     data_plane_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
@@ -626,6 +641,97 @@ class VisitorAIActionResponse(StrictBaseModel):
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     decision_answers: dict[str, DecisionAnswerResult] | None = None
+    global_score: GlobalDecisionScore | None = None
     generated_text: str | None = None
     records: list[dict[str, Any]] | None = None
+
+
+class SaveDraftRequest(StrictBaseModel):
+    """Persist an editable v3 project blueprint draft without invoking any LLM."""
+
+    blueprint: SiteBlueprint
+
+
+class ApplyConfigNoAiRequest(StrictBaseModel):
+    """Apply non-generative updates directly to a published site at 0 tokens."""
+
+    blueprint: SiteBlueprint
+    custom_domain: str | None = Field(default=None, max_length=255)
+
+
+class ApplyConfigNoAiResponse(StrictBaseModel):
+    """Result after updating a published SiteSpec at 0 tokens without AI regeneration."""
+
+    blueprint: SiteBlueprint
+    site_spec: SiteSpec
+    collections_updated: list[str] = Field(default_factory=list)
+    version: int = Field(..., ge=1)
+
+
+class HarnessExecuteRequest(StrictBaseModel):
+    """Launch or resume a multi-step SSE agentic harness execution for a SiteBlueprint."""
+
+    blueprint: SiteBlueprint
+    resume_from_run_id: str | None = Field(default=None, max_length=128)
+    resume_from_step: int | None = Field(default=None, ge=0, le=30)
+    custom_domain: str | None = Field(default=None, max_length=255)
+
+
+class ListRunsResponse(StrictBaseModel):
+    """Persisted agentic harness run history."""
+
+    runs: list[HarnessRunRecord] = Field(default_factory=list)
+    total: int = Field(..., ge=0)
+
+
+class CancelRunResponse(StrictBaseModel):
+    """Confirmation payload after requesting cancellation of an active harness run."""
+
+    run_id: str
+    status: HarnessRunStatus
+    message: str = Field(default="Cancellation requested.")
+
+
+class ListSiteVersionsResponse(StrictBaseModel):
+    """Version snapshot catalog for a published website."""
+
+    site_id: str
+    active_version: int | None = Field(default=None)
+    versions: list[SiteVersionSummary] = Field(default_factory=list)
+
+
+class RestoreVersionResponse(StrictBaseModel):
+    """Confirmation payload after restoring a historical SiteSpec snapshot."""
+
+    site_id: str
+    restored_from_version: int = Field(..., ge=1)
+    site_spec: SiteSpec
+
+
+class DispatchSyncResponse(StrictBaseModel):
+    """Summary returned by the single Cloud Scheduler periodic sync dispatcher."""
+
+    checked_sites: int = Field(default=0, ge=0)
+    due_sections: int = Field(default=0, ge=0)
+    patched_sections: int = Field(default=0, ge=0)
+    skipped_unchanged: int = Field(default=0, ge=0)
+    skipped_rate_limited: int = Field(default=0, ge=0)
+    failed_sections: int = Field(default=0, ge=0)
+    details: list[dict[str, Any]] = Field(default_factory=list)
+    dispatched_at: datetime
+
+
+class ParseDesignMdRequest(StrictBaseModel):
+    """Input payload to parse a DESIGN.md or CSS tokens snippet into DesignTokens."""
+
+    raw_markdown: str = Field(..., min_length=1, max_length=32000)
+    base_theme: StyleTheme = Field(default=StyleTheme.BENTO)
+
+
+class ParseDesignMdResponse(StrictBaseModel):
+    """Extracted preview tokens and CSS custom properties from DESIGN.md."""
+
+    design_tokens: DesignTokens
+    extracted_vars_count: int = Field(default=0, ge=0)
+    warnings: list[str] = Field(default_factory=list)
 
