@@ -1,0 +1,94 @@
+/* Semantic classes for AI-generated sanitized free_html blocks (immune to Tailwind purge) */
+
+.awb-hero {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--awb-primary) 14%, var(--awb-surface)),
+    var(--awb-surface)
+  );
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius);
+  padding: 2rem 1.75rem;
+}
+
+.awb-title {
+  font-family: var(--awb-font-heading), system-ui, sans-serif;
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--awb-text);
+  margin: 0.5rem 0 0;
+}
+
+.awb-subtitle {
+  color: var(--awb-muted);
+  font-size: 1rem;
+  line-height: 1.6;
+  margin: 0.75rem 0 0;
+  max-width: 68ch;
+}
+
+.awb-section {
+  background-color: var(--awb-surface);
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius);
+  padding: 1.5rem;
+}
+
+.awb-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.awb-card {
+  background-color: var(--awb-surface);
+  color: var(--awb-text);
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius);
+  padding: 1.25rem;
+}
+
+.awb-badge,
+.awb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: var(--awb-radius);
+  background-color: color-mix(in srgb, var(--awb-accent) 16%, transparent);
+  color: var(--awb-accent);
+  border: 1px solid color-mix(in srgb, var(--awb-accent) 40%, transparent);
+}
+
+.awb-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1.1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  background-color: var(--awb-primary);
+  color: #ffffff;
+  border-radius: var(--awb-radius);
+}
+
+.awb-kpi {
+  font-family: var(--awb-font-heading), system-ui, sans-serif;
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--awb-primary);
+}
+
+.awb-muted {
+  color: var(--awb-muted);
+}
+
+[data-awb-block] img,
+[data-awb-block] video {
+  max-width: 100%;
+  border-radius: var(--awb-radius);
+}

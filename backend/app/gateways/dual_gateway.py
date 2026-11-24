@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError, RateLimitExceededError
-from app.gateways.decision_gateway import DecisionGateway
+from app.gateways.decision_gateway import DecisionGateway, compute_global_decision_score
 from app.gateways.generative_gateway import GenerativeGateway
 from app.schemas.api import ProviderHealthStatus, QuotaPlaneSnapshot
 from app.schemas.common import DecisionProvider, GenerativeProvider, InferencePlane
@@ -182,6 +182,7 @@ class DualInferenceGateway:
                 "provider": primary.value,
                 "model": effective_model_req or "",
                 "input_text": request.input_text,
+                "multimodal_ids": [m.source_id for m in request.multimodal_refs],
                 "questions": [q.model_dump(mode="json") for q in request.questions],
             }
         )
@@ -237,6 +238,7 @@ class DualInferenceGateway:
                     provider_used=provider,
                     model_used=model_name,
                     answers=answers,
+                    global_score=compute_global_decision_score(request.questions, answers),
                     input_tokens=input_tokens,
                     output_tokens=0,
                     latency_ms=latency_ms,
@@ -295,6 +297,7 @@ class DualInferenceGateway:
                 "response_mime_type": request.response_mime_type or "",
                 "system": request.system_instruction or "",
                 "prompt": request.prompt,
+                "multimodal_ids": [m.source_id for m in request.multimodal_refs],
                 "rag_context": request.rag_context,
                 "locale": request.response_locale.value,
                 "temperature": request.temperature,

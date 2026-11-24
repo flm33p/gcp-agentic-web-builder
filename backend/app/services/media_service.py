@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -220,6 +221,9 @@ class MediaService:
         self, body: SignedUrlRequest
     ) -> list[tuple[str, str, str, str]]:
         prepared: list[tuple[str, str, str, str]] = []
+        safe_bp_id = ""
+        if body.is_draft and body.blueprint_id:
+            safe_bp_id = re.sub(r"[^a-zA-Z0-9_-]", "-", body.blueprint_id).strip("-")[:128]
         for item in body.files:
             if not item.content_type.startswith(_ALLOWED_UPLOAD_MIME_PREFIXES):
                 raise DomainError(
@@ -229,7 +233,10 @@ class MediaService:
                 )
             asset_id = uuid.uuid4().hex[:12]
             safe_name = item.filename.replace("/", "_").replace("\\", "_").replace("..", "_")
-            object_path = f"sites/{body.site_id}/media/{asset_id}-{safe_name}"
+            if safe_bp_id:
+                object_path = f"drafts/{safe_bp_id}/{asset_id}-{safe_name}"
+            else:
+                object_path = f"sites/{body.site_id}/media/{asset_id}-{safe_name}"
             prepared.append((asset_id, safe_name, object_path, item.content_type))
         return prepared
 

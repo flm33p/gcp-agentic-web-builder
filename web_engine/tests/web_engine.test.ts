@@ -37,10 +37,10 @@ import {
 } from "../src/lib/sandbox.ts";
 import {
   ALL_STYLE_THEMES,
-  buildReferoThemeStylesheet,
+  buildDesignTokensStylesheet,
   designTokensToCssVars,
   resolveDesignTokens,
-} from "../src/lib/styles-refero.ts";
+} from "../src/lib/design-tokens.ts";
 import { resolveTenantFromRequest } from "../src/lib/tenant.ts";
 import {
   crc32,
@@ -200,25 +200,25 @@ Deno.test("Multisite tenant resolution handles wildcard subdomains, studio/build
   }
 });
 
-Deno.test("Styles Refero design tokens and CSS custom property generation", () => {
+Deno.test("Design tokens and CSS custom property generation across 8 themes", () => {
   const base = FALLBACK_SITE_SPECS.portfolio.design_tokens;
   for (const theme of ALL_STYLE_THEMES) {
     const resolved = resolveDesignTokens(base, theme);
     const vars = designTokensToCssVars(resolved);
     assert.equal(resolved.theme, theme);
-    assert.ok(vars["--refero-primary"].startsWith("#"));
-    assert.ok(vars["--refero-radius"].endsWith("px"));
+    assert.ok(vars["--awb-primary"].startsWith("#"));
+    assert.ok(vars["--awb-radius"].endsWith("px"));
 
-    const css = buildReferoThemeStylesheet(resolved);
-    assert.ok(css.includes("--refero-primary:"));
-    assert.ok(css.includes(".refero-card"));
+    const css = buildDesignTokensStylesheet(resolved);
+    assert.ok(css.includes("--awb-primary:"));
+    assert.ok(css.includes(".awb-card"));
   }
   assert.equal(pickLocalizedText({ es: "Hola", en: "Hello" }, "en"), "Hello");
   assert.equal(t(null, "es", "semaphore_strong"), "Fuerte");
   assert.equal(semaphoreLabel("weak", "en"), "Weak");
 });
 
-Deno.test("Sandbox iframe strictly strips allow-same-origin and injects Refero CSP", () => {
+Deno.test("Sandbox iframe strictly strips allow-same-origin and injects Design Tokens CSP", () => {
   const attrs = sanitizeSandboxAttributes([
     "allow-scripts",
     "allow-same-origin",
@@ -235,7 +235,7 @@ Deno.test("Sandbox iframe strictly strips allow-same-origin and injects Refero C
     FALLBACK_SITE_SPECS["repo-landing"].design_tokens,
   );
   assert.ok(srcDoc.includes("Content-Security-Policy"));
-  assert.ok(srcDoc.includes("--refero-primary"));
+  assert.ok(srcDoc.includes("--awb-primary"));
   assert.ok(srcDoc.includes("<div>Widget HTML</div>"));
 });
 
@@ -348,7 +348,8 @@ Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and
     "package.json",
     "astro.config.mjs",
     "wrangler.toml",
-    "styles/refero-theme.css",
+    "styles/design-tokens.css",
+    "styles/awb-free-blocks.css",
     "data/site-spec.json",
     "data/collections/projects.json",
     "index.html",
@@ -360,9 +361,36 @@ Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and
 
   const decoder = new TextDecoder();
   const rootHtml = decoder.decode(entries.get("index.html"));
-  assert.ok(rootHtml.includes('data-refero-theme="terminal"'));
+  assert.ok(rootHtml.includes('data-awb-theme="terminal"'));
   assert.ok(rootHtml.includes("sandbox="));
   assert.ok(!rootHtml.includes("allow-same-origin"));
+
+  // Monolingual spec omits Language switch and renders v3 free_html blocks
+  const monoSpec: SiteSpec = {
+    ...spec,
+    supported_locales: ["es"],
+    default_locale: "es",
+    pages: [
+      {
+        ...spec.pages[0],
+        blocks: [
+          {
+            block_id: "hero-v3",
+            kind: "free_html",
+            order: 0,
+            html_i18n: { es: '<div class="awb-hero">Bloque libre v3</div>' },
+            scoped_css: '[data-awb-block="hero-v3"] .awb-hero { color: var(--awb-primary); }',
+          },
+        ],
+      },
+    ],
+  };
+  const monoFiles = generateStaticSiteFiles(monoSpec, collections);
+  const monoRaw = monoFiles.find((f) => f.path === "index.html")?.content ?? "";
+  const monoHtml = typeof monoRaw === "string" ? monoRaw : decoder.decode(monoRaw);
+  assert.ok(!monoHtml.includes('aria-label="Language switch"'));
+  assert.ok(monoHtml.includes('data-awb-block="hero-v3"'));
+  assert.ok(monoHtml.includes("Bloque libre v3"));
 
   const exportedSpec = JSON.parse(
     decoder.decode(entries.get("data/site-spec.json")),

@@ -23,6 +23,12 @@ _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "build-structure-items",
     "build-synthesize-evaluator",
     "build-sandbox-html",
+    "harness-analyze",
+    "harness-design",
+    "harness-repair-layout",
+    "harness-catalog",
+    "harness-evaluator",
+    "sync-patch",
 }
 
 
@@ -245,6 +251,161 @@ def _build_default_widget_output(
             or '<div class="sandbox-card"><h4>Interactive Widget</h4><script>window.__demo=true;</script></div>'
         )
         return json.dumps({"html_content": html_content}, ensure_ascii=False)
+
+    if req.widget_id == "harness-analyze":
+        return json.dumps(
+            {
+                "site_description": f"Generated architecture for {req.site_id}",
+                "hero_headline_es": f"Explora {req.site_id}",
+                "hero_headline_en": f"Explore {req.site_id}",
+                "hero_subtitle_es": "Experiencia agéntica modular en capa gratuita GCP.",
+                "hero_subtitle_en": "Modular agentic experience on GCP Free Tier.",
+                "design_direction": "Balanced semantic .awb-* cards with crisp CSS variables.",
+                "key_facts": ["GCP Free Tier", "Firestore Vector Search", "System 1 Decisions"],
+            },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id in {"harness-design", "harness-repair-layout"}:
+        blocks: list[dict[str, Any]] = [
+            {
+                "block_id": "hero",
+                "kind": "free_html",
+                "source_section_id": None,
+                "html_i18n": {
+                    "es": f'<header class="awb-hero"><h1 class="awb-title">Bienvenido a {req.site_id}</h1><p class="awb-subtitle">Diseño limpio generado por Harness IA.</p></header>',
+                    "en": f'<header class="awb-hero"><h1 class="awb-title">Welcome to {req.site_id}</h1><p class="awb-subtitle">Clean layout crafted by AI Harness.</p></header>',
+                },
+                "scoped_css": ".awb-hero { border: 1px solid var(--awb-border); }",
+            }
+        ]
+        spec_match = None
+        marker = "special_sections="
+        if marker in req.prompt:
+            after = req.prompt.split(marker, 1)[1].split("\n", 1)[0].strip()
+            try:
+                spec_match = json.loads(after)
+            except Exception:
+                spec_match = None
+        if isinstance(spec_match, list):
+            for idx, item in enumerate(spec_match):
+                if not isinstance(item, dict):
+                    continue
+                sec_id = str(item.get("section_id") or "")
+                kind = str(item.get("kind") or "")
+                title = str(item.get("title") or sec_id)
+                if not sec_id:
+                    continue
+                if kind == "sync_sources":
+                    blocks.append(
+                        {
+                            "block_id": f"sync-{sec_id}",
+                            "kind": "free_html",
+                            "source_section_id": sec_id,
+                            "html_i18n": {
+                                "es": f'<section class="awb-card"><h2>{title}</h2><p>Resumen inicial sincronizado.</p></section>',
+                                "en": f'<section class="awb-card"><h2>{title}</h2><p>Initial synchronized digest.</p></section>',
+                            },
+                            "scoped_css": "",
+                        }
+                    )
+                else:
+                    blocks.append(
+                        {
+                            "block_id": f"slot-{idx + 1}-{sec_id}",
+                            "kind": "special_slot",
+                            "slot_section_id": sec_id,
+                        }
+                    )
+        req_marker = "Required section_ids="
+        if req.widget_id == "harness-repair-layout" and req_marker in req.prompt:
+            raw_req = req.prompt.split(req_marker, 1)[1].split("\n", 1)[0].strip().replace("'", '"')
+            try:
+                req_ids = json.loads(raw_req)
+            except Exception:
+                req_ids = []
+            for idx, sec_id in enumerate(req_ids):
+                if not any(b.get("slot_section_id") == sec_id for b in blocks):
+                    blocks.append(
+                        {
+                            "block_id": f"repaired-slot-{idx + 1}",
+                            "kind": "special_slot",
+                            "slot_section_id": str(sec_id),
+                        }
+                    )
+        return json.dumps(
+            {
+                "i18n": {
+                    "es": {
+                        "site_title": f"{req.site_id} · Estudio v3",
+                        "hero_headline": f"Explora {req.site_id}",
+                        "hero_subtitle": "Generado por Harness v3.",
+                        "meta_description": f"Sitio {req.site_id} v3",
+                    },
+                    "en": {
+                        "site_title": f"{req.site_id} · Studio v3",
+                        "hero_headline": f"Explore {req.site_id}",
+                        "hero_subtitle": "Generated by Harness v3.",
+                        "meta_description": f"Site {req.site_id} v3",
+                    },
+                },
+                "blocks": blocks,
+            },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id == "harness-catalog":
+        items = controller.structured_items_override or [
+            {
+                "id": "harness-item-1",
+                "title": f"Showcase Item for {req.site_id}",
+                "summary": "Catalog entry structured automatically with paired media.",
+                "tags": ["featured", "ai-auto"],
+                "media_url": "https://storage.googleapis.com/demo/photo.png",
+                "media_type": "image/png",
+                "link_url": "https://example.org",
+            }
+        ]
+        return json.dumps({"items": items}, ensure_ascii=False)
+
+    if req.widget_id == "harness-evaluator":
+        questions = controller.evaluator_questions_override or [
+            {
+                "question_id": "meets_baseline",
+                "type": "noul",
+                "label": "Cumple mínimos",
+                "weight": 1.0,
+                "instructions": "Verify minimum requirements.",
+                "noul_true_description": "Meets minimum thresholds",
+                "noul_false_description": "Below minimum thresholds",
+            },
+            {
+                "question_id": "overall_fit",
+                "type": "score",
+                "label": "Encaje global",
+                "weight": 2.0,
+                "instructions": "Score alignment with criteria.",
+                "score_criteria": ["Weak", "Medium", "Strong"],
+            },
+        ]
+        return json.dumps({"decision_questions": questions}, ensure_ascii=False)
+
+    if req.widget_id == "sync-patch":
+        return json.dumps(
+            {
+                "blocks": [
+                    {
+                        "block_id": "sync-patched-block",
+                        "html_i18n": {
+                            "es": '<section class="awb-card"><h2>Actualización reciente</h2><p>Parche incremental aplicado desde fuente externa.</p></section>',
+                            "en": '<section class="awb-card"><h2>Recent update</h2><p>Incremental patch applied from external source.</p></section>',
+                        },
+                        "scoped_css": "",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
 
     return json.dumps({"ok": True})
 

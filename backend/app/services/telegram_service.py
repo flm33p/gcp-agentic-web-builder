@@ -153,3 +153,30 @@ class TelegramNotifier:
             event_type="chaos_fault_500",
             metadata={"reason": reason},
         )
+
+    async def notify_harness_failed(
+        self,
+        *,
+        site_id: str,
+        run_id: str,
+        step_name: str,
+        error_message: str,
+    ) -> bool:
+        """Notify admin via Telegram when a multi-step harness run fails or stops."""
+        clean_err = (error_message or "unknown error").replace("`", "'")[:400]
+        message = (
+            f"*Harness Run Failed* `{site_id}`\n"
+            f"- Run ID: `{run_id}`\n"
+            f"- Step: `{step_name}`\n"
+            f"- Error: `{clean_err}`"
+        )
+        return await self.send_alert(
+            message,
+            event_type="harness_failed",
+            metadata={
+                "site_id": site_id,
+                "run_id": run_id,
+                "step_name": step_name,
+                "error_message": clean_err,
+            },
+        )

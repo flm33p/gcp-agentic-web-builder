@@ -7,6 +7,26 @@
 
 const Object _unset = Object();
 
+/// Item authoring mode inside a unified Catalog section.
+enum CatalogMode {
+  manual('manual'),
+  aiAuto('ai_auto');
+
+  const CatalogMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static CatalogMode fromJson(String raw) {
+    for (final CatalogMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'CatalogMode', 'Unknown CatalogMode value: $raw');
+  }
+}
+
 /// Supported field types for dynamic Firestore collections.
 enum CollectionFieldType {
   string('string'),
@@ -28,6 +48,26 @@ enum CollectionFieldType {
       }
     }
     throw ArgumentError.value(raw, 'CollectionFieldType', 'Unknown CollectionFieldType value: $raw');
+  }
+}
+
+/// Color scheme polarity for generated theme tokens.
+enum ColorSchemeMode {
+  light('light'),
+  dark('dark');
+
+  const ColorSchemeMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static ColorSchemeMode fromJson(String raw) {
+    for (final ColorSchemeMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'ColorSchemeMode', 'Unknown ColorSchemeMode value: $raw');
   }
 }
 
@@ -139,6 +179,78 @@ enum GenerativeProvider {
   }
 }
 
+/// Behavior when the optional System 1 task-scope classifier fails or errors.
+enum GuardrailFailurePolicy {
+  failOpen('fail_open'),
+  failClosed('fail_closed');
+
+  const GuardrailFailurePolicy(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static GuardrailFailurePolicy fromJson(String raw) {
+    for (final GuardrailFailurePolicy item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'GuardrailFailurePolicy', 'Unknown GuardrailFailurePolicy value: $raw');
+  }
+}
+
+/// Typed SSE trace events emitted during multi-step LLM harness execution.
+enum HarnessEventKind {
+  runStarted('run_started'),
+  stepStarted('step_started'),
+  thinking('thinking'),
+  toolCall('tool_call'),
+  toolResult('tool_result'),
+  checkpointSaved('checkpoint_saved'),
+  repairAttempt('repair_attempt'),
+  heartbeat('heartbeat'),
+  warning('warning'),
+  error('error'),
+  runCompleted('run_completed');
+
+  const HarnessEventKind(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static HarnessEventKind fromJson(String raw) {
+    for (final HarnessEventKind item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'HarnessEventKind', 'Unknown HarnessEventKind value: $raw');
+  }
+}
+
+/// Execution lifecycle state for an agentic generation run.
+enum HarnessRunStatus {
+  running('running'),
+  completed('completed'),
+  failed('failed'),
+  cancelled('cancelled'),
+  interrupted('interrupted');
+
+  const HarnessRunStatus(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static HarnessRunStatus fromJson(String raw) {
+    for (final HarnessRunStatus item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'HarnessRunStatus', 'Unknown HarnessRunStatus value: $raw');
+  }
+}
+
 /// Execution engine assigned to a site widget.
 enum InferenceEngineType {
   databaseOnly('DATABASE_ONLY'),
@@ -219,6 +331,27 @@ enum ModelTier {
       }
     }
     throw ArgumentError.value(raw, 'ModelTier', 'Unknown ModelTier value: $raw');
+  }
+}
+
+/// Rendered page block kinds for hybrid free-form HTML + special React slots.
+enum PageBlockKind {
+  freeHtml('free_html'),
+  specialSlot('special_slot'),
+  sandboxIframe('sandbox_iframe');
+
+  const PageBlockKind(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static PageBlockKind fromJson(String raw) {
+    for (final PageBlockKind item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'PageBlockKind', 'Unknown PageBlockKind value: $raw');
   }
 }
 
@@ -402,6 +535,28 @@ enum SourceType {
   }
 }
 
+/// Repeatable special section types in the unified v3 studio editor.
+enum SpecialSectionKind {
+  catalog('catalog'),
+  evaluator('evaluator'),
+  rag('rag'),
+  syncSources('sync_sources');
+
+  const SpecialSectionKind(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static SpecialSectionKind fromJson(String raw) {
+    for (final SpecialSectionKind item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'SpecialSectionKind', 'Unknown SpecialSectionKind value: $raw');
+  }
+}
+
 /// Data persistence strategy chosen during /plan.
 enum StorageStrategy {
   firestoreCollection('firestore_collection'),
@@ -423,12 +578,16 @@ enum StorageStrategy {
   }
 }
 
-/// Styles Refero design token presets for Astro + React output.
+/// Curated visual design token presets for Astro + React output.
 enum StyleTheme {
   minimal('minimal'),
   terminal('terminal'),
   bento('bento'),
-  brutalist('brutalist');
+  brutalist('brutalist'),
+  obsidian('obsidian'),
+  editorial('editorial'),
+  swiss('swiss'),
+  nordic('nordic');
 
   const StyleTheme(this.value);
   final String value;
@@ -442,6 +601,29 @@ enum StyleTheme {
       }
     }
     throw ArgumentError.value(raw, 'StyleTheme', 'Unknown StyleTheme value: $raw');
+  }
+}
+
+/// Automatic surgical patch schedule for Sync Sources sections.
+enum SyncInterval {
+  manual('manual'),
+  v6h('6h'),
+  v12h('12h'),
+  v24h('24h'),
+  v7d('7d');
+
+  const SyncInterval(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static SyncInterval fromJson(String raw) {
+    for (final SyncInterval item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'SyncInterval', 'Unknown SyncInterval value: $raw');
   }
 }
 
@@ -645,7 +827,7 @@ class AdminSettingsPayload {
     this.demoPanelIsolatedNetwork = true,
     this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
     this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
-    this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist],
+    this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic],
     this.jevApiUrl = '',
     this.ollamaBaseUrl = '',
     this.ollamaDefaultModel = '',
@@ -690,7 +872,7 @@ class AdminSettingsPayload {
       demoPanelIsolatedNetwork: json['demo_panel_isolated_network'] as bool? ?? true,
       enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
-      enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
+      enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
       jevApiUrl: json['jev_api_url'] as String? ?? '',
       ollamaBaseUrl: json['ollama_base_url'] as String? ?? '',
       ollamaDefaultModel: json['ollama_default_model'] as String? ?? '',
@@ -829,6 +1011,88 @@ class AdminSettingsResponse {
   }
 }
 
+/// Apply non-generative updates directly to a published site at 0 tokens.
+class ApplyConfigNoAiRequest {
+  const ApplyConfigNoAiRequest({
+    required this.blueprint,
+    this.customDomain,
+  });
+
+  final SiteBlueprint blueprint;
+  final String? customDomain;
+
+  factory ApplyConfigNoAiRequest.fromJson(Map<String, dynamic> json) {
+    return ApplyConfigNoAiRequest(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+      customDomain: json['custom_domain'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+      if (customDomain case final v?) 'custom_domain': v,
+    };
+  }
+
+  ApplyConfigNoAiRequest copyWith({
+    SiteBlueprint? blueprint,
+    Object? customDomain = _unset,
+  }) {
+    return ApplyConfigNoAiRequest(
+      blueprint: blueprint ?? this.blueprint,
+      customDomain: identical(customDomain, _unset) ? this.customDomain : customDomain as String?,
+    );
+  }
+}
+
+/// Result after updating a published SiteSpec at 0 tokens without AI regeneration.
+class ApplyConfigNoAiResponse {
+  const ApplyConfigNoAiResponse({
+    required this.blueprint,
+    this.collectionsUpdated = const <String>[],
+    required this.siteSpec,
+    required this.version,
+  });
+
+  final SiteBlueprint blueprint;
+  final List<String> collectionsUpdated;
+  final SiteSpec siteSpec;
+  final int version;
+
+  factory ApplyConfigNoAiResponse.fromJson(Map<String, dynamic> json) {
+    return ApplyConfigNoAiResponse(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+      collectionsUpdated: json['collections_updated'] == null ? const <String>[] : (json['collections_updated'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+      version: (json['version'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+      'collections_updated': collectionsUpdated,
+      'site_spec': siteSpec.toJson(),
+      'version': version,
+    };
+  }
+
+  ApplyConfigNoAiResponse copyWith({
+    SiteBlueprint? blueprint,
+    List<String>? collectionsUpdated,
+    SiteSpec? siteSpec,
+    int? version,
+  }) {
+    return ApplyConfigNoAiResponse(
+      blueprint: blueprint ?? this.blueprint,
+      collectionsUpdated: collectionsUpdated ?? this.collectionsUpdated,
+      siteSpec: siteSpec ?? this.siteSpec,
+      version: version ?? this.version,
+    );
+  }
+}
+
 /// Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.
 class BuildSiteRequest {
   const BuildSiteRequest({
@@ -954,6 +1218,47 @@ class CachePolicy {
       enabled: enabled ?? this.enabled,
       hashAlgorithm: hashAlgorithm ?? this.hashAlgorithm,
       ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+    );
+  }
+}
+
+/// Confirmation payload after requesting cancellation of an active harness run.
+class CancelRunResponse {
+  const CancelRunResponse({
+    this.message = 'Cancellation requested.',
+    required this.runId,
+    required this.status,
+  });
+
+  final String message;
+  final String runId;
+  final HarnessRunStatus status;
+
+  factory CancelRunResponse.fromJson(Map<String, dynamic> json) {
+    return CancelRunResponse(
+      message: json['message'] as String? ?? 'Cancellation requested.',
+      runId: json['run_id'] as String,
+      status: HarnessRunStatus.fromJson(json['status'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'message': message,
+      'run_id': runId,
+      'status': status.toJson(),
+    };
+  }
+
+  CancelRunResponse copyWith({
+    String? message,
+    String? runId,
+    HarnessRunStatus? status,
+  }) {
+    return CancelRunResponse(
+      message: message ?? this.message,
+      runId: runId ?? this.runId,
+      status: status ?? this.status,
     );
   }
 }
@@ -1097,6 +1402,112 @@ class CapabilityReadiness {
       webConnectionsCount: webConnectionsCount ?? this.webConnectionsCount,
       webEnginePublicUrl: identical(webEnginePublicUrl, _unset) ? this.webEnginePublicUrl : webEnginePublicUrl as String?,
       webReady: webReady ?? this.webReady,
+    );
+  }
+}
+
+/// Single catalog item authored 1-by-1 in manual mode (image/video + metadata).
+class CatalogManualItem {
+  const CatalogManualItem({
+    this.description = '',
+    required this.itemId,
+    this.linkUrl,
+    this.mediaRef,
+    this.tags = const <String>[],
+    required this.title,
+  });
+
+  final String description;
+  final String itemId;
+  final String? linkUrl;
+  final ContextSource? mediaRef;
+  final List<String> tags;
+  final String title;
+
+  factory CatalogManualItem.fromJson(Map<String, dynamic> json) {
+    return CatalogManualItem(
+      description: json['description'] as String? ?? '',
+      itemId: json['item_id'] as String,
+      linkUrl: json['link_url'] as String?,
+      mediaRef: json['media_ref'] == null ? null : ContextSource.fromJson(Map<String, dynamic>.from(json['media_ref'] as Map<dynamic, dynamic>)),
+      tags: json['tags'] == null ? const <String>[] : (json['tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      title: json['title'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'description': description,
+      'item_id': itemId,
+      if (linkUrl case final v?) 'link_url': v,
+      if (mediaRef case final v?) 'media_ref': v.toJson(),
+      'tags': tags,
+      'title': title,
+    };
+  }
+
+  CatalogManualItem copyWith({
+    String? description,
+    String? itemId,
+    Object? linkUrl = _unset,
+    Object? mediaRef = _unset,
+    List<String>? tags,
+    String? title,
+  }) {
+    return CatalogManualItem(
+      description: description ?? this.description,
+      itemId: itemId ?? this.itemId,
+      linkUrl: identical(linkUrl, _unset) ? this.linkUrl : linkUrl as String?,
+      mediaRef: identical(mediaRef, _unset) ? this.mediaRef : mediaRef as ContextSource?,
+      tags: tags ?? this.tags,
+      title: title ?? this.title,
+    );
+  }
+}
+
+/// Unified hybrid catalog configuration (1-by-1 manual items or AI-populated batch).
+class CatalogSectionConfig {
+  const CatalogSectionConfig({
+    this.collectionName = '',
+    this.manualItems = const <CatalogManualItem>[],
+    this.mediaSources = const <ContextSource>[],
+    this.mode = CatalogMode.manual,
+  });
+
+  final String collectionName;
+  final List<CatalogManualItem> manualItems;
+  final List<ContextSource> mediaSources;
+  final CatalogMode mode;
+
+  factory CatalogSectionConfig.fromJson(Map<String, dynamic> json) {
+    return CatalogSectionConfig(
+      collectionName: json['collection_name'] as String? ?? '',
+      manualItems: json['manual_items'] == null ? const <CatalogManualItem>[] : (json['manual_items'] as List<dynamic>).map<CatalogManualItem>((dynamic e) => CatalogManualItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      mediaSources: json['media_sources'] == null ? const <ContextSource>[] : (json['media_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      mode: json['mode'] == null ? CatalogMode.manual : CatalogMode.fromJson(json['mode'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'collection_name': collectionName,
+      'manual_items': manualItems.map((CatalogManualItem e) => e.toJson()).toList(),
+      'media_sources': mediaSources.map((ContextSource e) => e.toJson()).toList(),
+      'mode': mode.toJson(),
+    };
+  }
+
+  CatalogSectionConfig copyWith({
+    String? collectionName,
+    List<CatalogManualItem>? manualItems,
+    List<ContextSource>? mediaSources,
+    CatalogMode? mode,
+  }) {
+    return CatalogSectionConfig(
+      collectionName: collectionName ?? this.collectionName,
+      manualItems: manualItems ?? this.manualItems,
+      mediaSources: mediaSources ?? this.mediaSources,
+      mode: mode ?? this.mode,
     );
   }
 }
@@ -1510,6 +1921,7 @@ class DecisionEvaluationRequest {
     this.fallbackProviders = const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback],
     required this.inputText,
     this.modelName,
+    this.multimodalRefs = const <MultimodalAttachment>[],
     this.plane = InferencePlane.dataPlane,
     this.provider,
     required this.questions,
@@ -1524,6 +1936,7 @@ class DecisionEvaluationRequest {
   final List<DecisionProvider> fallbackProviders;
   final String inputText;
   final String? modelName;
+  final List<MultimodalAttachment> multimodalRefs;
   final InferencePlane plane;
   final DecisionProvider? provider;
   final List<DecisionQuestionSpec> questions;
@@ -1539,6 +1952,7 @@ class DecisionEvaluationRequest {
       fallbackProviders: json['fallback_providers'] == null ? const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback] : (json['fallback_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       inputText: json['input_text'] as String,
       modelName: json['model_name'] as String?,
+      multimodalRefs: json['multimodal_refs'] == null ? const <MultimodalAttachment>[] : (json['multimodal_refs'] as List<dynamic>).map<MultimodalAttachment>((dynamic e) => MultimodalAttachment.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       plane: json['plane'] == null ? InferencePlane.dataPlane : InferencePlane.fromJson(json['plane'] as String),
       provider: json['provider'] == null ? null : DecisionProvider.fromJson(json['provider'] as String),
       questions: (json['questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -1556,6 +1970,7 @@ class DecisionEvaluationRequest {
       'fallback_providers': fallbackProviders.map((DecisionProvider e) => e.toJson()).toList(),
       'input_text': inputText,
       if (modelName case final v?) 'model_name': v,
+      'multimodal_refs': multimodalRefs.map((MultimodalAttachment e) => e.toJson()).toList(),
       'plane': plane.toJson(),
       if (provider case final v?) 'provider': v.toJson(),
       'questions': questions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
@@ -1572,6 +1987,7 @@ class DecisionEvaluationRequest {
     List<DecisionProvider>? fallbackProviders,
     String? inputText,
     Object? modelName = _unset,
+    List<MultimodalAttachment>? multimodalRefs,
     InferencePlane? plane,
     Object? provider = _unset,
     List<DecisionQuestionSpec>? questions,
@@ -1586,6 +2002,7 @@ class DecisionEvaluationRequest {
       fallbackProviders: fallbackProviders ?? this.fallbackProviders,
       inputText: inputText ?? this.inputText,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
+      multimodalRefs: multimodalRefs ?? this.multimodalRefs,
       plane: plane ?? this.plane,
       provider: identical(provider, _unset) ? this.provider : provider as DecisionProvider?,
       questions: questions ?? this.questions,
@@ -1604,6 +2021,7 @@ class DecisionEvaluationResponse {
     required this.cacheKeySha256,
     this.cached = false,
     this.fallbackTriggered = false,
+    this.globalScore,
     this.inputTokens = 0,
     required this.latencyMs,
     required this.modelUsed,
@@ -1617,6 +2035,7 @@ class DecisionEvaluationResponse {
   final String cacheKeySha256;
   final bool cached;
   final bool fallbackTriggered;
+  final GlobalDecisionScore? globalScore;
   final int inputTokens;
   final double latencyMs;
   final String modelUsed;
@@ -1631,6 +2050,7 @@ class DecisionEvaluationResponse {
       cacheKeySha256: json['cache_key_sha256'] as String,
       cached: json['cached'] as bool? ?? false,
       fallbackTriggered: json['fallback_triggered'] as bool? ?? false,
+      globalScore: json['global_score'] == null ? null : GlobalDecisionScore.fromJson(Map<String, dynamic>.from(json['global_score'] as Map<dynamic, dynamic>)),
       inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
       latencyMs: (json['latency_ms'] as num).toDouble(),
       modelUsed: json['model_used'] as String,
@@ -1647,6 +2067,7 @@ class DecisionEvaluationResponse {
       'cache_key_sha256': cacheKeySha256,
       'cached': cached,
       'fallback_triggered': fallbackTriggered,
+      if (globalScore case final v?) 'global_score': v.toJson(),
       'input_tokens': inputTokens,
       'latency_ms': latencyMs,
       'model_used': modelUsed,
@@ -1662,6 +2083,7 @@ class DecisionEvaluationResponse {
     String? cacheKeySha256,
     bool? cached,
     bool? fallbackTriggered,
+    Object? globalScore = _unset,
     int? inputTokens,
     double? latencyMs,
     String? modelUsed,
@@ -1675,6 +2097,7 @@ class DecisionEvaluationResponse {
       cacheKeySha256: cacheKeySha256 ?? this.cacheKeySha256,
       cached: cached ?? this.cached,
       fallbackTriggered: fallbackTriggered ?? this.fallbackTriggered,
+      globalScore: identical(globalScore, _unset) ? this.globalScore : globalScore as GlobalDecisionScore?,
       inputTokens: inputTokens ?? this.inputTokens,
       latencyMs: latencyMs ?? this.latencyMs,
       modelUsed: modelUsed ?? this.modelUsed,
@@ -1732,30 +2155,36 @@ class DecisionQuestionSpec {
   const DecisionQuestionSpec({
     this.choiceCriteria,
     required this.instructions,
+    this.label,
     this.noulFalseDescription,
     this.noulTrueDescription,
     required this.questionId,
     this.scoreCriteria,
     required this.type,
+    this.weight = 1.0,
   });
 
   final Map<String, String>? choiceCriteria;
   final String instructions;
+  final String? label;
   final String? noulFalseDescription;
   final String? noulTrueDescription;
   final String questionId;
   final List<String>? scoreCriteria;
   final DecisionQuestionType type;
+  final double weight;
 
   factory DecisionQuestionSpec.fromJson(Map<String, dynamic> json) {
     return DecisionQuestionSpec(
       choiceCriteria: json['choice_criteria'] == null ? null : (json['choice_criteria'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       instructions: json['instructions'] as String,
+      label: json['label'] as String?,
       noulFalseDescription: json['noul_false_description'] as String?,
       noulTrueDescription: json['noul_true_description'] as String?,
       questionId: json['question_id'] as String,
       scoreCriteria: json['score_criteria'] == null ? null : (json['score_criteria'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       type: DecisionQuestionType.fromJson(json['type'] as String),
+      weight: (json['weight'] as num?)?.toDouble() ?? 1.0,
     );
   }
 
@@ -1763,31 +2192,37 @@ class DecisionQuestionSpec {
     return <String, dynamic>{
       if (choiceCriteria case final v?) 'choice_criteria': v,
       'instructions': instructions,
+      if (label case final v?) 'label': v,
       if (noulFalseDescription case final v?) 'noul_false_description': v,
       if (noulTrueDescription case final v?) 'noul_true_description': v,
       'question_id': questionId,
       if (scoreCriteria case final v?) 'score_criteria': v,
       'type': type.toJson(),
+      'weight': weight,
     };
   }
 
   DecisionQuestionSpec copyWith({
     Object? choiceCriteria = _unset,
     String? instructions,
+    Object? label = _unset,
     Object? noulFalseDescription = _unset,
     Object? noulTrueDescription = _unset,
     String? questionId,
     Object? scoreCriteria = _unset,
     DecisionQuestionType? type,
+    double? weight,
   }) {
     return DecisionQuestionSpec(
       choiceCriteria: identical(choiceCriteria, _unset) ? this.choiceCriteria : choiceCriteria as Map<String, String>?,
       instructions: instructions ?? this.instructions,
+      label: identical(label, _unset) ? this.label : label as String?,
       noulFalseDescription: identical(noulFalseDescription, _unset) ? this.noulFalseDescription : noulFalseDescription as String?,
       noulTrueDescription: identical(noulTrueDescription, _unset) ? this.noulTrueDescription : noulTrueDescription as String?,
       questionId: questionId ?? this.questionId,
       scoreCriteria: identical(scoreCriteria, _unset) ? this.scoreCriteria : scoreCriteria as List<String>?,
       type: type ?? this.type,
+      weight: weight ?? this.weight,
     );
   }
 }
@@ -1839,37 +2274,55 @@ class DeleteResourceResponse {
   }
 }
 
-/// Styles Refero visual token configuration shared with Astro + Tailwind.
+/// Visual design token configuration shared across Control Plane, Astro, and ZIP exports.
 class DesignTokens {
   const DesignTokens({
     this.accentColor = '#10B981',
     this.backgroundColor = '#0B0F19',
+    this.borderColor = 'rgba(148, 163, 184, 0.22)',
     this.borderRadiusPx = 12,
+    this.colorScheme = ColorSchemeMode.dark,
+    this.customCssVars = const <String, String>{},
+    this.customDesignMd,
     this.fontBody = 'Inter',
     this.fontHeading = 'Inter',
+    this.mutedColor = '#94A3B8',
     this.primaryColor = '#2563EB',
     this.surfaceColor = '#111827',
+    this.textColor = '#F8FAFC',
     this.theme = StyleTheme.bento,
   });
 
   final String accentColor;
   final String backgroundColor;
+  final String borderColor;
   final int borderRadiusPx;
+  final ColorSchemeMode colorScheme;
+  final Map<String, String> customCssVars;
+  final String? customDesignMd;
   final String fontBody;
   final String fontHeading;
+  final String mutedColor;
   final String primaryColor;
   final String surfaceColor;
+  final String textColor;
   final StyleTheme theme;
 
   factory DesignTokens.fromJson(Map<String, dynamic> json) {
     return DesignTokens(
       accentColor: json['accent_color'] as String? ?? '#10B981',
       backgroundColor: json['background_color'] as String? ?? '#0B0F19',
+      borderColor: json['border_color'] as String? ?? 'rgba(148, 163, 184, 0.22)',
       borderRadiusPx: (json['border_radius_px'] as num?)?.toInt() ?? 12,
+      colorScheme: json['color_scheme'] == null ? ColorSchemeMode.dark : ColorSchemeMode.fromJson(json['color_scheme'] as String),
+      customCssVars: json['custom_css_vars'] == null ? const <String, String>{} : (json['custom_css_vars'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      customDesignMd: json['custom_design_md'] as String?,
       fontBody: json['font_body'] as String? ?? 'Inter',
       fontHeading: json['font_heading'] as String? ?? 'Inter',
+      mutedColor: json['muted_color'] as String? ?? '#94A3B8',
       primaryColor: json['primary_color'] as String? ?? '#2563EB',
       surfaceColor: json['surface_color'] as String? ?? '#111827',
+      textColor: json['text_color'] as String? ?? '#F8FAFC',
       theme: json['theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['theme'] as String),
     );
   }
@@ -1878,11 +2331,17 @@ class DesignTokens {
     return <String, dynamic>{
       'accent_color': accentColor,
       'background_color': backgroundColor,
+      'border_color': borderColor,
       'border_radius_px': borderRadiusPx,
+      'color_scheme': colorScheme.toJson(),
+      'custom_css_vars': customCssVars,
+      if (customDesignMd case final v?) 'custom_design_md': v,
       'font_body': fontBody,
       'font_heading': fontHeading,
+      'muted_color': mutedColor,
       'primary_color': primaryColor,
       'surface_color': surfaceColor,
+      'text_color': textColor,
       'theme': theme.toJson(),
     };
   }
@@ -1890,21 +2349,33 @@ class DesignTokens {
   DesignTokens copyWith({
     String? accentColor,
     String? backgroundColor,
+    String? borderColor,
     int? borderRadiusPx,
+    ColorSchemeMode? colorScheme,
+    Map<String, String>? customCssVars,
+    Object? customDesignMd = _unset,
     String? fontBody,
     String? fontHeading,
+    String? mutedColor,
     String? primaryColor,
     String? surfaceColor,
+    String? textColor,
     StyleTheme? theme,
   }) {
     return DesignTokens(
       accentColor: accentColor ?? this.accentColor,
       backgroundColor: backgroundColor ?? this.backgroundColor,
+      borderColor: borderColor ?? this.borderColor,
       borderRadiusPx: borderRadiusPx ?? this.borderRadiusPx,
+      colorScheme: colorScheme ?? this.colorScheme,
+      customCssVars: customCssVars ?? this.customCssVars,
+      customDesignMd: identical(customDesignMd, _unset) ? this.customDesignMd : customDesignMd as String?,
       fontBody: fontBody ?? this.fontBody,
       fontHeading: fontHeading ?? this.fontHeading,
+      mutedColor: mutedColor ?? this.mutedColor,
       primaryColor: primaryColor ?? this.primaryColor,
       surfaceColor: surfaceColor ?? this.surfaceColor,
+      textColor: textColor ?? this.textColor,
       theme: theme ?? this.theme,
     );
   }
@@ -1977,6 +2448,77 @@ class DiscoveredModelInfo {
       supportedEfforts: supportedEfforts ?? this.supportedEfforts,
       supportsDecision: supportsDecision ?? this.supportsDecision,
       supportsGenerative: supportsGenerative ?? this.supportsGenerative,
+    );
+  }
+}
+
+/// Summary returned by the single Cloud Scheduler periodic sync dispatcher.
+class DispatchSyncResponse {
+  const DispatchSyncResponse({
+    this.checkedSites = 0,
+    this.details = const <Map<String, dynamic>>[],
+    required this.dispatchedAt,
+    this.dueSections = 0,
+    this.failedSections = 0,
+    this.patchedSections = 0,
+    this.skippedRateLimited = 0,
+    this.skippedUnchanged = 0,
+  });
+
+  final int checkedSites;
+  final List<Map<String, dynamic>> details;
+  final DateTime dispatchedAt;
+  final int dueSections;
+  final int failedSections;
+  final int patchedSections;
+  final int skippedRateLimited;
+  final int skippedUnchanged;
+
+  factory DispatchSyncResponse.fromJson(Map<String, dynamic> json) {
+    return DispatchSyncResponse(
+      checkedSites: (json['checked_sites'] as num?)?.toInt() ?? 0,
+      details: json['details'] == null ? const <Map<String, dynamic>>[] : (json['details'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
+      dispatchedAt: DateTime.parse(json['dispatched_at'] as String),
+      dueSections: (json['due_sections'] as num?)?.toInt() ?? 0,
+      failedSections: (json['failed_sections'] as num?)?.toInt() ?? 0,
+      patchedSections: (json['patched_sections'] as num?)?.toInt() ?? 0,
+      skippedRateLimited: (json['skipped_rate_limited'] as num?)?.toInt() ?? 0,
+      skippedUnchanged: (json['skipped_unchanged'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'checked_sites': checkedSites,
+      'details': details,
+      'dispatched_at': dispatchedAt.toUtc().toIso8601String(),
+      'due_sections': dueSections,
+      'failed_sections': failedSections,
+      'patched_sections': patchedSections,
+      'skipped_rate_limited': skippedRateLimited,
+      'skipped_unchanged': skippedUnchanged,
+    };
+  }
+
+  DispatchSyncResponse copyWith({
+    int? checkedSites,
+    List<Map<String, dynamic>>? details,
+    DateTime? dispatchedAt,
+    int? dueSections,
+    int? failedSections,
+    int? patchedSections,
+    int? skippedRateLimited,
+    int? skippedUnchanged,
+  }) {
+    return DispatchSyncResponse(
+      checkedSites: checkedSites ?? this.checkedSites,
+      details: details ?? this.details,
+      dispatchedAt: dispatchedAt ?? this.dispatchedAt,
+      dueSections: dueSections ?? this.dueSections,
+      failedSections: failedSections ?? this.failedSections,
+      patchedSections: patchedSections ?? this.patchedSections,
+      skippedRateLimited: skippedRateLimited ?? this.skippedRateLimited,
+      skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
     );
   }
 }
@@ -2288,6 +2830,100 @@ class EndpointProbeResponse {
   }
 }
 
+/// Weighted decision criterion compiled for a System 1 Evaluator section.
+class EvaluatorCriterionSpec {
+  const EvaluatorCriterionSpec({
+    required this.question,
+    this.weight = 1.0,
+  });
+
+  final DecisionQuestionSpec question;
+  final double weight;
+
+  factory EvaluatorCriterionSpec.fromJson(Map<String, dynamic> json) {
+    return EvaluatorCriterionSpec(
+      question: DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(json['question'] as Map<dynamic, dynamic>)),
+      weight: (json['weight'] as num?)?.toDouble() ?? 1.0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'question': question.toJson(),
+      'weight': weight,
+    };
+  }
+
+  EvaluatorCriterionSpec copyWith({
+    DecisionQuestionSpec? question,
+    double? weight,
+  }) {
+    return EvaluatorCriterionSpec(
+      question: question ?? this.question,
+      weight: weight ?? this.weight,
+    );
+  }
+}
+
+/// System 1 Decision Evaluator configuration with stored context and global score.
+class EvaluatorSectionConfig {
+  const EvaluatorSectionConfig({
+    this.criteria = const <EvaluatorCriterionSpec>[],
+    this.decisionsPrompt = '',
+    this.passImagesAtRuntime = false,
+    this.sampleInputEn = '',
+    this.sampleInputEs = '',
+    this.storedReferenceSummary = '',
+  });
+
+  final List<EvaluatorCriterionSpec> criteria;
+  final String decisionsPrompt;
+  final bool passImagesAtRuntime;
+  final String sampleInputEn;
+  final String sampleInputEs;
+  final String storedReferenceSummary;
+
+  factory EvaluatorSectionConfig.fromJson(Map<String, dynamic> json) {
+    return EvaluatorSectionConfig(
+      criteria: json['criteria'] == null ? const <EvaluatorCriterionSpec>[] : (json['criteria'] as List<dynamic>).map<EvaluatorCriterionSpec>((dynamic e) => EvaluatorCriterionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      decisionsPrompt: json['decisions_prompt'] as String? ?? '',
+      passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
+      sampleInputEn: json['sample_input_en'] as String? ?? '',
+      sampleInputEs: json['sample_input_es'] as String? ?? '',
+      storedReferenceSummary: json['stored_reference_summary'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'criteria': criteria.map((EvaluatorCriterionSpec e) => e.toJson()).toList(),
+      'decisions_prompt': decisionsPrompt,
+      'pass_images_at_runtime': passImagesAtRuntime,
+      'sample_input_en': sampleInputEn,
+      'sample_input_es': sampleInputEs,
+      'stored_reference_summary': storedReferenceSummary,
+    };
+  }
+
+  EvaluatorSectionConfig copyWith({
+    List<EvaluatorCriterionSpec>? criteria,
+    String? decisionsPrompt,
+    bool? passImagesAtRuntime,
+    String? sampleInputEn,
+    String? sampleInputEs,
+    String? storedReferenceSummary,
+  }) {
+    return EvaluatorSectionConfig(
+      criteria: criteria ?? this.criteria,
+      decisionsPrompt: decisionsPrompt ?? this.decisionsPrompt,
+      passImagesAtRuntime: passImagesAtRuntime ?? this.passImagesAtRuntime,
+      sampleInputEn: sampleInputEn ?? this.sampleInputEn,
+      sampleInputEs: sampleInputEs ?? this.sampleInputEs,
+      storedReferenceSummary: storedReferenceSummary ?? this.storedReferenceSummary,
+    );
+  }
+}
+
 /// Static export and deployment target flags.
 class ExportConfig {
   const ExportConfig({
@@ -2445,6 +3081,7 @@ class GenerativeSynthesisRequest {
     this.maxOutputTokens = 1024,
     this.modelName,
     this.modelTier = ModelTier.low,
+    this.multimodalRefs = const <MultimodalAttachment>[],
     this.plane = InferencePlane.dataPlane,
     required this.prompt,
     this.provider,
@@ -2468,6 +3105,7 @@ class GenerativeSynthesisRequest {
   final int maxOutputTokens;
   final String? modelName;
   final ModelTier modelTier;
+  final List<MultimodalAttachment> multimodalRefs;
   final InferencePlane plane;
   final String prompt;
   final GenerativeProvider? provider;
@@ -2492,6 +3130,7 @@ class GenerativeSynthesisRequest {
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
       modelName: json['model_name'] as String?,
       modelTier: json['model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['model_tier'] as String),
+      multimodalRefs: json['multimodal_refs'] == null ? const <MultimodalAttachment>[] : (json['multimodal_refs'] as List<dynamic>).map<MultimodalAttachment>((dynamic e) => MultimodalAttachment.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       plane: json['plane'] == null ? InferencePlane.dataPlane : InferencePlane.fromJson(json['plane'] as String),
       prompt: json['prompt'] as String,
       provider: json['provider'] == null ? null : GenerativeProvider.fromJson(json['provider'] as String),
@@ -2518,6 +3157,7 @@ class GenerativeSynthesisRequest {
       'max_output_tokens': maxOutputTokens,
       if (modelName case final v?) 'model_name': v,
       'model_tier': modelTier.toJson(),
+      'multimodal_refs': multimodalRefs.map((MultimodalAttachment e) => e.toJson()).toList(),
       'plane': plane.toJson(),
       'prompt': prompt,
       if (provider case final v?) 'provider': v.toJson(),
@@ -2543,6 +3183,7 @@ class GenerativeSynthesisRequest {
     int? maxOutputTokens,
     Object? modelName = _unset,
     ModelTier? modelTier,
+    List<MultimodalAttachment>? multimodalRefs,
     InferencePlane? plane,
     String? prompt,
     Object? provider = _unset,
@@ -2566,6 +3207,7 @@ class GenerativeSynthesisRequest {
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       modelTier: modelTier ?? this.modelTier,
+      multimodalRefs: multimodalRefs ?? this.multimodalRefs,
       plane: plane ?? this.plane,
       prompt: prompt ?? this.prompt,
       provider: identical(provider, _unset) ? this.provider : provider as GenerativeProvider?,
@@ -2673,6 +3315,59 @@ class GenerativeSynthesisResponse {
   }
 }
 
+/// Weighted global evaluation score computed across all Decision criteria.
+class GlobalDecisionScore {
+  const GlobalDecisionScore({
+    required this.criteriaCount,
+    required this.percentage,
+    required this.semaphore,
+    required this.totalWeight,
+    required this.weightedScore,
+  });
+
+  final int criteriaCount;
+  final int percentage;
+  final SemaphoreLevel semaphore;
+  final double totalWeight;
+  final double weightedScore;
+
+  factory GlobalDecisionScore.fromJson(Map<String, dynamic> json) {
+    return GlobalDecisionScore(
+      criteriaCount: (json['criteria_count'] as num).toInt(),
+      percentage: (json['percentage'] as num).toInt(),
+      semaphore: SemaphoreLevel.fromJson(json['semaphore'] as String),
+      totalWeight: (json['total_weight'] as num).toDouble(),
+      weightedScore: (json['weighted_score'] as num).toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'criteria_count': criteriaCount,
+      'percentage': percentage,
+      'semaphore': semaphore.toJson(),
+      'total_weight': totalWeight,
+      'weighted_score': weightedScore,
+    };
+  }
+
+  GlobalDecisionScore copyWith({
+    int? criteriaCount,
+    int? percentage,
+    SemaphoreLevel? semaphore,
+    double? totalWeight,
+    double? weightedScore,
+  }) {
+    return GlobalDecisionScore(
+      criteriaCount: criteriaCount ?? this.criteriaCount,
+      percentage: percentage ?? this.percentage,
+      semaphore: semaphore ?? this.semaphore,
+      totalWeight: totalWeight ?? this.totalWeight,
+      weightedScore: weightedScore ?? this.weightedScore,
+    );
+  }
+}
+
 class HTTPValidationError {
   const HTTPValidationError({
     this.detail = const <ValidationError>[],
@@ -2697,6 +3392,326 @@ class HTTPValidationError {
   }) {
     return HTTPValidationError(
       detail: detail ?? this.detail,
+    );
+  }
+}
+
+/// Hard execution limits preventing runaway multi-call loops or timeouts.
+class HarnessBudgetLimits {
+  const HarnessBudgetLimits({
+    this.maxDurationSeconds = 600,
+    this.maxRepairAttempts = 2,
+    this.maxSteps = 12,
+    this.maxTotalTokens = 120000,
+  });
+
+  final int maxDurationSeconds;
+  final int maxRepairAttempts;
+  final int maxSteps;
+  final int maxTotalTokens;
+
+  factory HarnessBudgetLimits.fromJson(Map<String, dynamic> json) {
+    return HarnessBudgetLimits(
+      maxDurationSeconds: (json['max_duration_seconds'] as num?)?.toInt() ?? 600,
+      maxRepairAttempts: (json['max_repair_attempts'] as num?)?.toInt() ?? 2,
+      maxSteps: (json['max_steps'] as num?)?.toInt() ?? 12,
+      maxTotalTokens: (json['max_total_tokens'] as num?)?.toInt() ?? 120000,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'max_duration_seconds': maxDurationSeconds,
+      'max_repair_attempts': maxRepairAttempts,
+      'max_steps': maxSteps,
+      'max_total_tokens': maxTotalTokens,
+    };
+  }
+
+  HarnessBudgetLimits copyWith({
+    int? maxDurationSeconds,
+    int? maxRepairAttempts,
+    int? maxSteps,
+    int? maxTotalTokens,
+  }) {
+    return HarnessBudgetLimits(
+      maxDurationSeconds: maxDurationSeconds ?? this.maxDurationSeconds,
+      maxRepairAttempts: maxRepairAttempts ?? this.maxRepairAttempts,
+      maxSteps: maxSteps ?? this.maxSteps,
+      maxTotalTokens: maxTotalTokens ?? this.maxTotalTokens,
+    );
+  }
+}
+
+/// Launch or resume a multi-step SSE agentic harness execution for a SiteBlueprint.
+class HarnessExecuteRequest {
+  const HarnessExecuteRequest({
+    required this.blueprint,
+    this.customDomain,
+    this.resumeFromRunId,
+    this.resumeFromStep,
+  });
+
+  final SiteBlueprint blueprint;
+  final String? customDomain;
+  final String? resumeFromRunId;
+  final int? resumeFromStep;
+
+  factory HarnessExecuteRequest.fromJson(Map<String, dynamic> json) {
+    return HarnessExecuteRequest(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+      customDomain: json['custom_domain'] as String?,
+      resumeFromRunId: json['resume_from_run_id'] as String?,
+      resumeFromStep: (json['resume_from_step'] as num?)?.toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+      if (customDomain case final v?) 'custom_domain': v,
+      if (resumeFromRunId case final v?) 'resume_from_run_id': v,
+      if (resumeFromStep case final v?) 'resume_from_step': v,
+    };
+  }
+
+  HarnessExecuteRequest copyWith({
+    SiteBlueprint? blueprint,
+    Object? customDomain = _unset,
+    Object? resumeFromRunId = _unset,
+    Object? resumeFromStep = _unset,
+  }) {
+    return HarnessExecuteRequest(
+      blueprint: blueprint ?? this.blueprint,
+      customDomain: identical(customDomain, _unset) ? this.customDomain : customDomain as String?,
+      resumeFromRunId: identical(resumeFromRunId, _unset) ? this.resumeFromRunId : resumeFromRunId as String?,
+      resumeFromStep: identical(resumeFromStep, _unset) ? this.resumeFromStep : resumeFromStep as int?,
+    );
+  }
+}
+
+/// Persisted checkpointed execution record for resuming or auditing harness runs.
+class HarnessRunRecord {
+  const HarnessRunRecord({
+    required this.blueprintId,
+    this.checkpointState = const <String, dynamic>{},
+    this.currentStep = 0,
+    this.errorMessage,
+    this.events = const <HarnessTraceEvent>[],
+    this.finishedAt,
+    this.lastCompletedStep = -1,
+    this.resumableFromStep,
+    required this.runId,
+    required this.siteId,
+    required this.startedAt,
+    this.status = HarnessRunStatus.running,
+    this.totalInputTokens = 0,
+    this.totalOutputTokens = 0,
+    this.totalStepsEstimate = 7,
+    required this.updatedAt,
+  });
+
+  final String blueprintId;
+  final Map<String, dynamic> checkpointState;
+  final int currentStep;
+  final String? errorMessage;
+  final List<HarnessTraceEvent> events;
+  final DateTime? finishedAt;
+  final int lastCompletedStep;
+  final int? resumableFromStep;
+  final String runId;
+  final String siteId;
+  final DateTime startedAt;
+  final HarnessRunStatus status;
+  final int totalInputTokens;
+  final int totalOutputTokens;
+  final int totalStepsEstimate;
+  final DateTime updatedAt;
+
+  factory HarnessRunRecord.fromJson(Map<String, dynamic> json) {
+    return HarnessRunRecord(
+      blueprintId: json['blueprint_id'] as String,
+      checkpointState: json['checkpoint_state'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['checkpoint_state'] as Map<dynamic, dynamic>),
+      currentStep: (json['current_step'] as num?)?.toInt() ?? 0,
+      errorMessage: json['error_message'] as String?,
+      events: json['events'] == null ? const <HarnessTraceEvent>[] : (json['events'] as List<dynamic>).map<HarnessTraceEvent>((dynamic e) => HarnessTraceEvent.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      finishedAt: json['finished_at'] == null ? null : DateTime.parse(json['finished_at'] as String),
+      lastCompletedStep: (json['last_completed_step'] as num?)?.toInt() ?? -1,
+      resumableFromStep: (json['resumable_from_step'] as num?)?.toInt(),
+      runId: json['run_id'] as String,
+      siteId: json['site_id'] as String,
+      startedAt: DateTime.parse(json['started_at'] as String),
+      status: json['status'] == null ? HarnessRunStatus.running : HarnessRunStatus.fromJson(json['status'] as String),
+      totalInputTokens: (json['total_input_tokens'] as num?)?.toInt() ?? 0,
+      totalOutputTokens: (json['total_output_tokens'] as num?)?.toInt() ?? 0,
+      totalStepsEstimate: (json['total_steps_estimate'] as num?)?.toInt() ?? 7,
+      updatedAt: DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint_id': blueprintId,
+      'checkpoint_state': checkpointState,
+      'current_step': currentStep,
+      if (errorMessage case final v?) 'error_message': v,
+      'events': events.map((HarnessTraceEvent e) => e.toJson()).toList(),
+      if (finishedAt case final v?) 'finished_at': v.toUtc().toIso8601String(),
+      'last_completed_step': lastCompletedStep,
+      if (resumableFromStep case final v?) 'resumable_from_step': v,
+      'run_id': runId,
+      'site_id': siteId,
+      'started_at': startedAt.toUtc().toIso8601String(),
+      'status': status.toJson(),
+      'total_input_tokens': totalInputTokens,
+      'total_output_tokens': totalOutputTokens,
+      'total_steps_estimate': totalStepsEstimate,
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+    };
+  }
+
+  HarnessRunRecord copyWith({
+    String? blueprintId,
+    Map<String, dynamic>? checkpointState,
+    int? currentStep,
+    Object? errorMessage = _unset,
+    List<HarnessTraceEvent>? events,
+    Object? finishedAt = _unset,
+    int? lastCompletedStep,
+    Object? resumableFromStep = _unset,
+    String? runId,
+    String? siteId,
+    DateTime? startedAt,
+    HarnessRunStatus? status,
+    int? totalInputTokens,
+    int? totalOutputTokens,
+    int? totalStepsEstimate,
+    DateTime? updatedAt,
+  }) {
+    return HarnessRunRecord(
+      blueprintId: blueprintId ?? this.blueprintId,
+      checkpointState: checkpointState ?? this.checkpointState,
+      currentStep: currentStep ?? this.currentStep,
+      errorMessage: identical(errorMessage, _unset) ? this.errorMessage : errorMessage as String?,
+      events: events ?? this.events,
+      finishedAt: identical(finishedAt, _unset) ? this.finishedAt : finishedAt as DateTime?,
+      lastCompletedStep: lastCompletedStep ?? this.lastCompletedStep,
+      resumableFromStep: identical(resumableFromStep, _unset) ? this.resumableFromStep : resumableFromStep as int?,
+      runId: runId ?? this.runId,
+      siteId: siteId ?? this.siteId,
+      startedAt: startedAt ?? this.startedAt,
+      status: status ?? this.status,
+      totalInputTokens: totalInputTokens ?? this.totalInputTokens,
+      totalOutputTokens: totalOutputTokens ?? this.totalOutputTokens,
+      totalStepsEstimate: totalStepsEstimate ?? this.totalStepsEstimate,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+}
+
+/// Single real-time SSE trace event emitted by the Control Plane agentic harness.
+class HarnessTraceEvent {
+  const HarnessTraceEvent({
+    this.details = const <String, dynamic>{},
+    required this.eventId,
+    this.inputTokens = 0,
+    required this.kind,
+    this.latencyMs = 0.0,
+    this.message = '',
+    this.modelName,
+    this.outputTokens = 0,
+    this.provider,
+    required this.runId,
+    required this.seq,
+    this.stepIndex = 0,
+    this.stepName = '',
+    required this.timestamp,
+  });
+
+  final Map<String, dynamic> details;
+  final String eventId;
+  final int inputTokens;
+  final HarnessEventKind kind;
+  final double latencyMs;
+  final String message;
+  final String? modelName;
+  final int outputTokens;
+  final String? provider;
+  final String runId;
+  final int seq;
+  final int stepIndex;
+  final String stepName;
+  final DateTime timestamp;
+
+  factory HarnessTraceEvent.fromJson(Map<String, dynamic> json) {
+    return HarnessTraceEvent(
+      details: json['details'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['details'] as Map<dynamic, dynamic>),
+      eventId: json['event_id'] as String,
+      inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
+      kind: HarnessEventKind.fromJson(json['kind'] as String),
+      latencyMs: (json['latency_ms'] as num?)?.toDouble() ?? 0.0,
+      message: json['message'] as String? ?? '',
+      modelName: json['model_name'] as String?,
+      outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
+      provider: json['provider'] as String?,
+      runId: json['run_id'] as String,
+      seq: (json['seq'] as num).toInt(),
+      stepIndex: (json['step_index'] as num?)?.toInt() ?? 0,
+      stepName: json['step_name'] as String? ?? '',
+      timestamp: DateTime.parse(json['timestamp'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'details': details,
+      'event_id': eventId,
+      'input_tokens': inputTokens,
+      'kind': kind.toJson(),
+      'latency_ms': latencyMs,
+      'message': message,
+      if (modelName case final v?) 'model_name': v,
+      'output_tokens': outputTokens,
+      if (provider case final v?) 'provider': v,
+      'run_id': runId,
+      'seq': seq,
+      'step_index': stepIndex,
+      'step_name': stepName,
+      'timestamp': timestamp.toUtc().toIso8601String(),
+    };
+  }
+
+  HarnessTraceEvent copyWith({
+    Map<String, dynamic>? details,
+    String? eventId,
+    int? inputTokens,
+    HarnessEventKind? kind,
+    double? latencyMs,
+    String? message,
+    Object? modelName = _unset,
+    int? outputTokens,
+    Object? provider = _unset,
+    String? runId,
+    int? seq,
+    int? stepIndex,
+    String? stepName,
+    DateTime? timestamp,
+  }) {
+    return HarnessTraceEvent(
+      details: details ?? this.details,
+      eventId: eventId ?? this.eventId,
+      inputTokens: inputTokens ?? this.inputTokens,
+      kind: kind ?? this.kind,
+      latencyMs: latencyMs ?? this.latencyMs,
+      message: message ?? this.message,
+      modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
+      outputTokens: outputTokens ?? this.outputTokens,
+      provider: identical(provider, _unset) ? this.provider : provider as String?,
+      runId: runId ?? this.runId,
+      seq: seq ?? this.seq,
+      stepIndex: stepIndex ?? this.stepIndex,
+      stepName: stepName ?? this.stepName,
+      timestamp: timestamp ?? this.timestamp,
     );
   }
 }
@@ -2788,15 +3803,23 @@ class InferenceBinding {
     this.decisionQuestions = const <DecisionQuestionSpec>[],
     required this.engineType,
     this.fallback = const FallbackPolicy(),
+    this.guardrailConnectionId,
+    this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
+    this.guardrailSystem1Enabled = true,
     this.maxOutputTokens = 1024,
     required this.modelName,
     this.modelTier = ModelTier.low,
+    this.passImagesAtRuntime = false,
     this.plane = InferencePlane.dataPlane,
     required this.primaryProvider,
     this.ragCollection,
     this.rateLimit = const RateLimitPolicy(),
     this.reasoningEffort,
+    this.referenceContextText,
+    this.referenceImages = const <MultimodalAttachment>[],
+    this.sectionId,
     this.systemInstructions,
+    this.taskGuardrailInstructions,
     this.temperature = 0.2,
     this.topK = 4,
     this.useVertexAi = false,
@@ -2810,15 +3833,23 @@ class InferenceBinding {
   final List<DecisionQuestionSpec> decisionQuestions;
   final InferenceEngineType engineType;
   final FallbackPolicy fallback;
+  final String? guardrailConnectionId;
+  final GuardrailFailurePolicy guardrailFailurePolicy;
+  final bool guardrailSystem1Enabled;
   final int maxOutputTokens;
   final String modelName;
   final ModelTier modelTier;
+  final bool passImagesAtRuntime;
   final InferencePlane plane;
   final String primaryProvider;
   final String? ragCollection;
   final RateLimitPolicy rateLimit;
   final ReasoningEffort? reasoningEffort;
+  final String? referenceContextText;
+  final List<MultimodalAttachment> referenceImages;
+  final String? sectionId;
   final String? systemInstructions;
+  final String? taskGuardrailInstructions;
   final double temperature;
   final int topK;
   final bool useVertexAi;
@@ -2833,15 +3864,23 @@ class InferenceBinding {
       decisionQuestions: json['decision_questions'] == null ? const <DecisionQuestionSpec>[] : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
       fallback: json['fallback'] == null ? const FallbackPolicy() : FallbackPolicy.fromJson(Map<String, dynamic>.from(json['fallback'] as Map<dynamic, dynamic>)),
+      guardrailConnectionId: json['guardrail_connection_id'] as String?,
+      guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
+      guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
       modelName: json['model_name'] as String,
       modelTier: json['model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['model_tier'] as String),
+      passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
       plane: json['plane'] == null ? InferencePlane.dataPlane : InferencePlane.fromJson(json['plane'] as String),
       primaryProvider: json['primary_provider'] as String,
       ragCollection: json['rag_collection'] as String?,
       rateLimit: json['rate_limit'] == null ? const RateLimitPolicy() : RateLimitPolicy.fromJson(Map<String, dynamic>.from(json['rate_limit'] as Map<dynamic, dynamic>)),
       reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
+      referenceContextText: json['reference_context_text'] as String?,
+      referenceImages: json['reference_images'] == null ? const <MultimodalAttachment>[] : (json['reference_images'] as List<dynamic>).map<MultimodalAttachment>((dynamic e) => MultimodalAttachment.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      sectionId: json['section_id'] as String?,
       systemInstructions: json['system_instructions'] as String?,
+      taskGuardrailInstructions: json['task_guardrail_instructions'] as String?,
       temperature: (json['temperature'] as num?)?.toDouble() ?? 0.2,
       topK: (json['top_k'] as num?)?.toInt() ?? 4,
       useVertexAi: json['use_vertex_ai'] as bool? ?? false,
@@ -2858,15 +3897,23 @@ class InferenceBinding {
       'decision_questions': decisionQuestions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'engine_type': engineType.toJson(),
       'fallback': fallback.toJson(),
+      if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
+      'guardrail_failure_policy': guardrailFailurePolicy.toJson(),
+      'guardrail_system1_enabled': guardrailSystem1Enabled,
       'max_output_tokens': maxOutputTokens,
       'model_name': modelName,
       'model_tier': modelTier.toJson(),
+      'pass_images_at_runtime': passImagesAtRuntime,
       'plane': plane.toJson(),
       'primary_provider': primaryProvider,
       if (ragCollection case final v?) 'rag_collection': v,
       'rate_limit': rateLimit.toJson(),
       if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
+      if (referenceContextText case final v?) 'reference_context_text': v,
+      'reference_images': referenceImages.map((MultimodalAttachment e) => e.toJson()).toList(),
+      if (sectionId case final v?) 'section_id': v,
       if (systemInstructions case final v?) 'system_instructions': v,
+      if (taskGuardrailInstructions case final v?) 'task_guardrail_instructions': v,
       'temperature': temperature,
       'top_k': topK,
       'use_vertex_ai': useVertexAi,
@@ -2882,15 +3929,23 @@ class InferenceBinding {
     List<DecisionQuestionSpec>? decisionQuestions,
     InferenceEngineType? engineType,
     FallbackPolicy? fallback,
+    Object? guardrailConnectionId = _unset,
+    GuardrailFailurePolicy? guardrailFailurePolicy,
+    bool? guardrailSystem1Enabled,
     int? maxOutputTokens,
     String? modelName,
     ModelTier? modelTier,
+    bool? passImagesAtRuntime,
     InferencePlane? plane,
     String? primaryProvider,
     Object? ragCollection = _unset,
     RateLimitPolicy? rateLimit,
     Object? reasoningEffort = _unset,
+    Object? referenceContextText = _unset,
+    List<MultimodalAttachment>? referenceImages,
+    Object? sectionId = _unset,
     Object? systemInstructions = _unset,
+    Object? taskGuardrailInstructions = _unset,
     double? temperature,
     int? topK,
     bool? useVertexAi,
@@ -2904,15 +3959,23 @@ class InferenceBinding {
       decisionQuestions: decisionQuestions ?? this.decisionQuestions,
       engineType: engineType ?? this.engineType,
       fallback: fallback ?? this.fallback,
+      guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
+      guardrailFailurePolicy: guardrailFailurePolicy ?? this.guardrailFailurePolicy,
+      guardrailSystem1Enabled: guardrailSystem1Enabled ?? this.guardrailSystem1Enabled,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       modelName: modelName ?? this.modelName,
       modelTier: modelTier ?? this.modelTier,
+      passImagesAtRuntime: passImagesAtRuntime ?? this.passImagesAtRuntime,
       plane: plane ?? this.plane,
       primaryProvider: primaryProvider ?? this.primaryProvider,
       ragCollection: identical(ragCollection, _unset) ? this.ragCollection : ragCollection as String?,
       rateLimit: rateLimit ?? this.rateLimit,
       reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
+      referenceContextText: identical(referenceContextText, _unset) ? this.referenceContextText : referenceContextText as String?,
+      referenceImages: referenceImages ?? this.referenceImages,
+      sectionId: identical(sectionId, _unset) ? this.sectionId : sectionId as String?,
       systemInstructions: identical(systemInstructions, _unset) ? this.systemInstructions : systemInstructions as String?,
+      taskGuardrailInstructions: identical(taskGuardrailInstructions, _unset) ? this.taskGuardrailInstructions : taskGuardrailInstructions as String?,
       temperature: temperature ?? this.temperature,
       topK: topK ?? this.topK,
       useVertexAi: useVertexAi ?? this.useVertexAi,
@@ -3075,6 +4138,82 @@ class ListPlansResponse {
   }
 }
 
+/// Persisted agentic harness run history.
+class ListRunsResponse {
+  const ListRunsResponse({
+    this.runs = const <HarnessRunRecord>[],
+    required this.total,
+  });
+
+  final List<HarnessRunRecord> runs;
+  final int total;
+
+  factory ListRunsResponse.fromJson(Map<String, dynamic> json) {
+    return ListRunsResponse(
+      runs: json['runs'] == null ? const <HarnessRunRecord>[] : (json['runs'] as List<dynamic>).map<HarnessRunRecord>((dynamic e) => HarnessRunRecord.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'runs': runs.map((HarnessRunRecord e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  ListRunsResponse copyWith({
+    List<HarnessRunRecord>? runs,
+    int? total,
+  }) {
+    return ListRunsResponse(
+      runs: runs ?? this.runs,
+      total: total ?? this.total,
+    );
+  }
+}
+
+/// Version snapshot catalog for a published website.
+class ListSiteVersionsResponse {
+  const ListSiteVersionsResponse({
+    this.activeVersion,
+    required this.siteId,
+    this.versions = const <SiteVersionSummary>[],
+  });
+
+  final int? activeVersion;
+  final String siteId;
+  final List<SiteVersionSummary> versions;
+
+  factory ListSiteVersionsResponse.fromJson(Map<String, dynamic> json) {
+    return ListSiteVersionsResponse(
+      activeVersion: (json['active_version'] as num?)?.toInt(),
+      siteId: json['site_id'] as String,
+      versions: json['versions'] == null ? const <SiteVersionSummary>[] : (json['versions'] as List<dynamic>).map<SiteVersionSummary>((dynamic e) => SiteVersionSummary.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (activeVersion case final v?) 'active_version': v,
+      'site_id': siteId,
+      'versions': versions.map((SiteVersionSummary e) => e.toJson()).toList(),
+    };
+  }
+
+  ListSiteVersionsResponse copyWith({
+    Object? activeVersion = _unset,
+    String? siteId,
+    List<SiteVersionSummary>? versions,
+  }) {
+    return ListSiteVersionsResponse(
+      activeVersion: identical(activeVersion, _unset) ? this.activeVersion : activeVersion as int?,
+      siteId: siteId ?? this.siteId,
+      versions: versions ?? this.versions,
+    );
+  }
+}
+
 /// Paginated list of managed websites.
 class ListSitesResponse {
   const ListSitesResponse({
@@ -3175,6 +4314,142 @@ class MediaAssetRef {
   }
 }
 
+/// Image reference attached to Control Plane prompts or optional Data Plane runtime.
+class MultimodalAttachment {
+  const MultimodalAttachment({
+    this.altText = '',
+    this.cdnUrl,
+    this.gcsObjectPath,
+    this.inlineBase64,
+    required this.mimeType,
+    required this.sourceId,
+  });
+
+  final String altText;
+  final String? cdnUrl;
+  final String? gcsObjectPath;
+  final String? inlineBase64;
+  final String mimeType;
+  final String sourceId;
+
+  factory MultimodalAttachment.fromJson(Map<String, dynamic> json) {
+    return MultimodalAttachment(
+      altText: json['alt_text'] as String? ?? '',
+      cdnUrl: json['cdn_url'] as String?,
+      gcsObjectPath: json['gcs_object_path'] as String?,
+      inlineBase64: json['inline_base64'] as String?,
+      mimeType: json['mime_type'] as String,
+      sourceId: json['source_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'alt_text': altText,
+      if (cdnUrl case final v?) 'cdn_url': v,
+      if (gcsObjectPath case final v?) 'gcs_object_path': v,
+      if (inlineBase64 case final v?) 'inline_base64': v,
+      'mime_type': mimeType,
+      'source_id': sourceId,
+    };
+  }
+
+  MultimodalAttachment copyWith({
+    String? altText,
+    Object? cdnUrl = _unset,
+    Object? gcsObjectPath = _unset,
+    Object? inlineBase64 = _unset,
+    String? mimeType,
+    String? sourceId,
+  }) {
+    return MultimodalAttachment(
+      altText: altText ?? this.altText,
+      cdnUrl: identical(cdnUrl, _unset) ? this.cdnUrl : cdnUrl as String?,
+      gcsObjectPath: identical(gcsObjectPath, _unset) ? this.gcsObjectPath : gcsObjectPath as String?,
+      inlineBase64: identical(inlineBase64, _unset) ? this.inlineBase64 : inlineBase64 as String?,
+      mimeType: mimeType ?? this.mimeType,
+      sourceId: sourceId ?? this.sourceId,
+    );
+  }
+}
+
+/// Hybrid rendered block: sanitized free HTML/CSS, special React slot, or CSP sandbox iframe.
+class PageBlockSpec {
+  const PageBlockSpec({
+    required this.blockId,
+    this.component,
+    this.htmlI18n = const <String, String>{},
+    required this.kind,
+    required this.order,
+    this.sandboxIframe,
+    this.scopedCss = '',
+    this.slotSectionId,
+    this.sourceSectionId,
+  });
+
+  final String blockId;
+  final ComponentSpec? component;
+  final Map<String, String> htmlI18n;
+  final PageBlockKind kind;
+  final int order;
+  final SandboxIframeConfig? sandboxIframe;
+  final String scopedCss;
+  final String? slotSectionId;
+  final String? sourceSectionId;
+
+  factory PageBlockSpec.fromJson(Map<String, dynamic> json) {
+    return PageBlockSpec(
+      blockId: json['block_id'] as String,
+      component: json['component'] == null ? null : ComponentSpec.fromJson(Map<String, dynamic>.from(json['component'] as Map<dynamic, dynamic>)),
+      htmlI18n: json['html_i18n'] == null ? const <String, String>{} : (json['html_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      kind: PageBlockKind.fromJson(json['kind'] as String),
+      order: (json['order'] as num).toInt(),
+      sandboxIframe: json['sandbox_iframe'] == null ? null : SandboxIframeConfig.fromJson(Map<String, dynamic>.from(json['sandbox_iframe'] as Map<dynamic, dynamic>)),
+      scopedCss: json['scoped_css'] as String? ?? '',
+      slotSectionId: json['slot_section_id'] as String?,
+      sourceSectionId: json['source_section_id'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'block_id': blockId,
+      if (component case final v?) 'component': v.toJson(),
+      'html_i18n': htmlI18n,
+      'kind': kind.toJson(),
+      'order': order,
+      if (sandboxIframe case final v?) 'sandbox_iframe': v.toJson(),
+      'scoped_css': scopedCss,
+      if (slotSectionId case final v?) 'slot_section_id': v,
+      if (sourceSectionId case final v?) 'source_section_id': v,
+    };
+  }
+
+  PageBlockSpec copyWith({
+    String? blockId,
+    Object? component = _unset,
+    Map<String, String>? htmlI18n,
+    PageBlockKind? kind,
+    int? order,
+    Object? sandboxIframe = _unset,
+    String? scopedCss,
+    Object? slotSectionId = _unset,
+    Object? sourceSectionId = _unset,
+  }) {
+    return PageBlockSpec(
+      blockId: blockId ?? this.blockId,
+      component: identical(component, _unset) ? this.component : component as ComponentSpec?,
+      htmlI18n: htmlI18n ?? this.htmlI18n,
+      kind: kind ?? this.kind,
+      order: order ?? this.order,
+      sandboxIframe: identical(sandboxIframe, _unset) ? this.sandboxIframe : sandboxIframe as SandboxIframeConfig?,
+      scopedCss: scopedCss ?? this.scopedCss,
+      slotSectionId: identical(slotSectionId, _unset) ? this.slotSectionId : slotSectionId as String?,
+      sourceSectionId: identical(sourceSectionId, _unset) ? this.sourceSectionId : sourceSectionId as String?,
+    );
+  }
+}
+
 /// Rendered page section with localized titles and validated components.
 class PageSectionSpec {
   const PageSectionSpec({
@@ -3231,6 +4506,7 @@ class PageSectionSpec {
 /// Routeable page within a published site.
 class PageSpec {
   const PageSpec({
+    this.blocks = const <PageBlockSpec>[],
     required this.metaDescriptionI18n,
     required this.pageId,
     this.sections = const <PageSectionSpec>[],
@@ -3238,6 +4514,7 @@ class PageSpec {
     required this.titleI18n,
   });
 
+  final List<PageBlockSpec> blocks;
   final Map<String, String> metaDescriptionI18n;
   final String pageId;
   final List<PageSectionSpec> sections;
@@ -3246,6 +4523,7 @@ class PageSpec {
 
   factory PageSpec.fromJson(Map<String, dynamic> json) {
     return PageSpec(
+      blocks: json['blocks'] == null ? const <PageBlockSpec>[] : (json['blocks'] as List<dynamic>).map<PageBlockSpec>((dynamic e) => PageBlockSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       metaDescriptionI18n: (json['meta_description_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       pageId: json['page_id'] as String,
       sections: json['sections'] == null ? const <PageSectionSpec>[] : (json['sections'] as List<dynamic>).map<PageSectionSpec>((dynamic e) => PageSectionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -3256,6 +4534,7 @@ class PageSpec {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'blocks': blocks.map((PageBlockSpec e) => e.toJson()).toList(),
       'meta_description_i18n': metaDescriptionI18n,
       'page_id': pageId,
       'sections': sections.map((PageSectionSpec e) => e.toJson()).toList(),
@@ -3265,6 +4544,7 @@ class PageSpec {
   }
 
   PageSpec copyWith({
+    List<PageBlockSpec>? blocks,
     Map<String, String>? metaDescriptionI18n,
     String? pageId,
     List<PageSectionSpec>? sections,
@@ -3272,11 +4552,88 @@ class PageSpec {
     Map<String, String>? titleI18n,
   }) {
     return PageSpec(
+      blocks: blocks ?? this.blocks,
       metaDescriptionI18n: metaDescriptionI18n ?? this.metaDescriptionI18n,
       pageId: pageId ?? this.pageId,
       sections: sections ?? this.sections,
       slug: slug ?? this.slug,
       titleI18n: titleI18n ?? this.titleI18n,
+    );
+  }
+}
+
+/// Input payload to parse a DESIGN.md or CSS tokens snippet into DesignTokens.
+class ParseDesignMdRequest {
+  const ParseDesignMdRequest({
+    this.baseTheme = StyleTheme.bento,
+    required this.rawMarkdown,
+  });
+
+  final StyleTheme baseTheme;
+  final String rawMarkdown;
+
+  factory ParseDesignMdRequest.fromJson(Map<String, dynamic> json) {
+    return ParseDesignMdRequest(
+      baseTheme: json['base_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['base_theme'] as String),
+      rawMarkdown: json['raw_markdown'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'base_theme': baseTheme.toJson(),
+      'raw_markdown': rawMarkdown,
+    };
+  }
+
+  ParseDesignMdRequest copyWith({
+    StyleTheme? baseTheme,
+    String? rawMarkdown,
+  }) {
+    return ParseDesignMdRequest(
+      baseTheme: baseTheme ?? this.baseTheme,
+      rawMarkdown: rawMarkdown ?? this.rawMarkdown,
+    );
+  }
+}
+
+/// Extracted preview tokens and CSS custom properties from DESIGN.md.
+class ParseDesignMdResponse {
+  const ParseDesignMdResponse({
+    required this.designTokens,
+    this.extractedVarsCount = 0,
+    this.warnings = const <String>[],
+  });
+
+  final DesignTokens designTokens;
+  final int extractedVarsCount;
+  final List<String> warnings;
+
+  factory ParseDesignMdResponse.fromJson(Map<String, dynamic> json) {
+    return ParseDesignMdResponse(
+      designTokens: DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
+      extractedVarsCount: (json['extracted_vars_count'] as num?)?.toInt() ?? 0,
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'design_tokens': designTokens.toJson(),
+      'extracted_vars_count': extractedVarsCount,
+      'warnings': warnings,
+    };
+  }
+
+  ParseDesignMdResponse copyWith({
+    DesignTokens? designTokens,
+    int? extractedVarsCount,
+    List<String>? warnings,
+  }) {
+    return ParseDesignMdResponse(
+      designTokens: designTokens ?? this.designTokens,
+      extractedVarsCount: extractedVarsCount ?? this.extractedVarsCount,
+      warnings: warnings ?? this.warnings,
     );
   }
 }
@@ -3490,11 +4847,17 @@ class PlanSummary {
     required this.createdAt,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.hasPublishedSite = false,
+    this.lastRunError,
+    this.lastRunId,
+    this.lastRunStatus,
     required this.recommendedTheme,
     this.sectionsCount = 0,
     required this.siteId,
+    this.siteIdLocked = false,
     required this.siteTitle,
     this.sourcesCount = 0,
+    this.specialSectionsCount = 0,
+    this.status = SiteStatus.draft,
     required this.subdomain,
     required this.updatedAt,
   });
@@ -3503,11 +4866,17 @@ class PlanSummary {
   final DateTime createdAt;
   final DeploymentTarget deploymentTarget;
   final bool hasPublishedSite;
+  final String? lastRunError;
+  final String? lastRunId;
+  final HarnessRunStatus? lastRunStatus;
   final StyleTheme recommendedTheme;
   final int sectionsCount;
   final String siteId;
+  final bool siteIdLocked;
   final String siteTitle;
   final int sourcesCount;
+  final int specialSectionsCount;
+  final SiteStatus status;
   final String subdomain;
   final DateTime updatedAt;
 
@@ -3517,11 +4886,17 @@ class PlanSummary {
       createdAt: DateTime.parse(json['created_at'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       hasPublishedSite: json['has_published_site'] as bool? ?? false,
+      lastRunError: json['last_run_error'] as String?,
+      lastRunId: json['last_run_id'] as String?,
+      lastRunStatus: json['last_run_status'] == null ? null : HarnessRunStatus.fromJson(json['last_run_status'] as String),
       recommendedTheme: StyleTheme.fromJson(json['recommended_theme'] as String),
       sectionsCount: (json['sections_count'] as num?)?.toInt() ?? 0,
       siteId: json['site_id'] as String,
+      siteIdLocked: json['site_id_locked'] as bool? ?? false,
       siteTitle: json['site_title'] as String,
       sourcesCount: (json['sources_count'] as num?)?.toInt() ?? 0,
+      specialSectionsCount: (json['special_sections_count'] as num?)?.toInt() ?? 0,
+      status: json['status'] == null ? SiteStatus.draft : SiteStatus.fromJson(json['status'] as String),
       subdomain: json['subdomain'] as String,
       updatedAt: DateTime.parse(json['updated_at'] as String),
     );
@@ -3533,11 +4908,17 @@ class PlanSummary {
       'created_at': createdAt.toUtc().toIso8601String(),
       'deployment_target': deploymentTarget.toJson(),
       'has_published_site': hasPublishedSite,
+      if (lastRunError case final v?) 'last_run_error': v,
+      if (lastRunId case final v?) 'last_run_id': v,
+      if (lastRunStatus case final v?) 'last_run_status': v.toJson(),
       'recommended_theme': recommendedTheme.toJson(),
       'sections_count': sectionsCount,
       'site_id': siteId,
+      'site_id_locked': siteIdLocked,
       'site_title': siteTitle,
       'sources_count': sourcesCount,
+      'special_sections_count': specialSectionsCount,
+      'status': status.toJson(),
       'subdomain': subdomain,
       'updated_at': updatedAt.toUtc().toIso8601String(),
     };
@@ -3548,11 +4929,17 @@ class PlanSummary {
     DateTime? createdAt,
     DeploymentTarget? deploymentTarget,
     bool? hasPublishedSite,
+    Object? lastRunError = _unset,
+    Object? lastRunId = _unset,
+    Object? lastRunStatus = _unset,
     StyleTheme? recommendedTheme,
     int? sectionsCount,
     String? siteId,
+    bool? siteIdLocked,
     String? siteTitle,
     int? sourcesCount,
+    int? specialSectionsCount,
+    SiteStatus? status,
     String? subdomain,
     DateTime? updatedAt,
   }) {
@@ -3561,11 +4948,17 @@ class PlanSummary {
       createdAt: createdAt ?? this.createdAt,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       hasPublishedSite: hasPublishedSite ?? this.hasPublishedSite,
+      lastRunError: identical(lastRunError, _unset) ? this.lastRunError : lastRunError as String?,
+      lastRunId: identical(lastRunId, _unset) ? this.lastRunId : lastRunId as String?,
+      lastRunStatus: identical(lastRunStatus, _unset) ? this.lastRunStatus : lastRunStatus as HarnessRunStatus?,
       recommendedTheme: recommendedTheme ?? this.recommendedTheme,
       sectionsCount: sectionsCount ?? this.sectionsCount,
       siteId: siteId ?? this.siteId,
+      siteIdLocked: siteIdLocked ?? this.siteIdLocked,
       siteTitle: siteTitle ?? this.siteTitle,
       sourcesCount: sourcesCount ?? this.sourcesCount,
+      specialSectionsCount: specialSectionsCount ?? this.specialSectionsCount,
+      status: status ?? this.status,
       subdomain: subdomain ?? this.subdomain,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -3692,6 +5085,7 @@ class RagIndexConfig {
     this.distanceMeasure = RagDistanceMeasure.cosine,
     this.embeddingModel = 'gemini-embedding-001',
     required this.indexId,
+    this.sectionId,
     this.sourceIds = const <String>[],
     this.topKDefault = 4,
   });
@@ -3701,6 +5095,7 @@ class RagIndexConfig {
   final RagDistanceMeasure distanceMeasure;
   final String embeddingModel;
   final String indexId;
+  final String? sectionId;
   final List<String> sourceIds;
   final int topKDefault;
 
@@ -3711,6 +5106,7 @@ class RagIndexConfig {
       distanceMeasure: json['distance_measure'] == null ? RagDistanceMeasure.cosine : RagDistanceMeasure.fromJson(json['distance_measure'] as String),
       embeddingModel: json['embedding_model'] as String? ?? 'gemini-embedding-001',
       indexId: json['index_id'] as String,
+      sectionId: json['section_id'] as String?,
       sourceIds: json['source_ids'] == null ? const <String>[] : (json['source_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       topKDefault: (json['top_k_default'] as num?)?.toInt() ?? 4,
     );
@@ -3723,6 +5119,7 @@ class RagIndexConfig {
       'distance_measure': distanceMeasure.toJson(),
       'embedding_model': embeddingModel,
       'index_id': indexId,
+      if (sectionId case final v?) 'section_id': v,
       'source_ids': sourceIds,
       'top_k_default': topKDefault,
     };
@@ -3734,6 +5131,7 @@ class RagIndexConfig {
     RagDistanceMeasure? distanceMeasure,
     String? embeddingModel,
     String? indexId,
+    Object? sectionId = _unset,
     List<String>? sourceIds,
     int? topKDefault,
   }) {
@@ -3743,8 +5141,74 @@ class RagIndexConfig {
       distanceMeasure: distanceMeasure ?? this.distanceMeasure,
       embeddingModel: embeddingModel ?? this.embeddingModel,
       indexId: indexId ?? this.indexId,
+      sectionId: identical(sectionId, _unset) ? this.sectionId : sectionId as String?,
       sourceIds: sourceIds ?? this.sourceIds,
       topKDefault: topKDefault ?? this.topKDefault,
+    );
+  }
+}
+
+/// Isolated per-instance RAG assistant configuration with task-scoped guardrails.
+class RagSectionConfig {
+  const RagSectionConfig({
+    this.guardrailConnectionId,
+    this.guardrailConnectionName,
+    this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
+    this.guardrailSystem1Enabled = true,
+    this.passImagesAtRuntime = false,
+    this.ragIndexId = '',
+    this.taskGuardrailInstructions = '',
+  });
+
+  final String? guardrailConnectionId;
+  final String? guardrailConnectionName;
+  final GuardrailFailurePolicy guardrailFailurePolicy;
+  final bool guardrailSystem1Enabled;
+  final bool passImagesAtRuntime;
+  final String ragIndexId;
+  final String taskGuardrailInstructions;
+
+  factory RagSectionConfig.fromJson(Map<String, dynamic> json) {
+    return RagSectionConfig(
+      guardrailConnectionId: json['guardrail_connection_id'] as String?,
+      guardrailConnectionName: json['guardrail_connection_name'] as String?,
+      guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
+      guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
+      passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
+      ragIndexId: json['rag_index_id'] as String? ?? '',
+      taskGuardrailInstructions: json['task_guardrail_instructions'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
+      if (guardrailConnectionName case final v?) 'guardrail_connection_name': v,
+      'guardrail_failure_policy': guardrailFailurePolicy.toJson(),
+      'guardrail_system1_enabled': guardrailSystem1Enabled,
+      'pass_images_at_runtime': passImagesAtRuntime,
+      'rag_index_id': ragIndexId,
+      'task_guardrail_instructions': taskGuardrailInstructions,
+    };
+  }
+
+  RagSectionConfig copyWith({
+    Object? guardrailConnectionId = _unset,
+    Object? guardrailConnectionName = _unset,
+    GuardrailFailurePolicy? guardrailFailurePolicy,
+    bool? guardrailSystem1Enabled,
+    bool? passImagesAtRuntime,
+    String? ragIndexId,
+    String? taskGuardrailInstructions,
+  }) {
+    return RagSectionConfig(
+      guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
+      guardrailConnectionName: identical(guardrailConnectionName, _unset) ? this.guardrailConnectionName : guardrailConnectionName as String?,
+      guardrailFailurePolicy: guardrailFailurePolicy ?? this.guardrailFailurePolicy,
+      guardrailSystem1Enabled: guardrailSystem1Enabled ?? this.guardrailSystem1Enabled,
+      passImagesAtRuntime: passImagesAtRuntime ?? this.passImagesAtRuntime,
+      ragIndexId: ragIndexId ?? this.ragIndexId,
+      taskGuardrailInstructions: taskGuardrailInstructions ?? this.taskGuardrailInstructions,
     );
   }
 }
@@ -3861,6 +5325,47 @@ class ResolveSiteResponse {
   }
 }
 
+/// Confirmation payload after restoring a historical SiteSpec snapshot.
+class RestoreVersionResponse {
+  const RestoreVersionResponse({
+    required this.restoredFromVersion,
+    required this.siteId,
+    required this.siteSpec,
+  });
+
+  final int restoredFromVersion;
+  final String siteId;
+  final SiteSpec siteSpec;
+
+  factory RestoreVersionResponse.fromJson(Map<String, dynamic> json) {
+    return RestoreVersionResponse(
+      restoredFromVersion: (json['restored_from_version'] as num).toInt(),
+      siteId: json['site_id'] as String,
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'restored_from_version': restoredFromVersion,
+      'site_id': siteId,
+      'site_spec': siteSpec.toJson(),
+    };
+  }
+
+  RestoreVersionResponse copyWith({
+    int? restoredFromVersion,
+    String? siteId,
+    SiteSpec? siteSpec,
+  }) {
+    return RestoreVersionResponse(
+      restoredFromVersion: restoredFromVersion ?? this.restoredFromVersion,
+      siteId: siteId ?? this.siteId,
+      siteSpec: siteSpec ?? this.siteSpec,
+    );
+  }
+}
+
 /// Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.
 class SandboxIframeConfig {
   const SandboxIframeConfig({
@@ -3898,6 +5403,35 @@ class SandboxIframeConfig {
       enabled: enabled ?? this.enabled,
       htmlContent: htmlContent ?? this.htmlContent,
       sandboxAttributes: sandboxAttributes ?? this.sandboxAttributes,
+    );
+  }
+}
+
+/// Persist an editable v3 project blueprint draft without invoking any LLM.
+class SaveDraftRequest {
+  const SaveDraftRequest({
+    required this.blueprint,
+  });
+
+  final SiteBlueprint blueprint;
+
+  factory SaveDraftRequest.fromJson(Map<String, dynamic> json) {
+    return SaveDraftRequest(
+      blueprint: SiteBlueprint.fromJson(Map<String, dynamic>.from(json['blueprint'] as Map<dynamic, dynamic>)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'blueprint': blueprint.toJson(),
+    };
+  }
+
+  SaveDraftRequest copyWith({
+    SiteBlueprint? blueprint,
+  }) {
+    return SaveDraftRequest(
+      blueprint: blueprint ?? this.blueprint,
     );
   }
 }
@@ -4112,33 +5646,45 @@ class SignedUrlFileItem {
 /// Batch request for temporary GCS PUT Signed URLs.
 class SignedUrlRequest {
   const SignedUrlRequest({
+    this.blueprintId,
     required this.files,
+    this.isDraft = false,
     required this.siteId,
   });
 
+  final String? blueprintId;
   final List<SignedUrlFileItem> files;
+  final bool isDraft;
   final String siteId;
 
   factory SignedUrlRequest.fromJson(Map<String, dynamic> json) {
     return SignedUrlRequest(
+      blueprintId: json['blueprint_id'] as String?,
       files: (json['files'] as List<dynamic>).map<SignedUrlFileItem>((dynamic e) => SignedUrlFileItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      isDraft: json['is_draft'] as bool? ?? false,
       siteId: json['site_id'] as String,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (blueprintId case final v?) 'blueprint_id': v,
       'files': files.map((SignedUrlFileItem e) => e.toJson()).toList(),
+      'is_draft': isDraft,
       'site_id': siteId,
     };
   }
 
   SignedUrlRequest copyWith({
+    Object? blueprintId = _unset,
     List<SignedUrlFileItem>? files,
+    bool? isDraft,
     String? siteId,
   }) {
     return SignedUrlRequest(
+      blueprintId: identical(blueprintId, _unset) ? this.blueprintId : blueprintId as String?,
       files: files ?? this.files,
+      isDraft: isDraft ?? this.isDraft,
       siteId: siteId ?? this.siteId,
     );
   }
@@ -4246,22 +5792,33 @@ class SiteBlueprint {
     required this.createdAt,
     this.creationConnectionId,
     this.creationConnectionName,
+    this.customDesignMd,
     this.decisionConnectionId,
     this.decisionConnectionName,
     this.defaultLocale = LocaleCode.es,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
+    this.designTokens = const DesignTokens(),
     this.estimatedMonthlyCostUsd = 0.0,
+    this.generalInstructions = '',
+    this.generalReferenceSources = const <ContextSource>[],
     this.guardrailConnectionId,
     this.guardrailConnectionName,
+    this.harnessLimits = const HarnessBudgetLimits(),
     this.inferenceBindings = const <InferenceBinding>[],
-    required this.plannerRationale,
+    this.lastRunError,
+    this.lastRunId,
+    this.lastRunStatus,
+    this.plannerRationale = '',
     this.ragIndexes = const <RagIndexConfig>[],
     this.recommendedTheme = StyleTheme.bento,
     this.sections = const <SectionBlueprint>[],
-    required this.siteDescription,
+    this.siteDescription = '',
     required this.siteId,
+    this.siteIdLocked = false,
     required this.siteTitle,
     this.sources = const <ContextSource>[],
+    this.specialSections = const <SpecialSectionSpec>[],
+    this.status = SiteStatus.draft,
     required this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     required this.updatedAt,
@@ -4275,22 +5832,33 @@ class SiteBlueprint {
   final DateTime createdAt;
   final String? creationConnectionId;
   final String? creationConnectionName;
+  final String? customDesignMd;
   final String? decisionConnectionId;
   final String? decisionConnectionName;
   final LocaleCode defaultLocale;
   final DeploymentTarget deploymentTarget;
+  final DesignTokens designTokens;
   final double estimatedMonthlyCostUsd;
+  final String generalInstructions;
+  final List<ContextSource> generalReferenceSources;
   final String? guardrailConnectionId;
   final String? guardrailConnectionName;
+  final HarnessBudgetLimits harnessLimits;
   final List<InferenceBinding> inferenceBindings;
+  final String? lastRunError;
+  final String? lastRunId;
+  final HarnessRunStatus? lastRunStatus;
   final String plannerRationale;
   final List<RagIndexConfig> ragIndexes;
   final StyleTheme recommendedTheme;
   final List<SectionBlueprint> sections;
   final String siteDescription;
   final String siteId;
+  final bool siteIdLocked;
   final String siteTitle;
   final List<ContextSource> sources;
+  final List<SpecialSectionSpec> specialSections;
+  final SiteStatus status;
   final String subdomain;
   final List<LocaleCode> supportedLocales;
   final DateTime updatedAt;
@@ -4305,22 +5873,33 @@ class SiteBlueprint {
       createdAt: DateTime.parse(json['created_at'] as String),
       creationConnectionId: json['creation_connection_id'] as String?,
       creationConnectionName: json['creation_connection_name'] as String?,
+      customDesignMd: json['custom_design_md'] as String?,
       decisionConnectionId: json['decision_connection_id'] as String?,
       decisionConnectionName: json['decision_connection_name'] as String?,
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
+      designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
       estimatedMonthlyCostUsd: (json['estimated_monthly_cost_usd'] as num?)?.toDouble() ?? 0.0,
+      generalInstructions: json['general_instructions'] as String? ?? '',
+      generalReferenceSources: json['general_reference_sources'] == null ? const <ContextSource>[] : (json['general_reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
       guardrailConnectionName: json['guardrail_connection_name'] as String?,
+      harnessLimits: json['harness_limits'] == null ? const HarnessBudgetLimits() : HarnessBudgetLimits.fromJson(Map<String, dynamic>.from(json['harness_limits'] as Map<dynamic, dynamic>)),
       inferenceBindings: json['inference_bindings'] == null ? const <InferenceBinding>[] : (json['inference_bindings'] as List<dynamic>).map<InferenceBinding>((dynamic e) => InferenceBinding.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
-      plannerRationale: json['planner_rationale'] as String,
+      lastRunError: json['last_run_error'] as String?,
+      lastRunId: json['last_run_id'] as String?,
+      lastRunStatus: json['last_run_status'] == null ? null : HarnessRunStatus.fromJson(json['last_run_status'] as String),
+      plannerRationale: json['planner_rationale'] as String? ?? '',
       ragIndexes: json['rag_indexes'] == null ? const <RagIndexConfig>[] : (json['rag_indexes'] as List<dynamic>).map<RagIndexConfig>((dynamic e) => RagIndexConfig.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       recommendedTheme: json['recommended_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['recommended_theme'] as String),
       sections: json['sections'] == null ? const <SectionBlueprint>[] : (json['sections'] as List<dynamic>).map<SectionBlueprint>((dynamic e) => SectionBlueprint.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
-      siteDescription: json['site_description'] as String,
+      siteDescription: json['site_description'] as String? ?? '',
       siteId: json['site_id'] as String,
+      siteIdLocked: json['site_id_locked'] as bool? ?? false,
       siteTitle: json['site_title'] as String,
       sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      specialSections: json['special_sections'] == null ? const <SpecialSectionSpec>[] : (json['special_sections'] as List<dynamic>).map<SpecialSectionSpec>((dynamic e) => SpecialSectionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      status: json['status'] == null ? SiteStatus.draft : SiteStatus.fromJson(json['status'] as String),
       subdomain: json['subdomain'] as String,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       updatedAt: DateTime.parse(json['updated_at'] as String),
@@ -4337,22 +5916,33 @@ class SiteBlueprint {
       'created_at': createdAt.toUtc().toIso8601String(),
       if (creationConnectionId case final v?) 'creation_connection_id': v,
       if (creationConnectionName case final v?) 'creation_connection_name': v,
+      if (customDesignMd case final v?) 'custom_design_md': v,
       if (decisionConnectionId case final v?) 'decision_connection_id': v,
       if (decisionConnectionName case final v?) 'decision_connection_name': v,
       'default_locale': defaultLocale.toJson(),
       'deployment_target': deploymentTarget.toJson(),
+      'design_tokens': designTokens.toJson(),
       'estimated_monthly_cost_usd': estimatedMonthlyCostUsd,
+      'general_instructions': generalInstructions,
+      'general_reference_sources': generalReferenceSources.map((ContextSource e) => e.toJson()).toList(),
       if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
       if (guardrailConnectionName case final v?) 'guardrail_connection_name': v,
+      'harness_limits': harnessLimits.toJson(),
       'inference_bindings': inferenceBindings.map((InferenceBinding e) => e.toJson()).toList(),
+      if (lastRunError case final v?) 'last_run_error': v,
+      if (lastRunId case final v?) 'last_run_id': v,
+      if (lastRunStatus case final v?) 'last_run_status': v.toJson(),
       'planner_rationale': plannerRationale,
       'rag_indexes': ragIndexes.map((RagIndexConfig e) => e.toJson()).toList(),
       'recommended_theme': recommendedTheme.toJson(),
       'sections': sections.map((SectionBlueprint e) => e.toJson()).toList(),
       'site_description': siteDescription,
       'site_id': siteId,
+      'site_id_locked': siteIdLocked,
       'site_title': siteTitle,
       'sources': sources.map((ContextSource e) => e.toJson()).toList(),
+      'special_sections': specialSections.map((SpecialSectionSpec e) => e.toJson()).toList(),
+      'status': status.toJson(),
       'subdomain': subdomain,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
@@ -4368,22 +5958,33 @@ class SiteBlueprint {
     DateTime? createdAt,
     Object? creationConnectionId = _unset,
     Object? creationConnectionName = _unset,
+    Object? customDesignMd = _unset,
     Object? decisionConnectionId = _unset,
     Object? decisionConnectionName = _unset,
     LocaleCode? defaultLocale,
     DeploymentTarget? deploymentTarget,
+    DesignTokens? designTokens,
     double? estimatedMonthlyCostUsd,
+    String? generalInstructions,
+    List<ContextSource>? generalReferenceSources,
     Object? guardrailConnectionId = _unset,
     Object? guardrailConnectionName = _unset,
+    HarnessBudgetLimits? harnessLimits,
     List<InferenceBinding>? inferenceBindings,
+    Object? lastRunError = _unset,
+    Object? lastRunId = _unset,
+    Object? lastRunStatus = _unset,
     String? plannerRationale,
     List<RagIndexConfig>? ragIndexes,
     StyleTheme? recommendedTheme,
     List<SectionBlueprint>? sections,
     String? siteDescription,
     String? siteId,
+    bool? siteIdLocked,
     String? siteTitle,
     List<ContextSource>? sources,
+    List<SpecialSectionSpec>? specialSections,
+    SiteStatus? status,
     String? subdomain,
     List<LocaleCode>? supportedLocales,
     DateTime? updatedAt,
@@ -4397,22 +5998,33 @@ class SiteBlueprint {
       createdAt: createdAt ?? this.createdAt,
       creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
       creationConnectionName: identical(creationConnectionName, _unset) ? this.creationConnectionName : creationConnectionName as String?,
+      customDesignMd: identical(customDesignMd, _unset) ? this.customDesignMd : customDesignMd as String?,
       decisionConnectionId: identical(decisionConnectionId, _unset) ? this.decisionConnectionId : decisionConnectionId as String?,
       decisionConnectionName: identical(decisionConnectionName, _unset) ? this.decisionConnectionName : decisionConnectionName as String?,
       defaultLocale: defaultLocale ?? this.defaultLocale,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
+      designTokens: designTokens ?? this.designTokens,
       estimatedMonthlyCostUsd: estimatedMonthlyCostUsd ?? this.estimatedMonthlyCostUsd,
+      generalInstructions: generalInstructions ?? this.generalInstructions,
+      generalReferenceSources: generalReferenceSources ?? this.generalReferenceSources,
       guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
       guardrailConnectionName: identical(guardrailConnectionName, _unset) ? this.guardrailConnectionName : guardrailConnectionName as String?,
+      harnessLimits: harnessLimits ?? this.harnessLimits,
       inferenceBindings: inferenceBindings ?? this.inferenceBindings,
+      lastRunError: identical(lastRunError, _unset) ? this.lastRunError : lastRunError as String?,
+      lastRunId: identical(lastRunId, _unset) ? this.lastRunId : lastRunId as String?,
+      lastRunStatus: identical(lastRunStatus, _unset) ? this.lastRunStatus : lastRunStatus as HarnessRunStatus?,
       plannerRationale: plannerRationale ?? this.plannerRationale,
       ragIndexes: ragIndexes ?? this.ragIndexes,
       recommendedTheme: recommendedTheme ?? this.recommendedTheme,
       sections: sections ?? this.sections,
       siteDescription: siteDescription ?? this.siteDescription,
       siteId: siteId ?? this.siteId,
+      siteIdLocked: siteIdLocked ?? this.siteIdLocked,
       siteTitle: siteTitle ?? this.siteTitle,
       sources: sources ?? this.sources,
+      specialSections: specialSections ?? this.specialSections,
+      status: status ?? this.status,
       subdomain: subdomain ?? this.subdomain,
       supportedLocales: supportedLocales ?? this.supportedLocales,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -4780,6 +6392,142 @@ class SiteSummary {
   }
 }
 
+/// Compact snapshot descriptor for published SiteSpec version history & rollback.
+class SiteVersionSummary {
+  const SiteVersionSummary({
+    this.changeSummary = '',
+    this.isActive = false,
+    required this.publishedAt,
+    required this.specId,
+    required this.status,
+    required this.version,
+  });
+
+  final String changeSummary;
+  final bool isActive;
+  final DateTime publishedAt;
+  final String specId;
+  final SiteStatus status;
+  final int version;
+
+  factory SiteVersionSummary.fromJson(Map<String, dynamic> json) {
+    return SiteVersionSummary(
+      changeSummary: json['change_summary'] as String? ?? '',
+      isActive: json['is_active'] as bool? ?? false,
+      publishedAt: DateTime.parse(json['published_at'] as String),
+      specId: json['spec_id'] as String,
+      status: SiteStatus.fromJson(json['status'] as String),
+      version: (json['version'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'change_summary': changeSummary,
+      'is_active': isActive,
+      'published_at': publishedAt.toUtc().toIso8601String(),
+      'spec_id': specId,
+      'status': status.toJson(),
+      'version': version,
+    };
+  }
+
+  SiteVersionSummary copyWith({
+    String? changeSummary,
+    bool? isActive,
+    DateTime? publishedAt,
+    String? specId,
+    SiteStatus? status,
+    int? version,
+  }) {
+    return SiteVersionSummary(
+      changeSummary: changeSummary ?? this.changeSummary,
+      isActive: isActive ?? this.isActive,
+      publishedAt: publishedAt ?? this.publishedAt,
+      specId: specId ?? this.specId,
+      status: status ?? this.status,
+      version: version ?? this.version,
+    );
+  }
+}
+
+/// Repeatable special section configured in Block 4 of the unified v3 studio.
+class SpecialSectionSpec {
+  const SpecialSectionSpec({
+    this.catalogConfig,
+    this.evaluatorConfig,
+    this.instructions = '',
+    required this.kind,
+    this.ragConfig,
+    this.referenceSources = const <ContextSource>[],
+    required this.sectionId,
+    this.syncConfig,
+    this.title = '',
+  });
+
+  final CatalogSectionConfig? catalogConfig;
+  final EvaluatorSectionConfig? evaluatorConfig;
+  final String instructions;
+  final SpecialSectionKind kind;
+  final RagSectionConfig? ragConfig;
+  final List<ContextSource> referenceSources;
+  final String sectionId;
+  final SyncSourcesSectionConfig? syncConfig;
+  final String title;
+
+  factory SpecialSectionSpec.fromJson(Map<String, dynamic> json) {
+    return SpecialSectionSpec(
+      catalogConfig: json['catalog_config'] == null ? null : CatalogSectionConfig.fromJson(Map<String, dynamic>.from(json['catalog_config'] as Map<dynamic, dynamic>)),
+      evaluatorConfig: json['evaluator_config'] == null ? null : EvaluatorSectionConfig.fromJson(Map<String, dynamic>.from(json['evaluator_config'] as Map<dynamic, dynamic>)),
+      instructions: json['instructions'] as String? ?? '',
+      kind: SpecialSectionKind.fromJson(json['kind'] as String),
+      ragConfig: json['rag_config'] == null ? null : RagSectionConfig.fromJson(Map<String, dynamic>.from(json['rag_config'] as Map<dynamic, dynamic>)),
+      referenceSources: json['reference_sources'] == null ? const <ContextSource>[] : (json['reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      sectionId: json['section_id'] as String,
+      syncConfig: json['sync_config'] == null ? null : SyncSourcesSectionConfig.fromJson(Map<String, dynamic>.from(json['sync_config'] as Map<dynamic, dynamic>)),
+      title: json['title'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (catalogConfig case final v?) 'catalog_config': v.toJson(),
+      if (evaluatorConfig case final v?) 'evaluator_config': v.toJson(),
+      'instructions': instructions,
+      'kind': kind.toJson(),
+      if (ragConfig case final v?) 'rag_config': v.toJson(),
+      'reference_sources': referenceSources.map((ContextSource e) => e.toJson()).toList(),
+      'section_id': sectionId,
+      if (syncConfig case final v?) 'sync_config': v.toJson(),
+      'title': title,
+    };
+  }
+
+  SpecialSectionSpec copyWith({
+    Object? catalogConfig = _unset,
+    Object? evaluatorConfig = _unset,
+    String? instructions,
+    SpecialSectionKind? kind,
+    Object? ragConfig = _unset,
+    List<ContextSource>? referenceSources,
+    String? sectionId,
+    Object? syncConfig = _unset,
+    String? title,
+  }) {
+    return SpecialSectionSpec(
+      catalogConfig: identical(catalogConfig, _unset) ? this.catalogConfig : catalogConfig as CatalogSectionConfig?,
+      evaluatorConfig: identical(evaluatorConfig, _unset) ? this.evaluatorConfig : evaluatorConfig as EvaluatorSectionConfig?,
+      instructions: instructions ?? this.instructions,
+      kind: kind ?? this.kind,
+      ragConfig: identical(ragConfig, _unset) ? this.ragConfig : ragConfig as RagSectionConfig?,
+      referenceSources: referenceSources ?? this.referenceSources,
+      sectionId: sectionId ?? this.sectionId,
+      syncConfig: identical(syncConfig, _unset) ? this.syncConfig : syncConfig as SyncSourcesSectionConfig?,
+      title: title ?? this.title,
+    );
+  }
+}
+
 /// Request to run ETag + SHA-256 delta detection on site sources.
 class SyncSiteRequest {
   const SyncSiteRequest({
@@ -4870,6 +6618,71 @@ class SyncSiteResponse {
       skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
       syncedAt: syncedAt ?? this.syncedAt,
       updatedSources: updatedSources ?? this.updatedSources,
+    );
+  }
+}
+
+/// Special URLs/GitHub sources polled periodically for surgical LLM web patches.
+class SyncSourcesSectionConfig {
+  const SyncSourcesSectionConfig({
+    this.lastPatchedAt,
+    this.maxPatchesPerDay = 3,
+    this.nextSyncAt,
+    this.patchesDayUtc,
+    this.patchesToday = 0,
+    this.sourceUrls = const <ContextSource>[],
+    this.syncInterval = SyncInterval.manual,
+  });
+
+  final DateTime? lastPatchedAt;
+  final int maxPatchesPerDay;
+  final DateTime? nextSyncAt;
+  final String? patchesDayUtc;
+  final int patchesToday;
+  final List<ContextSource> sourceUrls;
+  final SyncInterval syncInterval;
+
+  factory SyncSourcesSectionConfig.fromJson(Map<String, dynamic> json) {
+    return SyncSourcesSectionConfig(
+      lastPatchedAt: json['last_patched_at'] == null ? null : DateTime.parse(json['last_patched_at'] as String),
+      maxPatchesPerDay: (json['max_patches_per_day'] as num?)?.toInt() ?? 3,
+      nextSyncAt: json['next_sync_at'] == null ? null : DateTime.parse(json['next_sync_at'] as String),
+      patchesDayUtc: json['patches_day_utc'] as String?,
+      patchesToday: (json['patches_today'] as num?)?.toInt() ?? 0,
+      sourceUrls: json['source_urls'] == null ? const <ContextSource>[] : (json['source_urls'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      syncInterval: json['sync_interval'] == null ? SyncInterval.manual : SyncInterval.fromJson(json['sync_interval'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (lastPatchedAt case final v?) 'last_patched_at': v.toUtc().toIso8601String(),
+      'max_patches_per_day': maxPatchesPerDay,
+      if (nextSyncAt case final v?) 'next_sync_at': v.toUtc().toIso8601String(),
+      if (patchesDayUtc case final v?) 'patches_day_utc': v,
+      'patches_today': patchesToday,
+      'source_urls': sourceUrls.map((ContextSource e) => e.toJson()).toList(),
+      'sync_interval': syncInterval.toJson(),
+    };
+  }
+
+  SyncSourcesSectionConfig copyWith({
+    Object? lastPatchedAt = _unset,
+    int? maxPatchesPerDay,
+    Object? nextSyncAt = _unset,
+    Object? patchesDayUtc = _unset,
+    int? patchesToday,
+    List<ContextSource>? sourceUrls,
+    SyncInterval? syncInterval,
+  }) {
+    return SyncSourcesSectionConfig(
+      lastPatchedAt: identical(lastPatchedAt, _unset) ? this.lastPatchedAt : lastPatchedAt as DateTime?,
+      maxPatchesPerDay: maxPatchesPerDay ?? this.maxPatchesPerDay,
+      nextSyncAt: identical(nextSyncAt, _unset) ? this.nextSyncAt : nextSyncAt as DateTime?,
+      patchesDayUtc: identical(patchesDayUtc, _unset) ? this.patchesDayUtc : patchesDayUtc as String?,
+      patchesToday: patchesToday ?? this.patchesToday,
+      sourceUrls: sourceUrls ?? this.sourceUrls,
+      syncInterval: syncInterval ?? this.syncInterval,
     );
   }
 }
@@ -5198,6 +7011,7 @@ class VisitorAIActionResponse {
     this.decisionAnswers,
     required this.engineUsed,
     this.generatedText,
+    this.globalScore,
     this.inputTokens = 0,
     required this.latencyMs,
     required this.modelUsed,
@@ -5212,6 +7026,7 @@ class VisitorAIActionResponse {
   final Map<String, DecisionAnswerResult>? decisionAnswers;
   final InferenceEngineType engineUsed;
   final String? generatedText;
+  final GlobalDecisionScore? globalScore;
   final int inputTokens;
   final double latencyMs;
   final String modelUsed;
@@ -5227,6 +7042,7 @@ class VisitorAIActionResponse {
       decisionAnswers: json['decision_answers'] == null ? null : (json['decision_answers'] as Map<dynamic, dynamic>).map<String, DecisionAnswerResult>((dynamic k, dynamic v) => MapEntry<String, DecisionAnswerResult>(k as String, DecisionAnswerResult.fromJson(Map<String, dynamic>.from(v as Map<dynamic, dynamic>)))),
       engineUsed: InferenceEngineType.fromJson(json['engine_used'] as String),
       generatedText: json['generated_text'] as String?,
+      globalScore: json['global_score'] == null ? null : GlobalDecisionScore.fromJson(Map<String, dynamic>.from(json['global_score'] as Map<dynamic, dynamic>)),
       inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
       latencyMs: (json['latency_ms'] as num).toDouble(),
       modelUsed: json['model_used'] as String,
@@ -5244,6 +7060,7 @@ class VisitorAIActionResponse {
       if (decisionAnswers case final v?) 'decision_answers': v.map<String, dynamic>((String k, DecisionAnswerResult item) => MapEntry<String, dynamic>(k, item.toJson())),
       'engine_used': engineUsed.toJson(),
       if (generatedText case final v?) 'generated_text': v,
+      if (globalScore case final v?) 'global_score': v.toJson(),
       'input_tokens': inputTokens,
       'latency_ms': latencyMs,
       'model_used': modelUsed,
@@ -5260,6 +7077,7 @@ class VisitorAIActionResponse {
     Object? decisionAnswers = _unset,
     InferenceEngineType? engineUsed,
     Object? generatedText = _unset,
+    Object? globalScore = _unset,
     int? inputTokens,
     double? latencyMs,
     String? modelUsed,
@@ -5274,6 +7092,7 @@ class VisitorAIActionResponse {
       decisionAnswers: identical(decisionAnswers, _unset) ? this.decisionAnswers : decisionAnswers as Map<String, DecisionAnswerResult>?,
       engineUsed: engineUsed ?? this.engineUsed,
       generatedText: identical(generatedText, _unset) ? this.generatedText : generatedText as String?,
+      globalScore: identical(globalScore, _unset) ? this.globalScore : globalScore as GlobalDecisionScore?,
       inputTokens: inputTokens ?? this.inputTokens,
       latencyMs: latencyMs ?? this.latencyMs,
       modelUsed: modelUsed ?? this.modelUsed,

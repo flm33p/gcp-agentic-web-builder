@@ -5,7 +5,21 @@
 
 export type LocaleCode = "es" | "en";
 
-export type StyleTheme = "minimal" | "terminal" | "bento" | "brutalist";
+export type StyleTheme =
+  | "minimal"
+  | "terminal"
+  | "bento"
+  | "brutalist"
+  | "obsidian"
+  | "editorial"
+  | "swiss"
+  | "nordic";
+
+export type ColorSchemeMode = "light" | "dark";
+
+export type PageBlockKind = "free_html" | "special_slot" | "sandbox_iframe";
+
+export type GuardrailFailurePolicy = "fail_open" | "fail_closed";
 
 export type StorageStrategy =
   | "firestore_collection"
@@ -62,9 +76,15 @@ export interface DesignTokens {
   accent_color: string;
   background_color: string;
   surface_color: string;
+  text_color?: string;
+  muted_color?: string;
+  border_color?: string;
   font_heading: string;
   font_body: string;
   border_radius_px: number;
+  color_scheme?: ColorSchemeMode;
+  custom_design_md?: string | null;
+  custom_css_vars?: Record<string, string>;
 }
 
 export interface MediaAssetRef {
@@ -102,12 +122,25 @@ export interface PageSectionSpec {
   components: ComponentSpec[];
 }
 
+export interface PageBlockSpec {
+  block_id: string;
+  kind: PageBlockKind;
+  order: number;
+  source_section_id?: string | null;
+  html_i18n: Record<string, string>;
+  scoped_css: string;
+  slot_section_id?: string | null;
+  component?: ComponentSpec | null;
+  sandbox_iframe?: SandboxIframeConfig | null;
+}
+
 export interface PageSpec {
   page_id: string;
   slug: string;
   title_i18n: Record<string, string>;
   meta_description_i18n: Record<string, string>;
   sections: PageSectionSpec[];
+  blocks?: PageBlockSpec[];
 }
 
 export type DeploymentTarget =
@@ -176,10 +209,29 @@ export interface FallbackPolicy {
   fallback_providers: string[];
 }
 
+export interface MultimodalAttachment {
+  source_id: string;
+  mime_type: string;
+  gcs_object_path?: string | null;
+  cdn_url?: string | null;
+  inline_base64?: string | null;
+  alt_text?: string;
+}
+
+export interface GlobalDecisionScore {
+  weighted_score: number;
+  percentage: number;
+  semaphore: SemaphoreLevel;
+  total_weight: number;
+  criteria_count: number;
+}
+
 export interface DecisionQuestionSpec {
   question_id: string;
   type: DecisionQuestionType;
   instructions: string;
+  label?: string | null;
+  weight?: number;
   noul_true_description?: string | null;
   noul_false_description?: string | null;
   choice_criteria?: Record<string, string> | null;
@@ -212,12 +264,20 @@ export interface InferenceBinding {
   primary_provider: DecisionProvider | GenerativeProvider | "firestore_native";
   connection_id?: string | null;
   connection_name?: string | null;
+  section_id?: string | null;
   model_name: string;
   model_tier: ModelTier;
   reasoning_effort: ReasoningEffort | null;
   use_vertex_ai: boolean;
   system_instructions: string | null;
   decision_questions: DecisionQuestionSpec[];
+  reference_context_text?: string | null;
+  reference_images?: MultimodalAttachment[];
+  pass_images_at_runtime?: boolean;
+  task_guardrail_instructions?: string | null;
+  guardrail_system1_enabled?: boolean;
+  guardrail_connection_id?: string | null;
+  guardrail_failure_policy?: GuardrailFailurePolicy;
   rag_collection: string | null;
   top_k: number;
   temperature: number;
@@ -299,6 +359,136 @@ export interface VisitorAIActionResponse {
   input_tokens: number;
   output_tokens: number;
   decision_answers: Record<string, DecisionAnswerResult> | null;
+  global_score?: GlobalDecisionScore | null;
   generated_text: string | null;
   records: Record<string, unknown>[] | null;
+}
+
+export type HarnessRunStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export type HarnessEventKind =
+  | "run_started"
+  | "step_started"
+  | "thinking"
+  | "tool_call"
+  | "tool_result"
+  | "checkpoint_saved"
+  | "repair_attempt"
+  | "heartbeat"
+  | "warning"
+  | "error"
+  | "run_completed";
+
+export interface HarnessTraceEvent {
+  event_id: string;
+  run_id: string;
+  seq: number;
+  kind: HarnessEventKind;
+  step_index: number;
+  step_name: string;
+  message: string;
+  provider?: string | null;
+  model_name?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  latency_ms?: number | null;
+  details: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface HarnessRunRecord {
+  run_id: string;
+  blueprint_id: string;
+  site_id: string;
+  status: HarnessRunStatus;
+  current_step: number;
+  total_steps_estimate: number;
+  last_completed_step: number;
+  resumable_from_step?: number | null;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  error_message?: string | null;
+  events: HarnessTraceEvent[];
+  checkpoint_state: Record<string, unknown>;
+  started_at: string;
+  updated_at: string;
+  finished_at?: string | null;
+}
+
+export interface HarnessExecuteRequest {
+  blueprint: Record<string, unknown>;
+  resume_from_run_id?: string | null;
+  resume_from_step?: number | null;
+  custom_domain?: string | null;
+}
+
+export interface CancelRunResponse {
+  run_id: string;
+  status: HarnessRunStatus;
+  message: string;
+}
+
+export interface ListRunsResponse {
+  runs: HarnessRunRecord[];
+  total: number;
+}
+
+export interface SiteVersionSummary {
+  spec_id: string;
+  version: number;
+  status: SiteStatus;
+  published_at: string;
+  change_summary: string;
+  is_active: boolean;
+}
+
+export interface ListSiteVersionsResponse {
+  site_id: string;
+  active_version: number;
+  versions: SiteVersionSummary[];
+}
+
+export interface RestoreVersionResponse {
+  site_id: string;
+  restored_from_version: number;
+  site_spec: SiteSpec;
+}
+
+export interface ApplyConfigNoAiRequest {
+  blueprint: Record<string, unknown>;
+  custom_domain?: string | null;
+}
+
+export interface ApplyConfigNoAiResponse {
+  blueprint: Record<string, unknown>;
+  site_spec: SiteSpec;
+  collections_updated: string[];
+  version: number;
+}
+
+export interface ParseDesignMdRequest {
+  raw_markdown: string;
+  base_theme?: StyleTheme;
+}
+
+export interface ParseDesignMdResponse {
+  design_tokens: DesignTokens;
+  extracted_vars_count: number;
+  warnings: string[];
+}
+
+export interface DispatchSyncResponse {
+  checked_sites: number;
+  due_sections: number;
+  patched_sections: number;
+  skipped_unchanged: number;
+  skipped_rate_limited: number;
+  failed_sections: number;
+  details: Array<Record<string, unknown>>;
+  dispatched_at: string;
 }

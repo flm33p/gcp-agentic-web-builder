@@ -77,7 +77,7 @@ export function FilterableCardGrid({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <h3 className="text-lg font-semibold">{title}</h3>
-          <span className="refero-badge-accent px-2.5 py-0.5 text-xs font-medium">
+          <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-medium">
             {t(spec, locale, "zero_tokens_badge")}
           </span>
         </div>
@@ -88,8 +88,8 @@ export function FilterableCardGrid({
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder={t(spec, locale, "search_placeholder")}
           aria-label={t(spec, locale, "search_placeholder")}
-          className="border border-refero-border bg-refero-bg px-3 py-1.5 text-sm text-refero-text placeholder:text-refero-muted focus:outline-none focus:ring-2 focus:ring-refero-primary"
-          style={{ borderRadius: "var(--refero-radius)" }}
+          className="border border-awb-border bg-awb-bg px-3 py-1.5 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
+          style={{ borderRadius: "var(--awb-radius)" }}
         />
       </div>
 
@@ -101,10 +101,10 @@ export function FilterableCardGrid({
             onClick={() => void handleTagFilter("")}
             className={`px-2.5 py-1 text-xs font-medium ${
               selectedTag === ""
-                ? "bg-refero-primary text-white"
-                : "border border-refero-border text-refero-muted hover:text-refero-text"
+                ? "bg-awb-primary text-white"
+                : "border border-awb-border text-awb-muted hover:text-awb-text"
             }`}
-            style={{ borderRadius: "var(--refero-radius)" }}
+            style={{ borderRadius: "var(--awb-radius)" }}
           >
             {t(spec, locale, "all_tags")}
           </button>
@@ -116,10 +116,10 @@ export function FilterableCardGrid({
               onClick={() => void handleTagFilter(tag)}
               className={`px-2.5 py-1 text-xs font-medium ${
                 selectedTag === tag
-                  ? "bg-refero-primary text-white"
-                  : "border border-refero-border text-refero-muted hover:text-refero-text"
+                  ? "bg-awb-primary text-white"
+                  : "border border-awb-border text-awb-muted hover:text-awb-text"
               }`}
-              style={{ borderRadius: "var(--refero-radius)" }}
+              style={{ borderRadius: "var(--awb-radius)" }}
             >
               #{tag}
             </button>
@@ -128,9 +128,9 @@ export function FilterableCardGrid({
       )}
 
       {loading ? (
-        <p className="text-sm text-refero-muted">Loading {collectionName}...</p>
+        <p className="text-sm text-awb-muted">Loading {collectionName}...</p>
       ) : visibleItems.length === 0 ? (
-        <p className="refero-surface-card p-6 text-sm text-refero-muted">
+        <p className="awb-surface-card p-6 text-sm text-awb-muted">
           {t(spec, locale, "no_items")}
         </p>
       ) : (
@@ -144,23 +144,23 @@ export function FilterableCardGrid({
             return (
               <article
                 key={String(item.id ?? `${itemTitle}-${idx}`)}
-                className="refero-surface-card flex flex-col justify-between p-5 transition hover:-translate-y-0.5"
+                className="awb-surface-card flex flex-col justify-between p-5 transition hover:-translate-y-0.5"
               >
                 <div>
                   <div className="mb-2 flex items-start justify-between gap-2">
                     <h4 className="text-base font-semibold leading-snug">{itemTitle}</h4>
                     {stars !== null && (
-                      <span className="text-xs font-mono text-refero-accent">★ {stars}</span>
+                      <span className="text-xs font-mono text-awb-accent">★ {stars}</span>
                     )}
                   </div>
-                  <p className="text-sm text-refero-muted">{itemSummary}</p>
+                  <p className="text-sm text-awb-muted">{itemSummary}</p>
                 </div>
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
                     {tags.map((tag) => (
                       <span
                         key={tag}
-                        className="refero-badge-accent px-2 py-0.5 text-[11px] font-medium"
+                        className="awb-badge-accent px-2 py-0.5 text-[11px] font-medium"
                       >
                         {tag}
                       </span>
@@ -171,7 +171,7 @@ export function FilterableCardGrid({
                       href={itemUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-xs font-semibold text-refero-accent underline underline-offset-4"
+                      className="text-xs font-semibold text-awb-accent underline underline-offset-4"
                     >
                       URL →
                     </a>

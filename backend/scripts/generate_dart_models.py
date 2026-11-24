@@ -38,8 +38,8 @@ LIST_FACTORY_DEFAULTS: dict[tuple[str, str], tuple[str, str]] = {
         "const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible]",
     ),
     ("AdminSettingsPayload", "enabled_themes"): (
-        "const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist]",
-        "const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist]",
+        "const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic]",
+        "const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic]",
     ),
     ("DecisionEvaluationRequest", "fallback_providers"): (
         "const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback]",
@@ -94,7 +94,10 @@ def snake_to_camel(raw: str) -> str:
         return raw
     first = parts[0].lower()
     rest = [part[:1].upper() + part[1:].lower() for part in parts[1:]]
-    return first + "".join(rest)
+    result = first + "".join(rest)
+    if result and result[0].isdigit():
+        return f"v{result}"
+    return result
 
 
 def escape_dart_string(value: str) -> str:

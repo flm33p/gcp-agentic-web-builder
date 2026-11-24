@@ -325,7 +325,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
                 sandbox_iframe: {
                   enabled: true,
                   html_content:
-                    '<div class="refero-card" style="padding:1rem;"><strong>$ uv run fastapi dev</strong><p style="margin:.5rem 0 0;">Zero-cost Cloud Run + Firestore Vector Search + Signed URLs V4 active.</p></div>',
+                    '<div class="awb-card" style="padding:1rem;"><strong>$ uv run fastapi dev</strong><p style="margin:.5rem 0 0;">Zero-cost Cloud Run + Firestore Vector Search + Signed URLs V4 active.</p></div>',
                   sandbox_attributes: ["allow-scripts"],
                 },
               },

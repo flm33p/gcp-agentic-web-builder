@@ -116,11 +116,20 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "demo_vpc" in cloud_run_tf
     assert "demo_deny_egress" in cloud_run_tf
     assert "vpc_access" in cloud_run_tf
+    assert 'timeout                          = "900s"' in backend_section
+
+    firestore_tf = (INFRA_DIR / "modules" / "gcp_firestore" / "main.tf").read_text(encoding="utf-8")
+    assert 'field_path = "section_id"' in firestore_tf
+
+    ops_tf = (INFRA_DIR / "modules" / "gcp_ops" / "main.tf").read_text(encoding="utf-8")
+    assert 'resource "google_cloud_scheduler_job" "sync_dispatcher"' in ops_tf
+    assert "/api/v1/admin/sync/dispatch" in ops_tf
 
     storage_tf = (INFRA_DIR / "modules" / "gcp_storage" / "main.tf").read_text(encoding="utf-8")
     assert "uniform_bucket_level_access = true" in storage_tf
     assert 'public_access_prevention    = "enforced"' in storage_tf
     assert "lifecycle_rule" in storage_tf
+    assert '"drafts/"' in storage_tf
     assert "roles/storage.objectUser" in storage_tf
     assert "roles/storage.objectAdmin" not in storage_tf
 

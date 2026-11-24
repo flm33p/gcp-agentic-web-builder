@@ -92,9 +92,9 @@ variable "firestore_vector_dimension" {
 }
 
 variable "scheduler_sync_site_ids" {
-  description = "List of site_ids triggered daily by Cloud Scheduler (up to 3 free jobs/month)."
+  description = "Deprecated legacy list kept for backwards .tfvars compatibility; single sync_dispatcher job polls all due sites dynamically."
   type        = list(string)
-  default     = ["ai-news"]
+  default     = []
 
   validation {
     condition     = length(var.scheduler_sync_site_ids) <= 3
@@ -103,9 +103,9 @@ variable "scheduler_sync_site_ids" {
 }
 
 variable "scheduler_cron" {
-  description = "Daily cron expression for ETag/SHA-256 RAG synchronization."
+  description = "Hourly cron expression for the single $0/month sync_dispatcher job (< 3 Always Free Cloud Scheduler jobs/month)."
   type        = string
-  default     = "0 6 * * *"
+  default     = "0 * * * *"
 }
 
 variable "enable_billing_budget" {

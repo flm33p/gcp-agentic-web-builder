@@ -19,6 +19,12 @@ void main() {
       for (final ReasoningEffort effort in ReasoningEffort.values) {
         expect(ReasoningEffort.fromJson(effort.toJson()), equals(effort));
       }
+      for (final SyncInterval iv in SyncInterval.values) {
+        expect(SyncInterval.fromJson(iv.toJson()), equals(iv));
+      }
+      expect(SyncInterval.v6h.toJson(), equals('6h'));
+      expect(SyncInterval.fromJson('24h'), equals(SyncInterval.v24h));
+      expect(StyleTheme.values.length, equals(8));
       expect(
         () => StyleTheme.fromJson('unknown_theme'),
         throwsArgumentError,
@@ -163,6 +169,40 @@ void main() {
       expect(
         buildReq.copyWith(customDomain: null).customDomain,
         isNull,
+      );
+
+      const SpecialSectionSpec specialCat = SpecialSectionSpec(
+        sectionId: 'cat-1',
+        kind: SpecialSectionKind.catalog,
+        title: 'Catalogo Manual',
+        catalogConfig: CatalogSectionConfig(
+          mode: CatalogMode.manual,
+          collectionName: 'cat_1',
+          manualItems: <CatalogManualItem>[
+            CatalogManualItem(
+              itemId: 'i-1',
+              title: 'Proyecto 1',
+              description: 'Desc',
+              tags: <String>['gcp'],
+            ),
+          ],
+        ),
+      );
+      expect(
+        SpecialSectionSpec.fromJson(specialCat.toJson()).catalogConfig?.mode,
+        equals(CatalogMode.manual),
+      );
+
+      const GlobalDecisionScore score = GlobalDecisionScore(
+        weightedScore: 0.85,
+        percentage: 85,
+        semaphore: SemaphoreLevel.strong,
+        totalWeight: 3.0,
+        criteriaCount: 2,
+      );
+      expect(
+        GlobalDecisionScore.fromJson(score.toJson()).percentage,
+        equals(85),
       );
     });
 

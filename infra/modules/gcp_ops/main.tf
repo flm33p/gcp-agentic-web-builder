@@ -4,19 +4,18 @@ resource "google_pubsub_topic" "alerts" {
   labels  = var.labels
 }
 
-resource "google_cloud_scheduler_job" "daily_site_sync" {
-  for_each    = toset(var.scheduler_sync_site_ids)
+resource "google_cloud_scheduler_job" "sync_dispatcher" {
   project     = var.project_id
   region      = var.region
-  name        = "${var.project_prefix}-sync-${each.value}"
-  description = "Daily $0/month ETag/SHA-256 delta sync for site '${each.value}'."
+  name        = "${var.project_prefix}-sync-dispatcher"
+  description = "Single $0/month hourly Cloud Scheduler dispatcher for due sync_sources surgical patches."
   schedule    = var.scheduler_cron
   time_zone   = "UTC"
 
   http_target {
     http_method = "POST"
-    uri         = "${var.backend_url}/api/v1/admin/sites/${each.value}/sync"
-    body        = base64encode(jsonencode({ force = false }))
+    uri         = "${var.backend_url}/api/v1/admin/sync/dispatch"
+    body        = base64encode(jsonencode({}))
     headers = {
       "Content-Type" = "application/json"
     }
