@@ -2,25 +2,31 @@
 
 :root {
   --refero-primary: #2563eb;
+  --refero-primary-text: #ffffff;
   --refero-accent: #10b981;
   --refero-bg: #0b0f19;
   --refero-surface: #111827;
   --refero-text: #f8fafc;
   --refero-muted: #94a3b8;
   --refero-border: rgba(148, 163, 184, 0.22);
+  --refero-active-bg: #2563eb;
+  --refero-active-text: #ffffff;
   --refero-font-heading: "Space Grotesk", system-ui, sans-serif;
   --refero-font-body: "Inter", system-ui, sans-serif;
-  --refero-radius: 16px;
+  --refero-radius: 12px;
 }
 
 [data-refero-theme="minimal"] {
   --refero-primary: #18181b;
-  --refero-accent: #3b82f6;
+  --refero-primary-text: #ffffff;
+  --refero-accent: #2563eb;
   --refero-bg: #ffffff;
   --refero-surface: #f4f4f5;
-  --refero-text: #09090b;
+  --refero-text: #18181b;
   --refero-muted: #52525b;
   --refero-border: rgba(24, 24, 27, 0.14);
+  --refero-active-bg: #18181b;
+  --refero-active-text: #ffffff;
   --refero-font-heading: "Plus Jakarta Sans", system-ui, sans-serif;
   --refero-font-body: "Inter", system-ui, sans-serif;
   --refero-radius: 8px;
@@ -29,40 +35,49 @@
 
 [data-refero-theme="terminal"] {
   --refero-primary: #22c55e;
+  --refero-primary-text: #0f172a;
   --refero-accent: #10b981;
   --refero-bg: #09090b;
   --refero-surface: #18181b;
-  --refero-text: #e4e4e7;
+  --refero-text: #f4f4f5;
   --refero-muted: #a1a1aa;
   --refero-border: rgba(34, 197, 94, 0.3);
+  --refero-active-bg: #22c55e;
+  --refero-active-text: #09090b;
   --refero-font-heading: "JetBrains Mono", monospace;
-  --refero-font-body: "JetBrains Mono", monospace;
-  --refero-radius: 4px;
+  --refero-font-body: "Inter", system-ui, sans-serif;
+  --refero-radius: 6px;
   color-scheme: dark;
 }
 
 [data-refero-theme="bento"] {
   --refero-primary: #2563eb;
+  --refero-primary-text: #ffffff;
   --refero-accent: #10b981;
   --refero-bg: #0b0f19;
   --refero-surface: #111827;
   --refero-text: #f8fafc;
   --refero-muted: #94a3b8;
   --refero-border: rgba(148, 163, 184, 0.22);
+  --refero-active-bg: #2563eb;
+  --refero-active-text: #ffffff;
   --refero-font-heading: "Space Grotesk", system-ui, sans-serif;
   --refero-font-body: "Inter", system-ui, sans-serif;
-  --refero-radius: 16px;
+  --refero-radius: 12px;
   color-scheme: dark;
 }
 
 [data-refero-theme="brutalist"] {
-  --refero-primary: #ef4444;
-  --refero-accent: #facc15;
+  --refero-primary: #b91c1c;
+  --refero-primary-text: #ffffff;
+  --refero-accent: #ca8a04;
   --refero-bg: #fffbeb;
   --refero-surface: #fef3c7;
-  --refero-text: #111827;
-  --refero-muted: #374151;
-  --refero-border: #111827;
+  --refero-text: #18181b;
+  --refero-muted: #3f3f46;
+  --refero-border: #18181b;
+  --refero-active-bg: #18181b;
+  --refero-active-text: #fef08a;
   --refero-font-heading: "Space Grotesk", system-ui, sans-serif;
   --refero-font-body: "Inter", system-ui, sans-serif;
   --refero-radius: 0px;
@@ -84,20 +99,41 @@ body {
 
 .refero-btn-primary {
   background-color: var(--refero-primary);
-  color: #ffffff;
+  color: var(--refero-primary-text, #ffffff);
+  border-radius: var(--refero-radius);
+}
+
+.refero-pill-active {
+  background-color: var(--refero-active-bg);
+  color: var(--refero-active-text);
+  border-color: var(--refero-active-bg);
   border-radius: var(--refero-radius);
 }
 
 .refero-badge-accent {
-  background-color: rgba(16, 185, 129, 0.14);
+  background-color: color-mix(in srgb, var(--refero-accent) 16%, transparent);
   color: var(--refero-accent);
-  border: 1px solid rgba(16, 185, 129, 0.38);
+  border: 1px solid color-mix(in srgb, var(--refero-accent) 42%, transparent);
   border-radius: var(--refero-radius);
 }
 
 [data-refero-theme="brutalist"] .refero-surface-card {
   border-width: 2px;
-  box-shadow: 4px 4px 0 #111827;
+  box-shadow: 4px 4px 0 var(--refero-text);
+}
+
+.awb-hybrid-section :is(h1, h2, h3, h4) {
+  font-family: var(--refero-font-heading), system-ui, sans-serif;
+}
+
+.awb-markdown :is(h1, h2, h3, h4) {
+  font-family: var(--refero-font-heading), system-ui, sans-serif;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.awb-markdown code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @keyframes awb-orbit-spin {

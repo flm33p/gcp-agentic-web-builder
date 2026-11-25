@@ -29,13 +29,43 @@ import {
   FALLBACK_SITE_SPECS,
   isProductionRuntime,
   resolveMediaCdnUrl,
+  resolveMediaProxyUrl,
 } from "../src/lib/api-client.ts";
+import {
+  collectAvailableTags,
+  filterCatalogItems,
+  normalizeCatalogCard,
+} from "../src/lib/catalog-helpers.ts";
+import {
+  buildEvaluationPayloadText,
+  buildInitialFieldValues,
+  computeAverageNormalizedScore,
+  formatCriterionLabel,
+  formatOptionLabel,
+} from "../src/lib/evaluator-helpers.ts";
 import {
   buildBackendAuthHeaders,
   clearOidcTokenCache,
   proxyDataPlaneRequest,
 } from "../src/lib/gcp-oidc.ts";
+import {
+  extractSlotIdsFromHtml,
+  matchComponentsToSlots,
+  parseHybridHtml,
+  parseInlineStyle,
+  sanitizeHybridHtml,
+} from "../src/lib/hybrid-section.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
+import {
+  compileLatexToPdf,
+  compileLatexToPdfFallback,
+  validateClientLatexSafety,
+} from "../src/lib/latex-wasm.ts";
+import {
+  isSafeMarkdownUrl,
+  parseInlineMarkdown,
+  parseMarkdownBlocks,
+} from "../src/lib/markdown.ts";
 import {
   buildSandboxSrcDoc,
   sanitizeSandboxAttributes,
@@ -43,7 +73,9 @@ import {
 import {
   ALL_STYLE_THEMES,
   buildReferoThemeStylesheet,
+  contrastRatio,
   designTokensToCssVars,
+  getSelectableStyles,
   resolveDesignTokens,
 } from "../src/lib/styles-refero.ts";
 import { resolveTenantFromRequest } from "../src/lib/tenant.ts";
@@ -340,7 +372,17 @@ Deno.test("DataPlaneClient fetches SiteSpec, 0-token collections, and System 1/2
   const mediaUrl = resolveMediaCdnUrl(
     FALLBACK_SITE_SPECS["repo-landing"].media_catalogue[0],
   );
-  assert.ok(mediaUrl.startsWith("https://"));
+  assert.equal(mediaUrl, "/api/sites/repo-landing/media/asset-demo-img");
+  const externalMediaUrl = resolveMediaCdnUrl({
+    asset_id: "ext-1",
+    gcs_object_path: "sites/repo-landing/ext.webp",
+    cdn_url: "https://cdn.example.com/ext.webp",
+    mime_type: "image/webp",
+    size_bytes: 1024,
+    alt_text_es: "Ext",
+    alt_text_en: "Ext",
+  });
+  assert.equal(externalMediaUrl, "https://cdn.example.com/ext.webp");
 });
 
 Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and collections", () => {
@@ -664,4 +706,289 @@ Deno.test("Same-origin proxy routes and Cloud Run OIDC IAM headers work without 
   assert.equal(capturedUpstream[0].url, "https://awb-backend-test.run.app/api/v1/sites/portfolio/ai-action");
   assert.equal(capturedUpstream[0].auth, `Bearer ${fakeJwt}`);
   assert.equal(capturedUpstream[0].clientIp, "198.51.100.10");
+});
+
+Deno.test("Lote 3 removes offlinePreviewAction, window.print, direct browser URLs, and internal technical badges", async () => {
+  const apiClientSrc = await Deno.readTextFile("src/lib/api-client.ts");
+  assert.ok(!apiClientSrc.includes("offlinePreviewAction"));
+  assert.ok(!apiClientSrc.includes("Vista previa offline"));
+
+  const failingClient = new DataPlaneClient({
+    baseUrl: "",
+    allowFallback: true,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ detail: "Upstream error" }), { status: 502 }),
+  });
+  let threw = false;
+  try {
+    await failingClient.runVisitorAIAction("portfolio", {
+      widget_id: "rag-assistant",
+      locale: "es",
+      input_text: "hola",
+    });
+  } catch (err) {
+    threw = true;
+    assert.ok(err instanceof Error && err.message.includes("Upstream error"));
+  }
+  assert.equal(threw, true, "runVisitorAIAction must throw real error without offline mock");
+
+  for (const astroFile of ["src/pages/index.astro", "src/pages/sites/[site_id].astro"]) {
+    const src = await Deno.readTextFile(astroFile);
+    assert.ok(!src.includes("publicApiBaseUrl"), `${astroFile} must not pass publicApiBaseUrl to browser`);
+    assert.ok(!src.includes("apiBaseUrl={"), `${astroFile} must use same-origin API routes`);
+  }
+
+  for (const islandFile of [
+    "src/components/islands/SiteExperience.tsx",
+    "src/components/islands/FilterableCardGrid.tsx",
+    "src/components/islands/SemaphoreEvaluator.tsx",
+    "src/components/islands/RagSynthesisBox.tsx",
+    "src/components/islands/SandboxIframeBlock.tsx",
+    "src/components/islands/MediaGalleryIsland.tsx",
+  ]) {
+    const src = await Deno.readTextFile(islandFile);
+    assert.ok(!src.includes("zero_tokens_badge"), `Found zero_tokens_badge in ${islandFile}`);
+    assert.ok(!src.includes("data_plane_isolated"), `Found data_plane_isolated in ${islandFile}`);
+    assert.ok(!src.includes("sandbox_notice"), `Found sandbox_notice in ${islandFile}`);
+    assert.ok(!src.includes("output_tokens="), `Found output_tokens= in ${islandFile}`);
+    assert.ok(!src.includes("window.print"), `Found window.print in ${islandFile}`);
+  }
+});
+
+Deno.test("Hybrid HTML parser extracts [data-awb-slot], sanitizes XSS/noise, and matches components without duplication", () => {
+  const dirtyHtml = `
+    <section id="sec-main" class="grid gap-6 md:grid-cols-2" style="background:var(--refero-surface);color:var(--refero-text)">
+      <div class="space-y-2">
+        <h2 onclick="alert(1)">Título Limpio</h2>
+        <p>zero_tokens_badge 0 Tokens</p>
+        <a href="javascript:alert(2)">Bad</a>
+        <img src="/api/v1/sites/demo/media/a1" alt="Preview" />
+      </div>
+      <div class="rounded-xl" data-awb-slot="catalog"><span>placeholder</span></div>
+      <script>alert("xss")</script>
+      <iframe src="https://evil.test"></iframe>
+    </section>
+  `;
+  const sanitized = sanitizeHybridHtml(dirtyHtml);
+  assert.ok(!sanitized.includes("<script"));
+  assert.ok(!sanitized.includes("<iframe"));
+  assert.ok(!sanitized.includes("onclick"));
+  assert.ok(!sanitized.includes("zero_tokens_badge"));
+  assert.ok(sanitized.includes("/api/sites/demo/media/a1"));
+
+  const slots = extractSlotIdsFromHtml(dirtyHtml);
+  assert.deepEqual(slots, ["catalog"]);
+
+  const ast = parseHybridHtml(dirtyHtml);
+  assert.equal(ast.length, 1);
+
+  const inlineStyle = parseInlineStyle("background-color: #111827; --refero-bg: #000000; color: expression(alert(1))");
+  assert.equal(inlineStyle.backgroundColor, "#111827");
+  assert.equal(inlineStyle["--refero-bg"], "#000000");
+  assert.equal(inlineStyle.color, undefined);
+
+  const sec = FALLBACK_SITE_SPECS.portfolio.pages[0].sections[0];
+  const matched = matchComponentsToSlots(sec, ["catalog"]);
+  assert.equal(matched.bySlot.catalog.length, 1);
+  assert.equal(matched.unmatched.length, 0);
+});
+
+Deno.test("Dynamic custom styles enforce WCAG AA contrast and ThemeLocaleToolbar honors show_theme_selector", async () => {
+  const baseSpec = FALLBACK_SITE_SPECS.portfolio;
+  const customStyle = {
+    style_id: "ocean-custom",
+    name: "Ocean Custom",
+    description: "Custom palette",
+    is_builtin: false,
+    base_preset: "bento" as const,
+    primary_color: "#0284C7",
+    accent_color: "#22D3EE",
+    background_color: "#082F49",
+    surface_color: "#0C4A6E",
+    text_color: "#0A2540", // Deliberately poor contrast on dark bg to verify auto-fix
+    muted_text_color: "#7DD3FC",
+    active_bg_color: "#0EA5E9",
+    active_text_color: "#082F49",
+    font_heading: "Space Grotesk",
+    font_body: "Inter",
+    border_radius_px: 14,
+  };
+  const selectable = getSelectableStyles({
+    ...baseSpec,
+    available_styles: [customStyle],
+  });
+  assert.ok(selectable.some((s) => s.style_id === "ocean-custom"));
+
+  const resolved = resolveDesignTokens(
+    baseSpec.design_tokens,
+    "ocean-custom",
+    selectable,
+  );
+  assert.equal(resolved.style_id, "ocean-custom");
+  const vars = designTokensToCssVars(resolved);
+  assert.ok(
+    contrastRatio(vars["--refero-text"], vars["--refero-bg"]) >= 4.5,
+    "Text on background must meet WCAG AA",
+  );
+  assert.ok(
+    contrastRatio(vars["--refero-active-text"], vars["--refero-active-bg"]) >= 4.5,
+    "Active text on active bg must meet WCAG AA",
+  );
+
+  const toolbarSrc = await Deno.readTextFile("src/components/islands/ThemeLocaleToolbar.tsx");
+  assert.ok(toolbarSrc.includes("show_theme_selector"));
+  assert.ok(toolbarSrc.includes("--refero-active-bg"));
+  assert.ok(toolbarSrc.includes("--refero-active-text"));
+});
+
+Deno.test("SemaphoreEvaluator helpers format human labels, adaptive fields, and A/B averages", () => {
+  const comp = FALLBACK_SITE_SPECS["laptop-comparator"].pages[0].sections[0].components[0];
+  const binding = FALLBACK_SITE_SPECS["laptop-comparator"].inference_bindings[0];
+  const fields = comp.evaluator_input_schema?.fields ?? [];
+
+  const initial = buildInitialFieldValues(fields);
+  assert.equal(initial.model_specs, "");
+  assert.equal(initial.ram_gb, "");
+
+  const payload = buildEvaluationPayloadText(
+    fields,
+    { model_specs: "RTX 4070 + Ryzen 9", ram_gb: "32" },
+    "",
+    "es",
+  );
+  assert.ok(payload.inputText.includes("RTX 4070 + Ryzen 9"));
+  assert.equal(payload.structuredInputs.ram_gb, 32);
+
+  assert.equal(
+    formatCriterionLabel("is_ml_ready", binding.decision_questions[0], "es"),
+    "Preparado para IA / ML local",
+  );
+  assert.equal(
+    formatCriterionLabel("unknown_snake_case_id", undefined, "en"),
+    "Unknown Snake Case Id",
+  );
+
+  const noulYes = formatOptionLabel(
+    { option_id: "true", label: null, probability: 0.9 },
+    binding.decision_questions[0],
+    "es",
+  );
+  assert.ok(noulYes.startsWith("Sí"));
+
+  const avg = computeAverageNormalizedScore({
+    a: {
+      question_id: "a",
+      type: "score",
+      winning_option: "2",
+      noul_probability: null,
+      expected_score: 1.8,
+      normalized_score: 0.8,
+      confidence: 0.8,
+      semaphore: "strong",
+      probabilities: [],
+    },
+    b: {
+      question_id: "b",
+      type: "noul",
+      winning_option: "true",
+      noul_probability: 0.6,
+      expected_score: null,
+      normalized_score: 0.6,
+      confidence: 0.6,
+      semaphore: "medium",
+      probabilities: [],
+    },
+  });
+  assert.equal(Math.round(avg * 100), 70);
+});
+
+Deno.test("Markdown parser and LaTeX WASM->PDF compiler validate safety and generate valid PDF bytes", async () => {
+  const md = "# Informe Técnico\n\nTexto con **negrita** y [enlace](https://example.com) y [malo](javascript:alert(1)).\n\n- Punto uno\n- Punto dos\n\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |";
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks[0].kind, "heading");
+  assert.equal(blocks[2].kind, "list");
+  assert.equal(blocks[3].kind, "table");
+
+  const inline = parseInlineMarkdown("Ver [ok](https://example.com) y [xss](javascript:alert(1))");
+  assert.equal(inline.filter((t) => t.kind === "link").length, 1);
+  assert.equal(isSafeMarkdownUrl("javascript:alert(1)"), false);
+  assert.equal(isSafeMarkdownUrl("https://example.com"), true);
+
+  const unsafeTex = "\\documentclass{article}\n\\begin{document}\n\\write18{id}\n\\end{document}";
+  assert.equal(validateClientLatexSafety(unsafeTex).safe, false);
+
+  const safeTex = `\\documentclass{article}
+\\title{Currículum Técnico}
+\\author{Ana López}
+\\begin{document}
+\\maketitle
+\\section{Experiencia}
+\\begin{itemize}
+  \\item Arquitectura serverless en Google Cloud con \\textbf{FastAPI} y Astro.
+\\end{itemize}
+\\end{document}`;
+  assert.equal(validateClientLatexSafety(safeTex).safe, true);
+
+  const pdfBytes = compileLatexToPdfFallback(safeTex);
+  const pdfText = new TextDecoder().decode(pdfBytes);
+  assert.ok(pdfText.startsWith("%PDF-1.4"));
+  assert.ok(pdfText.includes("xref"));
+  assert.ok(pdfText.includes("%%EOF"));
+
+  const compiled = await compileLatexToPdf(safeTex);
+  assert.equal(compiled.engine, "browser_pdf_fallback");
+  assert.ok(compiled.pdfBytes.length > 100);
+});
+
+Deno.test("Catalog helpers resolve /api/sites media proxy, support 1-field items, and filter stably", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS["repo-landing"],
+    media_catalogue: [
+      {
+        asset_id: "img-1",
+        gcs_object_path: "sites/repo-landing/img-1.webp",
+        cdn_url: "https://storage.googleapis.com/private-bucket/img-1.webp",
+        mime_type: "image/webp",
+        size_bytes: 2048,
+        alt_text_es: "Captura",
+        alt_text_en: "Screenshot",
+      },
+      {
+        asset_id: "vid-1",
+        gcs_object_path: "sites/repo-landing/vid-1.mp4",
+        cdn_url: "/api/v1/sites/repo-landing/media/vid-1",
+        mime_type: "video/mp4",
+        size_bytes: 8192,
+        alt_text_es: "Demo",
+        alt_text_en: "Demo",
+      },
+    ],
+  };
+
+  const proxyUrl = resolveMediaProxyUrl("repo-landing", spec.media_catalogue[0]);
+  assert.equal(proxyUrl, "/api/sites/repo-landing/media/img-1");
+
+  const videoOnlyCard = normalizeCatalogCard(
+    {
+      item_id: "only-media",
+      media_asset_ids: ["img-1", "vid-1"],
+      attributes: { ram: "32GB" },
+    },
+    spec,
+    "repo-landing",
+    "es",
+  );
+  assert.equal(videoOnlyCard.title, null);
+  assert.equal(videoOnlyCard.summary, null);
+  assert.equal(videoOnlyCard.media.length, 2);
+  assert.equal(videoOnlyCard.media[0].src, "/api/sites/repo-landing/media/img-1");
+  assert.equal(videoOnlyCard.media[1].src, "/api/sites/repo-landing/media/vid-1");
+  assert.equal(videoOnlyCard.media[1].isVideo, true);
+  assert.equal(videoOnlyCard.attributes[0].value, "32GB");
+
+  const items = FALLBACK_COLLECTIONS.portfolio.projects;
+  const tags = collectAvailableTags(items);
+  assert.ok(tags.includes("gcp"));
+  assert.equal(filterCatalogItems(items, { tag: "gcp" }).length, 1);
+  assert.equal(filterCatalogItems(items, { searchTerm: "Signed URL" }).length, 1);
 });

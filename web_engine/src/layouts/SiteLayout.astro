@@ -15,10 +15,16 @@ const cssVars = designTokensToCssVars(tokens);
 const inlineVarStyle = Object.entries(cssVars)
   .map(([k, v]) => `${k}: ${v}`)
   .join("; ");
+const activeStyleId = tokens.style_id ?? tokens.theme;
 ---
 
 <!doctype html>
-<html lang={locale} data-refero-theme={tokens.theme} style={inlineVarStyle}>
+<html
+  lang={locale}
+  data-refero-theme={tokens.theme}
+  data-style-id={activeStyleId}
+  style={inlineVarStyle}
+>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

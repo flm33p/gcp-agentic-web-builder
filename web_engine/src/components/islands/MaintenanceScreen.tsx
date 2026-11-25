@@ -9,7 +9,7 @@ export interface MaintenanceScreenProps {
   siteTitle?: string | null;
   queryKind: "root" | "subdomain" | "site_id";
   queryValue?: string | null;
-  apiBaseUrl: string;
+  apiBaseUrl?: string;
 }
 
 type MaintenanceAtmosphere = "orbital" | "terminal" | "minimal";
@@ -81,10 +81,10 @@ const COPY: Record<LocaleCode, CopyBundle> = {
     },
     probeMessages: {
       idle: "Puedes verificar en tiempo real si el sitio ya está publicado sin recargar toda la página.",
-      checking: "Sondeando /api/v1/sites/resolve...",
+      checking: "Consultando disponibilidad del sitio...",
       paused: "Sigue en mantenimiento o sin asignación pública activa.",
       online: "¡Sitio disponible! Recargando experiencia...",
-      unreachable: "No se pudo contactar con el plano de datos todavía. Inténtalo en unos segundos.",
+      unreachable: "No se pudo contactar con el servicio todavía. Inténtalo en unos segundos.",
     },
     labels: {
       httpCode: "Estado HTTP",
@@ -130,11 +130,11 @@ const COPY: Record<LocaleCode, CopyBundle> = {
       },
     },
     probeMessages: {
-      idle: "Verify live availability against the Data Plane without losing your place.",
-      checking: "Probing /api/v1/sites/resolve...",
+      idle: "Verify live availability without losing your place.",
+      checking: "Checking site availability...",
       paused: "Still paused in maintenance or awaiting publication.",
       online: "Site is now live! Reloading...",
-      unreachable: "Data plane did not respond yet. Please try again in a few seconds.",
+      unreachable: "Service did not respond yet. Please try again in a few seconds.",
     },
     labels: {
       httpCode: "HTTP status",
@@ -208,7 +208,7 @@ export function MaintenanceScreen({
   siteTitle,
   queryKind,
   queryValue,
-  apiBaseUrl,
+  apiBaseUrl = "",
 }: MaintenanceScreenProps) {
   const [locale, setLocale] = useState<LocaleCode>(initialLocale);
   const [atmosphere, setAtmosphere] = useState<MaintenanceAtmosphere>("orbital");

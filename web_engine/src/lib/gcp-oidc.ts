@@ -191,7 +191,12 @@ export async function proxyDataPlaneRequest(
     const respHeaders = new Headers();
     upstreamResp.headers.forEach((value, key) => {
       const lower = key.toLowerCase();
-      if (lower !== "transfer-encoding" && lower !== "connection") {
+      if (
+        lower !== "transfer-encoding" &&
+        lower !== "connection" &&
+        lower !== "content-encoding" &&
+        lower !== "content-length"
+      ) {
         respHeaders.set(key, value);
       }
     });

@@ -21,13 +21,6 @@ const ssrBackendBaseUrl =
   import.meta.env.PUBLIC_API_BASE_URL ||
   "http://localhost:8080";
 
-const publicApiBaseUrl =
-  runtimeEnv?.PUBLIC_API_BASE_URL ||
-  import.meta.env.PUBLIC_API_BASE_URL ||
-  "";
-
-const cdnBaseUrl =
-  runtimeEnv?.PUBLIC_CDN_BASE_URL || import.meta.env.PUBLIC_CDN_BASE_URL;
 const publicBaseDomain =
   runtimeEnv?.PUBLIC_BASE_DOMAIN || import.meta.env.PUBLIC_BASE_DOMAIN;
 
@@ -113,9 +106,6 @@ const hostLabel =
       spec={spec}
       initialCollections={initialCollections}
       initialLocale={tenant.locale}
-      apiBaseUrl={publicApiBaseUrl}
-      cdnBaseUrl={cdnBaseUrl}
-      displayHost={tenant.requestHost}
     />
   ) : (
     <MaintenanceScreen
@@ -126,7 +116,6 @@ const hostLabel =
       siteTitle={resolution.site_title}
       queryKind="site_id"
       queryValue={siteId}
-      apiBaseUrl={publicApiBaseUrl}
     />
   )}
 </SiteLayout>

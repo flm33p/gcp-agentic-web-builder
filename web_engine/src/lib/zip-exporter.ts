@@ -134,7 +134,6 @@ function renderStaticLocaleHtml(
   spec: SiteSpec,
   collections: Record<string, Record<string, unknown>[]>,
   locale: LocaleCode,
-  apiBaseUrl: string,
   rootPrefix: string,
 ): string {
   const page = spec.pages[0];
@@ -152,6 +151,10 @@ function renderStaticLocaleHtml(
       const secTitle = escapeHtml(
         pickLocalizedText(sec.title_i18n, locale, sec.section_id),
       );
+      const hybridTemplate =
+        (locale === "es" ? sec.html_template_es : sec.html_template_en) ??
+        sec.html_template_es ??
+        sec.html_template_en;
       const compHtml = sec.components
         .map((comp) => {
           const compTitle = escapeHtml(
@@ -177,7 +180,7 @@ function renderStaticLocaleHtml(
             const items = collections[comp.collection_name] ?? [];
             const cards = items
               .map((item) => {
-                const itemTitle = escapeHtml(String(item.title ?? "Item"));
+                const itemTitle = escapeHtml(String(item.title ?? ""));
                 const itemSummary = escapeHtml(String(item.summary ?? ""));
                 const tags = Array.isArray(item.tags)
                   ? item.tags
@@ -188,24 +191,27 @@ function renderStaticLocaleHtml(
                       .join(" ")
                   : "";
                 return `<div class="refero-card" style="padding:1rem;">
-                  <h4 style="margin:0 0 .5rem;">${itemTitle}</h4>
-                  <p style="margin:0 0 .75rem;color:var(--refero-muted);">${itemSummary}</p>
+                  ${itemTitle ? `<h4 style="margin:0 0 .5rem;">${itemTitle}</h4>` : ""}
+                  ${itemSummary ? `<p style="margin:0 0 .75rem;color:var(--refero-muted);">${itemSummary}</p>` : ""}
                   <div style="display:flex;gap:.4rem;flex-wrap:wrap;">${tags}</div>
                 </div>`;
               })
               .join("");
             return `<div style="margin-bottom:1.5rem;">
-              <h3>${compTitle} <small class="refero-badge-accent" style="padding:2px 8px;">DATABASE_ONLY · 0 Tokens</small></h3>
+              <h3>${compTitle}</h3>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;">${cards}</div>
             </div>`;
           }
-          return `<article class="refero-card" style="padding:1.25rem;margin-bottom:1rem;" data-widget-id="${escapeHtml(comp.widget_id)}" data-engine="${escapeHtml(comp.engine_type)}">
+          return `<article class="refero-card" style="padding:1.25rem;margin-bottom:1rem;" data-widget-id="${escapeHtml(comp.widget_id)}">
             <h3>${compTitle}</h3>
-            <p style="color:var(--refero-muted);">Data Plane endpoint: <code>${escapeHtml(apiBaseUrl)}/api/v1/sites/${escapeHtml(spec.site_id)}/ai-action</code></p>
           </article>`;
         })
         .join("");
-      return `<section style="margin:2rem 0;"><h2>${secTitle}</h2>${compHtml}</section>`;
+      return `<section id="${escapeHtml(sec.section_id)}" style="margin:2rem 0;">${
+        hybridTemplate && hybridTemplate.trim()
+          ? hybridTemplate
+          : `<h2>${secTitle}</h2>`
+      }${compHtml}</section>`;
     })
     .join("");
 
@@ -222,8 +228,7 @@ function renderStaticLocaleHtml(
   <main style="max-width:1080px;margin:0 auto;padding:2rem 1.25rem;">
     <header style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:2rem;">
       <div>
-        <span class="refero-badge-accent" style="padding:4px 10px;font-size:.8rem;">${escapeHtml(spec.subdomain)} · ${escapeHtml(spec.design_tokens.theme)}</span>
-        <h1 style="margin:.5rem 0 0;">${escapeHtml(title)}</h1>
+        <h1 style="margin:0;">${escapeHtml(title)}</h1>
       </div>
       <nav aria-label="Language switch" style="display:flex;gap:.5rem;">
         <a class="refero-btn-primary" style="padding:.45rem .8rem;text-decoration:none;" href="${rootPrefix}es/index.html">ES</a>
@@ -240,7 +245,7 @@ function renderStaticLocaleHtml(
 export function generateStaticSiteFiles(
   spec: SiteSpec,
   collections: Record<string, Record<string, unknown>[]>,
-  apiBaseUrl = "http://localhost:8080",
+  _apiBaseUrl = "",
 ): ZipInputFile[] {
   const files: ZipInputFile[] = [
     {
@@ -302,7 +307,6 @@ export function generateStaticSiteFiles(
       spec,
       collections,
       spec.default_locale,
-      apiBaseUrl,
       "",
     ),
   });
@@ -310,7 +314,7 @@ export function generateStaticSiteFiles(
   for (const loc of spec.supported_locales) {
     files.push({
       path: `${loc}/index.html`,
-      content: renderStaticLocaleHtml(spec, collections, loc, apiBaseUrl, "../"),
+      content: renderStaticLocaleHtml(spec, collections, loc, "../"),
     });
   }
 

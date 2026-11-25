@@ -1,82 +1,124 @@
 import type {
+  CustomStyleTheme,
   LocaleCode,
   SiteSpec,
-  StyleTheme,
 } from "../../types/openapi.ts";
 import { t } from "../../lib/i18n.ts";
-import { ALL_STYLE_THEMES, STYLES_REFERO_PRESETS } from "../../lib/styles-refero.ts";
 
 export interface ThemeLocaleToolbarProps {
   spec: SiteSpec;
-  activeTheme: StyleTheme;
+  styles: CustomStyleTheme[];
+  activeStyleId: string;
   locale: LocaleCode;
-  onThemeChange: (theme: StyleTheme) => void;
+  onStyleChange: (styleId: string) => void;
   onLocaleChange: (locale: LocaleCode) => void;
 }
 
 export function ThemeLocaleToolbar({
   spec,
-  activeTheme,
+  styles,
+  activeStyleId,
   locale,
-  onThemeChange,
+  onStyleChange,
   onLocaleChange,
 }: ThemeLocaleToolbarProps) {
+  const locales =
+    spec.supported_locales.length > 0
+      ? spec.supported_locales
+      : (["es", "en"] as LocaleCode[]);
+  const showThemes = spec.show_theme_selector === true && styles.length > 0;
+  const showLocales = locales.length > 1;
+
+  if (!showThemes && !showLocales) {
+    return null;
+  }
+
   return (
     <div className="refero-surface-card mb-8 flex flex-wrap items-center justify-between gap-4 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-refero-muted">
-          {t(spec, locale, "theme_label")}:
-        </span>
-        {ALL_STYLE_THEMES.map((theme) => {
-          const preset = STYLES_REFERO_PRESETS[theme];
-          const isSelected = activeTheme === theme;
-          return (
-            <button
-              key={theme}
-              type="button"
-              aria-pressed={isSelected}
-              onClick={() => onThemeChange(theme)}
-              className={`px-3 py-1.5 text-xs font-medium transition ${
-                isSelected
-                  ? "bg-refero-primary text-white"
-                  : "border border-refero-border text-refero-text hover:opacity-80"
-              }`}
-              style={{ borderRadius: "var(--refero-radius)" }}
-              title={locale === "es" ? preset.descriptionEs : preset.descriptionEn}
-            >
-              {preset.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
+      {showThemes ? (
         <div
-          className="flex items-center gap-1"
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label={t(spec, locale, "theme_label")}
+        >
+          <span className="text-xs font-semibold uppercase tracking-wider text-refero-muted">
+            {t(spec, locale, "theme_label")}:
+          </span>
+          {styles.map((styleItem) => {
+            const isSelected = activeStyleId === styleItem.style_id;
+            return (
+              <button
+                key={styleItem.style_id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => onStyleChange(styleItem.style_id)}
+                className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition ${
+                  isSelected
+                    ? "refero-pill-active font-semibold shadow-sm"
+                    : "border-refero-border bg-transparent text-refero-text hover:opacity-85"
+                }`}
+                style={
+                  isSelected
+                    ? {
+                        backgroundColor: "var(--refero-active-bg)",
+                        color: "var(--refero-active-text)",
+                        borderColor: "var(--refero-active-bg)",
+                        borderRadius: "var(--refero-radius)",
+                      }
+                    : { borderRadius: "var(--refero-radius)" }
+                }
+                title={styleItem.description || styleItem.name}
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2.5 w-2.5 rounded-full border border-white/30"
+                  style={{ backgroundColor: styleItem.primary_color }}
+                />
+                <span>{styleItem.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div />
+      )}
+
+      {showLocales && (
+        <div
+          className="flex items-center gap-1.5"
           role="group"
           aria-label={t(spec, locale, "locale_label")}
         >
-          {(spec.supported_locales.length > 0
-            ? spec.supported_locales
-            : (["es", "en"] as LocaleCode[])
-          ).map((loc) => (
-            <button
-              key={loc}
-              type="button"
-              aria-pressed={locale === loc}
-              onClick={() => onLocaleChange(loc)}
-              className={`px-2.5 py-1 text-xs font-bold uppercase ${
-                locale === loc
-                  ? "bg-refero-accent text-slate-950"
-                  : "border border-refero-border text-refero-muted hover:text-refero-text"
-              }`}
-              style={{ borderRadius: "var(--refero-radius)" }}
-            >
-              {loc}
-            </button>
-          ))}
+          {locales.map((loc) => {
+            const isSelected = locale === loc;
+            return (
+              <button
+                key={loc}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => onLocaleChange(loc)}
+                className={`border px-3 py-1 text-xs font-bold uppercase transition ${
+                  isSelected
+                    ? "refero-pill-active shadow-sm"
+                    : "border-refero-border bg-transparent text-refero-text hover:opacity-85"
+                }`}
+                style={
+                  isSelected
+                    ? {
+                        backgroundColor: "var(--refero-active-bg)",
+                        color: "var(--refero-active-text)",
+                        borderColor: "var(--refero-active-bg)",
+                        borderRadius: "var(--refero-radius)",
+                      }
+                    : { borderRadius: "var(--refero-radius)" }
+                }
+              >
+                {loc}
+              </button>
+            );
+          })}
         </div>
-      </div>
+      )}
     </div>
   );
 }

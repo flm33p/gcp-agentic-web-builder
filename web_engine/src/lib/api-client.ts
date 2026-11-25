@@ -1,6 +1,5 @@
 import type {
   CollectionQueryResponse,
-  LocaleCode,
   MediaAssetRef,
   ResolveSiteResponse,
   SiteSpec,
@@ -51,10 +50,16 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     show_theme_selector: true,
     design_tokens: {
       theme: "bento",
+      style_id: "bento",
+      style_name: "Bento Studio",
       primary_color: "#2563EB",
       accent_color: "#10B981",
       background_color: "#0B0F19",
       surface_color: "#111827",
+      text_color: "#F8FAFC",
+      muted_text_color: "#94A3B8",
+      active_bg_color: "#2563EB",
+      active_text_color: "#FFFFFF",
       font_heading: "Space Grotesk",
       font_body: "Inter",
       border_radius_px: 16,
@@ -69,18 +74,23 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
           en: "Cloud & AI Architect Portfolio",
         },
         meta_description_i18n: {
-          es: "Arquitectura $0/mes en GCP, Firestore Vector RAG, Gemini Decisions API y Astro + React.",
-          en: "$0/month GCP serverless architecture, Firestore Vector RAG, Gemini Decisions API, and Astro + React.",
+          es: "Arquitectura serverless en GCP, búsqueda vectorial y aplicaciones web modernas.",
+          en: "Serverless GCP architecture, vector retrieval, and modern web engineering.",
         },
         sections: [
           {
             section_id: "sec-projects",
             order: 0,
             title_i18n: {
-              es: "Proyectos Destacados (Firestore 0 Tokens)",
-              en: "Featured Projects (0-Token Firestore)",
+              es: "Proyectos Destacados",
+              en: "Featured Projects",
             },
             layout_variant: "bento-grid",
+            html_template_es:
+              '<section id="sec-projects" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><header class="max-w-3xl"><h2 class="text-2xl font-bold tracking-tight">Proyectos Destacados</h2><p class="mt-2 text-sm" style="color:var(--refero-muted)">Explora los proyectos publicados por categoría o palabra clave.</p></header><div class="mt-6" data-awb-slot="catalog"></div></section>',
+            html_template_en:
+              '<section id="sec-projects" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><header class="max-w-3xl"><h2 class="text-2xl font-bold tracking-tight">Featured Projects</h2><p class="mt-2 text-sm" style="color:var(--refero-muted)">Browse published projects by category or keyword.</p></header><div class="mt-6" data-awb-slot="catalog"></div></section>',
+            slot_ids: ["catalog"],
             components: [
               {
                 component_id: "comp-projects-grid",
@@ -101,10 +111,15 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
             section_id: "sec-cv-rag",
             order: 1,
             title_i18n: {
-              es: "Adaptador de CV a Oferta Laboral (RAG System 2)",
-              en: "Tailored CV Generator (System 2 RAG)",
+              es: "Adaptador de CV en LaTeX y PDF",
+              en: "Tailored CV Generator in LaTeX & PDF",
             },
             layout_variant: "interactive-island",
+            html_template_es:
+              '<section id="sec-cv-rag" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><header class="max-w-3xl"><h2 class="text-2xl font-bold tracking-tight">Adaptador de CV en LaTeX y PDF</h2><p class="mt-2 text-sm" style="color:var(--refero-muted)">Pega una oferta laboral para generar un documento LaTeX editable y compilarlo a PDF en tu navegador.</p></header><div class="mt-6" data-awb-slot="rag"></div></section>',
+            html_template_en:
+              '<section id="sec-cv-rag" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><header class="max-w-3xl"><h2 class="text-2xl font-bold tracking-tight">Tailored CV Generator in LaTeX & PDF</h2><p class="mt-2 text-sm" style="color:var(--refero-muted)">Paste a job description to generate an editable LaTeX document and compile it to PDF in your browser.</p></header><div class="mt-6" data-awb-slot="rag"></div></section>',
+            slot_ids: ["rag"],
             components: [
               {
                 component_id: "comp-cv-rag",
@@ -113,9 +128,15 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
                 engine_type: "GENERATIVE_RAG",
                 binding_id: "portfolio-binding-rag",
                 collection_name: null,
+                rag_mode: "latex_document",
+                latex_pdf_mode: true,
                 props: {
-                  title_es: "Genera un CV adaptado a tu oferta",
-                  title_en: "Generate a CV tailored to your job description",
+                  title_es: "Generar CV adaptado en LaTeX",
+                  title_en: "Generate tailored LaTeX CV",
+                  placeholder_es: "Pega la descripción de la oferta laboral...",
+                  placeholder_en: "Paste the job description...",
+                  submit_label_es: "Generar documento LaTeX",
+                  submit_label_en: "Generate LaTeX document",
                 },
                 sandbox_iframe: null,
               },
@@ -129,7 +150,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       {
         collection_name: "projects",
         firestore_path_template: "sites/portfolio/collections/projects",
-        purpose: "Zero-token filterable portfolio project cards",
+        purpose: "Filterable portfolio project cards",
         fields: [
           {
             name: "title",
@@ -207,8 +228,10 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         reasoning_effort: "medium",
         use_vertex_ai: false,
         system_instructions:
-          "Adapt the candidate's verified experience from RAG context to match the recruiter's job offer cleanly.",
+          "Adapt the candidate's verified experience from context to match the recruiter's job offer cleanly.",
         decision_questions: [],
+        rag_mode: "latex_document",
+        latex_pdf_mode: true,
         rag_collection: "rag_chunks",
         top_k: 4,
         temperature: 0.2,
@@ -261,10 +284,16 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     show_theme_selector: true,
     design_tokens: {
       theme: "terminal",
+      style_id: "terminal",
+      style_name: "Terminal Phosphor",
       primary_color: "#22C55E",
       accent_color: "#10B981",
       background_color: "#09090B",
       surface_color: "#18181B",
+      text_color: "#F4F4F5",
+      muted_text_color: "#A1A1AA",
+      active_bg_color: "#22C55E",
+      active_text_color: "#09090B",
       font_heading: "JetBrains Mono",
       font_body: "JetBrains Mono",
       border_radius_px: 4,
@@ -275,12 +304,12 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         page_id: "page-home",
         slug: "/",
         title_i18n: {
-          es: "Landing Open Source · GitHub + CDN",
-          en: "Open Source Landing · GitHub + CDN",
+          es: "Landing Open Source · GitHub",
+          en: "Open Source Landing · GitHub",
         },
         meta_description_i18n: {
-          es: "Documentación técnica sincronizada vía GitHub API ETag y multimedia desde Cloud Storage CDN.",
-          en: "Technical docs synchronized via GitHub API ETag with media delivered from Cloud Storage CDN.",
+          es: "Documentación técnica sincronizada y galería multimedia del proyecto.",
+          en: "Synchronized technical documentation and project media showcase.",
         },
         sections: [
           {
@@ -291,6 +320,11 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
               en: "Repository Releases & Modules",
             },
             layout_variant: "bento-grid",
+            html_template_es:
+              '<section id="sec-modules" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Releases y Módulos del Repositorio</h2><div class="mt-6" data-awb-slot="catalog"></div></section>',
+            html_template_en:
+              '<section id="sec-modules" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Repository Releases & Modules</h2><div class="mt-6" data-awb-slot="catalog"></div></section>',
+            slot_ids: ["catalog"],
             components: [
               {
                 component_id: "comp-repo-grid",
@@ -311,10 +345,15 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
             section_id: "sec-sandbox",
             order: 1,
             title_i18n: {
-              es: "Demo Interactiva en Sandbox Aislado",
-              en: "Isolated Sandbox Interactive Demo",
+              es: "Demo Interactiva",
+              en: "Interactive Demo",
             },
             layout_variant: "full-width",
+            html_template_es:
+              '<section id="sec-sandbox" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Demo Interactiva</h2><div class="mt-6" data-awb-slot="sandbox"></div></section>',
+            html_template_en:
+              '<section id="sec-sandbox" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Interactive Demo</h2><div class="mt-6" data-awb-slot="sandbox"></div></section>',
+            slot_ids: ["sandbox"],
             components: [
               {
                 component_id: "comp-repo-sandbox",
@@ -330,7 +369,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
                 sandbox_iframe: {
                   enabled: true,
                   html_content:
-                    '<div class="refero-card" style="padding:1rem;"><strong>$ uv run fastapi dev</strong><p style="margin:.5rem 0 0;">Zero-cost Cloud Run + Firestore Vector Search + Signed URLs V4 active.</p></div>',
+                    '<div class="refero-card" style="padding:1rem;"><strong>$ uv run fastapi dev</strong><p style="margin:.5rem 0 0;">Serverless API + Vector Search + Direct Media Delivery active.</p></div>',
                   sandbox_attributes: ["allow-scripts"],
                 },
               },
@@ -344,6 +383,11 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
               en: "Technical Q&A over README & Releases",
             },
             layout_variant: "interactive-island",
+            html_template_es:
+              '<section id="sec-repo-rag" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Buscador Técnico sobre README y Releases</h2><div class="mt-6" data-awb-slot="rag"></div></section>',
+            html_template_en:
+              '<section id="sec-repo-rag" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Technical Q&A over README & Releases</h2><div class="mt-6" data-awb-slot="rag"></div></section>',
+            slot_ids: ["rag"],
             components: [
               {
                 component_id: "comp-repo-rag",
@@ -352,9 +396,15 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
                 engine_type: "GENERATIVE_RAG",
                 binding_id: "repo-binding-rag",
                 collection_name: null,
+                rag_mode: "markdown_assistant",
+                latex_pdf_mode: false,
                 props: {
                   title_es: "Pregunta sobre el código fuente",
                   title_en: "Ask the repository documentation",
+                  placeholder_es: "Consulta sobre arquitectura, comandos o releases...",
+                  placeholder_en: "Ask about architecture, CLI commands, or releases...",
+                  submit_label_es: "Consultar documentación",
+                  submit_label_en: "Query documentation",
                 },
                 sandbox_iframe: null,
               },
@@ -412,6 +462,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         use_vertex_ai: false,
         system_instructions: null,
         decision_questions: [],
+        rag_mode: "markdown_assistant",
+        latex_pdf_mode: false,
         rag_collection: "rag_chunks",
         top_k: 4,
         temperature: 0.2,
@@ -430,11 +482,11 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       {
         asset_id: "asset-demo-img",
         gcs_object_path: "sites/repo-landing/architecture-preview.webp",
-        cdn_url: "https://storage.googleapis.com/local-media-bucket/sites/repo-landing/architecture-preview.webp",
+        cdn_url: "/api/sites/repo-landing/media/asset-demo-img",
         mime_type: "image/webp",
         size_bytes: 184320,
-        alt_text_es: "Vista previa de la arquitectura serverless en Cloud Run",
-        alt_text_en: "Serverless architecture preview on Cloud Run",
+        alt_text_es: "Vista previa de la arquitectura serverless",
+        alt_text_en: "Serverless architecture preview",
       },
     ],
     creation_connection_id: null,
@@ -471,10 +523,16 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     show_theme_selector: true,
     design_tokens: {
       theme: "brutalist",
-      primary_color: "#EF4444",
-      accent_color: "#FACC15",
+      style_id: "brutalist",
+      style_name: "Brutalist Poster",
+      primary_color: "#B91C1C",
+      accent_color: "#CA8A04",
       background_color: "#FFFBEB",
       surface_color: "#FEF3C7",
+      text_color: "#18181B",
+      muted_text_color: "#3F3F46",
+      active_bg_color: "#18181B",
+      active_text_color: "#FEF08A",
       font_heading: "Space Grotesk",
       font_body: "Inter",
       border_radius_px: 0,
@@ -485,22 +543,27 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         page_id: "page-home",
         slug: "/",
         title_i18n: {
-          es: "Comparador de Portátiles · Semáforo System 1",
-          en: "Laptop Comparator · System 1 Semaphore",
+          es: "Comparador de Portátiles",
+          en: "Laptop Comparator",
         },
         meta_description_i18n: {
-          es: "Evaluación paralela con Gemini Decisions API / Clef / Jev a 0 tokens de salida.",
-          en: "Parallel rubric evaluation powered by Gemini Decisions API / Clef / Jev at 0 output tokens.",
+          es: "Evalúa y compara especificaciones técnicas de portátiles frente a una rúbrica objetiva.",
+          en: "Evaluate and compare laptop hardware specs against an objective rubric.",
         },
         sections: [
           {
             section_id: "sec-decision",
             order: 0,
             title_i18n: {
-              es: "Evaluador Semáforo Calibrado (0 Output Tokens)",
-              en: "Calibrated Semaphore Evaluator (0 Output Tokens)",
+              es: "Evaluador y Comparador de Equipos",
+              en: "Hardware Evaluator & Comparator",
             },
             layout_variant: "split-panel",
+            html_template_es:
+              '<section id="sec-decision" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><header class="max-w-3xl"><h2 class="text-2xl font-bold">Evaluador y Comparador de Equipos</h2><p class="mt-2 text-sm" style="color:var(--refero-muted)">Introduce las características de uno o dos portátiles para obtener un veredicto por criterio.</p></header><div class="mt-6" data-awb-slot="decision"></div></section>',
+            html_template_en:
+              '<section id="sec-decision" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><header class="max-w-3xl"><h2 class="text-2xl font-bold">Hardware Evaluator & Comparator</h2><p class="mt-2 text-sm" style="color:var(--refero-muted)">Enter hardware details for one or two laptops to receive a structured criterion breakdown.</p></header><div class="mt-6" data-awb-slot="decision"></div></section>',
+            slot_ids: ["decision"],
             components: [
               {
                 component_id: "comp-semaphore",
@@ -509,13 +572,45 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
                 engine_type: "DECISION_MODEL",
                 binding_id: "laptop-binding-decision",
                 collection_name: null,
+                evaluator_input_schema: {
+                  fields: [
+                    {
+                      field_id: "model_specs",
+                      field_type: "textarea",
+                      label_es: "Ficha técnica del portátil",
+                      label_en: "Laptop hardware specifications",
+                      placeholder_es: "Ej. GPU RTX 4070 8GB, 32GB RAM DDR5, Ryzen 9, 1TB NVMe",
+                      placeholder_en: "e.g. RTX 4070 8GB GPU, 32GB DDR5 RAM, Ryzen 9, 1TB NVMe",
+                      required: true,
+                      options: [],
+                    },
+                    {
+                      field_id: "ram_gb",
+                      field_type: "number",
+                      label_es: "Memoria RAM",
+                      label_en: "System RAM",
+                      placeholder_es: "32",
+                      placeholder_en: "32",
+                      required: false,
+                      options: [],
+                      min_value: 4,
+                      max_value: 256,
+                      unit: "GB",
+                    },
+                  ],
+                  supports_comparison: true,
+                  comparison_label_a_es: "Portátil A",
+                  comparison_label_a_en: "Laptop A",
+                  comparison_label_b_es: "Portátil B",
+                  comparison_label_b_en: "Laptop B",
+                  example_input_es: "Workstation: NVIDIA RTX 4070 8GB, 32GB DDR5, Ryzen 9, 1TB NVMe, pantalla OLED",
+                  example_input_en: "Workstation: NVIDIA RTX 4070 8GB, 32GB DDR5, Ryzen 9, 1TB NVMe, OLED display",
+                  submit_label_es: "Evaluar configuración",
+                  submit_label_en: "Evaluate configuration",
+                },
                 props: {
                   title_es: "Analizar Especificaciones de Portátil",
                   title_en: "Evaluate Laptop Hardware Specs",
-                  sample_input_es:
-                    "Laptop Workstation: NVIDIA RTX 4070 8GB, 32GB DDR5 RAM, Ryzen 9, 1TB NVMe SSD, Pantalla OLED",
-                  sample_input_en:
-                    "Workstation Laptop: NVIDIA RTX 4070 8GB, 32GB DDR5 RAM, Ryzen 9, 1TB NVMe SSD, OLED Display",
                 },
                 sandbox_iframe: null,
               },
@@ -542,6 +637,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         decision_questions: [
           {
             question_id: "is_ml_ready",
+            title_es: "Preparado para IA / ML local",
+            title_en: "Local AI / ML Readiness",
             type: "noul",
             instructions: "Is this laptop suitable for local AI/ML inference?",
             noul_true_description: "Dedicated NVIDIA RTX GPU and >=16GB RAM",
@@ -549,6 +646,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
           },
           {
             question_id: "overall_tier",
+            title_es: "Nivel global de rendimiento",
+            title_en: "Overall Hardware Tier",
             type: "score",
             instructions: "Rate overall hardware capability against engineering rubric.",
             score_criteria: [
@@ -607,10 +706,16 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     show_theme_selector: true,
     design_tokens: {
       theme: "minimal",
+      style_id: "minimal",
+      style_name: "Minimal Editorial",
       primary_color: "#18181B",
-      accent_color: "#3B82F6",
+      accent_color: "#2563EB",
       background_color: "#FFFFFF",
       surface_color: "#F4F4F5",
+      text_color: "#18181B",
+      muted_text_color: "#52525B",
+      active_bg_color: "#18181B",
+      active_text_color: "#FFFFFF",
       font_heading: "Plus Jakarta Sans",
       font_body: "Inter",
       border_radius_px: 8,
@@ -621,12 +726,12 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         page_id: "page-home",
         slug: "/",
         title_i18n: {
-          es: "Radar de Novedades IA · SHA-256",
-          en: "AI News Radar · SHA-256",
+          es: "Radar de Novedades IA",
+          en: "AI News Radar",
         },
         meta_description_i18n: {
-          es: "Noticias curadas con comprobación diaria ETag/SHA-256 sobre markdown.new a coste $0 por visita.",
-          en: "Daily curated AI news via markdown.new ETag/SHA-256 deduplication at $0 per visit.",
+          es: "Novedades curadas y actualizadas automáticamente desde fuentes seleccionadas.",
+          en: "Curated updates synchronized automatically from selected sources.",
         },
         sections: [
           {
@@ -637,6 +742,11 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
               en: "Latest Indexed Updates",
             },
             layout_variant: "bento-grid",
+            html_template_es:
+              '<section id="sec-news" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Últimas Novedades Indexadas</h2><div class="mt-6" data-awb-slot="catalog"></div></section>',
+            html_template_en:
+              '<section id="sec-news" class="py-8 px-6 rounded-[var(--refero-radius)] border" style="background:var(--refero-surface);color:var(--refero-text);border-color:var(--refero-border)"><h2 class="text-2xl font-bold">Latest Indexed Updates</h2><div class="mt-6" data-awb-slot="catalog"></div></section>',
+            slot_ids: ["catalog"],
             components: [
               {
                 component_id: "comp-news-grid",
@@ -661,7 +771,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       {
         collection_name: "news",
         firestore_path_template: "sites/ai-news/collections/news",
-        purpose: "Zero-token daily AI digest populated by markdown.new + SHA-256",
+        purpose: "Daily AI digest populated from synced sources",
         fields: [],
         zero_token_runtime: true,
       },
@@ -722,17 +832,17 @@ export const FALLBACK_COLLECTIONS: Record<
     projects: [
       {
         id: "proj-serverless-web-engine",
-        title: "AI Web & Portfolio Engine ($0/mo)",
+        title: "AI Web & Portfolio Engine",
         summary:
-          "FastAPI + Firestore Vector Search + Gemini Decisions API + Astro & React islands.",
+          "FastAPI + Firestore Vector Search + Decision API + Astro & React islands.",
         tags: ["fastapi", "gcp", "astro", "firestore"],
         url: "https://github.com/example/gcp-agentic-web-builder",
       },
       {
         id: "proj-decisions-gateway",
-        title: "Dual System-1 / System-2 Inference Gateway",
+        title: "Dual Inference Gateway",
         summary:
-          "Parallel calibrated scoring at 0 output tokens paired with Vector RAG synthesis.",
+          "Parallel calibrated scoring paired with Vector RAG synthesis.",
         tags: ["gemini", "clef", "python", "rag"],
         url: "https://github.com/example/dual-inference-gateway",
       },
@@ -740,7 +850,7 @@ export const FALLBACK_COLLECTIONS: Record<
         id: "proj-signed-media-cdn",
         title: "Direct GCS V4 Signed URL Media Pipeline",
         summary:
-          "Zero-backend-CPU direct browser uploads to Cloud Storage served via Cloudflare CDN.",
+          "Direct browser uploads to Cloud Storage served via renewable proxy delivery.",
         tags: ["gcs", "cloudflare", "security"],
         url: "https://github.com/example/signed-url-pipeline",
       },
@@ -762,17 +872,17 @@ export const FALLBACK_COLLECTIONS: Record<
     news: [
       {
         id: "news-decisions-api",
-        title: "Gemini Decisions API (gemini-decision-1) Single-Pass Prefill",
+        title: "Decision Inference Single-Pass Prefill",
         summary:
-          "Evaluate up to 1,000 typed rubric questions with calibrated probabilities and 0 output tokens.",
-        tags: ["gemini-decision-1", "system-1", "ai"],
+          "Evaluate structured rubric questions with calibrated probabilities.",
+        tags: ["decision-api", "system-1", "ai"],
         url: "https://ai.google.dev",
       },
       {
         id: "news-markdown-new",
-        title: "Serverless Scraping via markdown.new + SHA-256 Chunk Hashing",
+        title: "Serverless Content Sync via SHA-256 Chunk Hashing",
         summary:
-          "Strip volatile ads and timestamps before recomputing only changed RAG vectors.",
+          "Strip volatile noise before recomputing only changed vector chunks.",
         tags: ["rag", "sha256", "serverless"],
         url: "https://markdown.new",
       },
@@ -780,15 +890,106 @@ export const FALLBACK_COLLECTIONS: Record<
   },
 };
 
+export function resolveSiteMediaUrl(siteId: string, assetId: string): string {
+  return `/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(assetId)}`;
+}
+
+export function resolveMediaProxyUrl(
+  siteId: string,
+  assetOrId: MediaAssetRef | string,
+): string {
+  if (typeof assetOrId === "string") {
+    const trimmed = assetOrId.trim();
+    if (trimmed.startsWith("/api/sites/")) return trimmed;
+    if (trimmed.startsWith("/api/v1/sites/")) {
+      return `/api/sites/${trimmed.slice("/api/v1/sites/".length)}`;
+    }
+    if (
+      trimmed.startsWith("https://") &&
+      !trimmed.startsWith("https://storage.googleapis.com/")
+    ) {
+      return trimmed;
+    }
+    return resolveSiteMediaUrl(siteId, trimmed);
+  }
+
+  const cdn = (assetOrId.cdn_url ?? "").trim();
+  if (cdn.startsWith("/api/sites/")) {
+    return cdn;
+  }
+  if (cdn.startsWith("/api/v1/sites/")) {
+    return `/api/sites/${cdn.slice("/api/v1/sites/".length)}`;
+  }
+  if (
+    cdn.startsWith("https://") &&
+    !cdn.startsWith("https://storage.googleapis.com/")
+  ) {
+    return cdn;
+  }
+  return resolveSiteMediaUrl(siteId, assetOrId.asset_id);
+}
+
 export function resolveMediaCdnUrl(
   asset: MediaAssetRef,
-  cdnBaseUrl?: string,
+  cdnBaseOrSiteId?: string,
 ): string {
-  if (asset.cdn_url && asset.cdn_url.startsWith("http")) {
-    return asset.cdn_url;
+  const cdn = (asset.cdn_url ?? "").trim();
+  if (cdn.startsWith("/api/sites/")) {
+    return cdn;
   }
-  const base = (cdnBaseUrl ?? "https://storage.googleapis.com").replace(/\/+$/, "");
+  if (cdn.startsWith("/api/v1/sites/")) {
+    return `/api/sites/${cdn.slice("/api/v1/sites/".length)}`;
+  }
+  if (
+    cdn.startsWith("https://") &&
+    !cdn.startsWith("https://storage.googleapis.com/")
+  ) {
+    return cdn;
+  }
+  if (cdnBaseOrSiteId && !cdnBaseOrSiteId.startsWith("http")) {
+    return resolveSiteMediaUrl(cdnBaseOrSiteId, asset.asset_id);
+  }
+  if (cdn.startsWith("http")) {
+    return cdn;
+  }
+  const base = (cdnBaseOrSiteId ?? "https://storage.googleapis.com").replace(/\/+$/, "");
   return `${base}/${asset.gcs_object_path.replace(/^\/+/, "")}`;
+}
+
+async function extractErrorMessage(resp: Response): Promise<string> {
+  if (resp.status === 429) {
+    return "Rate limit reached. Please wait a few seconds before trying again.";
+  }
+  if (resp.status === 503) {
+    return "Service is temporarily paused or warming up.";
+  }
+  try {
+    const rawText = await resp.text();
+    if (!rawText.trim()) {
+      return `Request failed with HTTP ${resp.status}.`;
+    }
+    try {
+      const parsed = JSON.parse(rawText) as {
+        detail?: unknown;
+        message?: unknown;
+        error?: unknown;
+      };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+        return parsed.detail.trim();
+      }
+      if (typeof parsed.message === "string" && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      return rawText.slice(0, 300);
+    }
+    return rawText.slice(0, 300);
+  } catch {
+    return `Request failed with HTTP ${resp.status}.`;
+  }
 }
 
 export class DataPlaneClient {
@@ -803,7 +1004,10 @@ export class DataPlaneClient {
     fetchImpl?: typeof fetch;
     authHeadersProvider?: () => Promise<Record<string, string>>;
   }) {
-    const rawBase = options?.baseUrl === undefined ? "http://localhost:8080" : options.baseUrl;
+    const defaultBase =
+      typeof window !== "undefined" ? "" : "http://localhost:8080";
+    const rawBase =
+      options?.baseUrl === undefined ? defaultBase : options.baseUrl;
     this.baseUrl = rawBase.trim().replace(/\/+$/, "");
     this.allowFallback = options?.allowFallback ?? !isProductionRuntime();
     this.fetchImpl = options?.fetchImpl ?? fetch;
@@ -811,15 +1015,21 @@ export class DataPlaneClient {
   }
 
   private buildUrl(dataPlanePath: string): string {
-    const cleanPath = dataPlanePath.startsWith("/") ? dataPlanePath : `/${dataPlanePath}`;
+    const cleanPath = dataPlanePath.startsWith("/")
+      ? dataPlanePath
+      : `/${dataPlanePath}`;
     if (!this.baseUrl) {
       return `/api${cleanPath}`;
     }
     return `${this.baseUrl}/api/v1${cleanPath}`;
   }
 
-  private async buildHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
-    const authHeaders = this.authHeadersProvider ? await this.authHeadersProvider() : {};
+  private async buildHeaders(
+    extra?: Record<string, string>,
+  ): Promise<Record<string, string>> {
+    const authHeaders = this.authHeadersProvider
+      ? await this.authHeadersProvider()
+      : {};
     return {
       Accept: "application/json",
       ...authHeaders,
@@ -938,7 +1148,7 @@ export class DataPlaneClient {
   async fetchSiteCollection(
     siteId: string,
     collectionName: string,
-    options?: { tag?: string; limit?: number },
+    options?: { tag?: string; limit?: number; throwOnError?: boolean },
   ): Promise<CollectionQueryResponse> {
     const params = new URLSearchParams();
     if (options?.tag) params.set("tag", options.tag);
@@ -954,6 +1164,10 @@ export class DataPlaneClient {
       if (resp.ok) {
         return (await resp.json()) as CollectionQueryResponse;
       }
+      if (options?.throwOnError) {
+        const message = await extractErrorMessage(resp);
+        throw new Error(message);
+      }
       if (!this.allowFallback) {
         return {
           site_id: siteId,
@@ -963,7 +1177,10 @@ export class DataPlaneClient {
           tokens_consumed: 0,
         };
       }
-    } catch {
+    } catch (err) {
+      if (options?.throwOnError) {
+        throw err instanceof Error ? err : new Error("Collection query failed.");
+      }
       if (!this.allowFallback) {
         return {
           site_id: siteId,
@@ -997,94 +1214,18 @@ export class DataPlaneClient {
     payload: VisitorAIActionRequest,
   ): Promise<VisitorAIActionResponse> {
     const url = this.buildUrl(`/sites/${encodeURIComponent(siteId)}/ai-action`);
-    try {
-      const headers = await this.buildHeaders({
-        "Content-Type": "application/json",
-      });
-      const resp = await this.fetchImpl(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-      });
-      if (resp.ok) {
-        return (await resp.json()) as VisitorAIActionResponse;
-      }
-      const errText = await resp.text();
-      throw new Error(`Data Plane HTTP ${resp.status}: ${errText}`);
-    } catch (err) {
-      if (!this.allowFallback) {
-        throw err;
-      }
-      return this.offlinePreviewAction(siteId, payload);
+    const headers = await this.buildHeaders({
+      "Content-Type": "application/json",
+    });
+    const resp = await this.fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      return (await resp.json()) as VisitorAIActionResponse;
     }
-  }
-
-  private offlinePreviewAction(
-    siteId: string,
-    payload: VisitorAIActionRequest,
-  ): VisitorAIActionResponse {
-    const spec = FALLBACK_SITE_SPECS[siteId];
-    const binding = spec?.inference_bindings.find(
-      (b) => b.widget_id === payload.widget_id,
-    );
-    const locale: LocaleCode = payload.locale ?? "es";
-
-    if (binding?.engine_type === "DECISION_MODEL") {
-      const lowered = payload.input_text.toLowerCase();
-      const strongMatch =
-        lowered.includes("rtx") ||
-        lowered.includes("32gb") ||
-        lowered.includes("oled");
-      const scoreProb = strongMatch ? 0.91 : 0.48;
-      return {
-        site_id: siteId,
-        widget_id: payload.widget_id,
-        engine_used: "DECISION_MODEL",
-        provider_used: "calibrated_fallback",
-        model_used: "calibrated-rubric-offline",
-        cached: false,
-        latency_ms: 14.2,
-        input_tokens: Math.ceil(payload.input_text.length / 4),
-        output_tokens: 0,
-        decision_answers: {
-          overall_tier: {
-            question_id: "overall_tier",
-            type: "score",
-            winning_option: strongMatch ? "2" : "1",
-            noul_probability: null,
-            expected_score: strongMatch ? 1.88 : 1.02,
-            normalized_score: scoreProb,
-            confidence: scoreProb,
-            semaphore: strongMatch ? "strong" : "medium",
-            probabilities: [
-              { option_id: "0", label: "Weak", probability: strongMatch ? 0.02 : 0.19 },
-              { option_id: "1", label: "Medium", probability: strongMatch ? 0.07 : 0.56 },
-              { option_id: "2", label: "Strong", probability: strongMatch ? 0.91 : 0.25 },
-            ],
-          },
-        },
-        generated_text: null,
-        records: null,
-      };
-    }
-
-    const header =
-      locale === "es"
-        ? "Vista previa offline (Data Plane local):"
-        : "Offline preview (Local Data Plane):";
-    return {
-      site_id: siteId,
-      widget_id: payload.widget_id,
-      engine_used: binding?.engine_type ?? "GENERATIVE_RAG",
-      provider_used: "gemini_ai_studio",
-      model_used: binding?.model_name ?? "gemini-4-hydrogen",
-      cached: false,
-      latency_ms: 42.0,
-      input_tokens: Math.ceil(payload.input_text.length / 4),
-      output_tokens: 48,
-      decision_answers: null,
-      generated_text: `${header}\n\n${payload.input_text.slice(0, 220)}\n\n- Grounded in Firestore Vector Search (${siteId})`,
-      records: null,
-    };
+    const errMsg = await extractErrorMessage(resp);
+    throw new Error(errMsg);
   }
 }
