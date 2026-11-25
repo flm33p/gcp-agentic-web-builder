@@ -509,20 +509,23 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AdminColors.borderSubtle),
                 ),
-                child: SwitchListTile(
-                  key: Key('${widget.keyPrefix}show_theme_selector_switch'),
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: const Text(
-                    'Mostrar selector de temas en la web pública',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: SwitchListTile(
+                    key: Key('${widget.keyPrefix}show_theme_selector_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Mostrar selector de temas en la web pública',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Si se desactiva, el visitante usará el estilo elegido sin barra de cambio de tema.',
+                      style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+                    ),
+                    value: widget.showThemeSelector,
+                    onChanged: widget.onShowThemeSelectorChanged,
                   ),
-                  subtitle: const Text(
-                    'Si se desactiva, el visitante usará el estilo elegido sin barra de cambio de tema.',
-                    style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
-                  ),
-                  value: widget.showThemeSelector,
-                  onChanged: widget.onShowThemeSelectorChanged,
                 ),
               ),
             ],

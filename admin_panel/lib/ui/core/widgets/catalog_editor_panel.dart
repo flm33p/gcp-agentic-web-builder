@@ -220,17 +220,20 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      child: SwitchListTile(
-                        key: Key('${widget.keyPrefix}catalog_batch_only_empty'),
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: const Text(
-                          'Solo rellenar campos vacíos (proteger texto manual)',
-                          style: TextStyle(fontSize: 12.5),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: SwitchListTile(
+                          key: Key('${widget.keyPrefix}catalog_batch_only_empty'),
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: const Text(
+                            'Solo rellenar campos vacíos (proteger texto manual)',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          value: _onlyEmptyFields,
+                          onChanged: (bool val) =>
+                              setState(() => _onlyEmptyFields = val),
                         ),
-                        value: _onlyEmptyFields,
-                        onChanged: (bool val) =>
-                            setState(() => _onlyEmptyFields = val),
                       ),
                     ),
                     const SizedBox(width: 12),

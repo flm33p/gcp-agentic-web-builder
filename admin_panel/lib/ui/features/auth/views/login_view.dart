@@ -225,43 +225,46 @@ class _LoginViewState extends State<LoginView> {
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(color: AdminColors.borderSubtle),
                               ),
-                              child: ExpansionTile(
-                                key: const Key('login_local_dev_expansion'),
-                                initiallyExpanded: false,
-                                title: const Text(
-                                  'Desarrollo local (localhost sin OIDC)',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: AdminColors.textSecondary,
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: ExpansionTile(
+                                  key: const Key('login_local_dev_expansion'),
+                                  initiallyExpanded: false,
+                                  title: const Text(
+                                    'Desarrollo local (localhost sin OIDC)',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: AdminColors.textSecondary,
+                                    ),
                                   ),
+                                  children: <Widget>[
+                                    TextField(
+                                      key: const Key('login_backend_url'),
+                                      controller: _localUrlController,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Backend FastAPI local',
+                                        hintText: 'http://localhost:8080',
+                                        prefixIcon: Icon(Icons.computer_outlined),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: OutlinedButton.icon(
+                                        key: const Key('login_local_connect_button'),
+                                        onPressed: vm.isConnecting
+                                            ? null
+                                            : () => vm.signInLocalBackend(
+                                                  backendBaseUrl:
+                                                      _localUrlController.text,
+                                                ),
+                                        icon: const Icon(Icons.link, size: 16),
+                                        label: const Text('Conectar a Backend Local'),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                children: <Widget>[
-                                  TextField(
-                                    key: const Key('login_backend_url'),
-                                    controller: _localUrlController,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Backend FastAPI local',
-                                      hintText: 'http://localhost:8080',
-                                      prefixIcon: Icon(Icons.computer_outlined),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: OutlinedButton.icon(
-                                      key: const Key('login_local_connect_button'),
-                                      onPressed: vm.isConnecting
-                                          ? null
-                                          : () => vm.signInLocalBackend(
-                                                backendBaseUrl:
-                                                    _localUrlController.text,
-                                              ),
-                                      icon: const Icon(Icons.link, size: 16),
-                                      label: const Text('Conectar a Backend Local'),
-                                    ),
-                                  ),
-                                ],
                               ),
                             ),
                           ],
