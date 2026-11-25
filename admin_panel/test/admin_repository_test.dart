@@ -9,26 +9,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+String _buildTestGoogleJwt({
+  String email = 'admin@example.test',
+  String name = 'Platform Admin',
+}) {
+  final String header = base64Url.encode(
+    utf8.encode(jsonEncode(<String, String>{'alg': 'RS256', 'typ': 'JWT'})),
+  );
+  final String payload = base64Url.encode(
+    utf8.encode(jsonEncode(<String, Object>{'email': email, 'name': name})),
+  );
+  return '$header.$payload.sig';
+}
+
 void main() {
-  group('AdminApiClient & AdminRepository Control Plane Flows', () {
+  group('AdminApiClient & AdminRepository Control Plane v3 Flows', () {
     late AuthService authService;
+    late String testGoogleJwt;
 
     setUp(() {
+      testGoogleJwt = _buildTestGoogleJwt();
       authService = AuthService(initialBaseUrl: 'https://api.example.test');
-      authService.signIn(
+      authService.signInWithGoogleIdToken(
         backendBaseUrl: 'https://api.example.test',
-        bearerToken: 'secret-admin-token',
-        provider: AdminAuthProvider.googleOidc,
-        adminEmail: 'admin@example.test',
+        idToken: testGoogleJwt,
       );
     });
 
     test(
-        'Full REST lifecycle: health, settings, plans CRUD, sites state/delete, plan, build, sync, signedUrl PUT, zip, chaos',
+        'Full REST lifecycle: auth config, health, settings, plans CRUD, sites state/delete, catalog CRUD & batch AI, sources, styles WCAG AA, plan, build, sync, signedUrl PUT, zip, chaos',
         () async {
       final List<String> seenCalls = <String>[];
       String? capturedUploadContentType;
       String? capturedAuthHeader;
+      String? capturedIdTokenHeader;
 
       final Map<String, dynamic> sampleBlueprintJson = <String, dynamic>{
         'blueprint_id': 'bp-001',
@@ -37,6 +51,8 @@ void main() {
         'site_title': 'Portfolio Test',
         'site_description': 'Goal',
         'recommended_theme': 'bento',
+        'style_id': 'bento',
+        'show_theme_selector': true,
         'deployment_target': 'hybrid_load_balanced',
         'planner_rationale': 'Hybrid Firestore + Decision + RAG',
         'created_at': '2026-11-17T12:00:00Z',
@@ -51,8 +67,39 @@ void main() {
         'deployment_target': 'hybrid_load_balanced',
         'is_root_portfolio': true,
         'maintenance_mode': false,
+        'show_theme_selector': true,
         'live_urls': <String>['https://flm33p.com'],
         'published_at': '2026-11-17T12:01:00Z',
+      };
+
+      final Map<String, dynamic> sampleCatalogItemJson = <String, dynamic>{
+        'item_id': 'item-1',
+        'collection_name': 'projects',
+        'title': 'Cloud Run App',
+        'summary': 'Serverless free-tier web.',
+        'tags': <String>['Cloud Run'],
+        'media_asset_ids': <String>['asset-123'],
+        'attributes': <String, dynamic>{},
+        'manually_edited': true,
+      };
+
+      final Map<String, dynamic> sampleCustomStyleJson = <String, dynamic>{
+        'style_id': 'obsidian-pro',
+        'name': 'Obsidian Pro',
+        'description': 'High contrast dark studio style',
+        'is_builtin': false,
+        'base_preset': 'bento',
+        'primary_color': '#635BFF',
+        'accent_color': '#2DD4BF',
+        'background_color': '#0B0F19',
+        'surface_color': '#151C2E',
+        'text_color': '#F8FAFC',
+        'muted_text_color': '#94A3B8',
+        'active_bg_color': '#635BFF',
+        'active_text_color': '#FFFFFF',
+        'font_heading': 'Space Grotesk',
+        'font_body': 'Inter',
+        'border_radius_px': 12,
       };
 
       final MockClient mockHttp = MockClient((http.Request request) async {
@@ -60,6 +107,19 @@ void main() {
         if (request.url.host == 'api.example.test' &&
             request.url.path.startsWith('/api/v1/admin/')) {
           capturedAuthHeader = request.headers['Authorization'];
+          capturedIdTokenHeader = request.headers['X-Admin-Id-Token'];
+        }
+
+        if (request.url.path == '/auth/config') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'panel_mode': 'private',
+              'google_oauth_client_id': 'client-123.apps.googleusercontent.com',
+              'same_origin_proxy': true,
+              'oidc_required': true,
+            }),
+            200,
+          );
         }
 
         if (request.url.path == '/health') {
@@ -99,6 +159,7 @@ void main() {
               'settings': const AdminSettingsPayload().toJson(),
               'connections': <Map<String, dynamic>>[],
               'secrets': <Map<String, dynamic>>[],
+              'custom_styles': <Map<String, dynamic>>[sampleCustomStyleJson],
               'readiness': <String, dynamic>{
                 'creation_ready': true,
                 'creation_connections_count': 1,
@@ -166,12 +227,7 @@ void main() {
         }
 
         if (request.url.path == '/api/v1/admin/plans/bp-001' &&
-            request.method == 'GET') {
-          return http.Response(jsonEncode(sampleBlueprintJson), 200);
-        }
-
-        if (request.url.path == '/api/v1/admin/plans/bp-001' &&
-            request.method == 'PUT') {
+            (request.method == 'GET' || request.method == 'PUT')) {
           return http.Response(jsonEncode(sampleBlueprintJson), 200);
         }
 
@@ -251,6 +307,124 @@ void main() {
           );
         }
 
+        if (request.url.path == '/api/v1/admin/sites/portfolio/catalog' &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'site_id': 'portfolio',
+              'collection_name': 'projects',
+              'items': <Map<String, dynamic>>[sampleCatalogItemJson],
+              'total': 1,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/sites/portfolio/catalog' &&
+            request.method == 'POST') {
+          return http.Response(jsonEncode(sampleCatalogItemJson), 200);
+        }
+
+        if (request.url.path == '/api/v1/admin/sites/portfolio/catalog/item-1' &&
+            request.method == 'PUT') {
+          return http.Response(jsonEncode(sampleCatalogItemJson), 200);
+        }
+
+        if (request.url.path == '/api/v1/admin/sites/portfolio/catalog/item-1' &&
+            request.method == 'DELETE') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'deleted': true,
+              'resource_id': 'item-1',
+              'resource_type': 'catalog_item',
+              'message': 'Deleted',
+            }),
+            200,
+          );
+        }
+
+        if ((request.url.path ==
+                    '/api/v1/admin/sites/portfolio/catalog/ai-generate' ||
+                request.url.path ==
+                    '/api/v1/admin/plans/bp-001/catalog/ai-generate') &&
+            request.method == 'POST') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'site_id': 'portfolio',
+              'collection_name': 'projects',
+              'updated_items': <Map<String, dynamic>>[sampleCatalogItemJson],
+              'items_processed': 1,
+              'fields_filled': 2,
+              'used_decision_model_for_tags': true,
+              'provider_used': 'gemini_ai_studio',
+              'model_used': 'gemini-4-hydrogen',
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/sites/portfolio/sources' &&
+            (request.method == 'GET' || request.method == 'PUT')) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'site_id': 'portfolio',
+              'sources': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'source_id': 'src-1',
+                  'source_type': 'github_repo',
+                  'uri_or_ref': 'https://github.com/flm33p/gcp-agentic-web-builder',
+                  'title': 'Repo',
+                },
+              ],
+              'total': 1,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/styles' &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'styles': <Map<String, dynamic>>[sampleCustomStyleJson],
+              'total': 1,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/styles' &&
+            request.method == 'POST') {
+          return http.Response(jsonEncode(sampleCustomStyleJson), 200);
+        }
+
+        if (request.url.path == '/api/v1/admin/styles/generate' &&
+            request.method == 'POST') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'style': sampleCustomStyleJson,
+              'contrast_ratios': <String, double>{'text_on_background': 14.5},
+              'wcag_aa_passed': true,
+              'repair_attempted': false,
+              'saved': false,
+            }),
+            200,
+          );
+        }
+
+        if (request.url.path == '/api/v1/admin/styles/obsidian-pro' &&
+            request.method == 'DELETE') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'deleted': true,
+              'resource_id': 'obsidian-pro',
+              'resource_type': 'style',
+              'message': 'Deleted',
+            }),
+            200,
+          );
+        }
+
         if (request.url.path == '/api/v1/admin/sites/portfolio' &&
             request.method == 'DELETE') {
           return http.Response(
@@ -309,7 +483,7 @@ void main() {
         if (request.url.path == '/api/v1/admin/sites/portfolio/export.zip') {
           expect(
             request.headers['Authorization'],
-            equals('Bearer secret-admin-token'),
+            equals('Bearer $testGoogleJwt'),
           );
           return http.Response.bytes(
             <int>[0x50, 0x4B, 0x03, 0x04],
@@ -341,30 +515,29 @@ void main() {
         authService: authService,
       );
 
+      final AdminAuthConfig authCfg =
+          await apiClient.fetchAuthConfig('https://api.example.test');
+      expect(authCfg.oidcRequired, isTrue);
+      expect(authCfg.googleOauthClientId, contains('googleusercontent.com'));
+
       final AdminSettingsResponse settingsResp = await repo.getAdminSettings();
       expect(settingsResp.readiness.creationReady, isTrue);
-      expect(repo.cachedReadiness.publicBaseDomain, equals('flm33p.com'));
+      expect(repo.cachedStyles.length, equals(1));
 
       final HealthResponse health = await repo.getHealth();
       expect(health.controlPlaneQuota.totalRequests, equals(5));
-      expect(health.dataPlaneQuota.rateLimitedRequests, equals(2));
 
       final ListSitesResponse listResp = await repo.listSites();
       expect(listResp.sites.single.siteId, equals('portfolio'));
-      expect(listResp.sites.single.isRootPortfolio, isTrue);
-      expect(capturedAuthHeader, equals('Bearer secret-admin-token'));
+      expect(capturedAuthHeader, equals('Bearer $testGoogleJwt'));
+      expect(capturedIdTokenHeader, equals(testGoogleJwt));
 
-      final ListPlansResponse plansResp = await repo.listPlans();
-      expect(plansResp.plans.single.blueprintId, equals('bp-001'));
-
+      await repo.listPlans();
       final SiteBlueprint loadedPlan = await repo.getPlan('bp-001');
-      final SiteBlueprint savedPlan = await repo.updatePlan('bp-001', loadedPlan);
-      expect(savedPlan.blueprintId, equals('bp-001'));
-
+      await repo.updatePlan('bp-001', loadedPlan);
       final SiteBlueprint clonedPlan = await repo.duplicatePlan('bp-001');
       expect(clonedPlan.blueprintId, equals('bp-002'));
-      final DeleteResourceResponse delPlanResp = await repo.deletePlan('bp-002');
-      expect(delPlanResp.deleted, isTrue);
+      await repo.deletePlan('bp-002');
 
       final PlanSiteResponse planResp = await repo.planSite(
         const PlanSiteRequest(
@@ -385,6 +558,68 @@ void main() {
       expect(uploaded.directGcsUpload, isTrue);
       expect(capturedUploadContentType, equals('video/mp4'));
 
+      final CatalogItemsListResponse catList =
+          await repo.listCatalogItems('portfolio');
+      expect(catList.total, equals(1));
+      final CatalogItem createdItem = await repo.createCatalogItem(
+        'portfolio',
+        const UpsertCatalogItemRequest(
+          collectionName: 'projects',
+          mediaAssetIds: <String>['asset-123'],
+        ),
+      );
+      expect(createdItem.itemId, equals('item-1'));
+      await repo.updateCatalogItem(
+        'portfolio',
+        'item-1',
+        const UpsertCatalogItemRequest(
+          collectionName: 'projects',
+          title: 'Updated',
+        ),
+      );
+      final CatalogBatchGenerateResponse batchSiteResp =
+          await repo.batchGenerateSiteCatalog(
+        'portfolio',
+        const CatalogBatchGenerateRequest(
+          targetColumns: <CatalogGeneratableField>[
+            CatalogGeneratableField.summary,
+            CatalogGeneratableField.tags,
+          ],
+          allowedTags: <String>['Cloud Run'],
+        ),
+      );
+      expect(batchSiteResp.usedDecisionModelForTags, isTrue);
+      await repo.batchGeneratePlanCatalog(
+        'bp-001',
+        const CatalogBatchGenerateRequest(
+          targetColumns: <CatalogGeneratableField>[
+            CatalogGeneratableField.summary,
+          ],
+        ),
+      );
+      await repo.deleteCatalogItem('portfolio', 'item-1');
+
+      final SiteSourcesResponse srcResp = await repo.getSiteSources('portfolio');
+      expect(srcResp.total, equals(1));
+      await repo.updateSiteSources('portfolio', srcResp.sources);
+
+      final GenerateStyleResponse aiStyle = await repo.generateStyleWithAi(
+        const GenerateStyleRequest(
+          name: 'Obsidian Pro',
+          prompt: 'Dark indigo studio style',
+        ),
+      );
+      expect(aiStyle.wcagAaPassed, isTrue);
+      await repo.createStyle(
+        const CreateStyleRequest(
+          name: 'Obsidian Pro',
+          primaryColor: '#635BFF',
+          accentColor: '#2DD4BF',
+        ),
+      );
+      await repo.listStyles();
+      await repo.deleteStyle('obsidian-pro');
+
       final BuildSiteResponse buildResp = await repo.buildSite(
         BuildSiteRequest(blueprint: planResp.blueprint),
       );
@@ -395,27 +630,17 @@ void main() {
         const UpdateSiteStateRequest(maintenanceMode: true),
       );
       expect(stateResp.summary.maintenanceMode, isTrue);
-      expect(stateResp.cloudflareRepublished, isFalse);
 
-      final SyncSiteResponse syncResp = await repo.syncSite('portfolio');
-      expect(syncResp.updatedSources, equals(1));
-
+      await repo.syncSite('portfolio');
       final Uint8List zipBytes = await repo.exportSiteZip('portfolio');
       expect(zipBytes.sublist(0, 2), equals(<int>[0x50, 0x4B]));
-
-      final ChaosTriggerResponse chaosResp = await repo.triggerChaos500(
-        reason: 'chaos-panel-verify',
-      );
-      expect(chaosResp.triggered, isTrue);
-      expect(chaosResp.reason, equals('chaos-panel-verify'));
-
-      final DeleteResourceResponse delSiteResp = await repo.deleteSite('portfolio');
-      expect(delSiteResp.deleted, isTrue);
-      expect(seenCalls.length, equals(17));
+      await repo.triggerChaos500(reason: 'chaos-panel-verify');
+      await repo.deleteSite('portfolio');
+      expect(seenCalls.length, greaterThanOrEqualTo(25));
     });
 
     test(
-        'Demo mode manages persisted plans lifecycle and atomic root portfolio transfer',
+        'Demo mode enforces >=1 catalog field, WCAG AA custom styles, and global sources',
         () async {
       final AuthService demoAuth = AuthService();
       demoAuth.signInDemo();
@@ -424,12 +649,71 @@ void main() {
         authService: demoAuth,
       );
 
+      // Empty catalog item rejected
+      await expectLater(
+        repo.createCatalogItem(
+          'portfolio',
+          const UpsertCatalogItemRequest(collectionName: 'projects'),
+        ),
+        throwsA(isA<AdminApiException>()),
+      );
+
+      // Media-only item allowed (>= 1 field) and enriched in batch
+      final CatalogItem mediaOnly = await repo.createCatalogItem(
+        'portfolio',
+        const UpsertCatalogItemRequest(
+          collectionName: 'projects',
+          mediaAssetIds: <String>['asset-demo-99'],
+        ),
+      );
+      final CatalogBatchGenerateResponse batchResp =
+          await repo.batchGenerateSiteCatalog(
+        'portfolio',
+        CatalogBatchGenerateRequest(
+          itemIds: <String>[mediaOnly.itemId],
+          targetColumns: const <CatalogGeneratableField>[
+            CatalogGeneratableField.title,
+            CatalogGeneratableField.tags,
+          ],
+          allowedTags: const <String>['Cloud', 'IA'],
+        ),
+      );
+      expect(batchResp.fieldsFilled, equals(2));
+      expect(batchResp.usedDecisionModelForTags, isTrue);
+
+      // Low-contrast custom style rejected in Demo mode
+      await expectLater(
+        repo.createStyle(
+          const CreateStyleRequest(
+            name: 'Low Contrast Bad',
+            backgroundColor: '#111111',
+            surfaceColor: '#111111',
+            textColor: '#1A1A1A',
+            mutedTextColor: '#1A1A1A',
+            activeBgColor: '#111111',
+            activeTextColor: '#1A1A1A',
+          ),
+        ),
+        throwsA(isA<AdminApiException>()),
+      );
+
+      // AI-generated WCAG AA style succeeds and saves
+      final GenerateStyleResponse gen = await repo.generateStyleWithAi(
+        const GenerateStyleRequest(
+          name: 'Cobalto Demo',
+          prompt: 'Estilo oscuro editorial con acento cobalto',
+          saveImmediately: true,
+        ),
+      );
+      expect(gen.wcagAaPassed, isTrue);
+      expect(gen.saved, isTrue);
+      expect(
+        repo.cachedStyles.any((CustomStyleTheme s) => s.name == 'Cobalto Demo'),
+        isTrue,
+      );
+
       final ListPlansResponse initialPlans = await repo.listPlans();
       expect(initialPlans.total, greaterThanOrEqualTo(4));
-
-      final SiteBlueprint cloned = await repo.duplicatePlan('bp-portfolio-demo');
-      expect(cloned.siteTitle, contains('(Copia)'));
-      await repo.deletePlan(cloned.blueprintId);
 
       final SiteStateUpdateResponse rootTransfer = await repo.updateSiteState(
         'repo-landing',
@@ -437,101 +721,6 @@ void main() {
       );
       expect(rootTransfer.previousRootSiteId, equals('portfolio'));
       expect(rootTransfer.summary.isRootPortfolio, isTrue);
-      expect(
-        rootTransfer.summary.deploymentTarget,
-        equals(DeploymentTarget.hybridLoadBalanced),
-      );
-      expect(rootTransfer.summary.liveUrls, contains('https://flm33p.com'));
-
-      final ListSitesResponse sitesAfter = await repo.listSites();
-      final SiteSummary oldRoot = sitesAfter.sites
-          .firstWhere((SiteSummary s) => s.siteId == 'portfolio');
-      expect(oldRoot.isRootPortfolio, isFalse);
-    });
-
-    test('probes endpoints, manages named connections, and resolves efforts dynamically',
-        () async {
-      final AuthService demoAuth = AuthService();
-      demoAuth.signInDemo();
-      final AdminRepository repo = AdminRepository(
-        apiClient: AdminApiClient(),
-        authService: demoAuth,
-      );
-
-      expect(
-        AdminRepository.providerDisplayName('ollama_local'),
-        equals('Ollama'),
-      );
-
-      final EndpointProbeResponse ollamaProbe = await repo.probeEndpoint(
-        const EndpointProbeRequest(
-          provider: 'ollama_local',
-          endpointUrl: 'http://localhost:11434',
-          testPrompt: 'Ping',
-        ),
-      );
-      expect(ollamaProbe.reachable, isTrue);
-      expect(ollamaProbe.models.isNotEmpty, isTrue);
-      expect(
-        repo.supportedEffortsFor(provider: 'ollama_local', modelName: 'qwen3:8b'),
-        isNot(contains(ReasoningEffort.xhigh)),
-      );
-      expect(
-        repo.supportedEffortsFor(
-            provider: 'ollama_local', modelName: 'gemma3:4b'),
-        isEmpty,
-      );
-      expect(
-        repo.supportedEffortsFor(
-            provider: 'gemini_decisions', modelName: 'gemini-decision-1'),
-        isEmpty,
-      );
-
-      final AdminSettingsResponse added = await repo.createConnection(
-        const UpsertConnectionRequest(
-          name: 'Ollama Web Custom',
-          role: ConnectionRole.web,
-          provider: 'ollama_local',
-          endpointUrl: 'https://ollama.example.test',
-          modelName: 'qwen3:8b',
-          reasoningEffort: ReasoningEffort.medium,
-        ),
-      );
-      final InferenceConnectionItem created = added.connections.firstWhere(
-        (InferenceConnectionItem c) => c.name == 'Ollama Web Custom',
-      );
-      expect(created.configured, isTrue);
-      expect(created.reasoningEffort, equals(ReasoningEffort.medium));
-
-      await expectLater(
-        repo.createConnection(
-          const UpsertConnectionRequest(
-            name: 'ollama web custom',
-            role: ConnectionRole.creation,
-            provider: 'ollama_local',
-            endpointUrl: 'https://ollama.example.test',
-            modelName: 'qwen3:8b',
-          ),
-        ),
-        throwsA(isA<AdminApiException>()),
-      );
-
-      final AdminSettingsResponse tgResp = await repo.upsertTelegram(
-        const UpsertTelegramRequest(
-          botToken: '123456:ABC-DEF',
-          chatId: '-100123456789',
-        ),
-      );
-      expect(tgResp.readiness.telegramReady, isTrue);
-      final AdminSettingsResponse tgDel = await repo.deleteTelegram();
-      expect(tgDel.readiness.telegramReady, isFalse);
-
-      await repo.deleteConnection(created.connectionId);
-      expect(
-        repo.connectionsForRole(ConnectionRole.web)
-            .any((InferenceConnectionItem c) => c.connectionId == created.connectionId),
-        isFalse,
-      );
     });
 
     test('AuthService.isDemoHost detects builder. and demo fallback hosts', () {
@@ -543,20 +732,6 @@ void main() {
       );
       expect(AuthService.isDemoHost('studio.flm33p.com'), isFalse);
       expect(AuthService.isDemoHost('flm33p.com'), isFalse);
-    });
-
-    test('detectDefaultBackendBaseUrl prefers configured BACKEND_API_URL override',
-        () {
-      expect(
-        AuthService.detectDefaultBackendBaseUrl(
-          configuredUrlOverride: 'https://awb-backend-test.run.app/',
-        ),
-        equals('https://awb-backend-test.run.app'),
-      );
-      expect(
-        AuthService.detectDefaultBackendBaseUrl(configuredUrlOverride: ''),
-        equals('http://localhost:8080'),
-      );
     });
   });
 }

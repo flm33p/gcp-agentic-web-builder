@@ -5,8 +5,8 @@ import '../../../core/theme/admin_theme.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../view_models/auth_view_model.dart';
 
-/// Admin SPA authentication screen supporting Google Identity OIDC (`studio.`)
-/// or Isolated Demo Mode (`builder.`).
+/// Admin SPA authentication screen supporting Google Identity Services (`studio.`)
+/// or Isolated Demo Mode (`builder.`), with zero static bearer tokens.
 class LoginView extends StatefulWidget {
   const LoginView({
     super.key,
@@ -22,18 +22,25 @@ class LoginView extends StatefulWidget {
 }
 
 class _LoginViewState extends State<LoginView> {
-  late final TextEditingController _urlController = TextEditingController(
-    text: AuthService.detectDefaultBackendBaseUrl(),
+  late final TextEditingController _localUrlController = TextEditingController(
+    text: AuthService.isLocalBackendUrl(AuthService.detectDefaultBackendBaseUrl())
+        ? AuthService.detectDefaultBackendBaseUrl()
+        : 'http://localhost:8080',
   );
-  final TextEditingController _emailController =
-      TextEditingController(text: 'admin@flm33p.com');
-  final TextEditingController _tokenController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.isDemoIsolated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.viewModel.loadAuthConfig();
+      });
+    }
+  }
 
   @override
   void dispose() {
-    _urlController.dispose();
-    _emailController.dispose();
-    _tokenController.dispose();
+    _localUrlController.dispose();
     super.dispose();
   }
 
@@ -52,6 +59,10 @@ class _LoginViewState extends State<LoginView> {
                 listenable: widget.viewModel,
                 builder: (BuildContext context, _) {
                   final AuthViewModel vm = widget.viewModel;
+                  final bool missingClientId =
+                      vm.authConfig != null &&
+                      vm.resolvedGoogleClientId.isEmpty;
+
                   return Card(
                     child: Padding(
                       padding: const EdgeInsets.all(28),
@@ -67,7 +78,9 @@ class _LoginViewState extends State<LoginView> {
                             children: <Widget>[
                               const AdminBrandMark(),
                               AdminTagChip(
-                                label: isDemo ? 'builder · Demo' : 'studio · Privado',
+                                label: isDemo
+                                    ? 'builder · Demo'
+                                    : 'studio · Cloud Run IAM',
                                 icon: isDemo
                                     ? Icons.science_outlined
                                     : Icons.shield_outlined,
@@ -92,7 +105,7 @@ class _LoginViewState extends State<LoginView> {
                           Text(
                             isDemo
                                 ? 'Entorno interactivo aislado (builder.) sin credenciales ni conexión al backend privado. Explora las 5 pestañas y los 4 sitios PRD.'
-                                : 'Panel de Control Privado (studio.) protegido con Google OIDC y proxy Cloud Run IAM. Autentícate con tu Google ID Token.',
+                                : 'Panel de Control Privado (studio.) autenticado con Google Identity Services y proxy Cloud Run IAM (\$0/mes, sin tokens estáticos).',
                             style: const TextStyle(
                               color: AdminColors.textMuted,
                               fontSize: 13,
@@ -132,69 +145,123 @@ class _LoginViewState extends State<LoginView> {
                               ),
                             )
                           else ...<Widget>[
-                            TextField(
-                              key: const Key('login_backend_url'),
-                              controller: _urlController,
-                              decoration: const InputDecoration(
-                                labelText: 'Control Plane Proxy / Backend URL',
-                                hintText: 'Vacío (same-origin) o http://localhost:8080',
-                                prefixIcon: Icon(Icons.cloud_outlined),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              key: const Key('login_email'),
-                              controller: _emailController,
-                              decoration: const InputDecoration(
-                                labelText: 'Email de Administrador',
-                                prefixIcon: Icon(Icons.alternate_email),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              key: const Key('login_bearer_token'),
-                              controller: _tokenController,
-                              obscureText: true,
-                              decoration: const InputDecoration(
-                                labelText:
-                                    'Google OIDC ID Token (studio.)',
-                                hintText: 'Pega aquí tu Google ID Token (opcional en localhost)',
-                                prefixIcon: Icon(Icons.lock_outline),
+                            AdminAccentFrame(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  const Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: <Widget>[
+                                      Icon(
+                                        Icons.verified_user_outlined,
+                                        color: AdminColors.accent,
+                                        size: 18,
+                                      ),
+                                      Text(
+                                        'Acceso Administrativo Google OIDC',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Tu identidad se verifica mediante firma RS256 en el proxy same-origin de studio. y se autoriza contra ADMIN_ALLOWED_EMAILS.',
+                                    style: TextStyle(
+                                      color: AdminColors.textMuted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  if (missingClientId) ...<Widget>[
+                                    const SizedBox(height: 10),
+                                    const AdminStatusBanner(
+                                      message:
+                                          'GOOGLE_OAUTH_CLIENT_ID aún no está configurado en el servidor proxy. Añádelo en Cloud Run o usa Desarrollo Local debajo.',
+                                      color: AdminColors.warning,
+                                      icon: Icons.info_outline,
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  FilledButton.icon(
+                                    key: const Key('login_google_button'),
+                                    onPressed: vm.isConnecting
+                                        ? null
+                                        : () => vm.signInWithGoogle(),
+                                    icon: vm.isConnecting
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.account_circle_outlined),
+                                    label: Text(
+                                      vm.isConnecting
+                                          ? 'Autenticando con Google...'
+                                          : 'Iniciar sesión con Google',
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             if (vm.errorMessage != null) ...<Widget>[
                               const SizedBox(height: 12),
                               AdminStatusBanner(
+                                key: const Key('login_error_banner'),
                                 message: vm.errorMessage!,
                                 color: AdminColors.danger,
                                 icon: Icons.error_outline,
                               ),
                             ],
-                            const SizedBox(height: 20),
-                            FilledButton.icon(
-                              key: const Key('login_submit_button'),
-                              onPressed: vm.isConnecting
-                                  ? null
-                                  : () {
-                                      vm.submitSignIn(
-                                        backendBaseUrl: _urlController.text,
-                                        bearerToken: _tokenController.text,
-                                        adminEmail: _emailController.text,
-                                      );
-                                    },
-                              icon: vm.isConnecting
-                                  ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.login),
-                              label: Text(
-                                vm.isConnecting
-                                    ? 'Verificando conexión...'
-                                    : 'Conectar al Control Plane',
+                            const SizedBox(height: 14),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: AdminColors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: AdminColors.borderSubtle),
+                              ),
+                              child: ExpansionTile(
+                                key: const Key('login_local_dev_expansion'),
+                                initiallyExpanded: false,
+                                title: const Text(
+                                  'Desarrollo local (localhost sin OIDC)',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AdminColors.textSecondary,
+                                  ),
+                                ),
+                                children: <Widget>[
+                                  TextField(
+                                    key: const Key('login_backend_url'),
+                                    controller: _localUrlController,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Backend FastAPI local',
+                                      hintText: 'http://localhost:8080',
+                                      prefixIcon: Icon(Icons.computer_outlined),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: OutlinedButton.icon(
+                                      key: const Key('login_local_connect_button'),
+                                      onPressed: vm.isConnecting
+                                          ? null
+                                          : () => vm.signInLocalBackend(
+                                                backendBaseUrl:
+                                                    _localUrlController.text,
+                                              ),
+                                      icon: const Icon(Icons.link, size: 16),
+                                      label: const Text('Conectar a Backend Local'),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],

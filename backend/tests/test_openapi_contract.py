@@ -1,6 +1,7 @@
 """Contract tests ensuring openapi.json stays frozen and synchronized with FastAPI and Dart."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -167,6 +168,12 @@ def test_dart_openapi_models_match_backend_openapi_schema() -> None:
             assert f"enum {schema_name} {{" in actual_dart
             for enum_val in schema_def["enum"]:
                 assert f"'{enum_val}'" in actual_dart
+            enum_block = actual_dart.split(f"enum {schema_name} {{", 1)[1].split(";", 1)[0]
+            for raw_member in enum_block.split(","):
+                member_name = raw_member.strip().split("(", 1)[0].strip()
+                assert re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", member_name), (
+                    f"Invalid Dart enum identifier '{member_name}' in {schema_name}"
+                )
         else:
             assert f"class {schema_name} {{" in actual_dart
             for prop_key in schema_def.get("properties", {}):

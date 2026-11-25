@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 
 /// Supported authentication providers for the private Admin SPA.
 enum AdminAuthProvider {
-  googleOidc('google_oidc', 'Google Identity OIDC (studio.)'),
-  localDev('local_dev', 'Desarrollo Local');
+  googleOidc('google_oidc', 'Google Identity Services (studio.)'),
+  localDev('local_dev', 'Desarrollo Local (localhost)');
 
   const AdminAuthProvider(this.id, this.label);
   final String id;
@@ -18,8 +18,7 @@ class AdminSession {
     required this.displayName,
     required this.provider,
     required this.backendBaseUrl,
-    required this.bearerToken,
-    this.oauthJwt,
+    required this.googleIdToken,
     this.demoMode = false,
     required this.authenticatedAt,
   });
@@ -28,21 +27,13 @@ class AdminSession {
   final String displayName;
   final AdminAuthProvider provider;
   final String backendBaseUrl;
-  final String bearerToken;
-  final String? oauthJwt;
+  final String googleIdToken;
   final bool demoMode;
   final DateTime authenticatedAt;
-
-  /// Masks secret credentials when displaying session details in the UI.
-  String get maskedToken {
-    if (bearerToken.length <= 6) {
-      return '******';
-    }
-    return '${bearerToken.substring(0, 4)}••••${bearerToken.substring(bearerToken.length - 3)}';
-  }
 }
 
-/// Manages Admin OAuth JWT / Firebase Auth + Control Plane Bearer credentials.
+/// Manages Google Identity Services (GIS) OIDC authentication on `studio.`
+/// and isolated Demo sessions on `builder.` without static bearer tokens.
 class AuthService extends ChangeNotifier {
   /// Compile-time `--dart-define=BACKEND_API_URL=...` injected during Docker/CI builds.
   static const String configuredBackendApiUrl =
@@ -51,6 +42,10 @@ class AuthService extends ChangeNotifier {
   /// Compile-time `--dart-define=PANEL_MODE=private|demo_isolated` injected during builds.
   static const String configuredPanelMode =
       String.fromEnvironment('PANEL_MODE', defaultValue: 'private');
+
+  /// Compile-time `--dart-define=GOOGLE_OAUTH_CLIENT_ID=...` optional fallback for local Web.
+  static const String configuredGoogleClientId =
+      String.fromEnvironment('GOOGLE_OAUTH_CLIENT_ID');
 
   /// Returns `true` when [host] belongs to an isolated Demo Admin Panel domain.
   static bool isDemoHost(String host) {
@@ -132,7 +127,7 @@ class AuthService extends ChangeNotifier {
     return host == 'localhost' || host == '127.0.0.1';
   }
 
-  /// Validates and decodes an OAuth / Google OIDC JWT payload claims if present.
+  /// Decodes a Google OIDC JWT payload claims map if valid base64url JSON.
   static Map<String, dynamic>? decodeJwtClaims(String jwt) {
     final List<String> parts = jwt.trim().split('.');
     if (parts.length != 3) {
@@ -151,14 +146,11 @@ class AuthService extends ChangeNotifier {
     return null;
   }
 
-  /// Signs in using Google Identity OIDC ID Token (studio.) or local development session.
-  void signIn({
+  /// Signs into `studio.` using a Google Identity Services ID Token (OIDC).
+  void signInWithGoogleIdToken({
     required String backendBaseUrl,
-    required String bearerToken,
-    required AdminAuthProvider provider,
-    String adminEmail = 'admin@tudominio.com',
-    String? oauthJwt,
-    bool demoMode = false,
+    required String idToken,
+    String fallbackEmail = 'admin@flm33p.com',
   }) {
     final String cleanUrl = _normalizeBaseUrl(backendBaseUrl);
     if (cleanUrl.isNotEmpty) {
@@ -166,32 +158,27 @@ class AuthService extends ChangeNotifier {
       if (parsedUri == null ||
           !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
           parsedUri.host.isEmpty) {
-        throw ArgumentError('La URL del backend debe comenzar por http:// o https://');
+        throw ArgumentError(
+          'La URL del backend debe comenzar por http:// o https:// (o quedar vacía para same-origin).',
+        );
       }
     }
-    final String cleanToken = bearerToken.trim();
-    if (!demoMode && !isLocalBackendUrl(cleanUrl) && cleanToken.isEmpty) {
-      throw ArgumentError(
-        'Debes indicar un Google OIDC ID Token válido para autenticar el Control Plane.',
-      );
+    final String cleanToken = idToken.trim();
+    if (cleanToken.split('.').length != 3) {
+      throw ArgumentError('El Google ID Token recibido no tiene formato JWT válido.');
     }
 
-    String resolvedEmail = adminEmail.trim().isEmpty ? 'admin@tudominio.com' : adminEmail.trim();
-    String resolvedName = 'Platform Admin';
-    final String? trimmedJwt = (oauthJwt != null && oauthJwt.trim().isNotEmpty)
-        ? oauthJwt.trim()
-        : (cleanToken.split('.').length == 3 ? cleanToken : null);
-    if (provider == AdminAuthProvider.googleOidc &&
-        trimmedJwt != null &&
-        trimmedJwt.isNotEmpty) {
-      final Map<String, dynamic>? claims = decodeJwtClaims(trimmedJwt);
-      if (claims != null) {
-        if (claims['email'] is String && (claims['email'] as String).isNotEmpty) {
-          resolvedEmail = claims['email'] as String;
-        }
-        if (claims['name'] is String && (claims['name'] as String).isNotEmpty) {
-          resolvedName = claims['name'] as String;
-        }
+    String resolvedEmail = fallbackEmail.trim().isEmpty
+        ? 'admin@flm33p.com'
+        : fallbackEmail.trim();
+    String resolvedName = 'Control Plane Admin';
+    final Map<String, dynamic>? claims = decodeJwtClaims(cleanToken);
+    if (claims != null) {
+      if (claims['email'] is String && (claims['email'] as String).trim().isNotEmpty) {
+        resolvedEmail = (claims['email'] as String).trim();
+      }
+      if (claims['name'] is String && (claims['name'] as String).trim().isNotEmpty) {
+        resolvedName = (claims['name'] as String).trim();
       }
     }
 
@@ -199,25 +186,52 @@ class AuthService extends ChangeNotifier {
     _session = AdminSession(
       adminEmail: resolvedEmail,
       displayName: resolvedName,
-      provider: provider,
+      provider: AdminAuthProvider.googleOidc,
       backendBaseUrl: cleanUrl,
-      bearerToken: cleanToken,
-      oauthJwt: (trimmedJwt != null && trimmedJwt.isNotEmpty) ? trimmedJwt : null,
-      demoMode: demoMode,
+      googleIdToken: cleanToken,
+      demoMode: false,
       authenticatedAt: DateTime.now().toUtc(),
     );
     notifyListeners();
   }
 
-  /// Convenience sign-in for local demo mode without needing a running backend.
-  void signInDemo({String backendBaseUrl = 'http://localhost:8080'}) {
-    signIn(
-      backendBaseUrl: backendBaseUrl,
-      bearerToken: '',
+  /// Connects to a local FastAPI development server (`localhost` / `127.0.0.1`) without OIDC.
+  void signInLocalDev({
+    String backendBaseUrl = 'http://localhost:8080',
+    String adminEmail = 'dev@localhost',
+  }) {
+    final String cleanUrl = _normalizeBaseUrl(backendBaseUrl);
+    if (!isLocalBackendUrl(cleanUrl)) {
+      throw ArgumentError(
+        'El acceso sin Google Identity solo está permitido contra http://localhost o http://127.0.0.1.',
+      );
+    }
+    _backendBaseUrl = cleanUrl;
+    _session = AdminSession(
+      adminEmail: adminEmail.trim().isEmpty ? 'dev@localhost' : adminEmail.trim(),
+      displayName: 'Local Developer',
       provider: AdminAuthProvider.localDev,
-      adminEmail: 'architect@gcp-web-engine.dev',
-      demoMode: true,
+      backendBaseUrl: cleanUrl,
+      googleIdToken: '',
+      demoMode: false,
+      authenticatedAt: DateTime.now().toUtc(),
     );
+    notifyListeners();
+  }
+
+  /// Convenience sign-in for isolated Demo mode (`builder.`) without backend connectivity.
+  void signInDemo({String backendBaseUrl = 'http://localhost:8080'}) {
+    _backendBaseUrl = _normalizeBaseUrl(backendBaseUrl);
+    _session = AdminSession(
+      adminEmail: 'architect@gcp-web-engine.dev',
+      displayName: 'Demo Sandbox Architect',
+      provider: AdminAuthProvider.localDev,
+      backendBaseUrl: _backendBaseUrl,
+      googleIdToken: '',
+      demoMode: true,
+      authenticatedAt: DateTime.now().toUtc(),
+    );
+    notifyListeners();
   }
 
   void updateBackendUrl(String newUrl) {
@@ -229,8 +243,7 @@ class AuthService extends ChangeNotifier {
         displayName: current.displayName,
         provider: current.provider,
         backendBaseUrl: _backendBaseUrl,
-        bearerToken: current.bearerToken,
-        oauthJwt: current.oauthJwt,
+        googleIdToken: current.googleIdToken,
         demoMode: current.demoMode,
         authenticatedAt: current.authenticatedAt,
       );

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../../ui/core/utils/wcag_contrast.dart';
 import '../models/openapi_models.dart';
 import '../services/admin_api_client.dart';
 import '../services/auth_service.dart';
@@ -30,18 +31,99 @@ class AdminRepository {
         _authService = authService {
     _seedDemoConnections();
     _seedDemoPlans();
+    _seedDemoCatalog();
   }
 
   final AdminApiClient _apiClient;
   final AuthService _authService;
 
   final ValueNotifier<int> settingsVersion = ValueNotifier<int>(0);
+  final ValueNotifier<int> stylesVersion = ValueNotifier<int>(0);
   final Map<String, SiteBlueprint> _cachedBlueprints = <String, SiteBlueprint>{};
   final Map<String, SiteBlueprint> _demoPlans = <String, SiteBlueprint>{};
   final Map<String, SiteSpec> _cachedSpecs = <String, SiteSpec>{};
   final Map<String, List<UploadedMediaRecord>> _siteMedia =
       <String, List<UploadedMediaRecord>>{};
+  final Map<String, List<CatalogItem>> _demoCatalogBySite =
+      <String, List<CatalogItem>>{};
+  final List<CustomStyleTheme> _demoCustomStyles = <CustomStyleTheme>[];
+  List<CustomStyleTheme> _cachedStyles = <CustomStyleTheme>[];
   int _demoCopyCounter = 0;
+
+  static const List<CustomStyleTheme> builtinStylePresets = <CustomStyleTheme>[
+    CustomStyleTheme(
+      styleId: 'minimal',
+      name: 'Minimal Editorial',
+      description: 'Clean high-contrast light editorial preset with crisp zinc typography.',
+      isBuiltin: true,
+      basePreset: StyleTheme.minimal,
+      primaryColor: '#18181B',
+      accentColor: '#2563EB',
+      backgroundColor: '#FFFFFF',
+      surfaceColor: '#F4F4F5',
+      textColor: '#18181B',
+      mutedTextColor: '#52525B',
+      activeBgColor: '#18181B',
+      activeTextColor: '#FFFFFF',
+      fontHeading: 'Inter',
+      fontBody: 'Inter',
+      borderRadiusPx: 8,
+    ),
+    CustomStyleTheme(
+      styleId: 'terminal',
+      name: 'Terminal Phosphor',
+      description: 'Dark developer monospace-inspired preset with emerald accents and high-contrast pills.',
+      isBuiltin: true,
+      basePreset: StyleTheme.terminal,
+      primaryColor: '#22C55E',
+      accentColor: '#10B981',
+      backgroundColor: '#09090B',
+      surfaceColor: '#18181B',
+      textColor: '#F4F4F5',
+      mutedTextColor: '#A1A1AA',
+      activeBgColor: '#22C55E',
+      activeTextColor: '#09090B',
+      fontHeading: 'JetBrains Mono',
+      fontBody: 'Inter',
+      borderRadiusPx: 6,
+    ),
+    CustomStyleTheme(
+      styleId: 'bento',
+      name: 'Bento Studio',
+      description: 'Modern dark bento grid palette with indigo-blue focal points.',
+      isBuiltin: true,
+      basePreset: StyleTheme.bento,
+      primaryColor: '#2563EB',
+      accentColor: '#10B981',
+      backgroundColor: '#0B0F19',
+      surfaceColor: '#111827',
+      textColor: '#F8FAFC',
+      mutedTextColor: '#94A3B8',
+      activeBgColor: '#2563EB',
+      activeTextColor: '#FFFFFF',
+      fontHeading: 'Inter',
+      fontBody: 'Inter',
+      borderRadiusPx: 12,
+    ),
+    CustomStyleTheme(
+      styleId: 'brutalist',
+      name: 'Brutalist Poster',
+      description: 'Warm paper canvas with bold ink contrast and zero-radius geometric blocks.',
+      isBuiltin: true,
+      basePreset: StyleTheme.brutalist,
+      primaryColor: '#B91C1C',
+      accentColor: '#CA8A04',
+      backgroundColor: '#FFFBEB',
+      surfaceColor: '#FEF3C7',
+      textColor: '#18181B',
+      mutedTextColor: '#3F3F46',
+      activeBgColor: '#18181B',
+      activeTextColor: '#FEF08A',
+      fontHeading: 'Space Grotesk',
+      fontBody: 'Inter',
+      borderRadiusPx: 0,
+    ),
+  ];
 
   final List<SiteSummary> _demoSites = <SiteSummary>[
     SiteSummary(
@@ -223,6 +305,29 @@ class AdminRepository {
   bool get hasLoadedSettings => _hasLoadedSettings;
   bool get isDemoSession => _authService.session?.demoMode ?? false;
 
+  List<CustomStyleTheme> get cachedStyles {
+    if (_cachedStyles.isNotEmpty) {
+      return List<CustomStyleTheme>.unmodifiable(_cachedStyles);
+    }
+    return List<CustomStyleTheme>.unmodifiable(<CustomStyleTheme>[
+      ...builtinStylePresets,
+      ..._demoCustomStyles,
+    ]);
+  }
+
+  CustomStyleTheme? styleById(String? styleId) {
+    if (styleId == null || styleId.trim().isEmpty) {
+      return null;
+    }
+    final String target = styleId.trim();
+    for (final CustomStyleTheme style in cachedStyles) {
+      if (style.styleId == target) {
+        return style;
+      }
+    }
+    return null;
+  }
+
   bool isSecretConfigured(SecretProviderKey key) {
     for (final SecretStatusItem item in _cachedSecrets) {
       if (item.secretKey == key) {
@@ -313,6 +418,51 @@ class AdminRepository {
     }
   }
 
+  void _seedDemoCatalog() {
+    if (_demoCatalogBySite.isNotEmpty) {
+      return;
+    }
+    final DateTime now = DateTime.utc(2026, 11, 20, 10, 0);
+    _demoCatalogBySite['portfolio'] = <CatalogItem>[
+      CatalogItem(
+        itemId: 'item-port-1',
+        collectionName: 'projects',
+        title: 'AI Web & Portfolio Engine (\$0/mes)',
+        summary: 'Plataforma agentic multi-sitio sobre Cloud Run, Firestore Vector Search y Cloudflare.',
+        tags: const <String>['Cloud Run', 'Firestore', 'Gemini'],
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        updatedAt: now,
+      ),
+      CatalogItem(
+        itemId: 'item-port-2',
+        collectionName: 'projects',
+        title: 'Pipeline Keyless OIDC + Chaos Locust',
+        summary: 'Despliegue sin claves JSON con Workload Identity Federation y validación de resiliencia.',
+        tags: const <String>['Terraform', 'OIDC', 'DevSecOps'],
+        updatedAt: now,
+      ),
+    ];
+    _demoCatalogBySite['laptop-comparator'] = <CatalogItem>[
+      CatalogItem(
+        itemId: 'item-lap-1',
+        collectionName: 'projects',
+        title: 'Workstation Pro 16 · RTX 4070',
+        summary: '32 GB RAM DDR5, panel OLED 120 Hz, 1.8 kg.',
+        tags: const <String>['IA Local', 'OLED', '32GB'],
+        updatedAt: now,
+      ),
+    ];
+    for (final MapEntry<String, SiteBlueprint> entry in _demoPlans.entries) {
+      final SiteBlueprint bp = entry.value;
+      final List<CatalogItem>? seeded = _demoCatalogBySite[bp.siteId];
+      if (seeded != null && bp.catalogItems.isEmpty) {
+        final SiteBlueprint updated = bp.copyWith(catalogItems: seeded);
+        _demoPlans[entry.key] = updated;
+        _cachedBlueprints[bp.siteId] = updated;
+      }
+    }
+  }
+
   EndpointProbeResponse? lastProbeFor(String provider) =>
       _probeCache[provider.trim().toLowerCase()];
 
@@ -361,8 +511,7 @@ class AdminRepository {
     }
     final EndpointProbeResponse resp = await _apiClient.probeEndpoint(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       request: request,
     );
     _probeCache[key] = resp;
@@ -721,6 +870,10 @@ class AdminRepository {
     _cachedConnections = response.connections;
     _cachedSecrets = response.secrets;
     _cachedReadiness = response.readiness;
+    if (response.customStyles.isNotEmpty) {
+      _cachedStyles = response.customStyles;
+      stylesVersion.value += 1;
+    }
     _hasLoadedSettings = true;
     settingsVersion.value += 1;
   }
@@ -732,6 +885,10 @@ class AdminRepository {
       settings: _demoSettings,
       connections: List<InferenceConnectionItem>.unmodifiable(_demoConnections),
       secrets: _buildDemoSecretStatuses(),
+      customStyles: List<CustomStyleTheme>.unmodifiable(<CustomStyleTheme>[
+        ...builtinStylePresets,
+        ..._demoCustomStyles,
+      ]),
       readiness: _buildDemoReadiness(),
       purgedExpiredKeys: purged,
       updatedAt: DateTime.now().toUtc(),
@@ -748,8 +905,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse response = await _apiClient.getAdminSettings(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
     );
     _syncSettingsCache(response);
     return response;
@@ -771,8 +927,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse response = await _apiClient.updateAdminSettings(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       payload: payload,
     );
     _syncSettingsCache(response);
@@ -916,14 +1071,12 @@ class AdminRepository {
     final AdminSettingsResponse resp = connectionId == null
         ? await _apiClient.createConnection(
             baseUrl: session.backendBaseUrl,
-            bearerToken: session.bearerToken,
-            oauthJwt: session.oauthJwt,
+            googleIdToken: session.googleIdToken,
             request: request,
           )
         : await _apiClient.updateConnection(
             baseUrl: session.backendBaseUrl,
-            bearerToken: session.bearerToken,
-            oauthJwt: session.oauthJwt,
+            googleIdToken: session.googleIdToken,
             connectionId: connectionId,
             request: request,
           );
@@ -953,8 +1106,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse resp = await _apiClient.deleteConnection(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       connectionId: connectionId,
     );
     _syncSettingsCache(resp);
@@ -1007,8 +1159,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse resp = await _apiClient.upsertTelegram(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       request: request,
     );
     _syncSettingsCache(resp);
@@ -1027,8 +1178,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse resp = await _apiClient.deleteTelegram(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
     );
     _syncSettingsCache(resp);
     return resp;
@@ -1071,8 +1221,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse resp = await _apiClient.upsertSecret(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       request: request.copyWith(
         storageTarget: SecretStorageTarget.firestoreAes256Gcm,
       ),
@@ -1092,8 +1241,7 @@ class AdminRepository {
     }
     final AdminSettingsResponse resp = await _apiClient.deleteSecret(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       secretKey: secretKey,
     );
     _syncSettingsCache(resp);
@@ -1105,7 +1253,10 @@ class AdminRepository {
     if (session.demoMode) {
       return _buildDemoHealth();
     }
-    return _apiClient.fetchHealth(session.backendBaseUrl);
+    return _apiClient.fetchHealth(
+      session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+    );
   }
 
   Future<ListSitesResponse> listSites({bool publishedOnly = false}) async {
@@ -1120,8 +1271,7 @@ class AdminRepository {
     }
     return _apiClient.listSites(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       publishedOnly: publishedOnly,
     );
   }
@@ -1155,8 +1305,7 @@ class AdminRepository {
     }
     return _apiClient.listPlans(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
     );
   }
 
@@ -1176,8 +1325,7 @@ class AdminRepository {
     }
     final SiteBlueprint bp = await _apiClient.getPlan(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       blueprintId: blueprintId,
     );
     _cachedBlueprints[bp.siteId] = bp;
@@ -1226,8 +1374,7 @@ class AdminRepository {
     }
     final SiteBlueprint saved = await _apiClient.updatePlan(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       blueprintId: blueprintId,
       blueprint: blueprint,
     );
@@ -1258,8 +1405,7 @@ class AdminRepository {
     }
     return _apiClient.deletePlan(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       blueprintId: blueprintId,
     );
   }
@@ -1329,8 +1475,7 @@ class AdminRepository {
     }
     final SiteBlueprint cloned = await _apiClient.duplicatePlan(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       blueprintId: blueprintId,
       request: request,
     );
@@ -1418,6 +1563,7 @@ class AdminRepository {
       final SiteSpec updatedSpec = baseSpec.copyWith(
         isRootPortfolio: nextRoot,
         maintenanceMode: nextMaintenance,
+        showThemeSelector: request.showThemeSelector ?? baseSpec.showThemeSelector,
         deploymentTarget: nextTarget,
         liveUrls: updatedUrls,
         exportConfig: baseSpec.exportConfig.copyWith(deploymentTarget: nextTarget),
@@ -1434,8 +1580,7 @@ class AdminRepository {
 
     final SiteStateUpdateResponse resp = await _apiClient.updateSiteState(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       siteId: siteId,
       request: request,
     );
@@ -1466,8 +1611,7 @@ class AdminRepository {
     }
     final DeleteResourceResponse resp = await _apiClient.deleteSite(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       siteId: siteId,
     );
     _cachedSpecs.remove(siteId);
@@ -1503,8 +1647,7 @@ class AdminRepository {
 
     final PlanSiteResponse response = await _apiClient.planSite(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       request: request,
     );
     _cachedBlueprints[request.siteId] = response.blueprint;
@@ -1551,8 +1694,7 @@ class AdminRepository {
 
     final BuildSiteResponse response = await _apiClient.buildSite(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       request: request,
     );
     _cachedBlueprints[request.blueprint.siteId] = request.blueprint;
@@ -1581,8 +1723,7 @@ class AdminRepository {
 
     return _apiClient.syncSite(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       siteId: siteId,
       request: SyncSiteRequest(force: force, sourceIds: sourceIds),
     );
@@ -1633,8 +1774,7 @@ class AdminRepository {
     } else {
       final SignedUrlResponse signedResp = await _apiClient.generateSignedUrls(
         baseUrl: session.backendBaseUrl,
-        bearerToken: session.bearerToken,
-        oauthJwt: session.oauthJwt,
+        googleIdToken: session.googleIdToken,
         request: signedReq,
       );
       target = signedResp.targets.first;
@@ -1696,8 +1836,7 @@ class AdminRepository {
     }
     return _apiClient.triggerChaos500(
       baseUrl: session.backendBaseUrl,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
       request:
           ChaosTriggerRequest(reason: reason, notifyTelegram: notifyTelegram),
     );
@@ -1729,8 +1868,657 @@ class AdminRepository {
     return _apiClient.downloadSiteZip(
       baseUrl: session.backendBaseUrl,
       siteId: siteId,
-      bearerToken: session.bearerToken,
-      oauthJwt: session.oauthJwt,
+      googleIdToken: session.googleIdToken,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Global Custom Styles (WCAG AA validated)
+  // ---------------------------------------------------------------------------
+
+  Future<ListStylesResponse> listStyles() async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<CustomStyleTheme> all = <CustomStyleTheme>[
+        ...builtinStylePresets,
+        ..._demoCustomStyles,
+      ];
+      _cachedStyles = all;
+      stylesVersion.value += 1;
+      return ListStylesResponse(styles: all, total: all.length);
+    }
+    final ListStylesResponse resp = await _apiClient.listStyles(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+    );
+    _cachedStyles = resp.styles;
+    stylesVersion.value += 1;
+    return resp;
+  }
+
+  Future<CustomStyleTheme> createStyle(CreateStyleRequest request) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final String cleanName = request.name.trim();
+      final String slug = (request.styleId?.trim().isNotEmpty ?? false)
+          ? request.styleId!.trim().toLowerCase()
+          : cleanName
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z0-9_-]+'), '-')
+              .replaceAll(RegExp(r'^-+|-+$'), '');
+      final String effectiveId = slug.isEmpty ? 'custom-style' : slug;
+      if (builtinStylePresets.any((CustomStyleTheme s) => s.styleId == effectiveId)) {
+        throw AdminApiException(
+          statusCode: 409,
+          message: "No se puede sobrescribir el estilo integrado '$effectiveId'.",
+          errorCode: 'builtin_style_conflict',
+        );
+      }
+      final bool duplicate = _demoCustomStyles.any(
+        (CustomStyleTheme s) =>
+            s.styleId != effectiveId &&
+            s.name.trim().toLowerCase() == cleanName.toLowerCase(),
+      );
+      if (duplicate) {
+        throw AdminApiException(
+          statusCode: 409,
+          message: "Ya existe un estilo personalizado llamado '$cleanName'.",
+          errorCode: 'duplicate_style_name',
+        );
+      }
+      final DateTime now = DateTime.now().toUtc();
+      final CustomStyleTheme style = CustomStyleTheme(
+        styleId: effectiveId,
+        name: cleanName,
+        description: request.description.trim(),
+        isBuiltin: false,
+        basePreset: request.basePreset,
+        primaryColor: request.primaryColor.toUpperCase(),
+        accentColor: request.accentColor.toUpperCase(),
+        backgroundColor: request.backgroundColor.toUpperCase(),
+        surfaceColor: request.surfaceColor.toUpperCase(),
+        textColor: request.textColor.toUpperCase(),
+        mutedTextColor: request.mutedTextColor.toUpperCase(),
+        activeBgColor: request.activeBgColor.toUpperCase(),
+        activeTextColor: request.activeTextColor.toUpperCase(),
+        fontHeading: request.fontHeading.trim().isEmpty ? 'Inter' : request.fontHeading.trim(),
+        fontBody: request.fontBody.trim().isEmpty ? 'Inter' : request.fontBody.trim(),
+        borderRadiusPx: request.borderRadiusPx,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final List<String> violations = wcagViolationsForStyle(style);
+      if (violations.isNotEmpty) {
+        throw AdminApiException(
+          statusCode: 422,
+          message: 'Los colores no cumplen el contraste mínimo WCAG AA: ${violations.join(" · ")}',
+          errorCode: 'wcag_aa_contrast_violation',
+        );
+      }
+      _demoCustomStyles.removeWhere((CustomStyleTheme s) => s.styleId == effectiveId);
+      _demoCustomStyles.add(style);
+      _cachedStyles = <CustomStyleTheme>[...builtinStylePresets, ..._demoCustomStyles];
+      stylesVersion.value += 1;
+      return style;
+    }
+    final CustomStyleTheme created = await _apiClient.createStyle(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      request: request,
+    );
+    await listStyles();
+    return created;
+  }
+
+  Future<GenerateStyleResponse> generateStyleWithAi(
+    GenerateStyleRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final String cleanName = request.name.trim();
+      final String slug = cleanName
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9_-]+'), '-')
+          .replaceAll(RegExp(r'^-+|-+$'), '');
+      final bool lightMode = request.basePreset == StyleTheme.minimal ||
+          request.basePreset == StyleTheme.brutalist ||
+          request.prompt.toLowerCase().contains('claro') ||
+          request.prompt.toLowerCase().contains('light');
+      final CustomStyleTheme candidate = CustomStyleTheme(
+        styleId: slug.isEmpty ? 'ai-custom-style' : slug,
+        name: cleanName,
+        description: request.prompt.trim(),
+        isBuiltin: false,
+        basePreset: request.basePreset,
+        primaryColor: lightMode ? '#1D4ED8' : '#635BFF',
+        accentColor: lightMode ? '#0F766E' : '#2DD4BF',
+        backgroundColor: lightMode ? '#F8FAFC' : '#0B1020',
+        surfaceColor: lightMode ? '#FFFFFF' : '#151C2E',
+        textColor: lightMode ? '#0F172A' : '#F8FAFC',
+        mutedTextColor: lightMode ? '#475569' : '#94A3B8',
+        activeBgColor: lightMode ? '#1D4ED8' : '#635BFF',
+        activeTextColor: '#FFFFFF',
+        fontHeading: 'Space Grotesk',
+        fontBody: 'Inter',
+        borderRadiusPx: request.basePreset == StyleTheme.brutalist ? 0 : 12,
+        createdAt: DateTime.now().toUtc(),
+        updatedAt: DateTime.now().toUtc(),
+      );
+      final Map<String, double> ratios = evaluateStyleContrast(
+        backgroundColor: candidate.backgroundColor,
+        surfaceColor: candidate.surfaceColor,
+        textColor: candidate.textColor,
+        mutedTextColor: candidate.mutedTextColor,
+        activeBgColor: candidate.activeBgColor,
+        activeTextColor: candidate.activeTextColor,
+      );
+      bool saved = false;
+      CustomStyleTheme resultStyle = candidate;
+      if (request.saveImmediately) {
+        resultStyle = await createStyle(
+          CreateStyleRequest(
+            styleId: candidate.styleId,
+            name: candidate.name,
+            description: candidate.description,
+            basePreset: candidate.basePreset,
+            primaryColor: candidate.primaryColor,
+            accentColor: candidate.accentColor,
+            backgroundColor: candidate.backgroundColor,
+            surfaceColor: candidate.surfaceColor,
+            textColor: candidate.textColor,
+            mutedTextColor: candidate.mutedTextColor,
+            activeBgColor: candidate.activeBgColor,
+            activeTextColor: candidate.activeTextColor,
+            fontHeading: candidate.fontHeading,
+            fontBody: candidate.fontBody,
+            borderRadiusPx: candidate.borderRadiusPx,
+          ),
+        );
+        saved = true;
+      }
+      return GenerateStyleResponse(
+        style: resultStyle,
+        contrastRatios: ratios,
+        wcagAaPassed: true,
+        repairAttempted: false,
+        saved: saved,
+      );
+    }
+    final GenerateStyleResponse resp = await _apiClient.generateStyleWithAi(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      request: request,
+    );
+    if (resp.saved) {
+      await listStyles();
+    }
+    return resp;
+  }
+
+  Future<DeleteResourceResponse> deleteStyle(String styleId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      if (builtinStylePresets.any((CustomStyleTheme s) => s.styleId == styleId)) {
+        throw AdminApiException(
+          statusCode: 400,
+          message: "El preset integrado '$styleId' no puede eliminarse.",
+          errorCode: 'cannot_delete_builtin_style',
+        );
+      }
+      _demoCustomStyles.removeWhere((CustomStyleTheme s) => s.styleId == styleId);
+      _cachedStyles = <CustomStyleTheme>[...builtinStylePresets, ..._demoCustomStyles];
+      stylesVersion.value += 1;
+      return DeleteResourceResponse(
+        deleted: true,
+        resourceId: styleId,
+        resourceType: 'style',
+        message: "Estilo '$styleId' eliminado.",
+      );
+    }
+    final DeleteResourceResponse resp = await _apiClient.deleteStyle(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      styleId: styleId,
+    );
+    await listStyles();
+    return resp;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Individual Catalog Editor & Batch Column AI Generation
+  // ---------------------------------------------------------------------------
+
+  static bool hasCatalogItemContent({
+    String? title,
+    String? summary,
+    String? description,
+    String? url,
+    List<String> tags = const <String>[],
+    List<String> mediaAssetIds = const <String>[],
+    Map<String, dynamic> attributes = const <String, dynamic>{},
+  }) {
+    final bool hasScalar = <String?>[title, summary, description, url].any(
+      (String? val) => val != null && val.trim().isNotEmpty,
+    );
+    final bool hasTags = tags.any((String t) => t.trim().isNotEmpty);
+    final bool hasMedia = mediaAssetIds.any((String m) => m.trim().isNotEmpty);
+    return hasScalar || hasTags || hasMedia || attributes.isNotEmpty;
+  }
+
+  String _resolveDemoCollectionName(String siteId, String? requested) {
+    if (requested != null && requested.trim().isNotEmpty) {
+      return requested.trim();
+    }
+    final SiteBlueprint? bp = _cachedBlueprints[siteId];
+    if (bp != null && bp.collections.isNotEmpty) {
+      return bp.collections.first.collectionName;
+    }
+    return 'projects';
+  }
+
+  void _syncDemoCatalogIntoBlueprint(String siteId, List<CatalogItem> items) {
+    final SiteBlueprint? bp = _cachedBlueprints[siteId];
+    if (bp != null) {
+      final SiteBlueprint updated = bp.copyWith(
+        catalogItems: List<CatalogItem>.from(items),
+        updatedAt: DateTime.now().toUtc(),
+      );
+      _cachedBlueprints[siteId] = updated;
+      _demoPlans[updated.blueprintId] = updated;
+    }
+  }
+
+  Future<CatalogItemsListResponse> listCatalogItems(
+    String siteId, {
+    String? collectionName,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final String col = _resolveDemoCollectionName(siteId, collectionName);
+      final List<CatalogItem> list = _demoCatalogBySite[siteId] ??
+          _cachedBlueprints[siteId]?.catalogItems ??
+          const <CatalogItem>[];
+      final List<CatalogItem> filtered = list
+          .where(
+            (CatalogItem it) =>
+                collectionName == null || it.collectionName == col,
+          )
+          .toList();
+      return CatalogItemsListResponse(
+        siteId: siteId,
+        collectionName: col,
+        items: filtered,
+        total: filtered.length,
+      );
+    }
+    return _apiClient.listCatalogItems(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      collectionName: collectionName,
+    );
+  }
+
+  Future<CatalogItem> createCatalogItem(
+    String siteId,
+    UpsertCatalogItemRequest request,
+  ) async {
+    if (!hasCatalogItemContent(
+      title: request.title,
+      summary: request.summary,
+      description: request.description,
+      url: request.url,
+      tags: request.tags,
+      mediaAssetIds: request.mediaAssetIds,
+      attributes: request.attributes,
+    )) {
+      throw const AdminApiException(
+        statusCode: 422,
+        message: 'La ficha debe tener al menos un campo relleno (título, resumen, foto/vídeo, tag, URL o atributo).',
+        errorCode: 'validation_error',
+      );
+    }
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final String col =
+          _resolveDemoCollectionName(siteId, request.collectionName);
+      final CatalogItem item = CatalogItem(
+        itemId: 'item-${DateTime.now().microsecondsSinceEpoch}',
+        collectionName: col,
+        title: request.title,
+        summary: request.summary,
+        description: request.description,
+        url: request.url,
+        tags: List<String>.from(request.tags),
+        mediaAssetIds: List<String>.from(request.mediaAssetIds),
+        attributes: Map<String, dynamic>.from(request.attributes),
+        manuallyEdited: request.manuallyEdited,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      final List<CatalogItem> list = _demoCatalogBySite.putIfAbsent(
+        siteId,
+        () => List<CatalogItem>.from(
+          _cachedBlueprints[siteId]?.catalogItems ?? const <CatalogItem>[],
+        ),
+      );
+      list.add(item);
+      _syncDemoCatalogIntoBlueprint(siteId, list);
+      return item;
+    }
+    return _apiClient.createCatalogItem(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      request: request,
+    );
+  }
+
+  Future<CatalogItem> updateCatalogItem(
+    String siteId,
+    String itemId,
+    UpsertCatalogItemRequest request,
+  ) async {
+    if (!hasCatalogItemContent(
+      title: request.title,
+      summary: request.summary,
+      description: request.description,
+      url: request.url,
+      tags: request.tags,
+      mediaAssetIds: request.mediaAssetIds,
+      attributes: request.attributes,
+    )) {
+      throw const AdminApiException(
+        statusCode: 422,
+        message: 'La ficha debe conservar al menos un campo relleno.',
+        errorCode: 'validation_error',
+      );
+    }
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final String col =
+          _resolveDemoCollectionName(siteId, request.collectionName);
+      final List<CatalogItem> list = _demoCatalogBySite.putIfAbsent(
+        siteId,
+        () => List<CatalogItem>.from(
+          _cachedBlueprints[siteId]?.catalogItems ?? const <CatalogItem>[],
+        ),
+      );
+      final int idx = list.indexWhere((CatalogItem it) => it.itemId == itemId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Ficha '$itemId' no encontrada.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      final CatalogItem updated = CatalogItem(
+        itemId: itemId,
+        collectionName: col,
+        title: request.title,
+        summary: request.summary,
+        description: request.description,
+        url: request.url,
+        tags: List<String>.from(request.tags),
+        mediaAssetIds: List<String>.from(request.mediaAssetIds),
+        attributes: Map<String, dynamic>.from(request.attributes),
+        manuallyEdited: request.manuallyEdited,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      list[idx] = updated;
+      _syncDemoCatalogIntoBlueprint(siteId, list);
+      return updated;
+    }
+    return _apiClient.updateCatalogItem(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      itemId: itemId,
+      request: request,
+    );
+  }
+
+  Future<DeleteResourceResponse> deleteCatalogItem(
+    String siteId,
+    String itemId, {
+    String? collectionName,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<CatalogItem> list = _demoCatalogBySite.putIfAbsent(
+        siteId,
+        () => List<CatalogItem>.from(
+          _cachedBlueprints[siteId]?.catalogItems ?? const <CatalogItem>[],
+        ),
+      );
+      list.removeWhere((CatalogItem it) => it.itemId == itemId);
+      _syncDemoCatalogIntoBlueprint(siteId, list);
+      return DeleteResourceResponse(
+        deleted: true,
+        resourceId: itemId,
+        resourceType: 'catalog_item',
+        message: "Ficha '$itemId' eliminada.",
+      );
+    }
+    return _apiClient.deleteCatalogItem(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      itemId: itemId,
+      collectionName: collectionName,
+    );
+  }
+
+  CatalogBatchGenerateResponse _runDemoBatchCatalog(
+    String siteId,
+    CatalogBatchGenerateRequest request,
+  ) {
+    final String col =
+        _resolveDemoCollectionName(siteId, request.collectionName);
+    final List<CatalogItem> list = _demoCatalogBySite.putIfAbsent(
+      siteId,
+      () => List<CatalogItem>.from(
+        _cachedBlueprints[siteId]?.catalogItems ?? const <CatalogItem>[],
+      ),
+    );
+    int fieldsFilled = 0;
+    int processed = 0;
+    final List<CatalogItem> updatedItems = <CatalogItem>[];
+    final bool hasClosedTags = request.allowedTags.isNotEmpty;
+
+    for (int i = 0; i < list.length; i++) {
+      final CatalogItem item = list[i];
+      if (request.itemIds.isNotEmpty && !request.itemIds.contains(item.itemId)) {
+        continue;
+      }
+      processed += 1;
+      String? nextTitle = item.title;
+      String? nextSummary = item.summary;
+      String? nextDescription = item.description;
+      String? nextUrl = item.url;
+      List<String> nextTags = List<String>.from(item.tags);
+      Map<String, dynamic> nextAttrs = Map<String, dynamic>.from(item.attributes);
+
+      for (final CatalogGeneratableField field in request.targetColumns) {
+        switch (field) {
+          case CatalogGeneratableField.title:
+            if (!request.onlyEmptyFields ||
+                nextTitle == null ||
+                nextTitle.trim().isEmpty) {
+              nextTitle = item.mediaAssetIds.isNotEmpty
+                  ? 'Recurso Visual ${item.mediaAssetIds.first}'
+                  : 'Elemento #${i + 1} (${item.itemId})';
+              fieldsFilled += 1;
+            }
+          case CatalogGeneratableField.summary:
+            if (!request.onlyEmptyFields ||
+                nextSummary == null ||
+                nextSummary.trim().isEmpty) {
+              final String baseTitle =
+                  (nextTitle ?? '').trim().isNotEmpty ? nextTitle!.trim() : item.itemId;
+              nextSummary = request.instructions.trim().isNotEmpty
+                  ? 'Resumen IA ($baseTitle): ${request.instructions.trim()}'
+                  : 'Descripción breve generada automáticamente para $baseTitle.';
+              fieldsFilled += 1;
+            }
+          case CatalogGeneratableField.description:
+            if (!request.onlyEmptyFields ||
+                nextDescription == null ||
+                nextDescription.trim().isEmpty) {
+              nextDescription =
+                  'Detalle ampliado generado por el Worker Multimodal para ${(nextTitle ?? item.itemId).trim()}.';
+              fieldsFilled += 1;
+            }
+          case CatalogGeneratableField.tags:
+            if (!request.onlyEmptyFields || nextTags.isEmpty) {
+              nextTags = hasClosedTags
+                  ? request.allowedTags.take(2).toList()
+                  : const <String>['Destacado', 'IA'];
+              fieldsFilled += 1;
+            }
+          case CatalogGeneratableField.url:
+            if (!request.onlyEmptyFields ||
+                nextUrl == null ||
+                nextUrl.trim().isEmpty) {
+              nextUrl = 'https://flm33p.com/items/${item.itemId}';
+              fieldsFilled += 1;
+            }
+          case CatalogGeneratableField.attributes:
+            if (!request.onlyEmptyFields || nextAttrs.isEmpty) {
+              nextAttrs['curated_by'] = 'harness-v3-demo';
+              fieldsFilled += 1;
+            }
+        }
+      }
+
+      final CatalogItem next = item.copyWith(
+        title: nextTitle,
+        summary: nextSummary,
+        description: nextDescription,
+        url: nextUrl,
+        tags: nextTags,
+        attributes: nextAttrs,
+        updatedAt: DateTime.now().toUtc(),
+      );
+      list[i] = next;
+      updatedItems.add(next);
+    }
+
+    _syncDemoCatalogIntoBlueprint(siteId, list);
+    return CatalogBatchGenerateResponse(
+      siteId: siteId,
+      collectionName: col,
+      updatedItems: updatedItems,
+      itemsProcessed: processed,
+      fieldsFilled: fieldsFilled,
+      usedDecisionModelForTags:
+          hasClosedTags && request.targetColumns.contains(CatalogGeneratableField.tags),
+      providerUsed: 'gemini_ai_studio',
+      modelUsed: 'gemini-4-hydrogen',
+    );
+  }
+
+  Future<CatalogBatchGenerateResponse> batchGenerateSiteCatalog(
+    String siteId,
+    CatalogBatchGenerateRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      return _runDemoBatchCatalog(siteId, request);
+    }
+    return _apiClient.batchGenerateSiteCatalog(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      request: request,
+    );
+  }
+
+  Future<CatalogBatchGenerateResponse> batchGeneratePlanCatalog(
+    String blueprintId,
+    CatalogBatchGenerateRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint bp = await getPlan(blueprintId);
+      return _runDemoBatchCatalog(bp.siteId, request);
+    }
+    return _apiClient.batchGeneratePlanCatalog(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      blueprintId: blueprintId,
+      request: request,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Unified Global Sources
+  // ---------------------------------------------------------------------------
+
+  Future<SiteSourcesResponse> getSiteSources(String siteId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteBlueprint? bp = _cachedBlueprints[siteId];
+      final SiteSpec? spec = _cachedSpecs[siteId];
+      final List<ContextSource> sources = bp?.sources ?? spec?.sources ?? const <ContextSource>[];
+      return SiteSourcesResponse(
+        siteId: siteId,
+        sources: List<ContextSource>.unmodifiable(sources),
+        total: sources.length,
+      );
+    }
+    return _apiClient.getSiteSources(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+    );
+  }
+
+  Future<SiteSourcesResponse> updateSiteSources(
+    String siteId,
+    List<ContextSource> sources,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<ContextSource> deduped = <ContextSource>[];
+      final Set<String> seen = <String>{};
+      for (final ContextSource s in sources) {
+        if (seen.add(s.sourceId)) {
+          deduped.add(s);
+        }
+      }
+      final List<String> ids = deduped.map((ContextSource s) => s.sourceId).toList();
+      final SiteBlueprint? bp = _cachedBlueprints[siteId];
+      if (bp != null) {
+        final SiteBlueprint updatedBp = bp.copyWith(
+          sources: deduped,
+          ragIndexes: bp.ragIndexes
+              .map((RagIndexConfig r) => r.copyWith(sourceIds: ids))
+              .toList(),
+          updatedAt: DateTime.now().toUtc(),
+        );
+        _cachedBlueprints[siteId] = updatedBp;
+        _demoPlans[updatedBp.blueprintId] = updatedBp;
+      }
+      final SiteSpec? spec = _cachedSpecs[siteId];
+      if (spec != null) {
+        _cachedSpecs[siteId] = spec.copyWith(
+          sources: deduped,
+          ragIndexes: spec.ragIndexes
+              .map((RagIndexConfig r) => r.copyWith(sourceIds: ids))
+              .toList(),
+        );
+      }
+      return SiteSourcesResponse(
+        siteId: siteId,
+        sources: deduped,
+        total: deduped.length,
+      );
+    }
+    return _apiClient.updateSiteSources(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      request: UpdateSiteSourcesRequest(sources: sources),
     );
   }
 
@@ -2174,10 +2962,15 @@ class AdminRepository {
       siteTitle: request.siteTitle,
       siteDescription: request.goalPrompt,
       recommendedTheme: request.preferredTheme,
+      styleId: request.styleId ?? request.preferredTheme.value,
+      showThemeSelector: request.showThemeSelector,
       deploymentTarget: request.deploymentTarget,
       supportedLocales: request.supportedLocales,
       defaultLocale: request.supportedLocales.first,
       sources: request.sources,
+      catalogItems: List<CatalogItem>.from(
+        _demoCatalogBySite[request.siteId] ?? const <CatalogItem>[],
+      ),
       collections: <FirestoreCollectionSchema>[
         FirestoreCollectionSchema(
           collectionName: colName,
@@ -2310,6 +3103,8 @@ class AdminRepository {
             engineType: w.engineType,
             bindingId: w.bindingId,
             collectionName: w.collectionName,
+            ragMode: w.ragMode,
+            latexPdfMode: w.latexPdfMode,
             props: <String, dynamic>{
               'title_es': w.titleEs,
               'title_en': w.titleEn,
@@ -2357,6 +3152,13 @@ class AdminRepository {
       customDomain: request.customDomain,
     );
 
+    final CustomStyleTheme resolvedStyle =
+        styleById(bp.styleId ?? bp.recommendedTheme.value) ??
+            builtinStylePresets.firstWhere(
+              (CustomStyleTheme s) => s.basePreset == bp.recommendedTheme,
+              orElse: () => builtinStylePresets[2],
+            );
+
     final SiteSpec spec = SiteSpec(
       specId: 'spec-${bp.siteId}-v1',
       siteId: bp.siteId,
@@ -2371,7 +3173,25 @@ class AdminRepository {
       liveUrls: liveUrls,
       supportedLocales: bp.supportedLocales,
       defaultLocale: bp.defaultLocale,
-      designTokens: DesignTokens(theme: bp.recommendedTheme),
+      showThemeSelector: bp.showThemeSelector,
+      designTokens: DesignTokens(
+        theme: resolvedStyle.basePreset,
+        styleId: resolvedStyle.styleId,
+        styleName: resolvedStyle.name,
+        primaryColor: resolvedStyle.primaryColor,
+        accentColor: resolvedStyle.accentColor,
+        backgroundColor: resolvedStyle.backgroundColor,
+        surfaceColor: resolvedStyle.surfaceColor,
+        textColor: resolvedStyle.textColor,
+        mutedTextColor: resolvedStyle.mutedTextColor,
+        activeBgColor: resolvedStyle.activeBgColor,
+        activeTextColor: resolvedStyle.activeTextColor,
+        fontHeading: resolvedStyle.fontHeading,
+        fontBody: resolvedStyle.fontBody,
+        borderRadiusPx: resolvedStyle.borderRadiusPx,
+      ),
+      availableStyles: cachedStyles,
+      sources: bp.sources,
       pages: <PageSpec>[
         PageSpec(
           pageId: 'page-home',

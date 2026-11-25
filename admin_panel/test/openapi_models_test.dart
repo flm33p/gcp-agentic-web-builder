@@ -19,10 +19,57 @@ void main() {
       for (final ReasoningEffort effort in ReasoningEffort.values) {
         expect(ReasoningEffort.fromJson(effort.toJson()), equals(effort));
       }
+      for (final HarnessSkillId skill in HarnessSkillId.values) {
+        expect(HarnessSkillId.fromJson(skill.toJson()), equals(skill));
+      }
+      for (final RagMode mode in RagMode.values) {
+        expect(RagMode.fromJson(mode.toJson()), equals(mode));
+      }
       expect(
         () => StyleTheme.fromJson('unknown_theme'),
         throwsArgumentError,
       );
+    });
+
+    test('v3 CatalogItem, CustomStyleTheme and CatalogBatchGenerateRequest roundtrip',
+        () {
+      const CatalogItem item = CatalogItem(
+        itemId: 'cat-1',
+        collectionName: 'projects',
+        mediaAssetIds: <String>['asset-1'],
+        tags: <String>['Cloud Run', 'AI'],
+      );
+      final CatalogItem decodedItem = CatalogItem.fromJson(
+        jsonDecode(jsonEncode(item.toJson())) as Map<String, dynamic>,
+      );
+      expect(decodedItem.itemId, equals('cat-1'));
+      expect(decodedItem.mediaAssetIds, equals(<String>['asset-1']));
+
+      const CustomStyleTheme style = CustomStyleTheme(
+        styleId: 'obsidian-pro',
+        name: 'Obsidian Pro',
+        primaryColor: '#635BFF',
+        accentColor: '#2DD4BF',
+      );
+      final CustomStyleTheme decodedStyle = CustomStyleTheme.fromJson(
+        jsonDecode(jsonEncode(style.toJson())) as Map<String, dynamic>,
+      );
+      expect(decodedStyle.styleId, equals('obsidian-pro'));
+      expect(decodedStyle.primaryColor, equals('#635BFF'));
+
+      const CatalogBatchGenerateRequest batchReq = CatalogBatchGenerateRequest(
+        targetColumns: <CatalogGeneratableField>[
+          CatalogGeneratableField.summary,
+          CatalogGeneratableField.tags,
+        ],
+        allowedTags: <String>['Cloud', 'IA'],
+      );
+      final CatalogBatchGenerateRequest decodedBatch =
+          CatalogBatchGenerateRequest.fromJson(
+        jsonDecode(jsonEncode(batchReq.toJson())) as Map<String, dynamic>,
+      );
+      expect(decodedBatch.onlyEmptyFields, isTrue);
+      expect(decodedBatch.targetColumns.length, equals(2));
     });
 
     test('validateModelAndEffort enforces hydrogen-only minimal and xhigh', () {

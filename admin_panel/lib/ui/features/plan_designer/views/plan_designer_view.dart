@@ -4,14 +4,15 @@ import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
 import '../../../core/theme/admin_theme.dart';
 import '../../../core/utils/picked_local_file.dart';
-import '../../../core/utils/web_file_picker.dart';
 import '../../../core/widgets/admin_widgets.dart';
+import '../../../core/widgets/catalog_editor_panel.dart';
+import '../../../core/widgets/global_sources_panel.dart';
 import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/plan_designer_view_model.dart';
 
-/// View 2 (`Revisar Planes`): Persisted plans list (Abrir/Duplicar/Publicar/Eliminar),
-/// editable purpose per special function, automatic storage, simplified Evaluator card
-/// with reference files + collapsed "Avanzado" accordion, and Sandbox HTML as a plan block.
+/// View 2 (`Revisar Planes`): Persisted plans list, Custom WCAG Styles + `show_theme_selector`,
+/// Unified Global Sources, Individual Catalog Editor + Batch AI, expandable LLM purpose boxes,
+/// LaTeX/CV RAG toggle, simplified Evaluator without local section attachments, and /build.
 class PlanDesignerView extends StatefulWidget {
   const PlanDesignerView({
     super.key,
@@ -79,19 +80,6 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
     };
   }
 
-  Future<void> _attachReferenceFiles(String sectionId) async {
-    final Future<List<PickedLocalFile>> Function() picker =
-        widget.pickFilesOverride ??
-            () => pickLocalFiles(
-                  accept:
-                      '.pdf,.md,.markdown,.txt,.csv,.json,application/pdf,text/csv,application/json,text/plain',
-                );
-    final List<PickedLocalFile> files = await picker();
-    if (files.isNotEmpty) {
-      await widget.viewModel.attachReferenceFilesToSection(sectionId, files);
-    }
-  }
-
   Future<void> _confirmDeletePlan(PlanSummary plan) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
@@ -140,7 +128,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                   AdminPageHeader(
                     title: 'Planes Guardados y Arquitectura',
                     subtitle:
-                        'Abre, edita, duplica, publica o elimina planes persistidos en Firestore. Personaliza el propósito de cada función antes de generar el SiteSpec.',
+                        'Abre, edita, duplica, publica o elimina planes en Firestore. Configura estilos WCAG AA, Fuentes Globales, Catálogo (individual y lote IA) y propósito por bloque.',
                     actions: <Widget>[
                       OutlinedButton.icon(
                         key: const Key('refresh_plans_button'),
@@ -185,8 +173,54 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                     const SizedBox(height: 16),
                     ThemePreviewCard(
                       selectedTheme: bp.recommendedTheme,
+                      selectedStyleId: bp.styleId,
+                      availableStyles: vm.availableStyles,
+                      showThemeSelector: bp.showThemeSelector,
                       siteTitle: bp.siteTitle,
+                      creationConnections: vm.creationConnections,
                       onThemeSelected: vm.updateTheme,
+                      onStyleSelected: vm.selectCustomStyle,
+                      onShowThemeSelectorChanged: vm.setShowThemeSelector,
+                      onCreateCustomStyle: vm.createCustomStyle,
+                      onGenerateCustomStyleWithAi: vm.generateCustomStyleWithAi,
+                      onDeleteCustomStyle: vm.deleteCustomStyle,
+                    ),
+                    const SizedBox(height: 16),
+                    GlobalSourcesPanel(
+                      cardKey: const Key('plan_global_sources_card'),
+                      keyPrefix: 'plan_',
+                      dropZoneKey: const Key('plan_sources_drop_zone'),
+                      pickButtonKey: const Key('plan_sources_pick_button'),
+                      sourceInputKey: const Key('plan_sources_uri_input'),
+                      addSourceButtonKey: const Key('plan_sources_add_button'),
+                      title: 'Fuentes Globales Unificadas del Sitio',
+                      subtitle:
+                          'Fuente única de verdad compartida por el layout HTML, RAG, Catálogo y Evaluador (sin adjuntos duplicados por sección).',
+                      sources: bp.sources,
+                      isUploading: vm.isUploadingGlobalMedia,
+                      pickFilesOverride: widget.pickFilesOverride,
+                      onFilesPicked: vm.ingestGlobalFiles,
+                      onAddAutoDetectedSource: vm.addGlobalAutoDetectedSource,
+                      onRemoveSource: vm.removeGlobalSource,
+                      onToggleSync: vm.toggleGlobalSourceSync,
+                    ),
+                    const SizedBox(height: 16),
+                    CatalogEditorPanel(
+                      panelKey: const Key('plan_catalog_editor_panel'),
+                      keyPrefix: '',
+                      title: 'Editor Individual de Catálogo + Lote IA por Columna',
+                      subtitle:
+                          'Crea o edita fichas individuales (>= 1 campo relleno, subida directa foto/vídeo Signed URL) o rellena columnas vacías con el Worker Multimodal.',
+                      collectionName: vm.defaultCatalogCollectionName,
+                      items: bp.catalogItems,
+                      availableMedia: vm.availableMediaAssets,
+                      isLoading: vm.isSavingPlan,
+                      isBatchGenerating: vm.isGeneratingCatalogBatch,
+                      pickFilesOverride: widget.pickFilesOverride,
+                      onUploadMediaFile: vm.uploadCatalogMediaForPlan,
+                      onSaveItem: vm.savePlanCatalogItem,
+                      onDeleteItem: vm.deletePlanCatalogItem,
+                      onBatchGenerate: vm.batchGeneratePlanCatalog,
                     ),
                     const SizedBox(height: 16),
                     _buildSectionsAndWidgetsPanel(vm, bp),
@@ -213,7 +247,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
       title: 'Planes Guardados en Firestore',
       countBadge: '${vm.plans.length}',
       subtitle:
-          'Selecciona un plan para editar sus secciones, propósito y archivos de referencia, o duplícalo/publícalo directamente.',
+          'Selecciona un plan para editar sus secciones, fuentes globales, catálogo y estilos, o duplícalo/publícalo directamente.',
       icon: Icons.folder_copy_outlined,
       iconColor: AdminColors.primarySoft,
       child: vm.isLoadingPlans && vm.plans.isEmpty
@@ -264,39 +298,39 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                                 child: ConstrainedBox(
                                   constraints: const BoxConstraints(maxWidth: 420),
                                   child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: <Widget>[
-                                        Text(
-                                          p.siteTitle,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 13.5,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: <Widget>[
+                                          Text(
+                                            p.siteTitle,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13.5,
+                                            ),
                                           ),
-                                        ),
-                                        if (isActive)
-                                          const AdminTagChip(
-                                            label: 'Editando',
-                                            color: AdminColors.primarySoft,
-                                          ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${p.siteId} · subdominio: ${p.subdomain} · ${p.sectionsCount} secciones · ${p.sourcesCount} fuentes',
-                                      style: const TextStyle(
-                                        color: AdminColors.textMuted,
-                                        fontSize: 12,
+                                          if (isActive)
+                                            const AdminTagChip(
+                                              label: 'Editando',
+                                              color: AdminColors.primarySoft,
+                                            ),
+                                        ],
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${p.siteId} · subdominio: ${p.subdomain} · ${p.sectionsCount} secciones · ${p.sourcesCount} fuentes',
+                                        style: const TextStyle(
+                                          color: AdminColors.textMuted,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
                               ),
                             ],
                           ),
@@ -388,7 +422,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Desde aquí puedes editar texto de propósito, adjuntar referencias al Evaluador y publicar la web en 1 clic.',
+              'Desde aquí puedes editar propósito expandible por bloque, Fuentes Globales, fichas de catálogo e IA en lote, modo LaTeX/CV y publicar en 1 clic.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AdminColors.textMuted, fontSize: 13),
             ),
@@ -491,13 +525,14 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
               final bool narrow = box.maxWidth < 760;
               final List<Widget> controls = <Widget>[
                 AdminLabeledDropdown<DeploymentTarget>(
+                  key: const Key('designer_deployment_target_dropdown'),
                   labelText: 'Topología de Despliegue',
                   value: bp.deploymentTarget,
                   items: <DropdownMenuItem<DeploymentTarget>>[
                     for (final DeploymentTarget dt in DeploymentTarget.values)
                       DropdownMenuItem<DeploymentTarget>(
                         value: dt,
-                        child: Text(dt.value),
+                        child: Text(deploymentTargetDisplayName(dt)),
                       ),
                   ],
                   onChanged: (DeploymentTarget? dt) {
@@ -615,7 +650,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
         AdminSectionCard(
           title: 'Bloques y Funciones Especiales del Plan',
           subtitle:
-              'Almacenamiento 100% automático. Añade o activa bloques (incluyendo Sandbox HTML como bloque del plan) y define el propósito editable de cada función.',
+              'Almacenamiento 100% automático. Añade o activa bloques y define instrucciones amplias para el LLM en cada sección.',
           icon: Icons.view_quilt_outlined,
           child: Wrap(
             spacing: 8,
@@ -729,13 +764,18 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    _SectionPurposeField(
+                    AdminExpandableTextField(
                       fieldKey: Key('section_purpose_${sec.sectionId}'),
-                      blueprintId: bp.blueprintId,
-                      sectionId: sec.sectionId,
+                      expandButtonKey:
+                          Key('section_purpose_expand_${sec.sectionId}'),
+                      syncKey: '${bp.blueprintId}::${sec.sectionId}',
                       initialValue: sec.purposeInstructions,
                       labelText:
-                          'Propósito editable de ${_sectionTypeLabel(sec.sectionType)}',
+                          'Instrucciones para el LLM (${_sectionTypeLabel(sec.sectionType)})',
+                      hintText:
+                          'Describe con detalle qué debe hacer, diseñar o evaluar esta sección en /build y en la web pública...',
+                      minLines: 4,
+                      maxLines: 10,
                       onChanged: (String text) =>
                           vm.updateSectionPurpose(sec.sectionId, text),
                     ),
@@ -775,13 +815,6 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                                     modelName: binding.modelName,
                                     connectionId: binding.connectionId,
                                   ),
-                          onAttachReferenceFiles: () =>
-                              _attachReferenceFiles(sec.sectionId),
-                          onRemoveReferenceSource: (String srcId) =>
-                              vm.removeReferenceSourceFromSection(
-                            sec.sectionId,
-                            srcId,
-                          ),
                           onAddDecisionQuestion: binding == null
                               ? null
                               : (String qId, DecisionQuestionType type,
@@ -800,6 +833,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                       }
                       if (sec.sectionType == PlannedSectionType.ragAssistant) {
                         return _RagWidgetEditorCard(
+                          section: sec,
                           widgetSpec: widgetSpec,
                           binding: binding,
                           webConnections: vm.webConnections,
@@ -830,6 +864,12 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                               ? null
                               : (ReasoningEffort? eff) =>
                                   vm.updateBindingReasoningEffort(binding, eff),
+                          onLatexModeChanged: (bool enabled) =>
+                              vm.updateRagLatexMode(
+                            sectionId: sec.sectionId,
+                            widgetId: widgetSpec.widgetId,
+                            enabled: enabled,
+                          ),
                           onProbeEndpoint: binding == null
                               ? null
                               : () => vm.probeBindingEndpoint(
@@ -1003,7 +1043,7 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
               Text(
-                'Tema: ${bp.recommendedTheme.value} · Secciones activas: $enabledCount · Despliegue: ${bp.deploymentTarget.value}',
+                'Estilo: ${bp.styleId ?? bp.recommendedTheme.value} · Secciones activas: $enabledCount · Catálogo: ${bp.catalogItems.length} fichas · Fuentes: ${bp.sources.length}',
                 style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
               ),
             ],
@@ -1058,68 +1098,6 @@ class _PlanDesignerViewState extends State<PlanDesignerView> {
   }
 }
 
-class _SectionPurposeField extends StatefulWidget {
-  const _SectionPurposeField({
-    required this.fieldKey,
-    required this.blueprintId,
-    required this.sectionId,
-    required this.initialValue,
-    required this.labelText,
-    required this.onChanged,
-  });
-
-  final Key fieldKey;
-  final String blueprintId;
-  final String sectionId;
-  final String initialValue;
-  final String labelText;
-  final ValueChanged<String> onChanged;
-
-  @override
-  State<_SectionPurposeField> createState() => _SectionPurposeFieldState();
-}
-
-class _SectionPurposeFieldState extends State<_SectionPurposeField> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialValue);
-  }
-
-  @override
-  void didUpdateWidget(covariant _SectionPurposeField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.blueprintId != widget.blueprintId ||
-        oldWidget.sectionId != widget.sectionId ||
-        (oldWidget.initialValue != widget.initialValue &&
-            _controller.text != widget.initialValue)) {
-      _controller.text = widget.initialValue;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      key: widget.fieldKey,
-      controller: _controller,
-      maxLines: 2,
-      decoration: InputDecoration(
-        labelText: widget.labelText,
-        hintText: 'Describe qué debe hacer esta función en /build y en la web...',
-      ),
-      onChanged: widget.onChanged,
-    );
-  }
-}
-
 class _EvaluatorSectionEditor extends StatelessWidget {
   const _EvaluatorSectionEditor({
     required this.section,
@@ -1134,8 +1112,6 @@ class _EvaluatorSectionEditor extends StatelessWidget {
     required this.onProviderChanged,
     required this.onModelChanged,
     required this.onProbeEndpoint,
-    required this.onAttachReferenceFiles,
-    required this.onRemoveReferenceSource,
     required this.onAddDecisionQuestion,
     required this.onRemoveDecisionQuestion,
   });
@@ -1152,8 +1128,6 @@ class _EvaluatorSectionEditor extends StatelessWidget {
   final ValueChanged<String>? onProviderChanged;
   final ValueChanged<String>? onModelChanged;
   final VoidCallback? onProbeEndpoint;
-  final VoidCallback onAttachReferenceFiles;
-  final ValueChanged<String> onRemoveReferenceSource;
   final void Function(String qId, DecisionQuestionType type, String instructions)?
       onAddDecisionQuestion;
   final ValueChanged<String>? onRemoveDecisionQuestion;
@@ -1179,13 +1153,6 @@ class _EvaluatorSectionEditor extends StatelessWidget {
                 modelOptions.contains(activeBinding.modelName.trim())
             ? activeBinding.modelName.trim()
             : modelOptions.first);
-    final List<ContextSource> attachedRefs = <ContextSource>[
-      ...section.referenceSources,
-      for (final ContextSource s in widgetSpec.referenceSources)
-        if (!section.referenceSources
-            .any((ContextSource existing) => existing.sourceId == s.sourceId))
-          s,
-    ];
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1313,40 +1280,12 @@ class _EvaluatorSectionEditor extends StatelessWidget {
                   : AdminColors.danger,
             ),
           ],
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              OutlinedButton.icon(
-                key: Key('attach_ref_files_${section.sectionId}'),
-                onPressed: onAttachReferenceFiles,
-                icon: const Icon(Icons.attach_file, size: 16),
-                label: const Text('Adjuntar Referencia (PDF/MD/TXT/CSV/JSON)'),
-              ),
-              if (attachedRefs.isEmpty)
-                const Text(
-                  'Opcional: adjunta rúbricas o tablas de referencia para que /build sintetice los criterios.',
-                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
-                ),
-            ],
+          const SizedBox(height: 10),
+          const AdminTagChip(
+            label: 'Rúbricas alimentadas por el Panel de Fuentes Globales del sitio',
+            color: AdminColors.textMuted,
+            icon: Icons.source_outlined,
           ),
-          if (attachedRefs.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: attachedRefs.map((ContextSource src) {
-                return InputChip(
-                  key: Key('ref_file_${src.sourceId}'),
-                  avatar: const Icon(Icons.description_outlined, size: 15),
-                  label: Text(src.title ?? src.uriOrRef),
-                  onDeleted: () => onRemoveReferenceSource(src.sourceId),
-                );
-              }).toList(),
-            ),
-          ],
           if (activeBinding != null) ...<Widget>[
             const SizedBox(height: 10),
             Container(
@@ -1371,7 +1310,7 @@ class _EvaluatorSectionEditor extends StatelessWidget {
                     const Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'Se sintetizarán criterios automáticamente en /build a partir del propósito y los archivos adjuntos.',
+                        'Se sintetizarán criterios automáticamente en /build a partir del propósito y las Fuentes Globales.',
                         style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
                       ),
                     )
@@ -1459,6 +1398,7 @@ class _EvaluatorSectionEditor extends StatelessWidget {
 
 class _RagWidgetEditorCard extends StatelessWidget {
   const _RagWidgetEditorCard({
+    required this.section,
     required this.widgetSpec,
     required this.binding,
     required this.webConnections,
@@ -1471,9 +1411,11 @@ class _RagWidgetEditorCard extends StatelessWidget {
     required this.onProviderChanged,
     required this.onModelChanged,
     required this.onEffortChanged,
+    required this.onLatexModeChanged,
     required this.onProbeEndpoint,
   });
 
+  final SectionBlueprint section;
   final WidgetBlueprint widgetSpec;
   final InferenceBinding? binding;
   final List<InferenceConnectionItem> webConnections;
@@ -1486,6 +1428,7 @@ class _RagWidgetEditorCard extends StatelessWidget {
   final ValueChanged<String>? onProviderChanged;
   final ValueChanged<String>? onModelChanged;
   final ValueChanged<ReasoningEffort?>? onEffortChanged;
+  final ValueChanged<bool> onLatexModeChanged;
   final VoidCallback? onProbeEndpoint;
 
   @override
@@ -1513,6 +1456,8 @@ class _RagWidgetEditorCard extends StatelessWidget {
             allowedEfforts.contains(activeBinding.reasoningEffort)
         ? activeBinding.reasoningEffort
         : null;
+    final bool isLatexMode =
+        widgetSpec.latexPdfMode || (activeBinding?.latexPdfMode ?? false);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1537,9 +1482,44 @@ class _RagWidgetEditorCard extends StatelessWidget {
                 label: 'Inferencia de Webs / RAG',
                 color: AdminColors.primarySoft,
               ),
+              AdminTagChip(
+                label: isLatexMode
+                    ? 'Modo LaTeX -> PDF WASM'
+                    : 'Asistente Markdown',
+                color: isLatexMode ? AdminColors.warning : AdminColors.accent,
+              ),
             ],
           ),
           const SizedBox(height: 12),
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: AdminColors.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AdminColors.borderSubtle),
+            ),
+            child: CheckboxListTile(
+              key: Key('rag_latex_pdf_mode_${widgetSpec.widgetId}'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text(
+                'Modo Documento LaTeX / CV',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text(
+                'Actívalo solo para generación de documentos LaTeX (.tex + compilación PDF en navegador WASM). Sin marcar, responde como asistente RAG en Markdown limpio.',
+                style: TextStyle(color: AdminColors.textMuted, fontSize: 11.5),
+              ),
+              value: isLatexMode,
+              onChanged: (bool? val) {
+                if (val != null) {
+                  onLatexModeChanged(val);
+                }
+              },
+            ),
+          ),
           if (activeBinding != null)
             Wrap(
               spacing: 12,

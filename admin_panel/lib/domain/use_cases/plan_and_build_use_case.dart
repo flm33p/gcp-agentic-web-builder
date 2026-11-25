@@ -296,69 +296,141 @@ class PlanAndBuildUseCase {
     );
   }
 
-  /// Attaches a reference file (PDF/MD/TXT/CSV/JSON) to a section and its widgets.
-  SiteBlueprint addSectionReferenceSource(
+  /// Adds a unified global context source and synchronizes RAG index source IDs.
+  SiteBlueprint addGlobalSource(
     SiteBlueprint blueprint,
-    String sectionId,
     ContextSource source,
   ) {
-    final List<SectionBlueprint> updatedSections =
-        blueprint.sections.map((SectionBlueprint sec) {
-      if (sec.sectionId != sectionId) {
-        return sec;
-      }
-      final List<ContextSource> nextSources = <ContextSource>[
-        ...sec.referenceSources,
-        source,
-      ];
-      final List<WidgetBlueprint> nextWidgets = sec.widgets
-          .map(
-            (WidgetBlueprint w) => w.copyWith(
-              referenceSources: <ContextSource>[...w.referenceSources, source],
-            ),
-          )
-          .toList();
-      return sec.copyWith(
-        referenceSources: nextSources,
-        widgets: nextWidgets,
-      );
-    }).toList();
+    final List<ContextSource> nextSources = <ContextSource>[
+      ...blueprint.sources.where(
+        (ContextSource existing) => existing.sourceId != source.sourceId,
+      ),
+      source,
+    ];
+    final List<String> nextIds =
+        nextSources.map((ContextSource s) => s.sourceId).toList();
+    final List<RagIndexConfig> nextRag = blueprint.ragIndexes
+        .map((RagIndexConfig r) => r.copyWith(sourceIds: nextIds))
+        .toList();
     return blueprint.copyWith(
-      sections: updatedSections,
+      sources: nextSources,
+      ragIndexes: nextRag,
       updatedAt: DateTime.now().toUtc(),
     );
   }
 
-  /// Removes a reference file from a section and its child widgets.
-  SiteBlueprint removeSectionReferenceSource(
+  /// Removes a unified global context source and synchronizes RAG index source IDs.
+  SiteBlueprint removeGlobalSource(
     SiteBlueprint blueprint,
-    String sectionId,
     String sourceId,
   ) {
-    final List<SectionBlueprint> updatedSections =
+    final List<ContextSource> nextSources = blueprint.sources
+        .where((ContextSource s) => s.sourceId != sourceId)
+        .toList();
+    final List<String> nextIds =
+        nextSources.map((ContextSource s) => s.sourceId).toList();
+    final List<RagIndexConfig> nextRag = blueprint.ragIndexes
+        .map((RagIndexConfig r) => r.copyWith(sourceIds: nextIds))
+        .toList();
+    return blueprint.copyWith(
+      sources: nextSources,
+      ragIndexes: nextRag,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Toggles whether a unified global source participates in ETag/SHA-256 sync.
+  SiteBlueprint toggleGlobalSourceSync(
+    SiteBlueprint blueprint,
+    String sourceId,
+    bool syncEnabled,
+  ) {
+    final List<ContextSource> nextSources = blueprint.sources
+        .map(
+          (ContextSource s) => s.sourceId == sourceId
+              ? s.copyWith(syncEnabled: syncEnabled)
+              : s,
+        )
+        .toList();
+    return blueprint.copyWith(
+      sources: nextSources,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Toggles "Modo Documento LaTeX / CV" on a RAG widget and its inference binding.
+  SiteBlueprint updateRagLatexMode(
+    SiteBlueprint blueprint, {
+    required String sectionId,
+    required String widgetId,
+    required bool enabled,
+  }) {
+    final RagMode nextMode =
+        enabled ? RagMode.latexDocument : RagMode.markdownAssistant;
+    String? targetBindingId;
+    final List<SectionBlueprint> nextSections =
         blueprint.sections.map((SectionBlueprint sec) {
       if (sec.sectionId != sectionId) {
         return sec;
       }
-      final List<ContextSource> nextSources = sec.referenceSources
-          .where((ContextSource s) => s.sourceId != sourceId)
-          .toList();
-      final List<WidgetBlueprint> nextWidgets = sec.widgets
-          .map(
-            (WidgetBlueprint w) => w.copyWith(
-              referenceSources: w.referenceSources
-                  .where((ContextSource s) => s.sourceId != sourceId)
-                  .toList(),
-            ),
-          )
-          .toList();
-      return sec.copyWith(
-        referenceSources: nextSources,
-        widgets: nextWidgets,
-      );
+      final List<WidgetBlueprint> nextWidgets =
+          sec.widgets.map((WidgetBlueprint w) {
+        if (w.widgetId != widgetId) {
+          return w;
+        }
+        targetBindingId = w.bindingId;
+        return w.copyWith(
+          latexPdfMode: enabled,
+          ragMode: nextMode,
+        );
+      }).toList();
+      return sec.copyWith(widgets: nextWidgets);
     }).toList();
+
+    final List<InferenceBinding> nextBindings =
+        blueprint.inferenceBindings.map((InferenceBinding b) {
+      if (b.widgetId == widgetId || b.bindingId == targetBindingId) {
+        return b.copyWith(
+          latexPdfMode: enabled,
+          ragMode: nextMode,
+        );
+      }
+      return b;
+    }).toList();
+
     return blueprint.copyWith(
-      sections: updatedSections,
+      sections: nextSections,
+      inferenceBindings: nextBindings,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Inserts or replaces an individual catalog item inside a [SiteBlueprint].
+  SiteBlueprint upsertCatalogItem(
+    SiteBlueprint blueprint,
+    CatalogItem item,
+  ) {
+    final List<CatalogItem> nextItems = <CatalogItem>[
+      ...blueprint.catalogItems
+          .where((CatalogItem existing) => existing.itemId != item.itemId),
+      item,
+    ];
+    return blueprint.copyWith(
+      catalogItems: nextItems,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Deletes an individual catalog item from a [SiteBlueprint].
+  SiteBlueprint deleteCatalogItem(
+    SiteBlueprint blueprint,
+    String itemId,
+  ) {
+    final List<CatalogItem> nextItems = blueprint.catalogItems
+        .where((CatalogItem existing) => existing.itemId != itemId)
+        .toList();
+    return blueprint.copyWith(
+      catalogItems: nextItems,
       updatedAt: DateTime.now().toUtc(),
     );
   }

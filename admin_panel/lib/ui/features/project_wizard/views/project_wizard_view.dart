@@ -7,10 +7,13 @@ import '../../../core/theme/admin_theme.dart';
 import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_file_picker.dart';
 import '../../../core/widgets/admin_widgets.dart';
+import '../../../core/widgets/global_sources_panel.dart';
+import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/project_wizard_view_model.dart';
 
 /// View 1 (`Crear Proyecto`): Smart capability blocking, conditional subdomain,
-/// 3 separated engines (Creation, RAG, Decision), and GCS Signed URL uploads.
+/// expandable LLM instruction box, custom WCAG styles + `show_theme_selector`,
+/// 3 separated engines, and Unified Global Sources + GCS Signed URL uploads.
 class ProjectWizardView extends StatefulWidget {
   const ProjectWizardView({
     super.key,
@@ -34,10 +37,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   final TextEditingController _subdomainController = TextEditingController();
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _goalController = TextEditingController();
-  final TextEditingController _sourceUriController = TextEditingController();
   final TextEditingController _rateLimitController = TextEditingController();
 
-  SourceType _detectedPreviewType = SourceType.githubRepo;
   bool _isFileHovering = false;
   VoidCallback? _disposeDropHandlers;
 
@@ -45,7 +46,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   void initState() {
     super.initState();
     _syncControllersFromVm();
-    _sourceUriController.addListener(_onSourceInputChanged);
     _disposeDropHandlers = registerBrowserFileDropHandlers(
       onHoverChanged: (bool hovering) {
         if (mounted && _isFileHovering != hovering) {
@@ -61,25 +61,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     });
   }
 
-  Future<void> _openRealFilePicker() async {
-    final Future<List<PickedLocalFile>> Function() picker =
-        widget.pickFilesOverride ?? pickLocalFiles;
-    final List<PickedLocalFile> files = await picker();
-    if (files.isNotEmpty) {
-      await widget.viewModel.ingestLocalFiles(files);
-    }
-  }
-
-  void _onSourceInputChanged() {
-    final String text = _sourceUriController.text.trim();
-    final SourceType nextType = text.isEmpty
-        ? SourceType.githubRepo
-        : PlanAndBuildUseCase.autoDetectContextSourceType(text);
-    if (nextType != _detectedPreviewType && mounted) {
-      setState(() => _detectedPreviewType = nextType);
-    }
-  }
-
   void _syncControllersFromVm() {
     final ProjectWizardViewModel vm = widget.viewModel;
     _siteIdController.text = vm.siteId;
@@ -92,12 +73,10 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   @override
   void dispose() {
     _disposeDropHandlers?.call();
-    _sourceUriController.removeListener(_onSourceInputChanged);
     _siteIdController.dispose();
     _subdomainController.dispose();
     _titleController.dispose();
     _goalController.dispose();
-    _sourceUriController.dispose();
     _rateLimitController.dispose();
     super.dispose();
   }
@@ -109,14 +88,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       PlannedSectionType.ragAssistant => 'Asistente Documental RAG',
       PlannedSectionType.mediaGallery => 'Galería Multimedia CDN',
       PlannedSectionType.sandboxHtml => 'Sandbox HTML Aislado',
-    };
-  }
-
-  String _deploymentTargetLabel(DeploymentTarget target) {
-    return switch (target) {
-      DeploymentTarget.gcpPrimary => 'GCP Primary (Cloud Run /sites/<id>)',
-      DeploymentTarget.hybridLoadBalanced =>
-        'Load Balancer Híbrido (GCP + Cloudflare)',
     };
   }
 
@@ -140,7 +111,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                       const AdminPageHeader(
                         title: 'Crear Proyecto',
                         subtitle:
-                            'Define el proyecto, adjunta fuentes y multimedia (Signed URLs V4) y genera un SiteBlueprint real con Inferencia para Creación.',
+                            'Define el proyecto, adjunta Fuentes Globales y multimedia (Signed URLs V4) y genera un SiteBlueprint real con Inferencia para Creación.',
                         badges: <Widget>[
                           AdminTagChip(
                             label: 'Plantilla por defecto: 0. Vacío',
@@ -148,7 +119,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                             icon: Icons.note_add_outlined,
                           ),
                           AdminTagChip(
-                            label: 'Auto-detección de Fuentes & Multimedia',
+                            label: 'Fuentes Globales Unificadas',
                             color: AdminColors.accent,
                             icon: Icons.auto_fix_high_outlined,
                           ),
@@ -307,7 +278,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     final InferenceConnectionItem? selDecision = vm.selectedDecisionConnection;
 
     return AdminSectionCard(
-      title: '1. Identidad, Topología y Conexiones de IA',
+      title: '1. Identidad, Topología, Estilo y Conexiones de IA',
       icon: Icons.web_asset,
       iconColor: AdminColors.primarySoft,
       child: Column(
@@ -335,7 +306,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   items: DeploymentTarget.values.map((DeploymentTarget t) {
                     return DropdownMenuItem<DeploymentTarget>(
                       value: t,
-                      child: Text(_deploymentTargetLabel(t)),
+                      child: Text(deploymentTargetDisplayName(t)),
                     );
                   }).toList(),
                   onChanged: (DeploymentTarget? next) {
@@ -383,35 +354,45 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ),
             onChanged: (String v) => vm.updateProjectMetadata(siteTitle: v),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('wizard_goal_prompt'),
+          const SizedBox(height: 14),
+          AdminExpandableTextField(
+            fieldKey: const Key('wizard_goal_prompt'),
+            expandButtonKey: const Key('wizard_goal_expand_button'),
             controller: _goalController,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Objetivo y requisitos para /plan',
-              hintText:
-                  'Describe qué quieres mostrar, evaluar o sintetizar en la web...',
-            ),
+            labelText: 'Objetivo e instrucciones detalladas para el LLM (/plan y /build)',
+            hintText:
+                'Describe con amplitud qué debe mostrar, evaluar o sintetizar la web, tono visual, público objetivo y reglas específicas...',
+            minLines: 5,
+            maxLines: 12,
             onChanged: (String v) => vm.updateProjectMetadata(goalPrompt: v),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Estilo Visual Inicial (Styles Refero) e Idiomas:',
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          ThemePreviewCard(
+            keyPrefix: 'wizard_',
+            selectedTheme: vm.preferredTheme,
+            selectedStyleId: vm.selectedStyleId,
+            availableStyles: vm.availableStyles,
+            showThemeSelector: vm.showThemeSelector,
+            showLiveCanvas: false,
+            siteTitle: vm.siteTitle,
+            creationConnections: creationConns,
+            onThemeSelected: vm.setTheme,
+            onStyleSelected: vm.selectCustomStyle,
+            onShowThemeSelectorChanged: vm.setShowThemeSelector,
+            onCreateCustomStyle: vm.createCustomStyle,
+            onGenerateCustomStyleWithAi: vm.generateCustomStyleWithAi,
+            onDeleteCustomStyle: vm.deleteCustomStyle,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              for (final StyleTheme theme in StyleTheme.values)
-                ChoiceChip(
-                  label: Text(theme.value),
-                  selected: vm.preferredTheme == theme,
-                  onSelected: (_) => vm.setTheme(theme),
-                ),
-              const SizedBox(width: 8),
+              const Text(
+                'Idiomas públicos (siempre visibles):',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+              ),
               for (final LocaleCode loc in LocaleCode.values)
                 FilterChip(
                   label: Text(loc.value.toUpperCase()),
@@ -688,198 +669,41 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     );
   }
 
-  IconData _sourceIcon(ContextSource src) {
-    final String mime = (src.metadata['mime_type'] ?? '').toLowerCase();
-    if (src.sourceType == SourceType.pdfDocument || mime == 'application/pdf') {
-      return Icons.picture_as_pdf_outlined;
-    }
-    if (src.sourceType == SourceType.mediaAsset) {
-      return mime.startsWith('video/')
-          ? Icons.videocam_outlined
-          : Icons.image_outlined;
-    }
-    if (src.sourceType == SourceType.githubRepo) {
-      return Icons.code;
-    }
-    if (src.sourceType == SourceType.markdownUrl) {
-      return Icons.link;
-    }
-    return Icons.description_outlined;
-  }
-
   Widget _buildSourcesAndMediaColumn(ProjectWizardViewModel vm) {
     final bool hasGalleryMedia = vm.uploadedMedia
         .any((UploadedMediaRecord rec) => rec.asset.mimeType != 'application/pdf');
 
-    return AdminSectionCard(
-      title: '2. Fuentes y Multimedia (Auto-Detección)',
-      subtitle:
-          'Sube archivos locales o pega un enlace/texto. PDFs, imágenes y vídeos suben por Signed URL V4 directo a GCS.',
-      icon: Icons.source_outlined,
-      iconColor: AdminColors.accent,
-      countBadge: '${vm.sources.length}',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: const Key('context_media_drop_zone'),
-              borderRadius: BorderRadius.circular(10),
-              onTap: vm.isUploadingMedia ? null : _openRealFilePicker,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                decoration: BoxDecoration(
-                  color: _isFileHovering
-                      ? AdminColors.primary.withValues(alpha: 0.16)
-                      : AdminColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: _isFileHovering
-                        ? AdminColors.primary
-                        : AdminColors.border,
-                    width: _isFileHovering ? 2 : 1,
-                  ),
-                ),
-                child: Column(
-                  children: <Widget>[
-                    Icon(
-                      _isFileHovering
-                          ? Icons.file_download_outlined
-                          : Icons.upload_file_outlined,
-                      color: AdminColors.accent,
-                      size: 30,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _isFileHovering
-                          ? 'Suelta tus archivos aquí'
-                          : 'Arrastra aquí tus archivos o pulsa para seleccionar',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'PDF · Vídeos (.mp4, .webm) · Imágenes (.webp, .png, .jpg) · Texto (.md, .txt, .csv, .json)',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AdminColors.textMuted, fontSize: 11),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      key: const Key('pick_files_button'),
-                      onPressed:
-                          vm.isUploadingMedia ? null : _openRealFilePicker,
-                      icon: vm.isUploadingMedia
-                          ? const SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.folder_open_outlined, size: 18),
-                      label: Text(
-                        vm.isUploadingMedia
-                            ? 'Subiendo a GCS...'
-                            : 'Seleccionar Archivo(s)',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (_isFileHovering) ...<Widget>[
+          const AdminStatusBanner(
+            message: 'Suelta los archivos para subirlos al Panel de Fuentes Globales...',
+            color: AdminColors.primarySoft,
+            icon: Icons.file_download_outlined,
           ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: TextField(
-                  key: const Key('wizard_source_uri'),
-                  controller: _sourceUriController,
-                  onSubmitted: (String value) {
-                    if (value.trim().isNotEmpty) {
-                      vm.addAutoDetectedSource(value);
-                      _sourceUriController.clear();
-                    }
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'URL (GitHub / web) o texto breve',
-                    hintText: 'https://github.com/usuario/repo o https://...',
-                    suffixIcon: Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(
-                          _detectedPreviewType.value,
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonalIcon(
-                key: const Key('add_source_button'),
-                onPressed: () {
-                  vm.addAutoDetectedSource(_sourceUriController.text);
-                  _sourceUriController.clear();
-                },
-                icon: const Icon(Icons.add),
-                label: const Text('Añadir'),
-              ),
-            ],
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Divider(),
-          ),
-          if (hasGalleryMedia) ...<Widget>[
-            const AdminTagChip(
-              label: 'Se mostrará automáticamente en MediaGalleryIsland de la web',
-              color: AdminColors.accent,
-              icon: Icons.visibility_outlined,
-            ),
-            const SizedBox(height: 8),
-          ],
-          if (vm.sources.isEmpty)
-            const Text(
-              'No hay fuentes ni archivos añadidos todavía.',
-              style: TextStyle(color: AdminColors.textMuted),
-            )
-          else
-            ...vm.sources.map((ContextSource src) {
-              final String? mime = src.metadata['mime_type'];
-              final String subtitle = mime != null && mime.isNotEmpty
-                  ? '$mime · ${src.uriOrRef}'
-                  : '${src.sourceType.value} · ${src.uriOrRef}';
-              return ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(_sourceIcon(src), color: AdminColors.accent, size: 20),
-                title: Text(
-                  src.title ?? src.uriOrRef,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
-                ),
-                trailing: AdminDangerIconButton(
-                  tooltip: 'Eliminar fuente',
-                  onPressed: () => vm.removeContextSource(src.sourceId),
-                ),
-              );
-            }),
+          const SizedBox(height: 8),
         ],
-      ),
+        GlobalSourcesPanel(
+          cardKey: const Key('wizard_global_sources_card'),
+          keyPrefix: 'wizard_',
+          dropZoneKey: const Key('context_media_drop_zone'),
+          pickButtonKey: const Key('pick_files_button'),
+          sourceInputKey: const Key('wizard_source_uri'),
+          addSourceButtonKey: const Key('add_source_button'),
+          title: '2. Fuentes Globales y Multimedia',
+          subtitle:
+              'Panel único para todo el sitio (HTML, RAG, Catálogo y Evaluador). PDFs, imágenes y vídeos suben directo a GCS con Signed URL V4.',
+          sources: vm.sources,
+          isUploading: vm.isUploadingMedia,
+          hasGalleryMediaBanner: hasGalleryMedia,
+          pickFilesOverride: widget.pickFilesOverride,
+          onFilesPicked: vm.ingestLocalFiles,
+          onAddAutoDetectedSource: vm.addAutoDetectedSource,
+          onRemoveSource: vm.removeContextSource,
+          onToggleSync: vm.toggleSourceSync,
+        ),
+      ],
     );
   }
 
@@ -905,7 +729,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               ),
               const SizedBox(height: 2),
               Text(
-                'Fuentes: ${vm.sources.length} · Multimedia: ${vm.uploadedMedia.length} · Topología: ${vm.deploymentTarget.value}',
+                'Fuentes Globales: ${vm.sources.length} · Multimedia: ${vm.uploadedMedia.length} · Topología: ${vm.deploymentTarget.value}',
                 style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
               ),
             ],

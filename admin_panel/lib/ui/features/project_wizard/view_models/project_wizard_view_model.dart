@@ -15,6 +15,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     required AdminRepository repository,
   }) : _repository = repository {
     _repository.settingsVersion.addListener(_onRepositorySettingsChanged);
+    _repository.stylesVersion.addListener(_onRepositoryStylesChanged);
     applyTemplate(PlanAndBuildUseCase.prdTemplates.first);
   }
 
@@ -26,6 +27,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String _siteTitle = '';
   String _goalPrompt = '';
   StyleTheme _preferredTheme = StyleTheme.minimal;
+  String? _selectedStyleId = 'minimal';
+  bool _showThemeSelector = true;
   DeploymentTarget _deploymentTarget = DeploymentTarget.gcpPrimary;
   final List<LocaleCode> _supportedLocales = <LocaleCode>[
     LocaleCode.es,
@@ -65,7 +68,12 @@ class ProjectWizardViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _repository.settingsVersion.removeListener(_onRepositorySettingsChanged);
+    _repository.stylesVersion.removeListener(_onRepositoryStylesChanged);
     super.dispose();
+  }
+
+  void _onRepositoryStylesChanged() {
+    notifyListeners();
   }
 
   void _onRepositorySettingsChanged() {
@@ -78,6 +86,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
       await _repository.getAdminSettings();
     } catch (_) {
       // Keep cached connections if backend is unreachable during pre-fetch.
+    }
+    try {
+      await _repository.listStyles();
+    } catch (_) {
+      // Keep cached built-in styles if backend is unreachable.
     }
     _reconcileSelectedConnections();
     notifyListeners();
@@ -129,6 +142,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String get siteTitle => _siteTitle;
   String get goalPrompt => _goalPrompt;
   StyleTheme get preferredTheme => _preferredTheme;
+  String? get selectedStyleId => _selectedStyleId;
+  bool get showThemeSelector => _showThemeSelector;
+  List<CustomStyleTheme> get availableStyles => _repository.cachedStyles;
   DeploymentTarget get deploymentTarget => _deploymentTarget;
   List<LocaleCode> get supportedLocales =>
       List<LocaleCode>.unmodifiable(_supportedLocales);
@@ -277,6 +293,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _siteTitle = req.siteTitle;
     _goalPrompt = req.goalPrompt;
     _preferredTheme = req.preferredTheme;
+    _selectedStyleId = req.styleId ?? req.preferredTheme.value;
+    _showThemeSelector = req.showThemeSelector;
     _deploymentTarget = req.deploymentTarget;
     _supportedLocales
       ..clear()
@@ -339,6 +357,71 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setTheme(StyleTheme theme) {
     _preferredTheme = theme;
+    _selectedStyleId = theme.value;
+    notifyListeners();
+  }
+
+  void selectCustomStyle(CustomStyleTheme style) {
+    _preferredTheme = style.basePreset;
+    _selectedStyleId = style.styleId;
+    notifyListeners();
+  }
+
+  void setShowThemeSelector(bool value) {
+    _showThemeSelector = value;
+    notifyListeners();
+  }
+
+  Future<CustomStyleTheme?> createCustomStyle(CreateStyleRequest request) async {
+    _errorMessage = null;
+    try {
+      final CustomStyleTheme created = await _repository.createStyle(request);
+      _preferredTheme = created.basePreset;
+      _selectedStyleId = created.styleId;
+      _statusMessage = 'Estilo personalizado "${created.name}" guardado (WCAG AA).';
+      notifyListeners();
+      return created;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<GenerateStyleResponse?> generateCustomStyleWithAi(
+    GenerateStyleRequest request,
+  ) async {
+    _errorMessage = null;
+    try {
+      return await _repository.generateStyleWithAi(request);
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> deleteCustomStyle(String styleId) async {
+    _errorMessage = null;
+    try {
+      await _repository.deleteStyle(styleId);
+      if (_selectedStyleId == styleId) {
+        _selectedStyleId = _preferredTheme.value;
+      }
+      _statusMessage = 'Estilo "$styleId" eliminado.';
+      notifyListeners();
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+    }
+  }
+
+  void toggleSourceSync(String sourceId, bool syncEnabled) {
+    for (int i = 0; i < _sources.length; i++) {
+      if (_sources[i].sourceId == sourceId) {
+        _sources[i] = _sources[i].copyWith(syncEnabled: syncEnabled);
+      }
+    }
     notifyListeners();
   }
 
@@ -758,6 +841,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
         siteTitle: _siteTitle.trim(),
         goalPrompt: _goalPrompt.trim(),
         preferredTheme: _preferredTheme,
+        styleId: _selectedStyleId,
+        showThemeSelector: _showThemeSelector,
         deploymentTarget: _deploymentTarget,
         supportedLocales: List<LocaleCode>.from(_supportedLocales),
         sources: List<ContextSource>.from(_sources),

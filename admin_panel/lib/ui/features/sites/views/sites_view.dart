@@ -2,23 +2,29 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../core/theme/admin_theme.dart';
+import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_browser_actions.dart';
 import '../../../core/widgets/admin_widgets.dart';
+import '../../../core/widgets/catalog_editor_panel.dart';
+import '../../../core/widgets/global_sources_panel.dart';
 import '../view_models/sites_view_model.dart';
 
 /// View 3 (`Mis Sitios Web`): Live URLs, Active/Maintenance switch, single atomic Root Portfolio
-/// tick, ETag/SHA-256 Sync, authenticated .zip download, Reopen Plan, and Delete Site.
+/// tick, live Catalog Editor + Batch AI, Global Sources, Cascading ETag/SHA-256 Sync,
+/// authenticated .zip download, Reopen Plan, and Delete Site.
 class SitesView extends StatefulWidget {
   const SitesView({
     super.key,
     required this.viewModel,
     required this.onReopenPlan,
     required this.onGoToWizard,
+    this.pickFilesOverride,
   });
 
   final SitesViewModel viewModel;
   final ValueChanged<SiteSummary> onReopenPlan;
   final VoidCallback onGoToWizard;
+  final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
 
   @override
   State<SitesView> createState() => _SitesViewState();
@@ -81,7 +87,7 @@ class _SitesViewState extends State<SitesView> {
                   AdminPageHeader(
                     title: 'Mis Sitios Web y Dominios',
                     subtitle:
-                        'Gestiona URLs públicas, modo Mantenimiento (HTTP 503), tick único de Portfolio raíz, sincronización ETag/SHA-256 y exportación .zip privada.',
+                        'Gestiona URLs públicas, modo Mantenimiento (HTTP 503), catálogo individual y lote IA en vivo, fuentes globales, sincronización en cascada y exportación .zip.',
                     actions: <Widget>[
                       OutlinedButton.icon(
                         key: const Key('refresh_sites_button'),
@@ -117,6 +123,75 @@ class _SitesViewState extends State<SitesView> {
                     const SizedBox(height: 12),
                   ],
                   _buildSitesListCard(vm),
+                  if (vm.activeCatalogSiteId != null) ...<Widget>[
+                    const SizedBox(height: 16),
+                    CatalogEditorPanel(
+                      panelKey: const Key('live_site_catalog_editor_panel'),
+                      keyPrefix: 'live_',
+                      title: 'Catálogo en Vivo · ${vm.activeCatalogSiteId}',
+                      subtitle:
+                          'Edita fichas individuales (>= 1 campo relleno), sube fotos/vídeos directo por Signed URL o genera columnas vacías en lote con IA.',
+                      collectionName: vm.catalogCollectionName,
+                      items: vm.catalogItems,
+                      availableMedia: vm.catalogAvailableMedia,
+                      isLoading: vm.isLoadingCatalog,
+                      isBatchGenerating: vm.isGeneratingCatalogBatch,
+                      pickFilesOverride: widget.pickFilesOverride,
+                      onUploadMediaFile: vm.uploadCatalogMediaForSite,
+                      onSaveItem: vm.saveLiveCatalogItem,
+                      onDeleteItem: vm.deleteLiveCatalogItem,
+                      onBatchGenerate: vm.batchGenerateLiveCatalog,
+                      headerTrailing: IconButton(
+                        tooltip: 'Cerrar editor de catálogo',
+                        onPressed: vm.closeSiteCatalog,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ],
+                  if (vm.activeSourcesSiteId != null) ...<Widget>[
+                    const SizedBox(height: 16),
+                    GlobalSourcesPanel(
+                      cardKey: const Key('live_site_sources_panel'),
+                      keyPrefix: 'live_',
+                      dropZoneKey: const Key('live_sources_drop_zone'),
+                      pickButtonKey: const Key('live_sources_pick_button'),
+                      sourceInputKey: const Key('live_sources_uri_input'),
+                      addSourceButtonKey: const Key('live_sources_add_button'),
+                      title: 'Fuentes Globales · ${vm.activeSourcesSiteId}',
+                      subtitle:
+                          'Actualiza las fuentes globales unificadas del sitio y dispara la sincronización en cascada (ETag/SHA-256).',
+                      sources: vm.siteSources,
+                      isUploading: vm.isUploadingSourceMedia,
+                      pickFilesOverride: widget.pickFilesOverride,
+                      onFilesPicked: vm.ingestLiveSiteFiles,
+                      onAddAutoDetectedSource: vm.addLiveSiteAutoDetectedSource,
+                      onRemoveSource: vm.removeLiveSiteSource,
+                      onToggleSync: vm.toggleLiveSiteSourceSync,
+                      headerActions: <Widget>[
+                        OutlinedButton.icon(
+                          key: const Key('live_sources_save_button'),
+                          onPressed: vm.isSavingSources
+                              ? null
+                              : () => vm.saveLiveSiteSources(),
+                          icon: const Icon(Icons.save_outlined, size: 15),
+                          label: const Text('Guardar Fuentes'),
+                        ),
+                        FilledButton.tonalIcon(
+                          key: const Key('live_sources_save_and_sync_button'),
+                          onPressed: vm.isSavingSources
+                              ? null
+                              : () => vm.saveLiveSiteSources(runSyncAfter: true),
+                          icon: const Icon(Icons.sync, size: 15),
+                          label: const Text('Guardar y Sincronizar'),
+                        ),
+                        IconButton(
+                          tooltip: 'Cerrar fuentes globales',
+                          onPressed: vm.closeSiteSources,
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (vm.inspectedSpec != null) ...<Widget>[
                     const SizedBox(height: 16),
                     _buildSpecPreviewCard(vm),
@@ -281,51 +356,51 @@ class _SitesViewState extends State<SitesView> {
                                       constraints:
                                           const BoxConstraints(maxWidth: 480),
                                       child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Wrap(
-                                          spacing: 8,
-                                          runSpacing: 4,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          children: <Widget>[
-                                            Text(
-                                              site.siteTitle,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 15,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 4,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: <Widget>[
+                                              Text(
+                                                site.siteTitle,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 15,
+                                                ),
                                               ),
-                                            ),
-                                            AdminTagChip(
-                                              label: site.maintenanceMode
-                                                  ? 'Mantenimiento · 503'
-                                                  : 'Activo',
-                                              color: site.maintenanceMode
-                                                  ? AdminColors.warning
-                                                  : AdminColors.accent,
-                                            ),
-                                            AdminTagChip(
-                                              label: site.theme.value,
-                                              color: AdminColors.primarySoft,
-                                            ),
-                                            AdminTagChip(
-                                              label: site.deploymentTarget.value,
-                                              color: AdminColors.textMuted,
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          'site_id: ${site.siteId} · v${site.publishedVersion ?? 1} · \$${site.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
-                                          style: const TextStyle(
-                                            color: AdminColors.textMuted,
-                                            fontSize: 12,
+                                              AdminTagChip(
+                                                label: site.maintenanceMode
+                                                    ? 'Mantenimiento · 503'
+                                                    : 'Activo',
+                                                color: site.maintenanceMode
+                                                    ? AdminColors.warning
+                                                    : AdminColors.accent,
+                                              ),
+                                              AdminTagChip(
+                                                label: site.theme.value,
+                                                color: AdminColors.primarySoft,
+                                              ),
+                                              AdminTagChip(
+                                                label: site.deploymentTarget.value,
+                                                color: AdminColors.textMuted,
+                                              ),
+                                            ],
                                           ),
-                                        ),
-                                      ],
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            'site_id: ${site.siteId} · v${site.publishedVersion ?? 1} · \$${site.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
+                                            style: const TextStyle(
+                                              color: AdminColors.textMuted,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
                                   ),
                                 ],
                               ),
@@ -439,6 +514,28 @@ class _SitesViewState extends State<SitesView> {
                                 spacing: 8,
                                 runSpacing: 8,
                                 children: <Widget>[
+                                  FilledButton.tonalIcon(
+                                    key: Key('site_catalog_btn_${site.siteId}'),
+                                    onPressed: busy
+                                        ? null
+                                        : () => vm.openSiteCatalog(site),
+                                    icon: const Icon(
+                                      Icons.view_list_outlined,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Catálogo'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: Key('site_sources_btn_${site.siteId}'),
+                                    onPressed: busy
+                                        ? null
+                                        : () => vm.openSiteSources(site),
+                                    icon: const Icon(
+                                      Icons.source_outlined,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Fuentes Globales'),
+                                  ),
                                   OutlinedButton.icon(
                                     key: Key('sync_site_${site.siteId}'),
                                     onPressed: busy

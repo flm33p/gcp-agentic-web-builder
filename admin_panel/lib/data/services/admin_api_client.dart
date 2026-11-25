@@ -25,6 +25,31 @@ class AdminApiException implements Exception {
       'AdminApiException(statusCode: $statusCode, errorCode: $errorCode, message: $message)';
 }
 
+/// Public auth metadata exposed by `admin_panel/proxy/server.mjs` at `GET /auth/config`.
+class AdminAuthConfig {
+  const AdminAuthConfig({
+    required this.panelMode,
+    required this.googleOauthClientId,
+    required this.sameOriginProxy,
+    required this.oidcRequired,
+  });
+
+  final String panelMode;
+  final String googleOauthClientId;
+  final bool sameOriginProxy;
+  final bool oidcRequired;
+
+  factory AdminAuthConfig.fromJson(Map<String, dynamic> json) {
+    return AdminAuthConfig(
+      panelMode: (json['panel_mode'] as String? ?? 'private').trim(),
+      googleOauthClientId:
+          (json['google_oauth_client_id'] as String? ?? '').trim(),
+      sameOriginProxy: json['same_origin_proxy'] as bool? ?? false,
+      oidcRequired: json['oidc_required'] as bool? ?? false,
+    );
+  }
+}
+
 /// Typed HTTP client synchronized 1:1 with FastAPI OpenAPI 3.1 endpoints.
 class AdminApiClient {
   AdminApiClient({
@@ -34,8 +59,7 @@ class AdminApiClient {
   final http.Client _httpClient;
 
   Map<String, String> _buildHeaders({
-    String? bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     bool jsonBody = false,
   }) {
     final Map<String, String> headers = <String, String>{
@@ -44,11 +68,10 @@ class AdminApiClient {
     if (jsonBody) {
       headers['Content-Type'] = 'application/json; charset=UTF-8';
     }
-    if (bearerToken != null && bearerToken.trim().isNotEmpty) {
-      headers['Authorization'] = 'Bearer ${bearerToken.trim()}';
-    }
-    if (oauthJwt != null && oauthJwt.trim().isNotEmpty) {
-      headers['X-Admin-OAuth-JWT'] = oauthJwt.trim();
+    if (googleIdToken != null && googleIdToken.trim().isNotEmpty) {
+      final String clean = googleIdToken.trim();
+      headers['Authorization'] = 'Bearer $clean';
+      headers['X-Admin-Id-Token'] = clean;
     }
     return headers;
   }
@@ -85,7 +108,7 @@ class AdminApiClient {
         dotAll: true,
       ).firstMatch(trimmed);
       final String title = titleMatch?.group(1)?.trim() ?? 'página HTML';
-      return 'respuesta HTML "$title" — en el entorno Preview usa Modo Demo Offline o verifica la URL del backend FastAPI';
+      return 'respuesta HTML "$title" — usa builder. (Demo) o verifica el proxy same-origin de studio.';
     }
     return trimmed.length > 240 ? '${trimmed.substring(0, 240)}...' : trimmed;
   }
@@ -126,14 +149,26 @@ class AdminApiClient {
     );
   }
 
+  /// GET /auth/config — Same-origin proxy OIDC configuration (`studio.` / `builder.`).
+  Future<AdminAuthConfig> fetchAuthConfig(String baseUrl) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/auth/config'),
+      headers: _buildHeaders(),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminAuthConfig.fromJson(_decodeObject(response));
+  }
+
   /// GET /health — Service health, circuit breakers, and isolated plane quotas.
   Future<HealthResponse> fetchHealth(
     String baseUrl, {
-    String? bearerToken,
+    String? googleIdToken,
   }) async {
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/health'),
-      headers: _buildHeaders(bearerToken: bearerToken),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -144,14 +179,13 @@ class AdminApiClient {
   /// GET /api/v1/admin/sites — List managed sites and sync status.
   Future<ListSitesResponse> listSites({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     bool publishedOnly = false,
   }) async {
     final String query = publishedOnly ? '?published_only=true' : '';
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/api/v1/admin/sites$query'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -162,12 +196,11 @@ class AdminApiClient {
   /// GET /api/v1/admin/plans — List persisted SiteBlueprints from Firestore.
   Future<ListPlansResponse> listPlans({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
   }) async {
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/api/v1/admin/plans'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -178,13 +211,12 @@ class AdminApiClient {
   /// GET /api/v1/admin/plans/{blueprint_id} — Fetch a persisted SiteBlueprint.
   Future<SiteBlueprint> getPlan({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String blueprintId,
   }) async {
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -195,18 +227,13 @@ class AdminApiClient {
   /// PUT /api/v1/admin/plans/{blueprint_id} — Persist edits on an existing SiteBlueprint.
   Future<SiteBlueprint> updatePlan({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String blueprintId,
     required SiteBlueprint blueprint,
   }) async {
     final http.Response response = await _httpClient.put(
       Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(blueprint.toJson()),
     );
     if (response.statusCode != 200) {
@@ -218,13 +245,12 @@ class AdminApiClient {
   /// DELETE /api/v1/admin/plans/{blueprint_id} — Delete a persisted SiteBlueprint.
   Future<DeleteResourceResponse> deletePlan({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String blueprintId,
   }) async {
     final http.Response response = await _httpClient.delete(
       Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -235,16 +261,14 @@ class AdminApiClient {
   /// POST /api/v1/admin/plans/{blueprint_id}/duplicate — Clone a persisted SiteBlueprint.
   Future<SiteBlueprint> duplicatePlan({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String blueprintId,
     DuplicatePlanRequest? request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}/duplicate'),
       headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
+        googleIdToken: googleIdToken,
         jsonBody: request != null,
       ),
       body: request == null ? null : jsonEncode(request.toJson()),
@@ -255,21 +279,16 @@ class AdminApiClient {
     return SiteBlueprint.fromJson(_decodeObject(response));
   }
 
-  /// PATCH /api/v1/admin/sites/{site_id}/state — Toggle maintenance_mode or atomic root tick.
+  /// PATCH /api/v1/admin/sites/{site_id}/state — Toggle maintenance_mode, root tick, or theme selector visibility.
   Future<SiteStateUpdateResponse> updateSiteState({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String siteId,
     required UpdateSiteStateRequest request,
   }) async {
     final http.Response response = await _httpClient.patch(
       Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/state'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -281,13 +300,12 @@ class AdminApiClient {
   /// DELETE /api/v1/admin/sites/{site_id} — Delete a managed website.
   Future<DeleteResourceResponse> deleteSite({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String siteId,
   }) async {
     final http.Response response = await _httpClient.delete(
       Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -298,17 +316,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/sites/plan — Run Control Plane /plan harness.
   Future<PlanSiteResponse> planSite({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required PlanSiteRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/sites/plan'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -320,17 +333,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/sites/build — Build collections, RAG indexes, and publish SiteSpec.
   Future<BuildSiteResponse> buildSite({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required BuildSiteRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/sites/build'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -339,21 +347,16 @@ class AdminApiClient {
     return BuildSiteResponse.fromJson(_decodeObject(response));
   }
 
-  /// POST /api/v1/admin/sites/{site_id}/sync — Trigger ETag + SHA-256 delta sync.
+  /// POST /api/v1/admin/sites/{site_id}/sync — Trigger cascading ETag + SHA-256 delta sync.
   Future<SyncSiteResponse> syncSite({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String siteId,
     SyncSiteRequest request = const SyncSiteRequest(),
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/sync'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -365,17 +368,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/media/signed-url — Request direct-to-GCS PUT Signed URLs.
   Future<SignedUrlResponse> generateSignedUrls({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required SignedUrlRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/media/signed-url'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -406,15 +404,245 @@ class AdminApiClient {
     }
   }
 
-  /// GET /api/v1/admin/settings — Get Control Plane configuration, named connections, and non-secret vault statuses.
+  /// GET /api/v1/admin/sites/{site_id}/catalog — List individual catalog items.
+  Future<CatalogItemsListResponse> listCatalogItems({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    String? collectionName,
+  }) async {
+    final String query =
+        collectionName != null && collectionName.trim().isNotEmpty
+            ? '?collection_name=${Uri.encodeQueryComponent(collectionName.trim())}'
+            : '';
+    final http.Response response = await _httpClient.get(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/catalog$query',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CatalogItemsListResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/sites/{site_id}/catalog — Create an individual catalog item.
+  Future<CatalogItem> createCatalogItem({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required UpsertCatalogItemRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/catalog',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CatalogItem.fromJson(_decodeObject(response));
+  }
+
+  /// PUT /api/v1/admin/sites/{site_id}/catalog/{item_id} — Update an individual catalog item.
+  Future<CatalogItem> updateCatalogItem({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required String itemId,
+    required UpsertCatalogItemRequest request,
+  }) async {
+    final http.Response response = await _httpClient.put(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/catalog/${Uri.encodeComponent(itemId)}',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CatalogItem.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/sites/{site_id}/catalog/{item_id} — Delete an individual catalog item.
+  Future<DeleteResourceResponse> deleteCatalogItem({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required String itemId,
+    String? collectionName,
+  }) async {
+    final String query =
+        collectionName != null && collectionName.trim().isNotEmpty
+            ? '?collection_name=${Uri.encodeQueryComponent(collectionName.trim())}'
+            : '';
+    final http.Response response = await _httpClient.delete(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/catalog/${Uri.encodeComponent(itemId)}$query',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return DeleteResourceResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/sites/{site_id}/catalog/ai-generate — Batch AI generation by column for a live site.
+  Future<CatalogBatchGenerateResponse> batchGenerateSiteCatalog({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required CatalogBatchGenerateRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/catalog/ai-generate',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CatalogBatchGenerateResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/plans/{blueprint_id}/catalog/ai-generate — Batch AI generation by column on a SiteBlueprint.
+  Future<CatalogBatchGenerateResponse> batchGeneratePlanCatalog({
+    required String baseUrl,
+    String? googleIdToken,
+    required String blueprintId,
+    required CatalogBatchGenerateRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/plans/${Uri.encodeComponent(blueprintId)}/catalog/ai-generate',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CatalogBatchGenerateResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/sites/{site_id}/sources — Fetch unified global context sources.
+  Future<SiteSourcesResponse> getSiteSources({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/sources',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteSourcesResponse.fromJson(_decodeObject(response));
+  }
+
+  /// PUT /api/v1/admin/sites/{site_id}/sources — Replace unified global context sources.
+  Future<SiteSourcesResponse> updateSiteSources({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required UpdateSiteSourcesRequest request,
+  }) async {
+    final http.Response response = await _httpClient.put(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/sources',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return SiteSourcesResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/styles — List built-in & custom WCAG AA style themes.
+  Future<ListStylesResponse> listStyles({
+    required String baseUrl,
+    String? googleIdToken,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/styles'),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ListStylesResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/styles — Persist a manually designed WCAG AA custom style theme.
+  Future<CustomStyleTheme> createStyle({
+    required String baseUrl,
+    String? googleIdToken,
+    required CreateStyleRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/styles'),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CustomStyleTheme.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/styles/generate — Generate a WCAG AA custom style theme via AI.
+  Future<GenerateStyleResponse> generateStyleWithAi({
+    required String baseUrl,
+    String? googleIdToken,
+    required GenerateStyleRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/styles/generate'),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return GenerateStyleResponse.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/styles/{style_id} — Delete a custom style theme.
+  Future<DeleteResourceResponse> deleteStyle({
+    required String baseUrl,
+    String? googleIdToken,
+    required String styleId,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse('$baseUrl/api/v1/admin/styles/${Uri.encodeComponent(styleId)}'),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return DeleteResourceResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/settings — Get Control Plane configuration, named connections, styles, and vault statuses.
   Future<AdminSettingsResponse> getAdminSettings({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
   }) async {
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/api/v1/admin/settings'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -425,17 +653,12 @@ class AdminApiClient {
   /// PUT /api/v1/admin/settings — Update global Control Plane technical presets.
   Future<AdminSettingsResponse> updateAdminSettings({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required AdminSettingsPayload payload,
   }) async {
     final http.Response response = await _httpClient.put(
       Uri.parse('$baseUrl/api/v1/admin/settings'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(payload.toJson()),
     );
     if (response.statusCode != 200) {
@@ -447,17 +670,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/settings/secrets — Encrypt and store an API key with storage target and expiration.
   Future<AdminSettingsResponse> upsertSecret({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required UpsertSecretRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/settings/secrets'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -469,15 +687,14 @@ class AdminApiClient {
   /// DELETE /api/v1/admin/settings/secrets/{secret_key} — Purge an API key from the vault.
   Future<AdminSettingsResponse> deleteSecret({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required SecretProviderKey secretKey,
   }) async {
     final http.Response response = await _httpClient.delete(
       Uri.parse(
         '$baseUrl/api/v1/admin/settings/secrets/${Uri.encodeComponent(secretKey.value)}',
       ),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -488,17 +705,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/settings/connections — Create a named inference connection.
   Future<AdminSettingsResponse> createConnection({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required UpsertConnectionRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/settings/connections'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -510,8 +722,7 @@ class AdminApiClient {
   /// PUT /api/v1/admin/settings/connections/{connection_id} — Update a named inference connection.
   Future<AdminSettingsResponse> updateConnection({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String connectionId,
     required UpsertConnectionRequest request,
   }) async {
@@ -519,11 +730,7 @@ class AdminApiClient {
       Uri.parse(
         '$baseUrl/api/v1/admin/settings/connections/${Uri.encodeComponent(connectionId)}',
       ),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -535,15 +742,14 @@ class AdminApiClient {
   /// DELETE /api/v1/admin/settings/connections/{connection_id} — Delete a named inference connection.
   Future<AdminSettingsResponse> deleteConnection({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required String connectionId,
   }) async {
     final http.Response response = await _httpClient.delete(
       Uri.parse(
         '$baseUrl/api/v1/admin/settings/connections/${Uri.encodeComponent(connectionId)}',
       ),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -554,17 +760,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/settings/integrations/telegram — Save unified Telegram Bot Token + Chat ID.
   Future<AdminSettingsResponse> upsertTelegram({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required UpsertTelegramRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/settings/integrations/telegram'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -576,12 +777,11 @@ class AdminApiClient {
   /// DELETE /api/v1/admin/settings/integrations/telegram — Delete unified Telegram integration.
   Future<AdminSettingsResponse> deleteTelegram({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
   }) async {
     final http.Response response = await _httpClient.delete(
       Uri.parse('$baseUrl/api/v1/admin/settings/integrations/telegram'),
-      headers: _buildHeaders(bearerToken: bearerToken, oauthJwt: oauthJwt),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -592,17 +792,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/endpoints/probe — Test endpoint connectivity and discover models + efforts.
   Future<EndpointProbeResponse> probeEndpoint({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     required EndpointProbeRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/endpoints/probe'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -614,17 +809,12 @@ class AdminApiClient {
   /// POST /api/v1/admin/chaos/trigger-500 — Inject controlled 500 fault & Telegram alert.
   Future<ChaosTriggerResponse> triggerChaos500({
     required String baseUrl,
-    required String bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
     ChaosTriggerRequest request = const ChaosTriggerRequest(),
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/admin/chaos/trigger-500'),
-      headers: _buildHeaders(
-        bearerToken: bearerToken,
-        oauthJwt: oauthJwt,
-        jsonBody: true,
-      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode == 200) {
@@ -671,12 +861,10 @@ class AdminApiClient {
   Future<Uint8List> downloadSiteZip({
     required String baseUrl,
     required String siteId,
-    String? bearerToken,
-    String? oauthJwt,
+    String? googleIdToken,
   }) async {
     final Map<String, String> headers = _buildHeaders(
-      bearerToken: bearerToken,
-      oauthJwt: oauthJwt,
+      googleIdToken: googleIdToken,
     )..['Accept'] = 'application/zip';
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/export.zip'),

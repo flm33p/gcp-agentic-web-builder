@@ -1,6 +1,191 @@
 import 'package:flutter/material.dart';
 
+import '../../../data/models/openapi_models.dart';
 import '../theme/admin_theme.dart';
+
+/// Human-readable label for supported deployment topologies (`gcp_primary` / `hybrid_load_balanced`).
+String deploymentTargetDisplayName(DeploymentTarget target) {
+  return switch (target) {
+    DeploymentTarget.gcpPrimary => 'GCP Primary (Cloud Run /sites/<id>)',
+    DeploymentTarget.hybridLoadBalanced =>
+      'Load Balancer Híbrido (GCP + Cloudflare)',
+  };
+}
+
+/// Wide, multi-line LLM instructions input with an expand-to-dialog editor.
+class AdminExpandableTextField extends StatefulWidget {
+  const AdminExpandableTextField({
+    super.key,
+    this.fieldKey,
+    this.expandButtonKey,
+    this.controller,
+    this.initialValue = '',
+    this.syncKey,
+    required this.labelText,
+    this.hintText,
+    this.helperText,
+    this.minLines = 4,
+    this.maxLines = 10,
+    this.maxLength,
+    this.onChanged,
+  });
+
+  final Key? fieldKey;
+  final Key? expandButtonKey;
+  final TextEditingController? controller;
+  final String initialValue;
+  final String? syncKey;
+  final String labelText;
+  final String? hintText;
+  final String? helperText;
+  final int minLines;
+  final int maxLines;
+  final int? maxLength;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  State<AdminExpandableTextField> createState() =>
+      _AdminExpandableTextFieldState();
+}
+
+class _AdminExpandableTextFieldState extends State<AdminExpandableTextField> {
+  TextEditingController? _internalController;
+
+  TextEditingController get _effectiveController =>
+      widget.controller ?? _internalController!;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.controller == null) {
+      _internalController = TextEditingController(text: widget.initialValue);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminExpandableTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.controller == null) {
+      _internalController ??= TextEditingController(text: widget.initialValue);
+      if (oldWidget.syncKey != widget.syncKey ||
+          (oldWidget.initialValue != widget.initialValue &&
+              _internalController!.text != widget.initialValue)) {
+        _internalController!.text = widget.initialValue;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _internalController?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openExpandedEditor() async {
+    final TextEditingController modalController = TextEditingController(
+      text: _effectiveController.text,
+    );
+    final String? result = await showDialog<String>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: Row(
+            children: <Widget>[
+              const Icon(Icons.edit_note_outlined, color: AdminColors.primarySoft),
+              const SizedBox(width: 8),
+              Expanded(child: Text(widget.labelText)),
+            ],
+          ),
+          content: SizedBox(
+            width: 820,
+            child: SingleChildScrollView(
+              child: TextField(
+                controller: modalController,
+                autofocus: true,
+                minLines: 14,
+                maxLines: 22,
+                maxLength: widget.maxLength,
+                decoration: InputDecoration(
+                  hintText: widget.hintText,
+                  helperText: widget.helperText,
+                  alignLabelWithHint: true,
+                ),
+              ),
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton.icon(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(modalController.text),
+              icon: const Icon(Icons.check, size: 16),
+              label: const Text('Aplicar'),
+            ),
+          ],
+        );
+      },
+    );
+    modalController.dispose();
+    if (result != null && mounted) {
+      _effectiveController.text = result;
+      _effectiveController.selection = TextSelection.collapsed(
+        offset: result.length,
+      );
+      widget.onChanged?.call(result);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                widget.labelText,
+                style: const TextStyle(
+                  color: AdminColors.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              key: widget.expandButtonKey,
+              onPressed: _openExpandedEditor,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              ),
+              icon: const Icon(Icons.open_in_full, size: 14),
+              label: const Text('Ampliar', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        TextField(
+          key: widget.fieldKey,
+          controller: _effectiveController,
+          minLines: widget.minLines,
+          maxLines: widget.maxLines,
+          maxLength: widget.maxLength,
+          keyboardType: TextInputType.multiline,
+          decoration: InputDecoration(
+            hintText: widget.hintText,
+            helperText: widget.helperText,
+            alignLabelWithHint: true,
+          ),
+          onChanged: widget.onChanged,
+        ),
+      ],
+    );
+  }
+}
 
 /// Cross-version safe labeled dropdown using InputDecorator + DropdownButton.
 class AdminLabeledDropdown<T> extends StatelessWidget {

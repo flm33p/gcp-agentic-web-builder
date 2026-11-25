@@ -208,10 +208,10 @@ enum GenerativeProvider {
 
 /// Modular on-demand Harness v3 skills injected per specialized Worker.
 enum HarnessSkillId {
-  modern-ui-web('modern-ui-web'),
-  system1-rubric('system1-rubric'),
-  latex-cv('latex-cv'),
-  catalog-multimodal('catalog-multimodal');
+  modernUiWeb('modern-ui-web'),
+  system1Rubric('system1-rubric'),
+  latexCv('latex-cv'),
+  catalogMultimodal('catalog-multimodal');
 
   const HarnessSkillId(this.value);
   final String value;
