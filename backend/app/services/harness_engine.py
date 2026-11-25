@@ -428,8 +428,12 @@ class HarnessOrchestrator:
                                     label=f"{item.item_id}:{ref.asset_id}",
                                 )
                             )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug(
+                            "Skipping signed GET preview for catalog media %s: %s",
+                            ref.asset_id,
+                            exc,
+                        )
 
             generative_items_payload.append(
                 {

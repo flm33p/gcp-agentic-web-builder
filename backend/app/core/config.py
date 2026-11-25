@@ -15,7 +15,7 @@ from app.schemas.common import (
 
 _FORBIDDEN_PROD_SECRETS: frozenset[str] = frozenset(
     {
-        "dev-secret-vault-master-key",  # nosec B105
+        "dev-secret-vault-master-key",
     }
 )
 

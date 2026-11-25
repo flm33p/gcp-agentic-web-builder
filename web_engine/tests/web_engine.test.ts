@@ -992,3 +992,26 @@ Deno.test("Catalog helpers resolve /api/sites media proxy, support 1-field items
   assert.equal(filterCatalogItems(items, { tag: "gcp" }).length, 1);
   assert.equal(filterCatalogItems(items, { searchTerm: "Signed URL" }).length, 1);
 });
+
+Deno.test("Lote 5 E2E: Astro SSR proxy routes and Admin OIDC proxy enforce zero static tokens", async () => {
+  const ssrRoutes = [
+    "src/pages/api/sites/resolve.ts",
+    "src/pages/api/sites/[site_id]/spec.ts",
+    "src/pages/api/sites/[site_id]/ai-action.ts",
+    "src/pages/api/sites/[site_id]/collections/[name].ts",
+    "src/pages/api/sites/[site_id]/media/[asset_id].ts",
+  ];
+  for (const routePath of ssrRoutes) {
+    const routeSrc = await Deno.readTextFile(routePath);
+    assert.ok(
+      routeSrc.includes("proxyDataPlaneRequest"),
+      `${routePath} must proxy via OIDC proxyDataPlaneRequest`,
+    );
+  }
+
+  const adminProxySrc = await Deno.readTextFile("../admin_panel/proxy/server.mjs");
+  assert.ok(adminProxySrc.includes("same-origin-allow-popups"));
+  assert.ok(adminProxySrc.includes("demo_isolated"));
+  assert.ok(adminProxySrc.includes("JwksCache"));
+  assert.ok(!adminProxySrc.includes("MCP_ADMIN_TOKEN"));
+});
