@@ -22,7 +22,7 @@ logger = logging.getLogger("chaos.locust")
 
 CHAOS_TARGET_HOST = os.getenv("CHAOS_TARGET_HOST", "http://localhost:8080").rstrip("/")
 CHAOS_SITE_ID = os.getenv("CHAOS_SITE_ID", "laptop-comparator")
-MCP_ADMIN_TOKEN = os.getenv("MCP_ADMIN_TOKEN") or "dev-mcp-admin-token"  # nosec B105
+ADMIN_OIDC_TOKEN = os.getenv("ADMIN_OIDC_TOKEN", "").strip()
 CHAOS_ENABLE_EXP3_500 = os.getenv("CHAOS_ENABLE_EXP3_500", "true").strip().lower() in {
     "1",
     "true",
@@ -31,10 +31,10 @@ CHAOS_ENABLE_EXP3_500 = os.getenv("CHAOS_ENABLE_EXP3_500", "true").strip().lower
 
 
 def _admin_headers() -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {MCP_ADMIN_TOKEN}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Content-Type": "application/json"}
+    if ADMIN_OIDC_TOKEN:
+        headers["Authorization"] = f"Bearer {ADMIN_OIDC_TOKEN}"
+    return headers
 
 
 @events.test_start.add_listener

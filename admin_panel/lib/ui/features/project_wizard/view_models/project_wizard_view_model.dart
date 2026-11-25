@@ -23,6 +23,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     required AdminRepository repository,
   }) : _repository = repository {
     _repository.settingsVersion.addListener(_onRepositorySettingsChanged);
+    _repository.stylesVersion.addListener(_onRepositoryStylesChanged);
     applyTemplate(PlanAndBuildUseCase.prdTemplates.first);
   }
 
@@ -43,6 +44,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   // Block 2: Design Tokens & Languages
   StyleTheme _preferredTheme = StyleTheme.bento;
+  String? _styleId = StyleTheme.bento.value;
+  bool _showThemeSelector = true;
   DesignTokens _designTokens = const DesignTokens(theme: StyleTheme.bento);
   String _customDesignMd = '';
   bool _isImportingDesignMd = false;
@@ -62,8 +65,10 @@ class ProjectWizardViewModel extends ChangeNotifier {
   ReasoningEffort? _ragEffort;
   HarnessBudgetLimits _harnessLimits = const HarnessBudgetLimits();
 
-  // Block 4: Repeatable Special Sections (0..N)
+  // Block 4: Repeatable Special Sections (0..N) & Draft Catalog Items
   final List<SpecialSectionSpec> _specialSections = <SpecialSectionSpec>[];
+  List<CatalogItem> _catalogItems = <CatalogItem>[];
+  bool _isGeneratingCatalogBatch = false;
 
   // Execution & Console State
   bool _isUploadingMedia = false;
@@ -92,11 +97,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
   void dispose() {
     _runSub?.cancel();
     _repository.settingsVersion.removeListener(_onRepositorySettingsChanged);
+    _repository.stylesVersion.removeListener(_onRepositoryStylesChanged);
     super.dispose();
   }
 
   void _onRepositorySettingsChanged() {
     _reconcileSelectedConnections();
+    notifyListeners();
+  }
+
+  void _onRepositoryStylesChanged() {
     notifyListeners();
   }
 
@@ -158,6 +168,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String get goalPrompt => _generalInstructions;
   DeploymentTarget get deploymentTarget => _deploymentTarget;
   StyleTheme get preferredTheme => _preferredTheme;
+  String? get selectedStyleId => _styleId;
+  bool get showThemeSelector => _showThemeSelector;
+  List<CustomStyleTheme> get availableStyles => _repository.cachedStyles;
   DesignTokens get designTokens => _designTokens;
   String get customDesignMd => _customDesignMd;
   bool get isImportingDesignMd => _isImportingDesignMd;
@@ -195,6 +208,12 @@ class ProjectWizardViewModel extends ChangeNotifier {
       List<UploadedMediaRecord>.unmodifiable(_uploadedMedia);
   List<SpecialSectionSpec> get specialSections =>
       List<SpecialSectionSpec>.unmodifiable(_specialSections);
+  List<CatalogItem> get catalogItems =>
+      List<CatalogItem>.unmodifiable(_catalogItems);
+  bool get isGeneratingCatalogBatch => _isGeneratingCatalogBatch;
+  List<MediaAssetRef> get availableMediaRefs => _uploadedMedia
+      .map((UploadedMediaRecord r) => r.asset)
+      .toList(growable: false);
 
   bool get isUploadingMedia => _isUploadingMedia;
   bool get isSavingDraft => _isSavingDraft;
@@ -330,8 +349,29 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _siteTitle = req.siteTitle;
     _generalInstructions = req.goalPrompt;
     _preferredTheme = req.preferredTheme;
-    _designTokens = DesignTokens(theme: req.preferredTheme);
+    _styleId = req.styleId ?? req.preferredTheme.value;
+    _showThemeSelector = req.showThemeSelector;
+    final CustomStyleTheme? presetStyle = _repository.styleById(_styleId);
+    _designTokens = presetStyle != null
+        ? DesignTokens(
+            theme: presetStyle.basePreset,
+            styleId: presetStyle.styleId,
+            styleName: presetStyle.name,
+            primaryColor: presetStyle.primaryColor,
+            accentColor: presetStyle.accentColor,
+            backgroundColor: presetStyle.backgroundColor,
+            surfaceColor: presetStyle.surfaceColor,
+            textColor: presetStyle.textColor,
+            mutedColor: presetStyle.mutedTextColor,
+            activeBgColor: presetStyle.activeBgColor,
+            activeTextColor: presetStyle.activeTextColor,
+            fontHeading: presetStyle.fontHeading,
+            fontBody: presetStyle.fontBody,
+            borderRadiusPx: presetStyle.borderRadiusPx,
+          )
+        : DesignTokens(theme: req.preferredTheme, styleId: _styleId);
     _customDesignMd = '';
+    _catalogItems = <CatalogItem>[];
     _deploymentTarget = req.deploymentTarget;
     _supportedLocales
       ..clear()
@@ -378,8 +418,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
         bp.generalInstructions.isNotEmpty ? bp.generalInstructions : bp.siteDescription;
     _deploymentTarget = bp.deploymentTarget;
     _preferredTheme = bp.recommendedTheme;
+    _styleId = bp.styleId ?? bp.designTokens.styleId ?? bp.recommendedTheme.value;
+    _showThemeSelector = bp.showThemeSelector;
     _designTokens = bp.designTokens;
     _customDesignMd = bp.customDesignMd ?? bp.designTokens.customDesignMd ?? '';
+    _catalogItems = List<CatalogItem>.from(bp.catalogItems);
     _supportedLocales
       ..clear()
       ..addAll(bp.supportedLocales.isEmpty
@@ -511,8 +554,193 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setTheme(StyleTheme theme) {
     _preferredTheme = theme;
-    _designTokens = _designTokens.copyWith(theme: theme);
+    _styleId = theme.value;
+    final CustomStyleTheme? preset = _repository.styleById(theme.value);
+    _designTokens = preset != null
+        ? _designTokens.copyWith(
+            theme: theme,
+            styleId: preset.styleId,
+            styleName: preset.name,
+            primaryColor: preset.primaryColor,
+            accentColor: preset.accentColor,
+            backgroundColor: preset.backgroundColor,
+            surfaceColor: preset.surfaceColor,
+            textColor: preset.textColor,
+            mutedColor: preset.mutedTextColor,
+            activeBgColor: preset.activeBgColor,
+            activeTextColor: preset.activeTextColor,
+            fontHeading: preset.fontHeading,
+            fontBody: preset.fontBody,
+            borderRadiusPx: preset.borderRadiusPx,
+          )
+        : _designTokens.copyWith(theme: theme, styleId: theme.value);
     notifyListeners();
+  }
+
+  void selectCustomStyle(CustomStyleTheme style) {
+    _styleId = style.styleId;
+    _preferredTheme = style.basePreset;
+    _designTokens = _designTokens.copyWith(
+      theme: style.basePreset,
+      styleId: style.styleId,
+      styleName: style.name,
+      primaryColor: style.primaryColor,
+      accentColor: style.accentColor,
+      backgroundColor: style.backgroundColor,
+      surfaceColor: style.surfaceColor,
+      textColor: style.textColor,
+      mutedColor: style.mutedTextColor,
+      activeBgColor: style.activeBgColor,
+      activeTextColor: style.activeTextColor,
+      fontHeading: style.fontHeading,
+      fontBody: style.fontBody,
+      borderRadiusPx: style.borderRadiusPx,
+    );
+    notifyListeners();
+  }
+
+  void setShowThemeSelector(bool value) {
+    _showThemeSelector = value;
+    notifyListeners();
+  }
+
+  Future<CustomStyleTheme?> createCustomStyle(CreateStyleRequest request) async {
+    final CustomStyleTheme created = await _repository.createStyle(request);
+    selectCustomStyle(created);
+    _statusMessage = 'Estilo "${created.name}" guardado con contraste WCAG AA.';
+    notifyListeners();
+    return created;
+  }
+
+  Future<GenerateStyleResponse?> generateCustomStyleWithAi(
+    GenerateStyleRequest request,
+  ) async {
+    final GenerateStyleResponse resp =
+        await _repository.generateStyleWithAi(request);
+    if (request.saveImmediately) {
+      selectCustomStyle(resp.style);
+    }
+    return resp;
+  }
+
+  Future<void> deleteCustomStyle(String styleId) async {
+    try {
+      await _repository.deleteStyle(styleId);
+      if (_styleId == styleId) {
+        setTheme(_preferredTheme);
+      } else {
+        notifyListeners();
+      }
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveCatalogItem(
+    UpsertCatalogItemRequest request, {
+    String? existingItemId,
+  }) async {
+    if (!AdminRepository.hasCatalogItemContent(
+      title: request.title,
+      summary: request.summary,
+      description: request.description,
+      url: request.url,
+      tags: request.tags,
+      mediaAssetIds: request.mediaAssetIds,
+      attributes: request.attributes,
+    )) {
+      _errorMessage = 'La ficha debe tener al menos un campo relleno.';
+      notifyListeners();
+      return false;
+    }
+    final String itemId = existingItemId != null && existingItemId.isNotEmpty
+        ? existingItemId
+        : 'item-${DateTime.now().microsecondsSinceEpoch}';
+    final CatalogItem next = CatalogItem(
+      itemId: itemId,
+      collectionName: request.collectionName,
+      title: request.title,
+      summary: request.summary,
+      description: request.description,
+      url: request.url,
+      tags: List<String>.from(request.tags),
+      mediaAssetIds: List<String>.from(request.mediaAssetIds),
+      attributes: Map<String, dynamic>.from(request.attributes),
+      manuallyEdited: request.manuallyEdited,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    final int idx = _catalogItems.indexWhere((CatalogItem it) => it.itemId == itemId);
+    if (idx >= 0) {
+      _catalogItems[idx] = next;
+    } else {
+      _catalogItems.add(next);
+    }
+    _statusMessage =
+        'Ficha "$itemId" guardada en el borrador (0 tokens IA).';
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> deleteCatalogItem(String itemId) async {
+    _catalogItems.removeWhere((CatalogItem it) => it.itemId == itemId);
+    notifyListeners();
+    return true;
+  }
+
+  Future<CatalogBatchGenerateResponse?> batchGenerateCatalog(
+    CatalogBatchGenerateRequest request,
+  ) async {
+    _isGeneratingCatalogBatch = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteBlueprint draft = buildCurrentBlueprintDraft();
+      final SiteBlueprint saved = await _repository.saveDraft(draft);
+      _blueprintId = saved.blueprintId;
+      final CatalogBatchGenerateResponse resp =
+          await _repository.batchGeneratePlanCatalog(saved.blueprintId, request);
+      final Map<String, CatalogItem> byId = <String, CatalogItem>{
+        for (final CatalogItem it in resp.updatedItems) it.itemId: it,
+      };
+      _catalogItems = _catalogItems
+          .map((CatalogItem it) => byId[it.itemId] ?? it)
+          .toList();
+      _statusMessage =
+          'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
+      return resp;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return null;
+    } finally {
+      _isGeneratingCatalogBatch = false;
+      notifyListeners();
+    }
+  }
+
+  Future<MediaAssetRef?> uploadCatalogMediaFile(PickedLocalFile file) async {
+    final String filename = file.name.trim().isEmpty ? 'upload.bin' : file.name.trim();
+    final String mime = file.mimeType.trim().isNotEmpty
+        ? file.mimeType.trim()
+        : PlanAndBuildUseCase.inferMediaMimeType(filename);
+    try {
+      final String targetSite = _siteId.isNotEmpty ? _siteId : 'draft-site';
+      final UploadedMediaRecord rec = await _repository.uploadMediaViaSignedUrl(
+        siteId: targetSite,
+        blueprintId: _blueprintId,
+        isDraft: true,
+        filename: filename,
+        contentType: mime,
+        bytes: file.bytes,
+      );
+      _uploadedMedia.add(rec);
+      notifyListeners();
+      return rec.asset;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return null;
+    }
   }
 
   Future<void> importDesignMd(String rawMarkdown) async {
@@ -1053,8 +1281,14 @@ class ProjectWizardViewModel extends ChangeNotifier {
       generalReferenceSources: List<ContextSource>.from(_sources),
       sources: List<ContextSource>.from(_sources),
       recommendedTheme: _preferredTheme,
-      designTokens: _designTokens.copyWith(theme: _preferredTheme),
+      styleId: _styleId,
+      showThemeSelector: _showThemeSelector,
+      designTokens: _designTokens.copyWith(
+        theme: _preferredTheme,
+        styleId: _styleId,
+      ),
       customDesignMd: _customDesignMd.trim().isEmpty ? null : _customDesignMd,
+      catalogItems: List<CatalogItem>.from(_catalogItems),
       deploymentTarget: _deploymentTarget,
       supportedLocales: List<LocaleCode>.from(_supportedLocales),
       defaultLocale: _defaultLocale,

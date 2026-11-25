@@ -28,6 +28,9 @@ from app.schemas.api import (
     ApplyConfigNoAiResponse,
     BuildSiteRequest,
     BuildSiteResponse,
+    CatalogBatchGenerateRequest,
+    CatalogBatchGenerateResponse,
+    CatalogItemsListResponse,
     CollectionQueryResponse,
     DeleteResourceResponse,
     DispatchSyncResponse,
@@ -39,13 +42,17 @@ from app.schemas.api import (
     PlanSummary,
     ResolveSiteResponse,
     RestoreVersionResponse,
+    SiteSourcesResponse,
     SiteStateUpdateResponse,
     SiteSummary,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteSourcesRequest,
     UpdateSiteStateRequest,
+    UpsertCatalogItemRequest,
 )
 from app.schemas.blueprint import (
+    CatalogItem,
     CatalogManualItem,
     CatalogSectionConfig,
     ContextSource,
@@ -61,11 +68,15 @@ from app.schemas.blueprint import (
     WidgetBlueprint,
 )
 from app.schemas.common import (
+    CatalogGeneratableField,
     CatalogMode,
     ConnectionRole,
+    DecisionProvider,
+    DecisionQuestionType,
     DeploymentTarget,
     DesignTokens,
     GenerativeProvider,
+    HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
@@ -80,14 +91,17 @@ from app.schemas.common import (
     SyncInterval,
 )
 from app.schemas.inference import (
+    DecisionEvaluationRequest,
     DecisionQuestionSpec,
     EmbeddingRequest,
     GenerativeSynthesisRequest,
     InferenceBinding,
+    MultimodalAttachment,
     supported_efforts_for_model,
 )
 from app.schemas.site_spec import (
     ComponentSpec,
+    CustomStyleTheme,
     ExportConfig,
     MediaAssetRef,
     PageBlockSpec,
@@ -100,16 +114,23 @@ from app.schemas.site_spec import (
 from app.services.design_tokens_service import design_tokens_for_theme
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.harness_skills import SkillRegistry
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
-from app.services.readiness import check_connection_ready, check_generative_provider_ready
+from app.services.readiness import (
+    check_connection_ready,
+    check_decision_provider_ready,
+    check_generative_provider_ready,
+)
 from app.services.telegram_service import TelegramNotifier
 
 if TYPE_CHECKING:
+    from app.services.media_service import MediaService
     from app.services.secret_vault_service import (
         ResolvedConnectionCredentials,
         SecretVaultService,
     )
+    from app.services.style_service import StyleService
 
 logger = logging.getLogger(__name__)
 
@@ -542,9 +563,18 @@ def _sanitize_legacy_special_section(raw: dict[str, Any]) -> dict[str, Any]:
     return sec_clean
 
 
+def _coerce_deployment_target(value: Any) -> Any:
+    """Map retired deployment_target values ('cloudflare_edge') to hybrid_load_balanced."""
+    if isinstance(value, str) and value.strip().lower() == "cloudflare_edge":
+        return DeploymentTarget.HYBRID_LOAD_BALANCED.value
+    return value
+
+
 def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteBlueprint docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteBlueprint.model_fields}
+    if "deployment_target" in cleaned:
+        cleaned["deployment_target"] = _coerce_deployment_target(cleaned["deployment_target"])
     if isinstance(cleaned.get("design_tokens"), dict):
         cleaned["design_tokens"] = _sanitize_legacy_design_tokens(cleaned["design_tokens"])
     if isinstance(cleaned.get("harness_limits"), dict):
@@ -600,6 +630,8 @@ def _sanitize_legacy_component_dict(raw: dict[str, Any]) -> dict[str, Any]:
 def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteSpec docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteSpec.model_fields}
+    if "deployment_target" in cleaned:
+        cleaned["deployment_target"] = _coerce_deployment_target(cleaned["deployment_target"])
     if isinstance(cleaned.get("design_tokens"), dict):
         cleaned["design_tokens"] = _sanitize_legacy_design_tokens(cleaned["design_tokens"])
     raw_pages = cleaned.get("pages")
@@ -652,9 +684,14 @@ def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
         ]
     raw_export = cleaned.get("export_config")
     if isinstance(raw_export, dict):
-        cleaned["export_config"] = {
+        exp_clean = {
             k: v for k, v in raw_export.items() if k in ExportConfig.model_fields
         }
+        if "deployment_target" in exp_clean:
+            exp_clean["deployment_target"] = _coerce_deployment_target(
+                exp_clean["deployment_target"]
+            )
+        cleaned["export_config"] = exp_clean
     return cleaned
 
 
@@ -670,6 +707,8 @@ class SiteService:
         firestore: FirestoreRepository | None = None,
         ingestion_service: IngestionService | None = None,
         vault_service: SecretVaultService | None = None,
+        style_service: StyleService | None = None,
+        media_service: MediaService | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
@@ -678,6 +717,8 @@ class SiteService:
         self.firestore = firestore or FirestoreRepository(settings)
         self.ingestion_service = ingestion_service or IngestionService(settings)
         self.vault_service = vault_service
+        self.style_service = style_service
+        self.media_service = media_service
 
     def _ingest_site_document(self, doc: dict[str, Any]) -> str | None:
         site_id = doc.get("site_id")
@@ -774,21 +815,12 @@ class SiteService:
                 urls.append(f"https://{clean_custom}")
             if web_engine_url:
                 urls.append(f"{web_engine_url}/sites/{site_id}")
-        elif deployment_target in {
-            DeploymentTarget.CLOUDFLARE_EDGE,
-            DeploymentTarget.HYBRID_LOAD_BALANCED,
-        }:
+        elif deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED:
             if base_domain:
                 urls.append(f"https://{subdomain}.{base_domain}")
             if clean_custom:
                 urls.append(f"https://{clean_custom}")
-            if web_engine_url and (
-                deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED
-                or (
-                    deployment_target == DeploymentTarget.CLOUDFLARE_EDGE
-                    and not base_domain
-                )
-            ):
+            if web_engine_url:
                 urls.append(f"{web_engine_url}/sites/{site_id}")
         else:
             if web_engine_url:
@@ -1276,6 +1308,11 @@ class SiteService:
             if body.is_root_portfolio is None
             else body.is_root_portfolio
         )
+        new_show_theme_selector = (
+            spec.show_theme_selector
+            if body.show_theme_selector is None
+            else body.show_theme_selector
+        )
         new_target = spec.deployment_target
 
         if body.is_root_portfolio is True:
@@ -1308,6 +1345,7 @@ class SiteService:
                 update={
                     "is_root_portfolio": new_is_root,
                     "maintenance_mode": new_maintenance,
+                    "show_theme_selector": new_show_theme_selector,
                     "deployment_target": new_target,
                     "export_config": spec.export_config.model_copy(
                         update={"deployment_target": new_target}
@@ -1452,7 +1490,7 @@ class SiteService:
                 MediaAssetRef(
                     asset_id=src.source_id,
                     gcs_object_path=gcs_path,
-                    cdn_url=src.uri_or_ref,
+                    cdn_url=f"/api/sites/{bp.site_id}/media/{src.source_id}",
                     mime_type=mime,
                     size_bytes=size_bytes,
                     alt_text_es=alt_es,
@@ -2005,6 +2043,7 @@ class SiteService:
                         w.purpose_instructions or sec.purpose_instructions
                     )
 
+                resolved_binding = bindings_by_id.get(w.binding_id)
                 comp_specs.append(
                     ComponentSpec(
                         component_id=f"comp-{w.widget_id}",
@@ -2014,6 +2053,16 @@ class SiteService:
                         binding_id=w.binding_id,
                         collection_name=w.collection_name,
                         props=props,
+                        evaluator_input_schema=(
+                            w.evaluator_input_schema
+                            or (
+                                resolved_binding.evaluator_input_schema
+                                if resolved_binding
+                                else None
+                            )
+                        ),
+                        rag_mode=w.rag_mode,
+                        latex_pdf_mode=w.latex_pdf_mode,
                         sandbox_iframe=sandbox_cfg,
                     )
                 )
@@ -2052,53 +2101,92 @@ class SiteService:
             else bp.deployment_target
         )
 
-        base_tokens = design_tokens_for_theme(bp.recommended_theme)
+        available_styles: list[CustomStyleTheme] = []
+        if self.style_service is not None:
+            styles_list = await self.style_service.list_styles()
+            available_styles = list(styles_list.styles)
+            if bp.style_id or not (bp.design_tokens.custom_design_md or bp.custom_design_md):
+                base_tokens = await self.style_service.resolve_design_tokens(
+                    bp.recommended_theme, bp.style_id
+                )
+            else:
+                base_tokens = design_tokens_for_theme(bp.recommended_theme)
+        else:
+            base_tokens = design_tokens_for_theme(bp.recommended_theme)
+
+        has_custom_md = bool(bp.design_tokens.custom_design_md or bp.custom_design_md)
         merged_tokens = bp.design_tokens.model_copy(
             update={
-                "theme": bp.recommended_theme,
+                "theme": base_tokens.theme,
+                "style_id": base_tokens.style_id if bp.style_id else bp.design_tokens.style_id,
+                "style_name": base_tokens.style_name if bp.style_id else bp.design_tokens.style_name,
                 "primary_color": (
                     bp.design_tokens.primary_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
-                    else primary
+                    if has_custom_md
+                    else (base_tokens.primary_color if bp.style_id else primary)
                 ),
                 "accent_color": (
                     bp.design_tokens.accent_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
-                    else accent
+                    if has_custom_md
+                    else (base_tokens.accent_color if bp.style_id else accent)
                 ),
                 "background_color": (
                     bp.design_tokens.background_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
-                    else bg
+                    if has_custom_md
+                    else (base_tokens.background_color if bp.style_id else bg)
                 ),
                 "surface_color": (
                     bp.design_tokens.surface_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
-                    else surface
+                    if has_custom_md
+                    else (base_tokens.surface_color if bp.style_id else surface)
                 ),
                 "text_color": (
                     bp.design_tokens.text_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    if has_custom_md
                     else base_tokens.text_color
                 ),
                 "muted_color": (
                     bp.design_tokens.muted_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    if has_custom_md
                     else base_tokens.muted_color
+                ),
+                "active_bg_color": (
+                    bp.design_tokens.active_bg_color
+                    if has_custom_md
+                    else base_tokens.active_bg_color
+                ),
+                "active_text_color": (
+                    bp.design_tokens.active_text_color
+                    if has_custom_md
+                    else base_tokens.active_text_color
                 ),
                 "border_color": (
                     bp.design_tokens.border_color
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    if has_custom_md
                     else base_tokens.border_color
                 ),
                 "color_scheme": (
                     bp.design_tokens.color_scheme
-                    if bp.design_tokens.custom_design_md or bp.custom_design_md
+                    if has_custom_md
                     else base_tokens.color_scheme
+                ),
+                "font_heading": base_tokens.font_heading if bp.style_id else bp.design_tokens.font_heading,
+                "font_body": base_tokens.font_body if bp.style_id else bp.design_tokens.font_body,
+                "border_radius_px": (
+                    base_tokens.border_radius_px
+                    if bp.style_id
+                    else bp.design_tokens.border_radius_px
                 ),
                 "custom_design_md": bp.design_tokens.custom_design_md or bp.custom_design_md,
             }
         )
+
+        for cat_item in bp.catalog_items:
+            self._upsert_in_memory_collection_record(
+                bp.site_id,
+                cat_item.collection_name,
+                self._catalog_item_to_record(cat_item),
+            )
 
         spec = self._with_computed_live_urls(
             SiteSpec(
@@ -2115,6 +2203,9 @@ class SiteService:
                 supported_locales=bp.supported_locales,
                 default_locale=bp.default_locale,
                 design_tokens=merged_tokens,
+                show_theme_selector=bp.show_theme_selector,
+                available_styles=available_styles,
+                sources=list(bp.sources),
                 pages=pages,
                 collections=bp.collections,
                 rag_indexes=bp.rag_indexes,
@@ -2232,13 +2323,830 @@ class SiteService:
                 if all(str(rec.get(k, "")).lower() == v.lower() for k, v in filters.items())
             ]
         sliced = items[:limit]
+        catalog_items = [self._record_to_catalog_item(rec, name) for rec in sliced]
         return CollectionQueryResponse(
             site_id=site_id,
             collection_name=name,
             items=sliced,
+            catalog_items=catalog_items,
             total=len(items),
             tokens_consumed=0,
         )
+
+    async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
+        """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
+        spec = await self.get_published_spec(site_id)
+        asset = next((a for a in spec.media_catalogue if a.asset_id == asset_id), None)
+        if asset is None:
+            bp = self.registry.blueprints.get(site_id)
+            if bp is not None:
+                asset = next(
+                    (a for a in self._extract_media_catalogue(bp) if a.asset_id == asset_id),
+                    None,
+                )
+        if asset is None:
+            raise ResourceNotFoundError(
+                f"Media asset '{asset_id}' not found for site '{site_id}'."
+            )
+        if self.media_service is not None:
+            return await self.media_service.generate_signed_get_url_async(asset.gcs_object_path)
+        return asset.cdn_url
+
+    @staticmethod
+    def _record_to_catalog_item(rec: dict[str, Any], col_name: str) -> CatalogItem:
+        item_id = str(rec.get("item_id") or rec.get("id") or f"item-{uuid.uuid4().hex[:8]}")
+        reserved = {
+            "id",
+            "item_id",
+            "collection_name",
+            "title",
+            "name",
+            "summary",
+            "description",
+            "url",
+            "tags",
+            "media_asset_ids",
+            "attributes",
+            "manually_edited",
+            "updated_at",
+        }
+        attrs = dict(rec.get("attributes") or {}) if isinstance(rec.get("attributes"), dict) else {}
+        for k, v in rec.items():
+            if k not in reserved and v is not None:
+                attrs.setdefault(k, v)
+        tags_raw = rec.get("tags")
+        tags = (
+            [str(t).strip() for t in tags_raw if str(t).strip()]
+            if isinstance(tags_raw, list)
+            else []
+        )
+        media_raw = rec.get("media_asset_ids")
+        media_ids = (
+            [str(m).strip() for m in media_raw if str(m).strip()]
+            if isinstance(media_raw, list)
+            else []
+        )
+        title = rec.get("title") or rec.get("name")
+        summary = rec.get("summary")
+        description = rec.get("description")
+        url = rec.get("url")
+        if not any(
+            [
+                isinstance(title, str) and title.strip(),
+                isinstance(summary, str) and summary.strip(),
+                isinstance(description, str) and description.strip(),
+                isinstance(url, str) and url.strip(),
+                tags,
+                media_ids,
+                attrs,
+            ]
+        ):
+            title = item_id
+        updated_at = rec.get("updated_at")
+        parsed_dt: datetime | None = None
+        if isinstance(updated_at, datetime):
+            parsed_dt = updated_at
+        elif isinstance(updated_at, str) and updated_at.strip():
+            with contextlib.suppress(ValueError):
+                parsed_dt = datetime.fromisoformat(updated_at)
+        return CatalogItem(
+            item_id=item_id,
+            collection_name=col_name,
+            title=str(title)[:256] if title else None,
+            summary=str(summary)[:4000] if summary else None,
+            description=str(description)[:10000] if description else None,
+            url=str(url)[:2048] if url else None,
+            tags=tags,
+            media_asset_ids=media_ids,
+            attributes=attrs,
+            manually_edited=bool(rec.get("manually_edited", False)),
+            updated_at=parsed_dt,
+        )
+
+    @staticmethod
+    def _catalog_item_to_record(item: CatalogItem) -> dict[str, Any]:
+        """Serialize a CatalogItem into a Firestore-compatible record dictionary."""
+        now_iso = (item.updated_at or datetime.now(UTC)).isoformat()
+        rec: dict[str, Any] = {
+            "id": item.item_id,
+            "item_id": item.item_id,
+            "collection_name": item.collection_name,
+            "title": item.title,
+            "summary": item.summary,
+            "description": item.description,
+            "url": item.url,
+            "tags": list(item.tags),
+            "media_asset_ids": list(item.media_asset_ids),
+            "attributes": dict(item.attributes),
+            "manually_edited": item.manually_edited,
+            "updated_at": now_iso,
+        }
+        return {k: v for k, v in rec.items() if v is not None}
+
+    def _upsert_in_memory_collection_record(
+        self, site_id: str, collection_name: str, rec: dict[str, Any]
+    ) -> None:
+        site_cols = self.registry.collections.setdefault(site_id, {})
+        items = site_cols.setdefault(collection_name, [])
+        target_id = str(rec.get("item_id") or rec.get("id") or "")
+        for idx, existing in enumerate(items):
+            if str(existing.get("item_id") or existing.get("id") or "") == target_id:
+                items[idx] = rec
+                return
+        items.append(rec)
+
+    def _resolve_default_catalog_collection(self, site_id: str) -> str:
+        spec = self.registry.specs.get(site_id)
+        if spec and spec.collections:
+            return spec.collections[0].collection_name
+        bp = self.registry.blueprints.get(site_id)
+        if bp and bp.collections:
+            return bp.collections[0].collection_name
+        site_cols = self.registry.collections.get(site_id)
+        if site_cols:
+            return next(iter(site_cols.keys()))
+        return "catalog"
+
+    async def _sync_catalog_item_into_blueprint(
+        self, site_id: str, item: CatalogItem
+    ) -> None:
+        bp = self.registry.blueprints.get(site_id)
+        if bp is None:
+            return
+        updated_list = [it for it in bp.catalog_items if it.item_id != item.item_id]
+        updated_list.append(item)
+        updated_bp = bp.model_copy(
+            update={"catalog_items": updated_list, "updated_at": datetime.now(UTC)}
+        )
+        await self.save_blueprint(updated_bp)
+
+    async def list_catalog_items(
+        self, site_id: str, *, collection_name: str | None = None
+    ) -> CatalogItemsListResponse:
+        """Return typed individual CatalogItems for a planned or published site."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = collection_name or self._resolve_default_catalog_collection(site_id)
+        site_cols = self.registry.collections.setdefault(site_id, {})
+        raw_docs = list(site_cols.get(col) or [])
+        if not raw_docs and self.firestore.is_remote_enabled():
+            docs = await self.firestore.list_documents(f"sites/{site_id}/collections/{col}")
+            if docs:
+                site_cols[col] = docs
+                raw_docs = list(docs)
+
+        bp = self.registry.blueprints.get(site_id)
+        if not raw_docs and bp is not None and bp.catalog_items:
+            raw_docs = [
+                self._catalog_item_to_record(it)
+                for it in bp.catalog_items
+                if it.collection_name == col or collection_name is None
+            ]
+            if raw_docs:
+                site_cols[col] = list(raw_docs)
+
+        items = [self._record_to_catalog_item(rec, col) for rec in raw_docs]
+        return CatalogItemsListResponse(
+            site_id=site_id,
+            collection_name=col,
+            items=items,
+            total=len(items),
+        )
+
+    async def create_catalog_item(
+        self, site_id: str, body: UpsertCatalogItemRequest
+    ) -> CatalogItem:
+        """Create an individual CatalogItem (>=1 field) and persist it in Firestore."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = body.collection_name or self._resolve_default_catalog_collection(site_id)
+        now = datetime.now(UTC)
+        item = CatalogItem(
+            item_id=f"item-{uuid.uuid4().hex[:10]}",
+            collection_name=col,
+            title=body.title,
+            summary=body.summary,
+            description=body.description,
+            url=body.url,
+            tags=list(body.tags),
+            media_asset_ids=list(body.media_asset_ids),
+            attributes=dict(body.attributes),
+            manually_edited=body.manually_edited,
+            updated_at=now,
+        )
+        rec = self._catalog_item_to_record(item)
+        self._upsert_in_memory_collection_record(site_id, col, rec)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/collections/{col}/{item.item_id}",
+                rec,
+            )
+        await self._sync_catalog_item_into_blueprint(site_id, item)
+        return item
+
+    async def update_catalog_item(
+        self, site_id: str, item_id: str, body: UpsertCatalogItemRequest
+    ) -> CatalogItem:
+        """Update an existing individual CatalogItem and mark it manually edited by default."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = body.collection_name or self._resolve_default_catalog_collection(site_id)
+        existing_list = await self.list_catalog_items(site_id, collection_name=col)
+        if not any(it.item_id == item_id for it in existing_list.items):
+            raise ResourceNotFoundError(
+                f"Catalog item '{item_id}' not found in site '{site_id}' collection '{col}'."
+            )
+
+        now = datetime.now(UTC)
+        item = CatalogItem(
+            item_id=item_id,
+            collection_name=col,
+            title=body.title,
+            summary=body.summary,
+            description=body.description,
+            url=body.url,
+            tags=list(body.tags),
+            media_asset_ids=list(body.media_asset_ids),
+            attributes=dict(body.attributes),
+            manually_edited=body.manually_edited,
+            updated_at=now,
+        )
+        rec = self._catalog_item_to_record(item)
+        self._upsert_in_memory_collection_record(site_id, col, rec)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/collections/{col}/{item_id}",
+                rec,
+            )
+        await self._sync_catalog_item_into_blueprint(site_id, item)
+        return item
+
+    async def delete_catalog_item(
+        self,
+        site_id: str,
+        item_id: str,
+        *,
+        collection_name: str | None = None,
+    ) -> DeleteResourceResponse:
+        """Delete an individual CatalogItem from Firestore, registry, and blueprint."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = collection_name or self._resolve_default_catalog_collection(site_id)
+        existing_list = await self.list_catalog_items(site_id, collection_name=col)
+        if not any(it.item_id == item_id for it in existing_list.items):
+            raise ResourceNotFoundError(
+                f"Catalog item '{item_id}' not found in site '{site_id}' collection '{col}'."
+            )
+
+        site_cols = self.registry.collections.setdefault(site_id, {})
+        site_cols[col] = [
+            r
+            for r in site_cols.get(col, [])
+            if str(r.get("item_id") or r.get("id") or "") != item_id
+        ]
+        if self.firestore.is_remote_enabled():
+            await self.firestore.delete_document(
+                f"sites/{site_id}/collections/{col}/{item_id}"
+            )
+        bp = self.registry.blueprints.get(site_id)
+        if bp is not None:
+            updated_bp = bp.model_copy(
+                update={
+                    "catalog_items": [it for it in bp.catalog_items if it.item_id != item_id],
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            await self.save_blueprint(updated_bp)
+
+        return DeleteResourceResponse(
+            deleted=True,
+            resource_id=item_id,
+            resource_type="catalog_item",
+            message=f"Catalog item '{item_id}' deleted.",
+        )
+
+    @staticmethod
+    def _is_catalog_field_empty(item: CatalogItem, field: CatalogGeneratableField) -> bool:
+        if field == CatalogGeneratableField.TITLE:
+            return not (item.title and item.title.strip())
+        if field == CatalogGeneratableField.SUMMARY:
+            return not (item.summary and item.summary.strip())
+        if field == CatalogGeneratableField.DESCRIPTION:
+            return not (item.description and item.description.strip())
+        if field == CatalogGeneratableField.URL:
+            return not (item.url and item.url.strip())
+        if field == CatalogGeneratableField.TAGS:
+            return not any(t.strip() for t in item.tags)
+        if field == CatalogGeneratableField.ATTRIBUTES:
+            return not bool(item.attributes)
+        return False
+
+    def _resolve_decision_for_tags(
+        self, decision_connection_id: str | None
+    ) -> tuple[DecisionProvider, str, str | None] | None:
+        if self.vault_service is not None:
+            conn = (
+                self.vault_service.resolve_connection(decision_connection_id)
+                if decision_connection_id
+                else None
+            )
+            if conn is None:
+                for item in self.vault_service.list_connections(role=ConnectionRole.DECISION):
+                    if item.configured:
+                        conn = self.vault_service.resolve_connection(item.connection_id)
+                        break
+            if conn is not None:
+                ok, _ = check_connection_ready(
+                    conn.provider,
+                    endpoint_url=conn.endpoint_url,
+                    model_name=conn.model_name,
+                    api_key=conn.api_key,
+                    cloudflare_account_id=conn.cloudflare_account_id,
+                    gcp_project_id=conn.gcp_project_id,
+                    settings=self.settings,
+                )
+                if ok:
+                    return DecisionProvider(conn.provider), conn.model_name, conn.connection_id
+
+        provider = self.settings.decision_default_provider
+        ok, _ = check_decision_provider_ready(self.settings, provider)
+        if ok:
+            return (
+                provider,
+                self.settings.decision_default_model.strip()
+                or self.gateway.decision_gateway.default_model_for(provider),
+                None,
+            )
+        return None
+
+    async def _classify_tags_with_system1(
+        self,
+        *,
+        site_id: str,
+        items_to_tag: list[CatalogItem],
+        allowed_tags: list[str],
+        decision_connection_id: str | None,
+    ) -> tuple[dict[str, list[str]], bool]:
+        cleaned_tags = [t.strip() for t in allowed_tags if t.strip()][:20]
+        if not cleaned_tags or not items_to_tag:
+            return {}, False
+        resolved = self._resolve_decision_for_tags(decision_connection_id)
+        if resolved is None:
+            return {}, False
+
+        dec_provider, dec_model, dec_conn_id = resolved
+        questions = [
+            DecisionQuestionSpec(
+                question_id=f"tag_{idx}",
+                type=DecisionQuestionType.NOUL,
+                instructions=f"Does this catalog item belong to tag '{tag}'?",
+                noul_true_description=f"Item matches category or tag '{tag}'",
+                noul_false_description=f"Item is unrelated to '{tag}'",
+            )
+            for idx, tag in enumerate(cleaned_tags)
+        ]
+
+        tags_by_item: dict[str, list[str]] = {}
+        for item in items_to_tag:
+            context = " | ".join(
+                part
+                for part in (
+                    item.title or "",
+                    item.summary or "",
+                    item.description or "",
+                    json.dumps(item.attributes, ensure_ascii=False) if item.attributes else "",
+                    ", ".join(item.media_asset_ids),
+                )
+                if part
+            ) or item.item_id
+            try:
+                dec_resp = await self.gateway.evaluate_decision(
+                    DecisionEvaluationRequest(
+                        site_id=site_id,
+                        widget_id="catalog-tag-classifier",
+                        plane=InferencePlane.CONTROL_PLANE,
+                        provider=dec_provider,
+                        connection_id=dec_conn_id,
+                        model_name=dec_model,
+                        input_text=context[:4000],
+                        questions=questions,
+                        use_cache=False,
+                    )
+                )
+                selected = [
+                    cleaned_tags[idx]
+                    for idx, _tag in enumerate(cleaned_tags)
+                    if (ans := dec_resp.answers.get(f"tag_{idx}")) is not None
+                    and ans.winning_option.upper() == "YES"
+                ]
+                if not selected:
+                    best_idx = max(
+                        range(len(cleaned_tags)),
+                        key=lambda i: (
+                            dec_resp.answers[f"tag_{i}"].normalized_score
+                            if f"tag_{i}" in dec_resp.answers
+                            else 0.0
+                        ),
+                    )
+                    selected = [cleaned_tags[best_idx]]
+                tags_by_item[item.item_id] = selected[:6]
+            except (ProviderExecutionError, httpx.HTTPError, ValueError) as exc:
+                logger.warning("System 1 tag classification failed for %s: %s", item.item_id, exc)
+        return tags_by_item, bool(tags_by_item)
+
+    async def batch_generate_catalog_items(
+        self, site_id: str, body: CatalogBatchGenerateRequest
+    ) -> CatalogBatchGenerateResponse:
+        """Run AI batch generation for selected columns across catalog items."""
+        listing = await self.list_catalog_items(site_id, collection_name=body.collection_name)
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        media_assets = (
+            list(spec.media_catalogue)
+            if spec is not None
+            else (self._extract_media_catalogue(bp) if bp is not None else [])
+        )
+        media_by_id = {a.asset_id: a for a in media_assets}
+        creation_conn_id = (
+            (bp.creation_connection_id if bp else None)
+            or (spec.creation_connection_id if spec else None)
+        )
+        decision_conn_id = (
+            (bp.decision_connection_id if bp else None)
+            or (spec.decision_connection_id if spec else None)
+        )
+
+        target_set = set(body.target_columns)
+        selected_ids = set(body.item_ids)
+        candidates = [
+            it for it in listing.items if not selected_ids or it.item_id in selected_ids
+        ]
+        items_needing_work: list[tuple[CatalogItem, list[CatalogGeneratableField]]] = []
+        for item in candidates:
+            cols_for_item = [
+                col
+                for col in body.target_columns
+                if not body.only_empty_fields or self._is_catalog_field_empty(item, col)
+            ]
+            if cols_for_item:
+                items_needing_work.append((item, cols_for_item))
+
+        if not items_needing_work:
+            return CatalogBatchGenerateResponse(
+                site_id=site_id,
+                collection_name=listing.collection_name,
+                updated_items=[],
+                items_processed=0,
+                fields_filled=0,
+                used_decision_model_for_tags=False,
+                provider_used="none",
+                model_used="none",
+            )
+
+        system1_tags_map: dict[str, list[str]] = {}
+        used_decision_for_tags = False
+        if CatalogGeneratableField.TAGS in target_set and body.allowed_tags:
+            items_needing_tags = [
+                it for it, cols in items_needing_work if CatalogGeneratableField.TAGS in cols
+            ]
+            system1_tags_map, used_decision_for_tags = await self._classify_tags_with_system1(
+                site_id=site_id,
+                items_to_tag=items_needing_tags,
+                allowed_tags=body.allowed_tags,
+                decision_connection_id=decision_conn_id,
+            )
+
+        generative_items_payload: list[dict[str, Any]] = []
+        multimodal_refs: list[MultimodalAttachment] = []
+        for item, cols_for_item in items_needing_work:
+            gen_cols = [
+                c.value
+                for c in cols_for_item
+                if not (c == CatalogGeneratableField.TAGS and item.item_id in system1_tags_map)
+            ]
+            if not gen_cols:
+                continue
+            item_media_info: list[dict[str, str]] = []
+            for asset_id in item.media_asset_ids:
+                ref = media_by_id.get(asset_id)
+                if ref is None:
+                    continue
+                item_media_info.append(
+                    {
+                        "asset_id": ref.asset_id,
+                        "mime_type": ref.mime_type,
+                        "alt_text": ref.alt_text_es if body.locale == LocaleCode.ES else ref.alt_text_en,
+                        "proxy_url": f"/api/sites/{site_id}/media/{ref.asset_id}",
+                    }
+                )
+                if (
+                    self.media_service is not None
+                    and ref.mime_type.startswith("image/")
+                    and len(multimodal_refs) < 6
+                ):
+                    try:
+                        signed_get = await self.media_service.generate_signed_get_url_async(
+                            ref.gcs_object_path, expires_in_seconds=600
+                        )
+                        if signed_get.startswith("https://"):
+                            multimodal_refs.append(
+                                MultimodalAttachment(
+                                    source_id=ref.asset_id,
+                                    mime_type=ref.mime_type,
+                                    gcs_object_path=ref.gcs_object_path,
+                                    cdn_url=signed_get,
+                                    alt_text=ref.alt_text_es,
+                                )
+                            )
+                    except Exception as exc:
+                        logger.debug(
+                            "Skipping signed GET preview for catalog media %s: %s",
+                            ref.asset_id,
+                            exc,
+                        )
+            generative_items_payload.append(
+                {
+                    "item_id": item.item_id,
+                    "columns_to_fill": gen_cols,
+                    "existing_fields": {
+                        "title": item.title,
+                        "summary": item.summary,
+                        "description": item.description,
+                        "url": item.url,
+                        "tags": item.tags,
+                        "attributes": item.attributes,
+                    },
+                    "attached_media": item_media_info,
+                }
+            )
+
+        ai_results_by_id: dict[str, dict[str, Any]] = {}
+        provider_used = "system1"
+        model_used = "decision-tag-classifier"
+
+        if generative_items_payload:
+            skills = SkillRegistry()
+            system_instruction = ControlPlaneStructuredHarness.hardened_json_system_instruction(
+                skills.build_system_instruction(
+                    HarnessSkillId.CATALOG_MULTIMODAL,
+                    include_output_contract=True,
+                )
+            )
+            prompt = (
+                f"Generate missing catalog fields in locale '{body.locale.value}' for site '{site_id}'.\n"
+                f"Extra admin instructions: {body.instructions or 'None'}\n"
+                f"Allowed tags vocabulary (if non-empty): {json.dumps(body.allowed_tags, ensure_ascii=False)}\n"
+                "Items to enrich (fill ONLY columns listed in columns_to_fill):\n"
+                f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_batch', json.dumps(generative_items_payload, ensure_ascii=False))}"
+            )
+            conn = self._resolve_creation_connection_for_site(
+                site_id=site_id, connection_id=creation_conn_id
+            )
+            if conn is not None:
+                provider = GenerativeProvider(conn.provider)
+                resolved_model = conn.model_name
+                effort = conn.reasoning_effort
+                conn_id_final = conn.connection_id
+            else:
+                provider = self.settings.creation_default_provider
+                resolved_model = self.settings.creation_default_model
+                effort = self.settings.creation_default_effort
+                conn_id_final = None
+            allowed_efforts = supported_efforts_for_model(
+                resolved_model, ModelTier.LOW, provider=provider.value
+            )
+            if not allowed_efforts:
+                effort = None
+            elif effort is not None and effort not in allowed_efforts:
+                effort = allowed_efforts[0]
+            synth_req = GenerativeSynthesisRequest(
+                site_id=site_id,
+                widget_id="catalog-batch-generate",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=provider,
+                connection_id=conn_id_final,
+                model_name=resolved_model,
+                model_tier=ModelTier.LOW,
+                reasoning_effort=effort,
+                system_instruction=system_instruction,
+                prompt=prompt,
+                multimodal_refs=multimodal_refs,
+                response_locale=body.locale,
+                temperature=0.2,
+                max_output_tokens=2048,
+                fallback_providers=[],
+                use_cache=False,
+            )
+            parsed, synth_resp = await ControlPlaneStructuredHarness.invoke_json_with_repair(
+                self.gateway, synth_req
+            )
+            provider_used = synth_resp.provider_used.value
+            model_used = synth_resp.model_used
+            raw_out = parsed.get("items") if isinstance(parsed, dict) else None
+            if isinstance(raw_out, list):
+                for entry in raw_out:
+                    if isinstance(entry, dict) and entry.get("item_id"):
+                        ai_results_by_id[str(entry["item_id"])] = entry
+
+        now = datetime.now(UTC)
+        updated_items: list[CatalogItem] = []
+        fields_filled = 0
+
+        for item, cols_for_item in items_needing_work:
+            col_set = set(cols_for_item)
+            updates: dict[str, Any] = {}
+            ai_entry = ai_results_by_id.get(item.item_id, {})
+
+            if CatalogGeneratableField.TITLE in col_set and isinstance(ai_entry.get("title"), str):
+                val = ai_entry["title"].strip()[:256]
+                if val:
+                    updates["title"] = val
+                    fields_filled += 1
+            if CatalogGeneratableField.SUMMARY in col_set and isinstance(ai_entry.get("summary"), str):
+                val = ai_entry["summary"].strip()[:4000]
+                if val:
+                    updates["summary"] = val
+                    fields_filled += 1
+            if CatalogGeneratableField.DESCRIPTION in col_set and isinstance(ai_entry.get("description"), str):
+                val = ai_entry["description"].strip()[:10000]
+                if val:
+                    updates["description"] = val
+                    fields_filled += 1
+            if CatalogGeneratableField.URL in col_set and isinstance(ai_entry.get("url"), str):
+                val = ai_entry["url"].strip()[:2048]
+                if val:
+                    updates["url"] = val
+                    fields_filled += 1
+            if CatalogGeneratableField.TAGS in col_set:
+                if item.item_id in system1_tags_map:
+                    new_tags = system1_tags_map[item.item_id]
+                elif isinstance(ai_entry.get("tags"), list):
+                    new_tags = [str(t).strip() for t in ai_entry["tags"] if str(t).strip()][:12]
+                    if body.allowed_tags:
+                        allowed_map = {t.lower(): t for t in body.allowed_tags}
+                        new_tags = [allowed_map[t.lower()] for t in new_tags if t.lower() in allowed_map]
+                else:
+                    new_tags = []
+                if new_tags:
+                    updates["tags"] = new_tags
+                    fields_filled += 1
+            if CatalogGeneratableField.ATTRIBUTES in col_set and isinstance(ai_entry.get("attributes"), dict):
+                cleaned_attrs = {str(k): v for k, v in ai_entry["attributes"].items() if str(k).strip()}
+                if cleaned_attrs:
+                    updates["attributes"] = {**item.attributes, **cleaned_attrs}
+                    fields_filled += 1
+
+            if updates:
+                updates["updated_at"] = now
+                updated = item.model_copy(update=updates)
+            else:
+                updated = item
+            updated_items.append(updated)
+            rec = self._catalog_item_to_record(updated)
+            self._upsert_in_memory_collection_record(site_id, listing.collection_name, rec)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{site_id}/collections/{listing.collection_name}/{updated.item_id}",
+                    rec,
+                )
+            await self._sync_catalog_item_into_blueprint(site_id, updated)
+
+        return CatalogBatchGenerateResponse(
+            site_id=site_id,
+            collection_name=listing.collection_name,
+            updated_items=updated_items,
+            items_processed=len(updated_items),
+            fields_filled=fields_filled,
+            used_decision_model_for_tags=used_decision_for_tags,
+            provider_used=provider_used,
+            model_used=model_used,
+        )
+
+    async def batch_generate_plan_catalog_items(
+        self, blueprint_id: str, body: CatalogBatchGenerateRequest
+    ) -> CatalogBatchGenerateResponse:
+        """Run AI batch column generation targeting a persisted SiteBlueprint in Revisar Planes."""
+        bp = await self.get_plan(blueprint_id)
+        self.registry.blueprints[bp.site_id] = bp
+        if bp.collections:
+            self.registry.ensure_site_collections(
+                bp.site_id, [c.collection_name for c in bp.collections]
+            )
+        for item in bp.catalog_items:
+            self._upsert_in_memory_collection_record(
+                bp.site_id,
+                item.collection_name,
+                self._catalog_item_to_record(item),
+            )
+        return await self.batch_generate_catalog_items(bp.site_id, body)
+
+    async def get_site_sources(self, site_id: str) -> SiteSourcesResponse:
+        """Return unified global ContextSources for a planned or published site."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        if spec is None and bp is None:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        sources_by_id: dict[str, ContextSource] = {}
+        if bp is not None:
+            for s in [*bp.general_reference_sources, *bp.sources]:
+                sources_by_id[s.source_id] = s
+            for sec in bp.sections:
+                for s in sec.reference_sources:
+                    sources_by_id.setdefault(s.source_id, s)
+            for ssec in bp.special_sections:
+                for s in ssec.reference_sources:
+                    sources_by_id.setdefault(s.source_id, s)
+        elif spec is not None:
+            for s in spec.sources:
+                sources_by_id[s.source_id] = s
+        sources = list(sources_by_id.values())
+        return SiteSourcesResponse(site_id=site_id, sources=sources, total=len(sources))
+
+    async def update_site_sources(
+        self, site_id: str, body: UpdateSiteSourcesRequest
+    ) -> SiteSourcesResponse:
+        """Replace unified global ContextSources on blueprint, published SiteSpec, and RAG indexes."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        if spec is None and bp is None:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        seen: dict[str, ContextSource] = {}
+        for src in body.sources:
+            seen[src.source_id] = src
+        unified = list(seen.values())
+        source_ids = [s.source_id for s in unified]
+
+        if bp is not None:
+            updated_rag = [
+                r.model_copy(update={"source_ids": source_ids}) for r in bp.rag_indexes
+            ]
+            updated_bp = bp.model_copy(
+                update={
+                    "sources": unified,
+                    "rag_indexes": updated_rag,
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            await self.save_blueprint(updated_bp)
+
+        if spec is not None:
+            updated_spec_rag = [
+                r.model_copy(update={"source_ids": source_ids}) for r in spec.rag_indexes
+            ]
+            updated_spec = spec.model_copy(
+                update={"sources": unified, "rag_indexes": updated_spec_rag}
+            )
+            self.registry.specs[site_id] = updated_spec
+            if self.firestore.is_remote_enabled():
+                await self._persist_site_state(site_id)
+                await self.firestore.upsert_document(
+                    f"sites/{site_id}/specs/{updated_spec.spec_id}",
+                    updated_spec.model_dump(mode="json"),
+                )
+
+        return SiteSourcesResponse(site_id=site_id, sources=unified, total=len(unified))
 
     async def query_site_rag(
         self,
@@ -3475,8 +4383,18 @@ class SiteService:
                 details={"reasons": reasons_requiring_ai},
             )
 
-        base_theme_tokens = design_tokens_for_theme(bp.recommended_theme)
-        if bp.design_tokens.custom_design_md or bp.custom_design_md:
+        if self.style_service is not None and bp.style_id:
+            resolved_style_tokens = await self.style_service.resolve_design_tokens(
+                bp.recommended_theme, bp.style_id
+            )
+            next_tokens = resolved_style_tokens.model_copy(
+                update={
+                    "border_radius_px": bp.design_tokens.border_radius_px,
+                    "font_heading": bp.design_tokens.font_heading or resolved_style_tokens.font_heading,
+                    "font_body": bp.design_tokens.font_body or resolved_style_tokens.font_body,
+                }
+            )
+        elif bp.design_tokens.custom_design_md or bp.custom_design_md:
             next_tokens = bp.design_tokens.model_copy(
                 update={
                     "theme": bp.recommended_theme,
@@ -3484,6 +4402,7 @@ class SiteService:
                 }
             )
         else:
+            base_theme_tokens = design_tokens_for_theme(bp.recommended_theme)
             next_tokens = base_theme_tokens.model_copy(
                 update={
                     "border_radius_px": bp.design_tokens.border_radius_px,
@@ -3587,6 +4506,7 @@ class SiteService:
                     "supported_locales": bp.supported_locales,
                     "default_locale": bp.default_locale,
                     "design_tokens": next_tokens,
+                    "show_theme_selector": bp.show_theme_selector,
                     "inference_bindings": updated_bindings,
                     "creation_connection_id": bp.creation_connection_id,
                     "creation_connection_name": bp.creation_connection_name,

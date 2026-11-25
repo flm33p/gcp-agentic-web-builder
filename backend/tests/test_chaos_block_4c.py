@@ -127,7 +127,6 @@ def test_experiment_1_data_plane_rate_limit_429_preserves_control_plane() -> Non
     """Exp 1: Flooding /ai-action hits HTTP 429 on Data Plane while Control Plane stays healthy."""
     settings = Settings(
         environment="test",
-        mcp_admin_token="exp1-admin-token",
         gemini_api_key="chaos-exp1-gemini-key",
         data_plane_rate_limit_per_min=5,
         gcp_use_metadata_auth=False,

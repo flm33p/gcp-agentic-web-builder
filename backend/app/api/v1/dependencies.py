@@ -19,6 +19,7 @@ from app.services.site_service import (
     SiteService,
     SyncService,
 )
+from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 
 __all__ = [
@@ -35,6 +36,7 @@ __all__ = [
     "get_secret_vault_service",
     "get_site_registry",
     "get_site_service",
+    "get_style_service",
     "get_sync_service",
     "get_telegram_notifier",
 ]
@@ -95,6 +97,7 @@ def get_secret_vault_service(request: Request) -> SecretVaultService:
         service = SecretVaultService(
             settings=get_app_settings(request),
             firestore=get_firestore_repository(request),
+            style_service=getattr(request.app.state, "style_service", None),
         )
         request.app.state.secret_vault_service = service
     return service
@@ -106,6 +109,20 @@ def get_ingestion_service(request: Request) -> IngestionService:
     if service is None:
         service = IngestionService(get_app_settings(request))
         request.app.state.ingestion_service = service
+    return service
+
+
+def get_style_service(request: Request) -> StyleService:
+    """Retrieve shared StyleService singleton from app.state."""
+    service = getattr(request.app.state, "style_service", None)
+    if service is None:
+        service = StyleService(
+            settings=get_app_settings(request),
+            gateway=get_dual_gateway(request),
+            firestore=get_firestore_repository(request),
+            vault_service=get_secret_vault_service(request),
+        )
+        request.app.state.style_service = service
     return service
 
 
@@ -121,6 +138,8 @@ def get_site_service(request: Request) -> SiteService:
             firestore=get_firestore_repository(request),
             ingestion_service=get_ingestion_service(request),
             vault_service=get_secret_vault_service(request),
+            style_service=get_style_service(request),
+            media_service=get_media_service(request),
         )
         request.app.state.site_service = service
     return service

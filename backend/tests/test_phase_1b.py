@@ -404,20 +404,24 @@ async def test_firestore_persistence_cold_hydration_rag_and_conditional_sync() -
 
 
 def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
-    """Verify /mcp/sse Bearer enforcement, all 4 MCP tools over JSON-RPC, Telegram audit, and chaos alert."""
+    """Verify /mcp/sse Zero-Bearer OIDC enforcement, all 7 MCP tools over JSON-RPC, Telegram audit, and chaos alert."""
     from mcp.server.fastmcp import FastMCP
+
+    from tests.helpers import install_fake_oidc_admin
 
     assert FastMCP is not None
 
     settings = Settings(
-        mcp_admin_token="phase1b-mcp-secret",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@flm33p.com",
         gemini_api_key="phase1b-mcp-gemini-key",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
+    headers = install_fake_oidc_admin(app, admin_email="admin@flm33p.com")
     client = TestClient(app)
 
-    # 1. MCP endpoint rejects unauthenticated or invalid Bearer requests
+    # 1. MCP endpoint rejects unauthenticated or invalid Bearer OIDC requests
     assert client.get("/mcp/sse").status_code == 401
     assert (
         client.post(
@@ -427,8 +431,6 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
         ).status_code
         == 401
     )
-
-    headers = {"Authorization": "Bearer phase1b-mcp-secret"}
 
     # Seed a planned and built site via Control Plane REST API
     plan_resp = client.post(
@@ -482,6 +484,8 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
         "query_site_rag",
         "trigger_site_sync",
         "get_run_trace",
+        "plan_site",
+        "create_site",
     }
 
     # 3. Call all 4 MCP tools and verify Telegram audit log records every execution
@@ -575,12 +579,16 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
 @pytest.mark.asyncio
 async def test_fastmcp_live_sse_transport_end_to_end() -> None:
     """Verify real MCP SSE handshake (GET /mcp/sse + POST /mcp/messages/) via mcp.client.sse."""
+    from tests.helpers import install_fake_oidc_admin
+
     settings = Settings(
-        mcp_admin_token="live-sse-token",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@example.test",
         gemini_api_key="live-sse-gemini-key",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
+    sse_headers = install_fake_oidc_admin(app, admin_email="admin@example.test")
 
     # Seed one site into shared state before opening SSE connection
     await app.state.planner_service.plan_site(
@@ -610,7 +618,7 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
         async with (
             sse_client(
                 sse_url,
-                headers={"Authorization": "Bearer live-sse-token"},
+                headers=sse_headers,
                 timeout=5.0,
                 sse_read_timeout=10.0,
             ) as (read_stream, write_stream),
@@ -624,6 +632,8 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
                 "query_site_rag",
                 "trigger_site_sync",
                 "get_run_trace",
+                "plan_site",
+                "create_site",
             }
             call_res = await session.call_tool("list_sites_status", {})
             assert call_res.is_error is False

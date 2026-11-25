@@ -47,12 +47,16 @@ class DesignTokens(StrictBaseModel):
     """Visual design token configuration shared across Control Plane, Astro, and ZIP exports."""
 
     theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    style_id: str | None = Field(default=None, max_length=128)
+    style_name: str | None = Field(default=None, max_length=128)
     primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
     accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
     background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
     surface_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
     text_color: str = Field(default="#F8FAFC", pattern=r"^#[0-9A-Fa-f]{6}$")
     muted_color: str = Field(default="#94A3B8", pattern=r"^#[0-9A-Fa-f]{6}$")
+    active_bg_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    active_text_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
     border_color: str = Field(default="rgba(148, 163, 184, 0.22)", max_length=64)
     font_heading: str = Field(default="Inter", max_length=128)
     font_body: str = Field(default="Inter", max_length=128)
@@ -191,8 +195,52 @@ class DeploymentTarget(StrEnum):
     """Target hosting & edge routing strategy per site or platform."""
 
     GCP_PRIMARY = "gcp_primary"
-    CLOUDFLARE_EDGE = "cloudflare_edge"
     HYBRID_LOAD_BALANCED = "hybrid_load_balanced"
+
+
+class EvaluatorInputFieldType(StrEnum):
+    """Adaptive domain input field types rendered by the System 1 Evaluator."""
+
+    TEXT = "text"
+    TEXTAREA = "textarea"
+    NUMBER = "number"
+    SELECT = "select"
+    BOOLEAN = "boolean"
+
+
+class RagMode(StrEnum):
+    """Presentation mode for RAG widgets (rich Markdown assistant vs LaTeX WASM PDF)."""
+
+    MARKDOWN_ASSISTANT = "markdown_assistant"
+    LATEX_DOCUMENT = "latex_document"
+
+
+class ComparisonWinner(StrEnum):
+    """Outcome of a parallel Option A vs Option B System 1 comparison."""
+
+    A = "A"
+    B = "B"
+    TIE = "tie"
+
+
+class HarnessSkillId(StrEnum):
+    """Modular on-demand Harness v3 skills injected into specialized Workers."""
+
+    MODERN_UI_WEB = "modern-ui-web"
+    SYSTEM1_RUBRIC = "system1-rubric"
+    LATEX_CV = "latex-cv"
+    CATALOG_MULTIMODAL = "catalog-multimodal"
+
+
+class CatalogGeneratableField(StrEnum):
+    """Catalog item columns eligible for column-selective batch AI generation."""
+
+    TITLE = "title"
+    SUMMARY = "summary"
+    DESCRIPTION = "description"
+    TAGS = "tags"
+    URL = "url"
+    ATTRIBUTES = "attributes"
 
 
 class PlannedSectionType(StrEnum):

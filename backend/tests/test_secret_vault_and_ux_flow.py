@@ -20,12 +20,11 @@ from tests.helpers import install_fake_creation_llm
 def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_purge() -> None:
     """Verify AES-256-GCM encryption at rest, zero plaintext or masked readback, and automatic expiration purge."""
     settings = Settings(
-        mcp_admin_token="vault-admin-token-123",
         secret_vault_key="unit-test-master-vault-key-32bytes!",
         gemini_api_key=None,
     )
     app = create_app(settings)
-    headers = {"Authorization": "Bearer vault-admin-token-123"}
+    headers: dict[str, str] = {}
     raw_secret = "ghp_SuperSecretGitHubPat987654321"
 
     with TestClient(app) as client:
@@ -128,12 +127,11 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
 def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> None:
     """Verify independent Creation/Web/Decision connections, unique names (409), Clef-only CF, and unified Telegram."""
     settings = Settings(
-        mcp_admin_token="vault-admin-token-123",
         secret_vault_key="vault-key-connections-1234567890!",
         gemini_api_key=None,
     )
     app = create_app(settings)
-    headers = {"Authorization": "Bearer vault-admin-token-123"}
+    headers: dict[str, str] = {}
 
     with TestClient(app) as client:
         # 1. Creation connection with Gemini AI Studio Key A + thinking model effort
@@ -285,13 +283,12 @@ def test_dynamic_effort_support_per_model_and_endpoint() -> None:
 def test_plan_and_build_multimedia_integration_and_named_connections() -> None:
     """Verify MEDIA_ASSET sources, named connections propagation, and per-site rate limit without Cloudflare keys."""
     settings = Settings(
-        mcp_admin_token="vault-admin-token-123",
         secret_vault_key="vault-key-plan-build-1234567890!",
         gemini_api_key=None,
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
-    headers = {"Authorization": "Bearer vault-admin-token-123"}
+    headers: dict[str, str] = {}
 
     with TestClient(app) as client:
         c_create = client.post(
@@ -419,9 +416,9 @@ def test_plan_and_build_multimedia_integration_and_named_connections() -> None:
 
 def test_endpoint_probe_route_discovers_models_and_checks_fallback(monkeypatch) -> None:
     """Verify POST /api/v1/admin/endpoints/probe discovers Ollama/BYOK models and tests fallback."""
-    settings = Settings(mcp_admin_token="vault-admin-token-123")
+    settings = Settings()
     app = create_app(settings)
-    headers = {"Authorization": "Bearer vault-admin-token-123"}
+    headers: dict[str, str] = {}
 
     class _FakeProbeResp:
         def __init__(self, status_code: int, payload: dict) -> None:
@@ -504,12 +501,11 @@ def test_gemini_decisions_connection_does_not_require_manual_model_name(
 ) -> None:
     """Gemini Decisions API auto-assigns gemini-decision-1 when model_name is omitted and on probe."""
     settings = Settings(
-        mcp_admin_token="gd-admin-token-123",
         secret_vault_key="gd-vault-key-1234567890123456!",
         gemini_api_key=None,
     )
     app = create_app(settings)
-    headers = {"Authorization": "Bearer gd-admin-token-123"}
+    headers: dict[str, str] = {}
 
     class _FakeGeminiResp:
         def __init__(self, status_code: int, payload: dict) -> None:
@@ -587,11 +583,10 @@ def test_gemini_decisions_connection_does_not_require_manual_model_name(
 def test_firestore_legacy_hydration_and_cors_on_unexpected_500() -> None:
     """Legacy/corrupt Firestore site docs never break /sites or /plans, and 500s keep CORS headers."""
     settings = Settings(
-        mcp_admin_token="legacy-admin-token-123",
         secret_vault_key="legacy-vault-key-12345678901234!",
     )
     app = create_app(settings)
-    headers = {"Authorization": "Bearer legacy-admin-token-123"}
+    headers: dict[str, str] = {}
     now_iso = datetime.now(UTC).isoformat()
 
     legacy_bp = {

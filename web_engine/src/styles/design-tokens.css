@@ -4,26 +4,30 @@
 
 :root,
 [data-awb-theme="minimal"] {
-  --awb-primary: #111827;
+  --awb-primary: #18181b;
   --awb-accent: #2563eb;
-  --awb-bg: #f8fafc;
-  --awb-surface: #ffffff;
-  --awb-text: #0f172a;
-  --awb-muted: #64748b;
-  --awb-border: #e2e8f0;
-  --awb-font-heading: "Inter", system-ui, sans-serif;
+  --awb-bg: #ffffff;
+  --awb-surface: #f4f4f5;
+  --awb-text: #09090b;
+  --awb-muted: #52525b;
+  --awb-border: #e4e4e7;
+  --awb-active-bg: #18181b;
+  --awb-active-text: #ffffff;
+  --awb-font-heading: "Plus Jakarta Sans", system-ui, sans-serif;
   --awb-font-body: "Inter", system-ui, sans-serif;
   --awb-radius: 8px;
 }
 
 [data-awb-theme="terminal"] {
   --awb-primary: #22c55e;
-  --awb-accent: #86efac;
-  --awb-bg: #090e0a;
-  --awb-surface: #111c13;
-  --awb-text: #dcfce7;
-  --awb-muted: #86efac;
+  --awb-accent: #10b981;
+  --awb-bg: #09090b;
+  --awb-surface: #18181b;
+  --awb-text: #e4e4e7;
+  --awb-muted: #a1a1aa;
   --awb-border: rgba(34, 197, 94, 0.34);
+  --awb-active-bg: #22c55e;
+  --awb-active-text: #09090b;
   --awb-font-heading: "JetBrains Mono", ui-monospace, monospace;
   --awb-font-body: "JetBrains Mono", ui-monospace, monospace;
   --awb-radius: 4px;
@@ -33,49 +37,57 @@
   --awb-primary: #2563eb;
   --awb-accent: #10b981;
   --awb-bg: #0b0f19;
-  --awb-surface: #131b2e;
+  --awb-surface: #111827;
   --awb-text: #f8fafc;
   --awb-muted: #94a3b8;
   --awb-border: rgba(148, 163, 184, 0.22);
+  --awb-active-bg: #2563eb;
+  --awb-active-text: #ffffff;
   --awb-font-heading: "Space Grotesk", system-ui, sans-serif;
   --awb-font-body: "Inter", system-ui, sans-serif;
   --awb-radius: 16px;
 }
 
 [data-awb-theme="brutalist"] {
-  --awb-primary: #ea580c;
-  --awb-accent: #18181b;
+  --awb-primary: #b91c1c;
+  --awb-accent: #ca8a04;
   --awb-bg: #fffbeb;
-  --awb-surface: #ffffff;
-  --awb-text: #18181b;
-  --awb-muted: #52525b;
-  --awb-border: #18181b;
+  --awb-surface: #fef3c7;
+  --awb-text: #111827;
+  --awb-muted: #374151;
+  --awb-border: #111827;
+  --awb-active-bg: #111827;
+  --awb-active-text: #fffbeb;
   --awb-font-heading: "Space Grotesk", system-ui, sans-serif;
   --awb-font-body: "Inter", system-ui, sans-serif;
   --awb-radius: 0px;
 }
 
 [data-awb-theme="obsidian"] {
-  --awb-primary: #8b5cf6;
-  --awb-accent: #38bdf8;
-  --awb-bg: #09090b;
-  --awb-surface: #18181b;
+  --awb-primary: #635bff;
+  --awb-accent: #10b981;
+  --awb-bg: #101319;
+  --awb-surface: #171b23;
   --awb-text: #fafafa;
   --awb-muted: #a1a1aa;
   --awb-border: #27272a;
+  --awb-active-bg: #635bff;
+  --awb-active-text: #ffffff;
   --awb-font-heading: "Inter", system-ui, sans-serif;
   --awb-font-body: "Inter", system-ui, sans-serif;
   --awb-radius: 12px;
 }
 
 [data-awb-theme="editorial"] {
-  --awb-primary: #b45309;
-  --awb-accent: #1e293b;
+  --awb-primary: #9f1239;
+  --awb-accent: #d97706;
   --awb-bg: #faf7f2;
   --awb-surface: #ffffff;
   --awb-text: #1c1917;
-  --awb-muted: #78716c;
+  --awb-muted: #57534e;
   --awb-border: #e7e5e4;
+  --awb-active-bg: #9f1239;
+  --awb-active-text: #ffffff;
   --awb-font-heading: "Georgia", serif;
   --awb-font-body: "Source Sans 3", system-ui, sans-serif;
   --awb-radius: 6px;
@@ -83,25 +95,29 @@
 
 [data-awb-theme="swiss"] {
   --awb-primary: #dc2626;
-  --awb-accent: #18181b;
-  --awb-bg: #ffffff;
-  --awb-surface: #f4f4f5;
+  --awb-accent: #111827;
+  --awb-bg: #f5f5f4;
+  --awb-surface: #ffffff;
   --awb-text: #09090b;
   --awb-muted: #52525b;
   --awb-border: #d4d4d8;
+  --awb-active-bg: #dc2626;
+  --awb-active-text: #ffffff;
   --awb-font-heading: "Helvetica Neue", system-ui, sans-serif;
   --awb-font-body: "Inter", system-ui, sans-serif;
   --awb-radius: 2px;
 }
 
 [data-awb-theme="nordic"] {
-  --awb-primary: #0284c7;
-  --awb-accent: #0d9488;
+  --awb-primary: #0369a1;
+  --awb-accent: #0f766e;
   --awb-bg: #f1f5f9;
   --awb-surface: #ffffff;
   --awb-text: #0f172a;
   --awb-muted: #475569;
   --awb-border: #cbd5e1;
+  --awb-active-bg: #0369a1;
+  --awb-active-text: #ffffff;
   --awb-font-heading: "Manrope", system-ui, sans-serif;
   --awb-font-body: "Inter", system-ui, sans-serif;
   --awb-radius: 14px;
@@ -121,9 +137,15 @@ body {
 }
 
 .awb-btn-primary {
-  background-color: var(--awb-primary);
-  color: #ffffff;
+  background-color: var(--awb-active-bg, var(--awb-primary));
+  color: var(--awb-active-text, #ffffff);
   border-radius: var(--awb-radius);
+}
+
+.awb-pill-active {
+  background-color: var(--awb-active-bg);
+  color: var(--awb-active-text);
+  border-color: var(--awb-active-bg);
 }
 
 .awb-badge-accent {
@@ -131,6 +153,29 @@ body {
   color: var(--awb-accent);
   border: 1px solid color-mix(in srgb, var(--awb-accent) 40%, transparent);
   border-radius: var(--awb-radius);
+}
+
+.awb-markdown h1,
+.awb-markdown h2,
+.awb-markdown h3,
+.awb-markdown h4 {
+  color: var(--awb-text);
+  font-weight: 700;
+  margin-top: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.awb-markdown p,
+.awb-markdown li {
+  color: var(--awb-text);
+  line-height: 1.65;
+}
+
+.awb-markdown code {
+  background-color: color-mix(in srgb, var(--awb-primary) 16%, transparent);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.85em;
 }
 
 [data-awb-theme="brutalist"] .awb-surface-card {

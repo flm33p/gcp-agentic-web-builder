@@ -9,7 +9,7 @@ export interface MaintenanceScreenProps {
   siteTitle?: string | null;
   queryKind: "root" | "subdomain" | "site_id";
   queryValue?: string | null;
-  apiBaseUrl: string;
+  apiBaseUrl?: string;
 }
 
 type MaintenanceAtmosphere = "orbital" | "terminal" | "minimal";
@@ -208,7 +208,7 @@ export function MaintenanceScreen({
   siteTitle,
   queryKind,
   queryValue,
-  apiBaseUrl,
+  apiBaseUrl = "",
 }: MaintenanceScreenProps) {
   const [locale, setLocale] = useState<LocaleCode>(initialLocale);
   const [atmosphere, setAtmosphere] = useState<MaintenanceAtmosphere>("orbital");
@@ -238,8 +238,11 @@ export function MaintenanceScreen({
     }
 
     const base = apiBaseUrl.replace(/\/+$/, "");
+    const resolveUrl = base
+      ? `${base}/api/v1/sites/resolve?${params.toString()}`
+      : `/api/sites/resolve?${params.toString()}`;
     try {
-      const resp = await fetch(`${base}/api/v1/sites/resolve?${params.toString()}`, {
+      const resp = await fetch(resolveUrl, {
         headers: { Accept: "application/json" },
         cache: "no-store",
       });

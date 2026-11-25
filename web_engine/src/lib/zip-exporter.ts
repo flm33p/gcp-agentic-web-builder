@@ -134,7 +134,7 @@ function renderStaticLocaleHtml(
   spec: SiteSpec,
   collections: Record<string, Record<string, unknown>[]>,
   locale: LocaleCode,
-  apiBaseUrl: string,
+  _apiBaseUrl: string,
   rootPrefix: string,
 ): string {
   const page = spec.pages[0];
@@ -195,13 +195,12 @@ function renderStaticLocaleHtml(
               })
               .join("");
             return `<div style="margin-bottom:1.5rem;">
-              <h3>${compTitle} <small class="awb-badge-accent" style="padding:2px 8px;">DATABASE_ONLY · 0 Tokens</small></h3>
+              <h3>${compTitle}</h3>
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;">${cards}</div>
             </div>`;
           }
           return `<article class="awb-card" style="padding:1.25rem;margin-bottom:1rem;" data-widget-id="${escapeHtml(comp.widget_id)}" data-engine="${escapeHtml(comp.engine_type)}">
             <h3>${compTitle}</h3>
-            <p style="color:var(--awb-muted);">Data Plane endpoint: <code>${escapeHtml(apiBaseUrl)}/api/v1/sites/${escapeHtml(spec.site_id)}/ai-action</code></p>
           </article>`;
         })
         .join("");
@@ -223,8 +222,7 @@ function renderStaticLocaleHtml(
   <main style="max-width:1080px;margin:0 auto;padding:2rem 1.25rem;">
     <header style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:2rem;">
       <div>
-        <span class="awb-badge-accent" style="padding:4px 10px;font-size:.8rem;">${escapeHtml(spec.subdomain)} · ${escapeHtml(spec.design_tokens.theme)}</span>
-        <h1 style="margin:.5rem 0 0;">${escapeHtml(title)}</h1>
+        <h1 style="margin:0;">${escapeHtml(title)}</h1>
       </div>
       ${spec.supported_locales.length > 1
         ? `<nav aria-label="Language switch" style="display:flex;gap:.5rem;">
@@ -260,7 +258,7 @@ function renderStaticLocaleHtml(
 export function generateStaticSiteFiles(
   spec: SiteSpec,
   collections: Record<string, Record<string, unknown>[]>,
-  apiBaseUrl = "http://localhost:8080",
+  _apiBaseUrl = "",
 ): ZipInputFile[] {
   const files: ZipInputFile[] = [
     {
@@ -327,7 +325,7 @@ export function generateStaticSiteFiles(
       spec,
       collections,
       spec.default_locale,
-      apiBaseUrl,
+      "",
       "",
     ),
   });
@@ -335,7 +333,7 @@ export function generateStaticSiteFiles(
   for (const loc of spec.supported_locales) {
     files.push({
       path: `${loc}/index.html`,
-      content: renderStaticLocaleHtml(spec, collections, loc, apiBaseUrl, "../"),
+      content: renderStaticLocaleHtml(spec, collections, loc, "", "../"),
     });
   }
 
@@ -345,9 +343,9 @@ export function generateStaticSiteFiles(
 export function exportSiteToZip(
   spec: SiteSpec,
   collections: Record<string, Record<string, unknown>[]>,
-  apiBaseUrl = "http://localhost:8080",
+  _apiBaseUrl = "",
 ): Uint8Array {
   return createZipArchive(
-    generateStaticSiteFiles(spec, collections, apiBaseUrl),
+    generateStaticSiteFiles(spec, collections, ""),
   );
 }

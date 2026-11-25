@@ -209,17 +209,15 @@ def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
     assert "./dist/server/entry.mjs" in web_df
 
     admin_df = (REPO_ROOT / "admin_panel" / "Dockerfile").read_text(encoding="utf-8")
-    assert "nginxinc/nginx-unprivileged" in admin_df
-    assert "USER 101" in admin_df
+    assert "USER node" in admin_df
     assert "EXPOSE 8080" in admin_df
     assert "--no-web-resources-cdn" in admin_df
     assert "HEALTHCHECK" in admin_df
+    assert "/app/proxy/server.mjs" in admin_df
+    assert "nginx" not in admin_df.lower()
+    assert not (REPO_ROOT / "admin_panel" / "nginx.conf").exists()
 
-    nginx_conf = (REPO_ROOT / "admin_panel" / "nginx.conf").read_text(encoding="utf-8")
-    assert "listen 8080;" in nginx_conf
-    assert "location = /healthz" in nginx_conf
-    assert "try_files $uri $uri/ /index.html;" in nginx_conf
-    assert "no-cache, must-revalidate, max-age=0" in nginx_conf
-    assert "flutter_bootstrap" in nginx_conf
-    assert r"main\.dart" in nginx_conf
-    assert nginx_conf.index("no-cache, must-revalidate, max-age=0") < nginx_conf.index("immutable")
+    proxy_mjs = (REPO_ROOT / "admin_panel" / "proxy" / "server.mjs").read_text(encoding="utf-8")
+    assert "/healthz" in proxy_mjs
+    assert "x-admin-id-token" in proxy_mjs.lower()
+    assert "BACKEND_API_URL" in proxy_mjs

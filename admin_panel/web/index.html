@@ -23,6 +23,7 @@
   <meta name="description" content="AI Web & Portfolio Engine — Control Plane Admin SPA">
   <title>AI Web Engine · Control Plane Admin</title>
   <link rel="manifest" href="manifest.json">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body style="background-color:#101319;color:#F4F6FA;font-family:system-ui,sans-serif;margin:0;">
   <div id="flutter-loader-status" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;pointer-events:none;z-index:1;padding:24px;">
@@ -49,6 +50,127 @@
         var el = document.getElementById('flutter-loader-status');
         if (el) el.remove();
       });
+    })();
+  </script>
+  <script>
+    (function () {
+      var overlayId = 'awb-gis-modal-overlay';
+      function removeOverlay() {
+        var existing = document.getElementById(overlayId);
+        if (existing) existing.remove();
+      }
+      function waitForGsi(timeoutMs) {
+        return new Promise(function (resolve, reject) {
+          if (window.google && window.google.accounts && window.google.accounts.id) {
+            resolve(window.google.accounts.id);
+            return;
+          }
+          var started = Date.now();
+          var timer = window.setInterval(function () {
+            if (window.google && window.google.accounts && window.google.accounts.id) {
+              window.clearInterval(timer);
+              resolve(window.google.accounts.id);
+            } else if (Date.now() - started >= timeoutMs) {
+              window.clearInterval(timer);
+              reject(new Error('Google Identity Services no pudo cargarse (timeout).'));
+            }
+          }, 80);
+        });
+      }
+      window.__awbGoogleAuth = {
+        isAvailable: function () {
+          return Boolean(window.google && window.google.accounts && window.google.accounts.id);
+        },
+        requestIdToken: function (clientId) {
+          var cleanId = String(clientId || '').trim();
+          if (!cleanId) {
+            return Promise.reject(new Error('Falta GOOGLE_OAUTH_CLIENT_ID en la configuración de studio.'));
+          }
+          return waitForGsi(3000).then(function (gis) {
+            return new Promise(function (resolve, reject) {
+              var settled = false;
+              function finishOk(token) {
+                if (settled) return;
+                settled = true;
+                removeOverlay();
+                resolve(token);
+              }
+              function finishErr(msg) {
+                if (settled) return;
+                settled = true;
+                removeOverlay();
+                reject(new Error(msg));
+              }
+              gis.initialize({
+                client_id: cleanId,
+                ux_mode: 'popup',
+                auto_select: false,
+                cancel_on_tap_outside: true,
+                callback: function (response) {
+                  if (response && response.credential) {
+                    finishOk(String(response.credential));
+                  } else {
+                    finishErr('Google Identity no devolvió ningún ID Token válido.');
+                  }
+                }
+              });
+
+              removeOverlay();
+              var overlay = document.createElement('div');
+              overlay.id = overlayId;
+              overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(16,19,25,0.82);display:flex;align-items:center;justify-content:center;padding:24px;';
+
+              var card = document.createElement('div');
+              card.style.cssText = 'background:#171B23;border:1px solid #283040;border-radius:12px;padding:24px;max-width:380px;width:100%;color:#F4F6FA;font-family:system-ui,sans-serif;display:flex;flex-direction:column;gap:14px;align-items:center;text-align:center;';
+
+              var title = document.createElement('div');
+              title.style.cssText = 'font-size:15px;font-weight:700;';
+              title.textContent = 'Iniciar sesión con Google (studio.)';
+
+              var subtitle = document.createElement('div');
+              subtitle.style.cssText = 'font-size:12.5px;color:#7D8799;line-height:1.4;';
+              subtitle.textContent = 'Verifica tu cuenta autorizada mediante Google Identity Services y Cloud Run IAM.';
+
+              var btnHost = document.createElement('div');
+              btnHost.style.cssText = 'min-height:44px;display:flex;align-items:center;justify-content:center;';
+
+              var cancelBtn = document.createElement('button');
+              cancelBtn.type = 'button';
+              cancelBtn.textContent = 'Cancelar';
+              cancelBtn.style.cssText = 'background:#1E242F;color:#B4BED0;border:1px solid #283040;border-radius:8px;padding:8px 16px;font-size:12.5px;cursor:pointer;';
+              cancelBtn.onclick = function () {
+                finishErr('Inicio de sesión con Google cancelado por el usuario.');
+              };
+
+              card.appendChild(title);
+              card.appendChild(subtitle);
+              card.appendChild(btnHost);
+              card.appendChild(cancelBtn);
+              overlay.appendChild(card);
+              document.body.appendChild(overlay);
+
+              gis.renderButton(btnHost, {
+                theme: 'filled_black',
+                size: 'large',
+                text: 'signin_with',
+                shape: 'rectangular',
+                width: 300
+              });
+              try {
+                gis.prompt();
+              } catch (_) {
+                // Button modal remains usable even if One Tap prompt is suppressed.
+              }
+            });
+          });
+        },
+        signOut: function () {
+          removeOverlay();
+          if (window.google && window.google.accounts && window.google.accounts.id) {
+            window.google.accounts.id.disableAutoSelect();
+          }
+        }
+      };
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>

@@ -105,7 +105,6 @@ module "gcp_cloud_run" {
   enable_secret_env_injection = var.enable_secret_env_injection
   media_bucket_name           = module.gcp_storage.media_bucket_name
   firestore_database_name     = module.gcp_firestore.database_name
-  mcp_admin_token_secret_id   = module.gcp_secrets_registry.mcp_admin_token_secret_id
   secret_vault_key_secret_id  = module.gcp_secrets_registry.secret_vault_key_secret_id
   backend_sa_email            = module.gcp_iam_oidc.backend_sa_email
   web_engine_sa_email         = module.gcp_iam_oidc.web_engine_sa_email
@@ -118,6 +117,9 @@ module "gcp_cloud_run" {
   demo_panel_image            = var.demo_panel_image
   public_base_domain          = var.enable_cloudflare ? var.cloudflare_domain : ""
   web_engine_public_url       = var.web_engine_public_url
+  admin_allowed_emails        = var.cloudflare_admin_allowed_emails
+  google_oauth_client_id      = var.google_oauth_client_id
+  mcp_invoker_members         = var.mcp_invoker_members
 
   depends_on = [
     module.gcp_iam_oidc,

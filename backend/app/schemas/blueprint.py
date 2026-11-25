@@ -15,6 +15,7 @@ from app.schemas.common import (
     InferenceEngineType,
     LocaleCode,
     PlannedSectionType,
+    RagMode,
     SiteStatus,
     SourceType,
     SpecialSectionKind,
@@ -23,7 +24,7 @@ from app.schemas.common import (
     StyleTheme,
     SyncInterval,
 )
-from app.schemas.inference import DecisionQuestionSpec, InferenceBinding
+from app.schemas.inference import DecisionQuestionSpec, EvaluatorInputSchema, InferenceBinding
 
 
 class ContextSource(StrictBaseModel):
@@ -36,6 +37,46 @@ class ContextSource(StrictBaseModel):
     etag: str | None = Field(default=None, max_length=256)
     content_sha256: str | None = Field(default=None, max_length=64)
     metadata: dict[str, str] = Field(default_factory=dict)
+    applies_to_sections: list[str] = Field(default_factory=list)
+    sync_enabled: bool = Field(default=True)
+
+
+class CatalogItem(StrictBaseModel):
+    """Flexible catalog card item requiring at least one populated field."""
+
+    item_id: str = Field(..., min_length=1, max_length=128)
+    collection_name: str = Field(
+        default="catalog",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z][a-z0-9_]*$",
+    )
+    title: str | None = Field(default=None, max_length=256)
+    summary: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(default=None, max_length=10000)
+    url: str | None = Field(default=None, max_length=2048)
+    tags: list[str] = Field(default_factory=list)
+    media_asset_ids: list[str] = Field(default_factory=list)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    manually_edited: bool = Field(default=False)
+    updated_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_at_least_one_field(self) -> "CatalogItem":
+        """Ensure at least one descriptive, tag, media, URL, or attribute field is populated."""
+        has_scalar = any(
+            isinstance(val, str) and bool(val.strip())
+            for val in (self.title, self.summary, self.description, self.url)
+        )
+        has_tags = any(isinstance(tag, str) and bool(tag.strip()) for tag in self.tags)
+        has_media = any(
+            isinstance(asset_id, str) and bool(asset_id.strip())
+            for asset_id in self.media_asset_ids
+        )
+        has_attrs = bool(self.attributes)
+        if not (has_scalar or has_tags or has_media or has_attrs):
+            raise ValueError("CatalogItem must have at least one populated field.")
+        return self
 
 
 class CollectionFieldSpec(StrictBaseModel):
@@ -104,6 +145,8 @@ class EvaluatorSectionConfig(StrictBaseModel):
 
     decisions_prompt: str = Field(default="", max_length=4000)
     criteria: list[EvaluatorCriterionSpec] = Field(default_factory=list)
+    evaluator_input_schema: EvaluatorInputSchema | None = Field(default=None)
+    supports_comparison: bool = Field(default=False)
     stored_reference_summary: str = Field(default="", max_length=12000)
     pass_images_at_runtime: bool = Field(default=False)
     sample_input_es: str = Field(default="", max_length=1000)
@@ -114,6 +157,8 @@ class RagSectionConfig(StrictBaseModel):
     """Isolated per-instance RAG assistant configuration with task-scoped guardrails."""
 
     rag_index_id: str = Field(default="", max_length=128)
+    rag_mode: RagMode = Field(default=RagMode.MARKDOWN_ASSISTANT)
+    latex_pdf_mode: bool = Field(default=False)
     task_guardrail_instructions: str = Field(default="", max_length=4000)
     guardrail_system1_enabled: bool = Field(default=True)
     guardrail_connection_id: str | None = Field(default=None, max_length=128)
@@ -122,6 +167,15 @@ class RagSectionConfig(StrictBaseModel):
         default=GuardrailFailurePolicy.FAIL_OPEN
     )
     pass_images_at_runtime: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def sync_rag_mode(self) -> "RagSectionConfig":
+        """Keep rag_mode and latex_pdf_mode synchronized."""
+        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
+            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
+        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
+            object.__setattr__(self, "latex_pdf_mode", True)
+        return self
 
 
 class SyncSourcesSectionConfig(StrictBaseModel):
@@ -240,7 +294,19 @@ class WidgetBlueprint(StrictBaseModel):
         default_factory=list,
         description="Reference files (PDF/MD/TXT/CSV/JSON) attached to this widget (e.g. Evaluator).",
     )
+    evaluator_input_schema: EvaluatorInputSchema | None = Field(default=None)
+    rag_mode: RagMode = Field(default=RagMode.MARKDOWN_ASSISTANT)
+    latex_pdf_mode: bool = Field(default=False)
     rationale: str = Field(..., min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def sync_rag_mode(self) -> "WidgetBlueprint":
+        """Keep rag_mode and latex_pdf_mode synchronized."""
+        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
+            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
+        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
+            object.__setattr__(self, "latex_pdf_mode", True)
+        return self
 
 
 class SectionBlueprint(StrictBaseModel):
@@ -285,6 +351,8 @@ class SiteBlueprint(StrictBaseModel):
     general_instructions: str = Field(default="", max_length=8000)
     general_reference_sources: list[ContextSource] = Field(default_factory=list)
     recommended_theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    style_id: str | None = Field(default=None, max_length=128)
+    show_theme_selector: bool = Field(default=True)
     design_tokens: DesignTokens = Field(default_factory=DesignTokens)
     custom_design_md: str | None = Field(default=None, max_length=32000)
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
@@ -294,6 +362,7 @@ class SiteBlueprint(StrictBaseModel):
     )
     default_locale: LocaleCode = Field(default=LocaleCode.ES)
     sources: list[ContextSource] = Field(default_factory=list)
+    catalog_items: list[CatalogItem] = Field(default_factory=list)
     collections: list[FirestoreCollectionSchema] = Field(default_factory=list)
     rag_indexes: list[RagIndexConfig] = Field(default_factory=list)
     sections: list[SectionBlueprint] = Field(default_factory=list)

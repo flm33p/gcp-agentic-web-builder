@@ -35,5 +35,7 @@ cloudflare_account_id           = ""
 cloudflare_zone_id              = ""
 cloudflare_domain               = ""
 cloudflare_admin_allowed_emails = ["your-admin@gmail.com"]
+google_oauth_client_id          = ""
+mcp_invoker_members             = []
 portfolio_gcp_weight            = 50
 # web_engine_public_url         = ""

@@ -551,13 +551,17 @@ async def test_generative_vertex_switch_and_embeddings(
 
 
 def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
-    """Verify Control Plane Bearer auth and full /plan -> /build -> public /ai-action flow."""
+    """Verify Control Plane OIDC auth and full /plan -> /build -> public /ai-action flow."""
+    from tests.helpers import install_fake_oidc_admin
+
     settings = Settings(
-        mcp_admin_token="secret-admin-token",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@example.test",
         gemini_api_key="test-gemini-key",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
+    headers = install_fake_oidc_admin(app, admin_email="admin@example.test")
     client = TestClient(app)
 
     # Public healthcheck
@@ -568,8 +572,6 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
     # Admin auth enforced
     unauth = client.get("/api/v1/admin/sites")
     assert unauth.status_code == 401
-
-    headers = {"Authorization": "Bearer secret-admin-token"}
 
     # Invalid effort (xhigh on argon mid tier) rejected cleanly with 422
     invalid_plan = client.post(

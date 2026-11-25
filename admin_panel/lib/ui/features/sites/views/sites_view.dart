@@ -2,23 +2,27 @@ import 'package:flutter/material.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../core/theme/admin_theme.dart';
+import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_browser_actions.dart';
 import '../../../core/widgets/admin_widgets.dart';
+import '../../../core/widgets/catalog_editor_panel.dart';
 import '../view_models/sites_view_model.dart';
 
 /// View 3 (`Mis Sitios Web`): Live URLs, Active/Maintenance switch, single atomic Root Portfolio
-/// tick, ETag/SHA-256 Sync, authenticated .zip download, Reopen Plan, and Delete Site.
+/// tick, ETag/SHA-256 Sync, authenticated .zip download, Reopen Plan, live Catalog CRUD, and Delete Site.
 class SitesView extends StatefulWidget {
   const SitesView({
     super.key,
     required this.viewModel,
     required this.onReopenPlan,
     required this.onGoToWizard,
+    this.pickFilesOverride,
   });
 
   final SitesViewModel viewModel;
   final ValueChanged<SiteSummary> onReopenPlan;
   final VoidCallback onGoToWizard;
+  final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
 
   @override
   State<SitesView> createState() => _SitesViewState();
@@ -117,6 +121,30 @@ class _SitesViewState extends State<SitesView> {
                     const SizedBox(height: 12),
                   ],
                   _buildSitesListCard(vm),
+                  if (vm.activeCatalogSiteId != null) ...<Widget>[
+                    const SizedBox(height: 16),
+                    CatalogEditorPanel(
+                      panelKey: Key('site_catalog_panel_${vm.activeCatalogSiteId}'),
+                      keyPrefix: 'site_catalog_',
+                      title: 'Catálogo en Vivo · ${vm.activeCatalogSiteId}',
+                      subtitle:
+                          'Edita fichas 1 a 1 o enriquece columnas vacías con IA respetando manually_edited.',
+                      collectionName: vm.activeCatalogCollection,
+                      items: vm.catalogItems,
+                      availableMedia: vm.activeCatalogMedia,
+                      isLoading: vm.isLoadingCatalog,
+                      isBatchGenerating: vm.isBatchGeneratingCatalog,
+                      onSaveItem: vm.saveCatalogItem,
+                      onDeleteItem: vm.deleteCatalogItem,
+                      onBatchGenerate: vm.batchGenerateCatalog,
+                      onUploadMediaFile: vm.uploadCatalogMediaFile,
+                      pickFilesOverride: widget.pickFilesOverride,
+                      headerTrailing: IconButton(
+                        onPressed: vm.closeCatalogEditor,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ],
                   if (vm.inspectedVersions != null) ...<Widget>[
                     const SizedBox(height: 16),
                     _buildVersionsCard(vm),
@@ -369,6 +397,27 @@ class _SitesViewState extends State<SitesView> {
                                     ],
                                   ),
                                   FilterChip(
+                                    key: Key('site_theme_selector_tick_${site.siteId}'),
+                                    avatar: Icon(
+                                      vm.showThemeSelectorFor(site.siteId)
+                                          ? Icons.palette_outlined
+                                          : Icons.palette,
+                                      size: 15,
+                                      color: vm.showThemeSelectorFor(site.siteId)
+                                          ? AdminColors.primarySoft
+                                          : AdminColors.textMuted,
+                                    ),
+                                    label: const Text('Selector temas público'),
+                                    selected: vm.showThemeSelectorFor(site.siteId),
+                                    onSelected: busy
+                                        ? null
+                                        : (bool selected) =>
+                                            vm.toggleShowThemeSelector(
+                                              site,
+                                              selected,
+                                            ),
+                                  ),
+                                  FilterChip(
                                     key: Key('site_root_tick_${site.siteId}'),
                                     avatar: Icon(
                                       site.isRootPortfolio
@@ -461,6 +510,14 @@ class _SitesViewState extends State<SitesView> {
                                       size: 15,
                                     ),
                                     label: const Text('Descargar .zip'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: Key('catalog_site_${site.siteId}'),
+                                    onPressed: busy
+                                        ? null
+                                        : () => vm.openCatalogEditor(site),
+                                    icon: const Icon(Icons.view_carousel_outlined, size: 15),
+                                    label: const Text('Catálogo'),
                                   ),
                                   OutlinedButton.icon(
                                     key: Key('reopen_plan_${site.siteId}'),

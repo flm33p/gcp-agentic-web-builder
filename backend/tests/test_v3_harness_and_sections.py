@@ -48,7 +48,6 @@ from tests.helpers import FakeCreationController, install_fake_creation_llm
 def _make_settings() -> Settings:
     return Settings(
         app_env="test",
-        mcp_admin_token="test-admin-secret",
         gemini_api_key="test-gemini-key",
         decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
         rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
@@ -56,8 +55,8 @@ def _make_settings() -> Settings:
     )
 
 
-def _auth_headers(token: str = "test-admin-secret") -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+def _auth_headers() -> dict[str, str]:
+    return {}
 
 
 def _parse_sse_events(lines: list[str]) -> list[dict[str, Any]]:

@@ -27,6 +27,7 @@ from app.services.gcp_auth import (
 
 _ALLOWED_UPLOAD_MIME_PREFIXES = ("image/", "video/", "application/pdf")
 _SIGNED_URL_EXPIRES_SECONDS = 900
+_SIGNED_GET_EXPIRES_SECONDS = 3600
 
 
 @lru_cache(maxsize=1)
@@ -216,6 +217,111 @@ class MediaService:
         signature = signature_bytes.hex()
         signed_url = f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
         return signed_url, public_cdn_url
+
+    def _build_v4_get_signing_context(
+        self,
+        *,
+        bucket: str,
+        object_path: str,
+        expires_in_seconds: int = _SIGNED_GET_EXPIRES_SECONDS,
+        now: datetime | None = None,
+    ) -> tuple[str, str, str, str]:
+        current_time = now or datetime.now(UTC)
+        datestamp = current_time.strftime("%Y%m%d")
+        timestamp = current_time.strftime("%Y%m%dT%H%M%SZ")
+        credential_scope = f"{datestamp}/auto/storage/goog4_request"
+        credential = f"{self._settings.gcs_signing_service_account_email}/{credential_scope}"
+
+        base_origin, host_header = self._resolve_origin_and_host()
+        clean_object = object_path.lstrip("/")
+        canonical_uri = f"/{quote(bucket, safe='')}/{quote(clean_object, safe='/~._-')}"
+        canonical_headers = f"host:{host_header}\n"
+        signed_headers = "host"
+
+        query_params = {
+            "X-Goog-Algorithm": "GOOG4-RSA-SHA256",
+            "X-Goog-Credential": credential,
+            "X-Goog-Date": timestamp,
+            "X-Goog-Expires": str(expires_in_seconds),
+            "X-Goog-SignedHeaders": signed_headers,
+        }
+        canonical_query = "&".join(
+            f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in sorted(query_params.items())
+        )
+        canonical_request = "\n".join(
+            [
+                "GET",
+                canonical_uri,
+                canonical_query,
+                canonical_headers,
+                signed_headers,
+                "UNSIGNED-PAYLOAD",
+            ]
+        )
+        canonical_hash = hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
+        string_to_sign = "\n".join(
+            [
+                "GOOG4-RSA-SHA256",
+                timestamp,
+                credential_scope,
+                canonical_hash,
+            ]
+        )
+        return base_origin, canonical_uri, canonical_query, string_to_sign
+
+    def generate_signed_get_url(
+        self,
+        object_path: str,
+        *,
+        expires_in_seconds: int = _SIGNED_GET_EXPIRES_SECONDS,
+        now: datetime | None = None,
+    ) -> str:
+        """Generate a renewable GOOG4-RSA-SHA256 V4 Signed GET URL for a private GCS object."""
+        base_origin, canonical_uri, canonical_query, string_to_sign = (
+            self._build_v4_get_signing_context(
+                bucket=self._settings.gcs_media_bucket,
+                object_path=object_path,
+                expires_in_seconds=expires_in_seconds,
+                now=now,
+            )
+        )
+        signature = self._sign_locally(string_to_sign)
+        return f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
+
+    async def generate_signed_get_url_async(
+        self,
+        object_path: str,
+        *,
+        expires_in_seconds: int = _SIGNED_GET_EXPIRES_SECONDS,
+        now: datetime | None = None,
+    ) -> str:
+        """Generate a renewable V4 Signed GET URL (supports keyless IAM signBlob on Cloud Run)."""
+        if not self._should_use_iam_sign_blob():
+            return self.generate_signed_get_url(
+                object_path,
+                expires_in_seconds=expires_in_seconds,
+                now=now,
+            )
+
+        base_origin, canonical_uri, canonical_query, string_to_sign = (
+            self._build_v4_get_signing_context(
+                bucket=self._settings.gcs_media_bucket,
+                object_path=object_path,
+                expires_in_seconds=expires_in_seconds,
+                now=now,
+            )
+        )
+        access_token = await self._token_provider.get_access_token()
+        signature_bytes = await sign_blob_via_iam_credentials(
+            service_account_email=self._settings.gcs_signing_service_account_email,
+            payload_bytes=string_to_sign.encode("utf-8"),
+            access_token=access_token,
+            iam_credentials_base_url=self._settings.iam_credentials_base_url,
+            timeout_seconds=self._settings.request_timeout_seconds,
+            http_client=self._http_client,
+        )
+        signature = signature_bytes.hex()
+        return f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
 
     def _prepare_upload_items(
         self, body: SignedUrlRequest

@@ -50,9 +50,21 @@ variable "use_vertex_ai" {
 }
 
 variable "enable_secret_env_injection" {
-  description = "Attach Secret Manager versions (mcp-admin-token, secret-vault-key) to the backend Cloud Run service."
+  description = "Attach Secret Manager version (secret-vault-key) to the backend Cloud Run service."
   type        = bool
   default     = true
+}
+
+variable "google_oauth_client_id" {
+  description = "Google Identity Services OAuth 2.0 Client ID used by studio. Admin Panel to mint Google ID Tokens."
+  type        = string
+  default     = ""
+}
+
+variable "mcp_invoker_members" {
+  description = "Additional IAM members (e.g. user:..., serviceAccount:...) granted roles/run.invoker on awb-backend for MCP access."
+  type        = list(string)
+  default     = []
 }
 
 variable "backend_image" {

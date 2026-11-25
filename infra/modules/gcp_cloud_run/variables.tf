@@ -34,12 +34,23 @@ variable "firestore_database_name" {
   type = string
 }
 
-variable "mcp_admin_token_secret_id" {
+variable "secret_vault_key_secret_id" {
   type = string
 }
 
-variable "secret_vault_key_secret_id" {
-  type = string
+variable "admin_allowed_emails" {
+  type    = list(string)
+  default = []
+}
+
+variable "google_oauth_client_id" {
+  type    = string
+  default = ""
+}
+
+variable "mcp_invoker_members" {
+  type    = list(string)
+  default = []
 }
 
 variable "backend_sa_email" {

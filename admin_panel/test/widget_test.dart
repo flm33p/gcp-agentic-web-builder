@@ -11,9 +11,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+String _makeTestGoogleJwt({String email = 'admin@flm33p.com'}) {
+  final String h = base64UrlEncode(utf8.encode('{"alg":"RS256"}')).replaceAll('=', '');
+  final String p = base64UrlEncode(
+    utf8.encode(jsonEncode(<String, dynamic>{'email': email, 'name': 'Admin'})),
+  ).replaceAll('=', '');
+  return '$h.$p.sig';
+}
+
 void main() {
   testWidgets(
-      'AdminPanelApp 5-tab Unified v3 E2E flow: Login -> Estudio 4 Bloques + SSE -> Revisar Planes -> Mis Sitios Web (Versiones) -> Monitor -> Configuración',
+      'AdminPanelApp 5-tab Unified v3 E2E flow: Login -> Estudio 4 Bloques + SSE -> Revisar Planes -> Mis Sitios Web (Versiones/Catálogo) -> Monitor -> Configuración',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -58,7 +66,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('wizard_site_id')), findsOneWidget);
     expect(find.byKey(const Key('wizard_general_instructions')), findsOneWidget);
+    expect(find.byKey(const Key('wizard_goal_expand_button')), findsOneWidget);
     expect(find.byKey(const Key('theme_preset_obsidian')), findsOneWidget);
+    expect(find.byKey(const Key('create_custom_style_button')), findsOneWidget);
+    expect(find.byKey(const Key('show_theme_selector_switch')), findsOneWidget);
     expect(find.byKey(const Key('wizard_creation_connection_dropdown')), findsOneWidget);
 
     // Add repeatable special section in Block 4
@@ -86,11 +97,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('refresh_plans_button')), findsOneWidget);
 
-    // 4. Mis Sitios Web supports Version History + Edit in Studio
+    // 4. Mis Sitios Web supports Version History, Theme Selector toggle & Live Catalog Editor
     await tester.tap(find.text('Mis Sitios Web'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('site_card_portfolio')), findsOneWidget);
     expect(find.byKey(const Key('versions_site_portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('catalog_site_portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('site_theme_selector_tick_portfolio')), findsOneWidget);
 
     // 5. Monitor & Configuración remain operational
     await tester.tap(find.text('Monitor'));
@@ -103,7 +116,7 @@ void main() {
   });
 
   testWidgets(
-      'Smart capability blocking in live mode disables AI run and navigates to Configuración',
+      'Smart capability blocking in live Google OIDC mode disables AI run and navigates to Configuración',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -132,6 +145,12 @@ void main() {
             'purged_expired_keys': <String>[],
             'updated_at': '2026-11-23T12:00:00Z',
           }),
+          200,
+        );
+      }
+      if (request.url.path == '/api/v1/admin/styles') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{'styles': <dynamic>[], 'total': 0}),
           200,
         );
       }
@@ -172,11 +191,9 @@ void main() {
 
     final AuthService liveAuth =
         AuthService(initialBaseUrl: 'https://api.example.test');
-    liveAuth.signIn(
+    liveAuth.signInWithGoogleIdToken(
       backendBaseUrl: 'https://api.example.test',
-      bearerToken: 'secret-token',
-      provider: AdminAuthProvider.bearerToken,
-      adminEmail: 'admin@flm33p.com',
+      idToken: _makeTestGoogleJwt(),
     );
 
     await tester.pumpWidget(
@@ -203,7 +220,7 @@ void main() {
   });
 
   testWidgets(
-      'Private AdminPanelApp login shows empty Bearer Token field without OAuth selector or Demo button',
+      'Private AdminPanelApp login uses Google OIDC without static Bearer Token or Demo button',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 1200);
     tester.view.devicePixelRatio = 1.0;
@@ -213,11 +230,10 @@ void main() {
       const AdminPanelApp(demoIsolatedOverride: false),
     );
 
-    expect(find.byKey(const Key('login_backend_url')), findsOneWidget);
-    expect(find.byKey(const Key('login_bearer_token')), findsOneWidget);
-    expect(find.byKey(const Key('login_submit_button')), findsOneWidget);
+    expect(find.byKey(const Key('login_google_button')), findsOneWidget);
+    expect(find.byKey(const Key('login_local_dev_expansion')), findsOneWidget);
     expect(find.byKey(const Key('login_demo_button')), findsNothing);
-    expect(find.byKey(const Key('login_oauth_jwt')), findsNothing);
-    expect(find.text('OAuth JWT / Firebase'), findsNothing);
+    expect(find.byKey(const Key('login_bearer_token')), findsNothing);
+    expect(find.text('Bearer Token'), findsNothing);
   });
 }

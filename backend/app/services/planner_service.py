@@ -440,11 +440,7 @@ class PlannerService:
             )
 
         if (
-            body.deployment_target
-            in {
-                DeploymentTarget.CLOUDFLARE_EDGE,
-                DeploymentTarget.HYBRID_LOAD_BALANCED,
-            }
+            body.deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED
             and not body.subdomain
         ):
             missing.append("SUBDOMAIN")
@@ -1093,6 +1089,8 @@ class PlannerService:
             site_title=body.site_title,
             site_description=site_description or body.goal_prompt[:1000],
             recommended_theme=body.preferred_theme,
+            style_id=body.style_id,
+            show_theme_selector=body.show_theme_selector,
             deployment_target=body.deployment_target,
             supported_locales=body.supported_locales,
             default_locale=body.supported_locales[0],

@@ -2,78 +2,104 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../data/services/admin_api_client.dart';
 import '../../../../data/services/auth_service.dart';
+import '../../../core/utils/google_identity_bridge.dart';
 
-/// ViewModel managing the Control Plane Admin login state.
+/// ViewModel managing Google Identity Services login (`studio.`),
+/// localhost development fallback, and isolated Demo mode (`builder.`).
 class AuthViewModel extends ChangeNotifier {
   AuthViewModel({
     required AuthService authService,
     AdminApiClient? apiClient,
+    Future<String> Function(String clientId)? googleIdTokenProvider,
   })  : _authService = authService,
-        _apiClient = apiClient;
+        _apiClient = apiClient,
+        _googleIdTokenProvider =
+            googleIdTokenProvider ?? requestGoogleIdentityToken;
 
   final AuthService _authService;
   final AdminApiClient? _apiClient;
+  final Future<String> Function(String clientId) _googleIdTokenProvider;
 
-  AdminAuthProvider _selectedProvider = AdminAuthProvider.bearerToken;
+  AdminAuthConfig? _authConfig;
   String? _errorMessage;
   bool _isConnecting = false;
+  bool _isLoadingConfig = false;
 
-  AdminAuthProvider get selectedProvider => _selectedProvider;
+  AdminAuthConfig? get authConfig => _authConfig;
   String? get errorMessage => _errorMessage;
   bool get isConnecting => _isConnecting;
+  bool get isLoadingConfig => _isLoadingConfig;
   AdminSession? get session => _authService.session;
   bool get isAuthenticated => _authService.isAuthenticated;
 
-  void selectProvider(AdminAuthProvider provider) {
-    _selectedProvider = provider;
-    _errorMessage = null;
-    notifyListeners();
+  String get resolvedGoogleClientId {
+    final String fromServer = _authConfig?.googleOauthClientId.trim() ?? '';
+    if (fromServer.isNotEmpty) {
+      return fromServer;
+    }
+    return AuthService.configuredGoogleClientId.trim();
   }
 
-  Future<bool> submitSignIn({
-    required String backendBaseUrl,
-    required String bearerToken,
-    required String adminEmail,
-    String? oauthJwt,
+  Future<void> loadAuthConfig({String? baseUrlOverride}) async {
+    if (_apiClient == null) {
+      return;
+    }
+    _isLoadingConfig = true;
+    notifyListeners();
+    try {
+      final String baseUrl =
+          (baseUrlOverride ?? _authService.backendBaseUrl).trim();
+      _authConfig = await _apiClient.fetchAuthConfig(baseUrl);
+    } catch (_) {
+      // Local Flutter dev servers without the Node proxy return HTML/404 for /auth/config.
+      _authConfig ??= const AdminAuthConfig(
+        panelMode: 'private',
+        googleOauthClientId: AuthService.configuredGoogleClientId,
+        sameOriginProxy: false,
+        oidcRequired: false,
+      );
+    } finally {
+      _isLoadingConfig = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> signInWithGoogle({
+    String? backendBaseUrl,
+    String? clientIdOverride,
   }) async {
     _errorMessage = null;
     _isConnecting = true;
     notifyListeners();
     try {
-      final String trimmedUrl = backendBaseUrl.trim();
-      final String cleanUrl = trimmedUrl.isEmpty
-          ? AuthService.detectDefaultBackendBaseUrl()
-          : (trimmedUrl.endsWith('/')
-              ? trimmedUrl.substring(0, trimmedUrl.length - 1)
-              : trimmedUrl);
-      final Uri? parsedUri = Uri.tryParse(cleanUrl);
-      if (parsedUri == null ||
-          !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
-          parsedUri.host.isEmpty) {
+      final String baseUrl =
+          (backendBaseUrl ?? _authService.backendBaseUrl).trim();
+      if (_authConfig == null && _apiClient != null) {
+        await loadAuthConfig(baseUrlOverride: baseUrl);
+      }
+      final String clientId = (clientIdOverride ?? resolvedGoogleClientId).trim();
+      if (clientId.isEmpty) {
         throw ArgumentError(
-          'La URL del backend debe comenzar por http:// o https://',
+          'GOOGLE_OAUTH_CLIENT_ID no está configurado en el proxy de studio. Configúralo en Cloud Run para habilitar Google Sign-In.',
         );
       }
-      final String cleanToken = bearerToken.trim();
-      if (cleanToken.isEmpty) {
-        throw ArgumentError(
-          'Debes indicar el MCP_ADMIN_TOKEN / Bearer Token.',
-        );
+
+      final String idToken = (await _googleIdTokenProvider(clientId)).trim();
+      if (idToken.isEmpty) {
+        throw ArgumentError('No se recibió un Google ID Token válido.');
       }
+
       if (_apiClient != null) {
-        await _apiClient.fetchHealth(cleanUrl);
+        await _apiClient.fetchHealth(baseUrl, googleIdToken: idToken);
         await _apiClient.getAdminSettings(
-          baseUrl: cleanUrl,
-          bearerToken: cleanToken,
-          oauthJwt: oauthJwt?.trim().isEmpty == true ? null : oauthJwt?.trim(),
+          baseUrl: baseUrl,
+          googleIdToken: idToken,
         );
       }
-      _authService.signIn(
-        backendBaseUrl: cleanUrl,
-        bearerToken: cleanToken,
-        provider: _selectedProvider,
-        adminEmail: adminEmail,
-        oauthJwt: oauthJwt,
+
+      _authService.signInWithGoogleIdToken(
+        backendBaseUrl: baseUrl,
+        idToken: idToken,
       );
       return true;
     } on ArgumentError catch (err) {
@@ -81,7 +107,46 @@ class AuthViewModel extends ChangeNotifier {
       return false;
     } catch (err) {
       _errorMessage =
-          'No se pudo conectar con FastAPI: $err. Verifica la URL del backend y el MCP_ADMIN_TOKEN.';
+          'No se pudo iniciar sesión con Google: $err. Verifica que tu email figure en ADMIN_ALLOWED_EMAILS.';
+      return false;
+    } finally {
+      _isConnecting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> signInLocalBackend({
+    required String backendBaseUrl,
+    String adminEmail = 'dev@localhost',
+  }) async {
+    _errorMessage = null;
+    _isConnecting = true;
+    notifyListeners();
+    try {
+      final String trimmed = backendBaseUrl.trim();
+      final String cleanUrl = trimmed.endsWith('/')
+          ? trimmed.substring(0, trimmed.length - 1)
+          : trimmed;
+      if (!AuthService.isLocalBackendUrl(cleanUrl)) {
+        throw ArgumentError(
+          'El acceso sin Google Sign-In está restringido a http://localhost o http://127.0.0.1.',
+        );
+      }
+      if (_apiClient != null) {
+        await _apiClient.fetchHealth(cleanUrl);
+        await _apiClient.getAdminSettings(baseUrl: cleanUrl);
+      }
+      _authService.signInLocalDev(
+        backendBaseUrl: cleanUrl,
+        adminEmail: adminEmail,
+      );
+      return true;
+    } on ArgumentError catch (err) {
+      _errorMessage = err.message?.toString() ?? err.toString();
+      return false;
+    } catch (err) {
+      _errorMessage =
+          'No se pudo conectar con el backend local: $err.';
       return false;
     } finally {
       _isConnecting = false;
@@ -97,6 +162,7 @@ class AuthViewModel extends ChangeNotifier {
 
   void signOut() {
     _errorMessage = null;
+    signOutGoogleIdentity();
     _authService.signOut();
     notifyListeners();
   }
