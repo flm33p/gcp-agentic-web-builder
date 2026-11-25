@@ -6,9 +6,8 @@ import '../../../data/models/openapi_models.dart';
 import '../theme/admin_theme.dart';
 import '../utils/picked_local_file.dart';
 import '../utils/wcag_contrast.dart';
-import 'admin_widgets.dart';
+import '../utils/web_file_picker.dart';
 import 'custom_style_creator_dialog.dart';
-import 'web_file_picker.dart';
 
 /// Visual palette and layout metadata for a curated design system preset.
 class DesignThemePresetTokens {
@@ -201,7 +200,7 @@ class DesignThemePresetTokens {
   }
 }
 
-Color? _tryParseHex(String? raw) => parseHexColor(raw);
+Color? _tryParseHex(String? raw) => raw == null ? null : parseHexColor(raw);
 
 /// Interactive design preset & custom WCAG AA theme selector, live mini-site preview, and DESIGN.md importer.
 class ThemePreviewCard extends StatefulWidget {

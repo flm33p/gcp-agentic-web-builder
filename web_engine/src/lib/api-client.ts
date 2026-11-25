@@ -858,7 +858,9 @@ export function resolveMediaCdnUrl(
   ) {
     return asset.cdn_url;
   }
-  return resolveSiteMediaUrl("portfolio", asset.asset_id);
+  const siteMatch = asset.gcs_object_path?.match(/^sites\/([^/]+)\//);
+  const inferredSiteId = siteMatch ? siteMatch[1] : "portfolio";
+  return resolveSiteMediaUrl(inferredSiteId, asset.asset_id);
 }
 
 async function extractErrorMessage(resp: Response): Promise<string> {

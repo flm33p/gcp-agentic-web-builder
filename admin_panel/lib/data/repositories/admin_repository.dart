@@ -2634,7 +2634,7 @@ class AdminRepository {
         backgroundColor: resolvedStyle.backgroundColor,
         surfaceColor: resolvedStyle.surfaceColor,
         textColor: resolvedStyle.textColor,
-        mutedTextColor: resolvedStyle.mutedTextColor,
+        mutedColor: resolvedStyle.mutedTextColor,
         activeBgColor: resolvedStyle.activeBgColor,
         activeTextColor: resolvedStyle.activeTextColor,
         fontHeading: resolvedStyle.fontHeading,
@@ -3203,22 +3203,25 @@ class AdminRepository {
         );
       }
       final DateTime now = DateTime.now().toUtc();
-      final String textHex = (request.textColor ?? '#F8FAFC').trim();
-      final String mutedHex = (request.mutedTextColor ?? '#94A3B8').trim();
+      final String textHex = request.textColor.trim();
+      final String mutedHex = request.mutedTextColor.trim();
       final String bgHex = request.backgroundColor.trim();
       final String surfHex = request.surfaceColor.trim();
-      final String actBg = (request.activeBgColor ?? request.primaryColor).trim();
-      final String actText = (request.activeTextColor ?? '#FFFFFF').trim();
-      final double? cBg = contrastRatioHex(textHex, bgHex);
-      final double? cSurf = contrastRatioHex(textHex, surfHex);
-      final double? cPill = contrastRatioHex(actText, actBg);
-      if ((cBg != null && cBg < 4.5) ||
-          (cSurf != null && cSurf < 4.5) ||
-          (cPill != null && cPill < 4.5)) {
-        throw const AdminApiException(
+      final String actBg = request.activeBgColor.trim();
+      final String actText = request.activeTextColor.trim();
+      final List<String> violations = wcagViolationsForColors(
+        backgroundColor: bgHex,
+        surfaceColor: surfHex,
+        textColor: textHex,
+        mutedTextColor: mutedHex,
+        activeBgColor: actBg,
+        activeTextColor: actText,
+      );
+      if (violations.isNotEmpty) {
+        throw AdminApiException(
           statusCode: 422,
           message:
-              'Contraste WCAG AA insuficiente (< 4.5:1) entre texto y fondo o pastilla activa.',
+              'Contraste WCAG AA insuficiente (< 4.5:1): ${violations.join(' · ')}',
           errorCode: 'wcag_contrast_error',
         );
       }
@@ -3621,6 +3624,11 @@ class AdminRepository {
           case CatalogGeneratableField.url:
             if (!request.onlyEmptyFields || nextUrl == null || nextUrl.trim().isEmpty) {
               nextUrl = 'https://example.com/${item.itemId}';
+              fieldsFilled += 1;
+            }
+          case CatalogGeneratableField.attributes:
+            if (!request.onlyEmptyFields || nextAttrs.isEmpty) {
+              nextAttrs['category'] = 'destacado';
               fieldsFilled += 1;
             }
         }

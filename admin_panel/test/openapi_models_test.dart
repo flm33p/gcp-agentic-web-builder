@@ -249,12 +249,12 @@ void main() {
       expect(ragDecoded.latexPdfMode, isTrue);
       expect(ragDecoded.ragMode, equals(RagMode.latexDocument));
 
-      final CatalogItem catalogItem = CatalogItem(
+      const CatalogItem catalogItem = CatalogItem(
         itemId: 'cat-1',
         collectionName: 'projects',
         title: 'GCP Web Engine',
         manuallyEdited: true,
-        tags: const <String>['gcp', 'astro'],
+        tags: <String>['gcp', 'astro'],
       );
       expect(
         CatalogItem.fromJson(catalogItem.toJson()).manuallyEdited,

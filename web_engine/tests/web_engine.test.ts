@@ -360,7 +360,7 @@ Deno.test("DataPlaneClient fetches SiteSpec, 0-token collections, and System 1/2
   const mediaUrl = resolveMediaCdnUrl(
     FALLBACK_SITE_SPECS["repo-landing"].media_catalogue[0],
   );
-  assert.ok(mediaUrl.startsWith("https://"));
+  assert.equal(mediaUrl, "/api/sites/repo-landing/media/asset-demo-img");
 });
 
 Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and collections", () => {
