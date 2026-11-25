@@ -20,18 +20,24 @@ RUN flutter build web --release --no-web-resources-cdn \
     --dart-define=BACKEND_API_URL=${BACKEND_API_URL}
 
 # ==============================================================================
-# Stage 2: Runtime (Lightweight unprivileged Nginx SPA for Cloud Run)
+# Stage 2: Runtime (Lightweight unprivileged Node.js OIDC Proxy + SPA for Cloud Run)
 # ==============================================================================
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM node:22-alpine AS runtime
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder --chown=101:101 /app/build/web /usr/share/nginx/html
+ENV NODE_ENV=production \
+    PORT=8080 \
+    STATIC_DIR=/usr/share/awb/html
 
-USER 101
+WORKDIR /app
+
+COPY proxy/server.mjs /app/proxy/server.mjs
+COPY --from=builder --chown=node:node /app/build/web /usr/share/awb/html
+
+USER node
 
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || '8080') + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "/app/proxy/server.mjs"]

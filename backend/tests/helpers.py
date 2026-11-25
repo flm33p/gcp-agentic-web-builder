@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.gateways.generative_gateway import _deterministic_unit_embedding
@@ -16,6 +23,7 @@ from app.schemas.inference import (
     GenerativeSynthesisRequest,
     GenerativeSynthesisResponse,
 )
+from app.services.gcp_auth import GoogleOidcTokenVerifier
 
 _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "planner-harness",
@@ -302,3 +310,85 @@ def install_fake_creation_llm(
     gateway.synthesize = _fake_synthesize  # type: ignore[method-assign]
     gateway.generative_gateway.embed_texts = _fake_embed_texts  # type: ignore[method-assign]
     return ctrl
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _int_to_b64url(value: int) -> str:
+    byte_len = max(1, (value.bit_length() + 7) // 8)
+    return _b64url_encode(value.to_bytes(byte_len, "big"))
+
+
+def rsa_key_to_jwk(private_key: rsa.RSAPrivateKey, kid: str) -> dict[str, str]:
+    """Convert an RSA private key's public component into a Google OIDC JWK entry."""
+    pub_numbers = private_key.public_key().public_numbers()
+    return {
+        "kty": "RSA",
+        "alg": "RS256",
+        "use": "sig",
+        "kid": kid,
+        "n": _int_to_b64url(pub_numbers.n),
+        "e": _int_to_b64url(pub_numbers.e),
+    }
+
+
+def sign_rs256_jwt(
+    private_key: rsa.RSAPrivateKey,
+    kid: str,
+    claims: dict[str, object],
+) -> str:
+    """Sign a JWT with RS256 for deterministic Google OIDC tests."""
+    header = {"alg": "RS256", "typ": "JWT", "kid": kid}
+    header_b64 = _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+    payload_b64 = _b64url_encode(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    sig = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    return f"{header_b64}.{payload_b64}.{_b64url_encode(sig)}"
+
+
+@dataclass
+class OidcTestHelper:
+    """In-memory Google JWKS / RS256 signer fixture for Control Plane OIDC tests."""
+
+    private_key: rsa.RSAPrivateKey
+    kid: str
+    verifier: GoogleOidcTokenVerifier
+
+    @classmethod
+    def create(cls, settings: Settings, kid: str = "test-oidc-key-1") -> OidcTestHelper:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwk_payload = {"keys": [rsa_key_to_jwk(key, kid)]}
+
+        def _jwks_handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url) == settings.google_oidc_certs_url:
+                return httpx.Response(200, json=jwk_payload)
+            return httpx.Response(404)
+
+        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_jwks_handler))
+        verifier = GoogleOidcTokenVerifier(settings, http_client=mock_client)
+        return cls(private_key=key, kid=kid, verifier=verifier)
+
+    def mint_token(
+        self,
+        *,
+        email: str,
+        audience: str = "http://testserver",
+        issuer: str = "https://accounts.google.com",
+        email_verified: bool = True,
+        expires_in_minutes: int = 10,
+    ) -> str:
+        now = datetime.now(UTC)
+        return sign_rs256_jwt(
+            self.private_key,
+            self.kid,
+            {
+                "iss": issuer,
+                "aud": audience,
+                "email": email,
+                "email_verified": email_verified,
+                "iat": int(now.timestamp()),
+                "exp": int((now + timedelta(minutes=expires_in_minutes)).timestamp()),
+            },
+        )

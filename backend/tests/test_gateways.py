@@ -551,12 +551,19 @@ async def test_generative_vertex_switch_and_embeddings(
 
 
 def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
-    """Verify Control Plane Bearer auth and full /plan -> /build -> public /ai-action flow."""
+    """Verify Control Plane OIDC auth and full /plan -> /build -> public /ai-action flow."""
+    from tests.helpers import OidcTestHelper
+
     settings = Settings(
-        mcp_admin_token="secret-admin-token",
+        require_oidc_auth=True,
+        admin_panel_service_account_email="awb-admin-panel-sa@proj.iam.gserviceaccount.com",
+        backend_oidc_audience="http://testserver",
+        google_oidc_certs_url="https://jwks.test/certs",
         gemini_api_key="test-gemini-key",
     )
     app = create_app(settings)
+    oidc_helper = OidcTestHelper.create(settings)
+    app.state.oidc_verifier = oidc_helper.verifier
     install_fake_creation_llm(app.state.dual_gateway)
     client = TestClient(app)
 
@@ -565,11 +572,12 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
 
-    # Admin auth enforced
+    # Admin auth enforced (Google OIDC)
     unauth = client.get("/api/v1/admin/sites")
     assert unauth.status_code == 401
 
-    headers = {"Authorization": "Bearer secret-admin-token"}
+    token = oidc_helper.mint_token(email="awb-admin-panel-sa@proj.iam.gserviceaccount.com")
+    headers = {"Authorization": f"Bearer {token}"}
 
     # Invalid effort (xhigh on argon mid tier) rejected cleanly with 422
     invalid_plan = client.post(

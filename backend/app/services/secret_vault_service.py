@@ -149,7 +149,7 @@ class SecretVaultService:
     def _derive_aes256_key(settings: Settings) -> bytes:
         """Derive a 256-bit AES-GCM key using PBKDF2-HMAC-SHA256."""
         master_material = (
-            f"{settings.secret_vault_key}:{settings.mcp_admin_token}:{settings.gcp_project_id}"
+            f"{settings.secret_vault_key}:{settings.gcp_project_id}"
         ).encode()
         salt = hashlib.sha256(
             _VAULT_SALT_PREFIX + settings.gcp_project_id.encode("utf-8")

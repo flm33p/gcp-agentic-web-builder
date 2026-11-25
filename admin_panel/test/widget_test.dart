@@ -326,7 +326,7 @@ void main() {
     liveAuth.signIn(
       backendBaseUrl: 'https://api.example.test',
       bearerToken: 'secret-token',
-      provider: AdminAuthProvider.bearerToken,
+      provider: AdminAuthProvider.googleOidc,
       adminEmail: 'admin@flm33p.com',
     );
 
@@ -354,7 +354,7 @@ void main() {
   });
 
   testWidgets(
-      'Private AdminPanelApp login shows empty Bearer Token field without OAuth selector or Demo button',
+      'Private AdminPanelApp login shows empty OIDC ID Token field without OAuth selector or Demo button',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 1200);
     tester.view.devicePixelRatio = 1.0;

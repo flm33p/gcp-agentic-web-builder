@@ -5,7 +5,7 @@ import '../../../core/theme/admin_theme.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../view_models/auth_view_model.dart';
 
-/// Admin SPA authentication screen supporting Private Bearer Token (`studio.`)
+/// Admin SPA authentication screen supporting Google Identity OIDC (`studio.`)
 /// or Isolated Demo Mode (`builder.`).
 class LoginView extends StatefulWidget {
   const LoginView({
@@ -92,7 +92,7 @@ class _LoginViewState extends State<LoginView> {
                           Text(
                             isDemo
                                 ? 'Entorno interactivo aislado (builder.) sin credenciales ni conexión al backend privado. Explora las 5 pestañas y los 4 sitios PRD.'
-                                : 'Panel de Control Privado (studio.) aislado del Plano de Datos público. Autentícate con tu Bearer Token de Control Plane.',
+                                : 'Panel de Control Privado (studio.) protegido con Google OIDC y proxy Cloud Run IAM. Autentícate con tu Google ID Token.',
                             style: const TextStyle(
                               color: AdminColors.textMuted,
                               fontSize: 13,
@@ -136,8 +136,8 @@ class _LoginViewState extends State<LoginView> {
                               key: const Key('login_backend_url'),
                               controller: _urlController,
                               decoration: const InputDecoration(
-                                labelText: 'FastAPI Backend URL',
-                                hintText: 'https://tu-cloud-run-url.run.app',
+                                labelText: 'Control Plane Proxy / Backend URL',
+                                hintText: 'Vacío (same-origin) o http://localhost:8080',
                                 prefixIcon: Icon(Icons.cloud_outlined),
                               ),
                             ),
@@ -157,8 +157,8 @@ class _LoginViewState extends State<LoginView> {
                               obscureText: true,
                               decoration: const InputDecoration(
                                 labelText:
-                                    'Control Plane Bearer Token (MCP_ADMIN_TOKEN)',
-                                hintText: 'Pega aquí tu MCP_ADMIN_TOKEN',
+                                    'Google OIDC ID Token (studio.)',
+                                hintText: 'Pega aquí tu Google ID Token (opcional en localhost)',
                                 prefixIcon: Icon(Icons.lock_outline),
                               ),
                             ),

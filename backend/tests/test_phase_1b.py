@@ -404,20 +404,27 @@ async def test_firestore_persistence_cold_hydration_rag_and_conditional_sync() -
 
 
 def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
-    """Verify /mcp/sse Bearer enforcement, all 4 MCP tools over JSON-RPC, Telegram audit, and chaos alert."""
+    """Verify /mcp/sse OIDC enforcement, all 6 MCP tools over JSON-RPC, Telegram audit, and chaos alert."""
     from mcp.server.fastmcp import FastMCP
+
+    from tests.helpers import OidcTestHelper
 
     assert FastMCP is not None
 
     settings = Settings(
-        mcp_admin_token="phase1b-mcp-secret",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@flm33p.com",
+        backend_oidc_audience="https://awb-backend.run.app",
+        google_oidc_certs_url="https://jwks.test/certs",
         gemini_api_key="phase1b-mcp-gemini-key",
     )
     app = create_app(settings)
+    oidc_helper = OidcTestHelper.create(settings)
+    app.state.oidc_verifier = oidc_helper.verifier
     install_fake_creation_llm(app.state.dual_gateway)
     client = TestClient(app)
 
-    # 1. MCP endpoint rejects unauthenticated or invalid Bearer requests
+    # 1. MCP endpoint rejects unauthenticated or invalid OIDC requests
     assert client.get("/mcp/sse").status_code == 401
     assert (
         client.post(
@@ -428,7 +435,11 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
         == 401
     )
 
-    headers = {"Authorization": "Bearer phase1b-mcp-secret"}
+    oidc_jwt = oidc_helper.mint_token(
+        email="admin@flm33p.com",
+        audience="https://awb-backend.run.app",
+    )
+    headers = {"Authorization": f"Bearer {oidc_jwt}"}
 
     # Seed a planned and built site via Control Plane REST API
     plan_resp = client.post(
@@ -481,6 +492,8 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
         "get_site_blueprint",
         "query_site_rag",
         "trigger_site_sync",
+        "plan_site",
+        "create_site",
     }
 
     # 3. Call all 4 MCP tools and verify Telegram audit log records every execution
@@ -574,12 +587,23 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
 @pytest.mark.asyncio
 async def test_fastmcp_live_sse_transport_end_to_end() -> None:
     """Verify real MCP SSE handshake (GET /mcp/sse + POST /mcp/messages/) via mcp.client.sse."""
+    from tests.helpers import OidcTestHelper
+
     settings = Settings(
-        mcp_admin_token="live-sse-token",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@flm33p.com",
+        backend_oidc_audience="https://awb-backend.run.app",
+        google_oidc_certs_url="https://jwks.test/certs",
         gemini_api_key="live-sse-gemini-key",
     )
     app = create_app(settings)
+    oidc_helper = OidcTestHelper.create(settings)
+    app.state.oidc_verifier = oidc_helper.verifier
     install_fake_creation_llm(app.state.dual_gateway)
+    live_oidc_jwt = oidc_helper.mint_token(
+        email="admin@flm33p.com",
+        audience="https://awb-backend.run.app",
+    )
 
     # Seed one site into shared state before opening SSE connection
     await app.state.planner_service.plan_site(
@@ -609,7 +633,7 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
         async with (
             sse_client(
                 sse_url,
-                headers={"Authorization": "Bearer live-sse-token"},
+                headers={"Authorization": f"Bearer {live_oidc_jwt}"},
                 timeout=5.0,
                 sse_read_timeout=10.0,
             ) as (read_stream, write_stream),
@@ -622,6 +646,8 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
                 "get_site_blueprint",
                 "query_site_rag",
                 "trigger_site_sync",
+                "plan_site",
+                "create_site",
             }
             call_res = await session.call_tool("list_sites_status", {})
             assert call_res.is_error is False
@@ -632,8 +658,8 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
             await asyncio.wait_for(server_task, timeout=3.0)
 
 
-def test_create_mcp_server_helper_exposes_four_tools() -> None:
-    """Verify create_mcp_server returns a FastMCP instance with the 4 PRD tools."""
+def test_create_mcp_server_helper_exposes_six_tools() -> None:
+    """Verify create_mcp_server returns a FastMCP instance with the 6 v3 tools."""
     settings = Settings()
     tg = TelegramNotifier(settings)
     site_service = SiteService(

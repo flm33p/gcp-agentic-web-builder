@@ -88,7 +88,6 @@ def run_experiment_1_inprocess(rate_limit_per_min: int = 5) -> dict[str, Any]:
 
     settings = Settings(
         environment="test",
-        mcp_admin_token="chaos-exp1-admin-token",  # nosec B106
         gemini_api_key="chaos-exp1-gemini-key",  # nosec B106
         data_plane_rate_limit_per_min=rate_limit_per_min,
         gcp_use_metadata_auth=False,
@@ -430,15 +429,14 @@ def run_all_inprocess_experiments() -> dict[str, Any]:
 
 def run_all_live_experiments(
     base_url: str,
-    admin_token: str,
+    admin_token: str = "",
     site_id: str = "laptop-comparator",
 ) -> dict[str, Any]:
     """Execute the 3 PRD Chaos experiments over HTTP against docker-compose or Cloud Run."""
     clean_url = base_url.rstrip("/")
-    admin_headers = {
-        "Authorization": f"Bearer {admin_token}",
-        "Content-Type": "application/json",
-    }
+    admin_headers: dict[str, str] = {"Content-Type": "application/json"}
+    if admin_token.strip():
+        admin_headers["Authorization"] = f"Bearer {admin_token.strip()}"
 
     with httpx.Client(base_url=clean_url, timeout=15.0, trust_env=False) as client:
         # Ensure target site exists
@@ -586,8 +584,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--admin-token",
-        default=os.getenv("MCP_ADMIN_TOKEN") or "dev-mcp-admin-token",
-        help="Bearer token for Control Plane admin endpoints in --mode live.",
+        default=os.getenv("ADMIN_OIDC_TOKEN", ""),
+        help="Optional Google OIDC ID token for Control Plane admin endpoints in --mode live.",
     )
     parser.add_argument(
         "--site-id",

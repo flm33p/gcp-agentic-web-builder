@@ -245,7 +245,7 @@ jobs:
           IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${PROJECT_PREFIX}-containers/admin-panel:${GITHUB_SHA}"
           docker build \
             --build-arg PANEL_MODE=private \
-            --build-arg BACKEND_API_URL="${BACKEND_URL}" \
+            --build-arg BACKEND_API_URL="" \
             -t "${IMAGE_URI}" ./admin_panel
           docker push "${IMAGE_URI}"
           gcloud run services update "${PROJECT_PREFIX}-admin-panel" \

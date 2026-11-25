@@ -10,7 +10,8 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       PORT: 8080
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      MCP_ADMIN_TOKEN: ${MCP_ADMIN_TOKEN:-dev-mcp-admin-token}
+      ADMIN_ALLOWED_EMAILS: ${ADMIN_ALLOWED_EMAILS:-}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GCP_PROJECT_ID: ${GCP_PROJECT_ID:-local-dev-project}
       GCP_REGION: ${GCP_REGION:-us-central1}
       FIRESTORE_DATABASE: ${FIRESTORE_DATABASE:-(default)}

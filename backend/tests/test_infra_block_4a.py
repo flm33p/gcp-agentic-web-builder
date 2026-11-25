@@ -103,8 +103,19 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert cloud_run_tf.count("template[0].containers[0].image") == 4
     assert cloud_run_tf.replace("\r\n", "\n").count("client_version,\n      scaling,") == 4
     assert 'name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
-    assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' in cloud_run_tf
+    assert 'name  = "ADMIN_PANEL_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
+    assert 'name  = "WEB_ENGINE_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
     assert 'name  = "GCP_USE_METADATA_AUTH"' in cloud_run_tf
+    assert "MCP_ADMIN_TOKEN" not in cloud_run_tf
+    assert "mcp_admin_token" not in cloud_run_tf
+    assert "public_invoker" in cloud_run_tf
+    public_invoker_block = cloud_run_tf.split(
+        'resource "google_cloud_run_v2_service_iam_member" "public_invoker"'
+    )[1].split("}")[0]
+    assert "backend" not in public_invoker_block
+    assert 'resource "google_cloud_run_v2_service_iam_member" "web_engine_invoker"' in cloud_run_tf
+    assert 'resource "google_cloud_run_v2_service_iam_member" "admin_panel_invoker"' in cloud_run_tf
+    assert 'resource "google_cloud_run_v2_service_iam_member" "mcp_admin_invokers"' in cloud_run_tf
     assert 'data "google_project" "current"' in cloud_run_tf
     assert 'name  = "PUBLIC_BASE_DOMAIN"' in cloud_run_tf
     assert 'name  = "WEB_ENGINE_PUBLIC_URL"' in cloud_run_tf
@@ -116,6 +127,11 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "demo_vpc" in cloud_run_tf
     assert "demo_deny_egress" in cloud_run_tf
     assert "vpc_access" in cloud_run_tf
+
+    secrets_tf = (INFRA_DIR / "modules" / "gcp_secrets_registry" / "main.tf").read_text(
+        encoding="utf-8"
+    )
+    assert "mcp_admin_token" not in secrets_tf
 
     storage_tf = (INFRA_DIR / "modules" / "gcp_storage" / "main.tf").read_text(encoding="utf-8")
     assert "uniform_bucket_level_access = true" in storage_tf
@@ -200,17 +216,23 @@ def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
     assert "./dist/server/entry.mjs" in web_df
 
     admin_df = (REPO_ROOT / "admin_panel" / "Dockerfile").read_text(encoding="utf-8")
-    assert "nginxinc/nginx-unprivileged" in admin_df
-    assert "USER 101" in admin_df
+    assert "node:22-alpine" in admin_df
+    assert "USER node" in admin_df
     assert "EXPOSE 8080" in admin_df
     assert "--no-web-resources-cdn" in admin_df
     assert "HEALTHCHECK" in admin_df
+    assert "/app/proxy/server.mjs" in admin_df
+    assert not (REPO_ROOT / "admin_panel" / "nginx.conf").exists()
 
-    nginx_conf = (REPO_ROOT / "admin_panel" / "nginx.conf").read_text(encoding="utf-8")
-    assert "listen 8080;" in nginx_conf
-    assert "location = /healthz" in nginx_conf
-    assert "try_files $uri $uri/ /index.html;" in nginx_conf
-    assert "no-cache, must-revalidate, max-age=0" in nginx_conf
-    assert "flutter_bootstrap" in nginx_conf
-    assert r"main\.dart" in nginx_conf
-    assert nginx_conf.index("no-cache, must-revalidate, max-age=0") < nginx_conf.index("immutable")
+    proxy_mjs = (REPO_ROOT / "admin_panel" / "proxy" / "server.mjs").read_text(
+        encoding="utf-8"
+    )
+    assert "verifyGoogleIdToken" in proxy_mjs
+    assert "MetadataOidcTokenProvider" in proxy_mjs
+    assert "demo_isolated" in proxy_mjs
+    assert "no-cache, must-revalidate, max-age=0" in proxy_mjs
+    assert "flutter_bootstrap" in proxy_mjs
+    assert "main\\.dart" in proxy_mjs
+    assert proxy_mjs.index("no-cache, must-revalidate, max-age=0") < proxy_mjs.index(
+        "immutable"
+    )

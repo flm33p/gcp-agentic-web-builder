@@ -5,8 +5,9 @@ from typing import Any
 
 from pydantic import Field, field_validator, model_validator
 
-from app.schemas.blueprint import ContextSource, SiteBlueprint
+from app.schemas.blueprint import CatalogItem, ContextSource, SiteBlueprint
 from app.schemas.common import (
+    ComparisonWinner,
     ConnectionRole,
     DecisionProvider,
     DeploymentTarget,
@@ -16,6 +17,7 @@ from app.schemas.common import (
     LocaleCode,
     ModelTier,
     PlannedSectionType,
+    RagMode,
     ReasoningEffort,
     SecretProviderKey,
     SecretStorageTarget,
@@ -28,7 +30,7 @@ from app.schemas.inference import (
     DecisionQuestionSpec,
     validate_model_and_effort,
 )
-from app.schemas.site_spec import SiteSpec
+from app.schemas.site_spec import CustomStyleTheme, SiteSpec
 
 
 class ProviderHealthStatus(StrictBaseModel):
@@ -128,10 +130,11 @@ class DuplicatePlanRequest(StrictBaseModel):
 
 
 class UpdateSiteStateRequest(StrictBaseModel):
-    """Toggle maintenance mode or assign the single root portfolio flag."""
+    """Toggle maintenance mode, root portfolio flag, or theme selector visibility."""
 
     maintenance_mode: bool | None = None
     is_root_portfolio: bool | None = None
+    show_theme_selector: bool | None = None
 
 
 class SiteStateUpdateResponse(StrictBaseModel):
@@ -177,6 +180,8 @@ class PlanSiteRequest(StrictBaseModel):
     site_title: str = Field(..., min_length=1, max_length=200)
     goal_prompt: str = Field(..., min_length=1, max_length=8000)
     preferred_theme: StyleTheme = Field(default=StyleTheme.BENTO)
+    style_id: str | None = Field(default=None, max_length=128)
+    show_theme_selector: bool = Field(default=True)
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
     supported_locales: list[LocaleCode] = Field(
         default_factory=lambda: [LocaleCode.ES, LocaleCode.EN],
@@ -583,11 +588,12 @@ class AdminSettingsPayload(StrictBaseModel):
 
 
 class AdminSettingsResponse(StrictBaseModel):
-    """Complete Control Plane configuration, named connections, secret statuses, and readiness."""
+    """Complete Control Plane configuration, named connections, secret statuses, styles, and readiness."""
 
     settings: AdminSettingsPayload
     connections: list[InferenceConnectionItem] = Field(default_factory=list)
     secrets: list[SecretStatusItem]
+    custom_styles: list[CustomStyleTheme] = Field(default_factory=list)
     readiness: CapabilityReadiness = Field(default_factory=CapabilityReadiness)
     purged_expired_keys: list[SecretProviderKey] = Field(default_factory=list)
     updated_at: datetime
@@ -599,6 +605,7 @@ class CollectionQueryResponse(StrictBaseModel):
     site_id: str
     collection_name: str
     items: list[dict[str, Any]]
+    catalog_items: list[CatalogItem] = Field(default_factory=list)
     total: int = Field(..., ge=0)
     tokens_consumed: int = Field(default=0, le=0)
 
@@ -609,6 +616,9 @@ class VisitorAIActionRequest(StrictBaseModel):
     widget_id: str = Field(..., min_length=1, max_length=128)
     locale: LocaleCode = Field(default=LocaleCode.ES)
     input_text: str = Field(..., min_length=1, max_length=100000)
+    comparison_input_text: str | None = Field(default=None, max_length=100000)
+    structured_inputs: dict[str, Any] = Field(default_factory=dict)
+    comparison_structured_inputs: dict[str, Any] = Field(default_factory=dict)
     decision_questions: list[DecisionQuestionSpec] | None = Field(default=None)
     filters: dict[str, str] = Field(default_factory=dict)
 
@@ -626,6 +636,10 @@ class VisitorAIActionResponse(StrictBaseModel):
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     decision_answers: dict[str, DecisionAnswerResult] | None = None
+    comparison_decision_answers: dict[str, DecisionAnswerResult] | None = None
+    comparison_winner: ComparisonWinner | None = None
+    rag_mode: RagMode | None = None
+    latex_source: str | None = None
     generated_text: str | None = None
     records: list[dict[str, Any]] | None = None
 

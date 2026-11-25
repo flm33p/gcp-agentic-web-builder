@@ -57,6 +57,13 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "SecretProviderKey",
         "DeploymentTarget",
         "PlannedSectionType",
+        "EvaluatorInputFieldType",
+        "EvaluatorInputField",
+        "EvaluatorInputSchema",
+        "RagMode",
+        "ComparisonWinner",
+        "CatalogItem",
+        "CustomStyleTheme",
         "SecretStatusItem",
         "UpsertSecretRequest",
         "AdminSettingsPayload",
@@ -77,6 +84,10 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
     assert not missing_schemas, f"Missing schemas in openapi.json: {missing_schemas}"
     assert "ollama_local" in components["DecisionProvider"]["enum"]
     assert components["SecretStorageTarget"]["enum"] == ["firestore_aes256_gcm"]
+    assert components["DeploymentTarget"]["enum"] == [
+        "gcp_primary",
+        "hybrid_load_balanced",
+    ]
 
     required_paths = {
         "/health",

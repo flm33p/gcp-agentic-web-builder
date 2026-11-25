@@ -1752,15 +1752,12 @@ class AdminRepository {
         urls.add('https://${customDomain.trim().toLowerCase()}');
       }
       urls.add('$webEngineUrl/sites/$siteId');
-    } else if (deploymentTarget == DeploymentTarget.cloudflareEdge ||
-        deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
+    } else if (deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
       urls.add('https://$subdomain.$baseDomain');
       if (customDomain != null && customDomain.trim().isNotEmpty) {
         urls.add('https://${customDomain.trim().toLowerCase()}');
       }
-      if (deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
-        urls.add('$webEngineUrl/sites/$siteId');
-      }
+      urls.add('$webEngineUrl/sites/$siteId');
     } else {
       urls.add('$webEngineUrl/sites/$siteId');
       if (customDomain != null && customDomain.trim().isNotEmpty) {

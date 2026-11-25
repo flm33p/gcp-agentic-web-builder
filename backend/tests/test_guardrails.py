@@ -43,7 +43,6 @@ def _setup_guarded_app(
 ) -> tuple[TestClient, FakeCreationController, dict[str, str], dict[str, str]]:
     settings = Settings(
         environment="test",
-        mcp_admin_token="guardrail-admin-token-12345",
         secret_vault_key="guardrail-master-key-32-bytes-ok!",
         gemini_api_key=None,
     )
@@ -353,7 +352,7 @@ def test_rag_prompt_isolation_and_output_secret_and_script_scrubbing() -> None:
             "sk-FakeOpenAIKey1234567890abcd "
             "ghp_FakeGitHubPat1234567890abcd "
             "Bearer FakeBearerToken123456789 "
-            "MCP_ADMIN_TOKEN=top-secret-token "
+            "ADMIN_TOKEN=top-secret-token "
             "123456789:AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPQQR "
             "<script>alert(1)</script><iframe src='https://evil.example'></iframe>"
             "<a href='javascript:alert(1)'>x</a> Fin."
@@ -405,7 +404,7 @@ def test_control_plane_structured_harness_repair_and_untrusted_source_isolation(
     assert "<system>" not in inner
     assert "<|system|>" not in inner
 
-    settings = Settings(environment="test", mcp_admin_token="h-token", gemini_api_key="h-key")
+    settings = Settings(environment="test", gemini_api_key="h-key")
     gateway = DualInferenceGateway(settings)
     seen_reqs: list[GenerativeSynthesisRequest] = []
     responses: list[str] = []

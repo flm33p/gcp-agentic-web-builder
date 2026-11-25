@@ -7,11 +7,13 @@ from pydantic import Field, model_validator
 from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
+    EvaluatorInputFieldType,
     GenerativeProvider,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
     ModelTier,
+    RagMode,
     ReasoningEffort,
     SemaphoreLevel,
     StrictBaseModel,
@@ -174,6 +176,37 @@ class FallbackPolicy(StrictBaseModel):
     )
 
 
+class EvaluatorInputField(StrictBaseModel):
+    """Adaptive domain input field rendered by the System 1 Evaluator."""
+
+    field_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+    field_type: EvaluatorInputFieldType = Field(default=EvaluatorInputFieldType.TEXTAREA)
+    label_es: str = Field(..., min_length=1, max_length=200)
+    label_en: str = Field(..., min_length=1, max_length=200)
+    placeholder_es: str = Field(default="", max_length=500)
+    placeholder_en: str = Field(default="", max_length=500)
+    required: bool = Field(default=True)
+    options: list[str] = Field(default_factory=list)
+    min_value: float | None = Field(default=None)
+    max_value: float | None = Field(default=None)
+    unit: str | None = Field(default=None, max_length=32)
+
+
+class EvaluatorInputSchema(StrictBaseModel):
+    """Domain-specific input schema and optional A/B comparison config for System 1."""
+
+    fields: list[EvaluatorInputField] = Field(default_factory=list)
+    supports_comparison: bool = Field(default=False)
+    comparison_label_a_es: str = Field(default="Opción A", max_length=120)
+    comparison_label_a_en: str = Field(default="Option A", max_length=120)
+    comparison_label_b_es: str = Field(default="Opción B", max_length=120)
+    comparison_label_b_en: str = Field(default="Option B", max_length=120)
+    example_input_es: str = Field(default="", max_length=2000)
+    example_input_en: str = Field(default="", max_length=2000)
+    submit_label_es: str = Field(default="Evaluar", max_length=120)
+    submit_label_en: str = Field(default="Evaluate", max_length=120)
+
+
 class DecisionQuestionSpec(StrictBaseModel):
     """Structured decision question compatible with gemini-decision-1, Clef, and Jev."""
 
@@ -183,6 +216,8 @@ class DecisionQuestionSpec(StrictBaseModel):
         max_length=64,
         pattern=r"^[a-zA-Z0-9_-]+$",
     )
+    title_es: str | None = Field(default=None, max_length=200)
+    title_en: str | None = Field(default=None, max_length=200)
     type: DecisionQuestionType = Field(
         ...,
         description="Question mode: noul (boolean), choice (single-select), score (rubric).",
@@ -248,6 +283,9 @@ class InferenceBinding(StrictBaseModel):
     )
     system_instructions: str | None = Field(default=None, max_length=4000)
     decision_questions: list[DecisionQuestionSpec] = Field(default_factory=list)
+    evaluator_input_schema: EvaluatorInputSchema | None = Field(default=None)
+    rag_mode: RagMode = Field(default=RagMode.MARKDOWN_ASSISTANT)
+    latex_pdf_mode: bool = Field(default=False)
     rag_collection: str | None = Field(default=None, max_length=128)
     top_k: int = Field(default=4, ge=1, le=20)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
@@ -258,7 +296,12 @@ class InferenceBinding(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_binding_effort(self) -> "InferenceBinding":
-        """Ensure generative widget binding uses a valid effort for its selected model."""
+        """Ensure generative widget binding uses a valid effort and synced RAG/LaTeX flags."""
+        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
+            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
+        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
+            object.__setattr__(self, "latex_pdf_mode", True)
+
         if (
             self.reasoning_effort is not None
             and self.engine_type

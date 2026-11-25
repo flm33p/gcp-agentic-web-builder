@@ -181,7 +181,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   PlanSiteResponse? get lastPlanResponse => _lastPlanResponse;
 
   bool get requiresSubdomain =>
-      _deploymentTarget == DeploymentTarget.cloudflareEdge ||
       _deploymentTarget == DeploymentTarget.hybridLoadBalanced;
 
   String get publicBaseDomain =>

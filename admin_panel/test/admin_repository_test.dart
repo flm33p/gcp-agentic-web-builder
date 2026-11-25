@@ -18,7 +18,7 @@ void main() {
       authService.signIn(
         backendBaseUrl: 'https://api.example.test',
         bearerToken: 'secret-admin-token',
-        provider: AdminAuthProvider.firebaseGoogleOAuth,
+        provider: AdminAuthProvider.googleOidc,
         adminEmail: 'admin@example.test',
       );
     });

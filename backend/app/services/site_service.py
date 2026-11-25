@@ -444,9 +444,20 @@ def _sanitize_legacy_binding_dict(raw: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _migrate_legacy_deployment_target(value: Any) -> Any:
+    """Map retired deployment_target values ('cloudflare_edge') to hybrid_load_balanced."""
+    if isinstance(value, str) and value.strip().lower() == "cloudflare_edge":
+        return DeploymentTarget.HYBRID_LOAD_BALANCED.value
+    return value
+
+
 def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteBlueprint docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteBlueprint.model_fields}
+    if "deployment_target" in cleaned:
+        cleaned["deployment_target"] = _migrate_legacy_deployment_target(
+            cleaned["deployment_target"]
+        )
     raw_sections = cleaned.get("sections")
     if isinstance(raw_sections, list):
         migrated_sections: list[dict[str, Any]] = []
@@ -476,6 +487,10 @@ def _sanitize_legacy_blueprint_dict(raw: dict[str, Any]) -> dict[str, Any]:
 def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
     """Migrate older Firestore SiteSpec docs safely under Pydantic extra='forbid'."""
     cleaned = {k: v for k, v in raw.items() if k in SiteSpec.model_fields}
+    if "deployment_target" in cleaned:
+        cleaned["deployment_target"] = _migrate_legacy_deployment_target(
+            cleaned["deployment_target"]
+        )
     raw_bindings = cleaned.get("inference_bindings")
     if isinstance(raw_bindings, list):
         cleaned["inference_bindings"] = [
@@ -485,9 +500,14 @@ def _sanitize_legacy_site_spec_dict(raw: dict[str, Any]) -> dict[str, Any]:
         ]
     raw_export = cleaned.get("export_config")
     if isinstance(raw_export, dict):
-        cleaned["export_config"] = {
+        export_clean = {
             k: v for k, v in raw_export.items() if k in ExportConfig.model_fields
         }
+        if "deployment_target" in export_clean:
+            export_clean["deployment_target"] = _migrate_legacy_deployment_target(
+                export_clean["deployment_target"]
+            )
+        cleaned["export_config"] = export_clean
     return cleaned
 
 
@@ -607,21 +627,12 @@ class SiteService:
                 urls.append(f"https://{clean_custom}")
             if web_engine_url:
                 urls.append(f"{web_engine_url}/sites/{site_id}")
-        elif deployment_target in {
-            DeploymentTarget.CLOUDFLARE_EDGE,
-            DeploymentTarget.HYBRID_LOAD_BALANCED,
-        }:
+        elif deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED:
             if base_domain:
                 urls.append(f"https://{subdomain}.{base_domain}")
             if clean_custom:
                 urls.append(f"https://{clean_custom}")
-            if web_engine_url and (
-                deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED
-                or (
-                    deployment_target == DeploymentTarget.CLOUDFLARE_EDGE
-                    and not base_domain
-                )
-            ):
+            if web_engine_url:
                 urls.append(f"{web_engine_url}/sites/{site_id}")
         else:
             if web_engine_url:
@@ -1104,6 +1115,11 @@ class SiteService:
             else body.is_root_portfolio
         )
         new_target = spec.deployment_target
+        new_show_theme_selector = (
+            spec.show_theme_selector
+            if body.show_theme_selector is None
+            else body.show_theme_selector
+        )
 
         if body.is_root_portfolio is True:
             for other_id, other_spec in list(self.registry.specs.items()):
@@ -1135,6 +1151,7 @@ class SiteService:
                 update={
                     "is_root_portfolio": new_is_root,
                     "maintenance_mode": new_maintenance,
+                    "show_theme_selector": new_show_theme_selector,
                     "deployment_target": new_target,
                     "export_config": spec.export_config.model_copy(
                         update={"deployment_target": new_target}
@@ -1837,6 +1854,9 @@ class SiteService:
                         binding_id=w.binding_id,
                         collection_name=w.collection_name,
                         props=props,
+                        evaluator_input_schema=w.evaluator_input_schema,
+                        rag_mode=w.rag_mode,
+                        latex_pdf_mode=w.latex_pdf_mode,
                         sandbox_iframe=sandbox_cfg,
                     )
                 )
@@ -1847,6 +1867,7 @@ class SiteService:
                     order=idx,
                     title_i18n={"es": sec_title_es, "en": sec_title_en},
                     layout_variant=sec.layout_variant,
+                    slot_ids=list(sec.slot_ids),
                     components=comp_specs,
                 )
             )
@@ -1889,14 +1910,17 @@ class SiteService:
                 maintenance_mode=preserved_maintenance,
                 supported_locales=bp.supported_locales,
                 default_locale=bp.default_locale,
+                show_theme_selector=bp.show_theme_selector,
                 design_tokens=DesignTokens(
                     theme=bp.recommended_theme,
+                    style_id=bp.style_id,
                     primary_color=primary,
                     accent_color=accent,
                     background_color=bg,
                     surface_color=surface,
                 ),
                 pages=pages,
+                sources=list(bp.sources),
                 collections=bp.collections,
                 rag_indexes=bp.rag_indexes,
                 inference_bindings=updated_bindings,

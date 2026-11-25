@@ -14,7 +14,7 @@ class AuthViewModel extends ChangeNotifier {
   final AuthService _authService;
   final AdminApiClient? _apiClient;
 
-  AdminAuthProvider _selectedProvider = AdminAuthProvider.bearerToken;
+  AdminAuthProvider _selectedProvider = AdminAuthProvider.googleOidc;
   String? _errorMessage;
   bool _isConnecting = false;
 
@@ -42,26 +42,28 @@ class AuthViewModel extends ChangeNotifier {
     try {
       final String trimmedUrl = backendBaseUrl.trim();
       final String cleanUrl = trimmedUrl.isEmpty
-          ? AuthService.detectDefaultBackendBaseUrl()
+          ? ''
           : (trimmedUrl.endsWith('/')
               ? trimmedUrl.substring(0, trimmedUrl.length - 1)
               : trimmedUrl);
-      final Uri? parsedUri = Uri.tryParse(cleanUrl);
-      if (parsedUri == null ||
-          !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
-          parsedUri.host.isEmpty) {
-        throw ArgumentError(
-          'La URL del backend debe comenzar por http:// o https://',
-        );
+      if (cleanUrl.isNotEmpty) {
+        final Uri? parsedUri = Uri.tryParse(cleanUrl);
+        if (parsedUri == null ||
+            !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
+            parsedUri.host.isEmpty) {
+          throw ArgumentError(
+            'La URL del backend debe comenzar por http:// o https:// (o quedar vacía para same-origin).',
+          );
+        }
       }
       final String cleanToken = bearerToken.trim();
-      if (cleanToken.isEmpty) {
+      if (!AuthService.isLocalBackendUrl(cleanUrl) && cleanToken.isEmpty) {
         throw ArgumentError(
-          'Debes indicar el MCP_ADMIN_TOKEN / Bearer Token.',
+          'Debes indicar un Google OIDC ID Token válido para autenticar el Control Plane.',
         );
       }
       if (_apiClient != null) {
-        await _apiClient.fetchHealth(cleanUrl);
+        await _apiClient.fetchHealth(cleanUrl, bearerToken: cleanToken);
         await _apiClient.getAdminSettings(
           baseUrl: cleanUrl,
           bearerToken: cleanToken,
@@ -71,7 +73,9 @@ class AuthViewModel extends ChangeNotifier {
       _authService.signIn(
         backendBaseUrl: cleanUrl,
         bearerToken: cleanToken,
-        provider: _selectedProvider,
+        provider: AuthService.isLocalBackendUrl(cleanUrl) && cleanToken.isEmpty
+            ? AdminAuthProvider.localDev
+            : _selectedProvider,
         adminEmail: adminEmail,
         oauthJwt: oauthJwt,
       );
@@ -81,7 +85,7 @@ class AuthViewModel extends ChangeNotifier {
       return false;
     } catch (err) {
       _errorMessage =
-          'No se pudo conectar con FastAPI: $err. Verifica la URL del backend y el MCP_ADMIN_TOKEN.';
+          'No se pudo conectar con el Control Plane: $err. Verifica la sesión OIDC o la URL del proxy.';
       return false;
     } finally {
       _isConnecting = false;

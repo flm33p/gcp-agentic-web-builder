@@ -115,7 +115,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   String _deploymentTargetLabel(DeploymentTarget target) {
     return switch (target) {
       DeploymentTarget.gcpPrimary => 'GCP Primary (Cloud Run /sites/<id>)',
-      DeploymentTarget.cloudflareEdge => 'Cloudflare Edge (Workers Wildcard)',
       DeploymentTarget.hybridLoadBalanced =>
         'Load Balancer Híbrido (GCP + Cloudflare)',
     };

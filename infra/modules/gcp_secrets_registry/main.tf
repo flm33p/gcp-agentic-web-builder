@@ -33,16 +33,6 @@ resource "google_artifact_registry_repository_iam_member" "github_cd_writer" {
   member     = "serviceAccount:${var.github_sa_email}"
 }
 
-resource "google_secret_manager_secret" "mcp_admin_token" {
-  project   = var.project_id
-  secret_id = "${var.project_prefix}-mcp-admin-token"
-  labels    = var.labels
-
-  replication {
-    auto {}
-  }
-}
-
 resource "google_secret_manager_secret" "secret_vault_key" {
   project   = var.project_id
   secret_id = "${var.project_prefix}-secret-vault-key"
@@ -51,13 +41,6 @@ resource "google_secret_manager_secret" "secret_vault_key" {
   replication {
     auto {}
   }
-}
-
-resource "google_secret_manager_secret_iam_member" "backend_mcp_token_accessor" {
-  project   = var.project_id
-  secret_id = google_secret_manager_secret.mcp_admin_token.secret_id
-  role      = "roles/secretmanager.secretAccessor"
-  member    = "serviceAccount:${var.backend_sa_email}"
 }
 
 resource "google_secret_manager_secret_iam_member" "backend_vault_key_accessor" {

@@ -1,4 +1,4 @@
-"""Control Plane Admin endpoints protected by Bearer authentication."""
+"""Control Plane Admin endpoints protected by Google OIDC / Cloud Run IAM authentication."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.api.v1.dependencies import (
     get_sync_service,
     get_telegram_notifier,
 )
-from app.core.security import verify_admin_bearer_token, verify_admin_or_scheduler_token
+from app.core.security import verify_admin_oidc_token, verify_admin_or_scheduler_oidc_token
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
@@ -54,13 +54,13 @@ from app.services.telegram_service import TelegramNotifier
 router = APIRouter(
     prefix="/admin",
     tags=["Control Plane (Admin)"],
-    dependencies=[Depends(verify_admin_bearer_token)],
+    dependencies=[Depends(verify_admin_oidc_token)],
 )
 
 sync_router = APIRouter(
     prefix="/admin",
     tags=["Control Plane (Admin)"],
-    dependencies=[Depends(verify_admin_or_scheduler_token)],
+    dependencies=[Depends(verify_admin_or_scheduler_oidc_token)],
 )
 
 

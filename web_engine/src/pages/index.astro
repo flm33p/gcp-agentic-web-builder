@@ -3,6 +3,7 @@ import SiteLayout from "../layouts/SiteLayout.astro";
 import { MaintenanceScreen } from "../components/islands/MaintenanceScreen.tsx";
 import { SiteExperience } from "../components/islands/SiteExperience.tsx";
 import { DataPlaneClient, isProductionRuntime } from "../lib/api-client.ts";
+import { buildBackendAuthHeaders } from "../lib/gcp-oidc.ts";
 import { pickLocalizedText, t } from "../lib/i18n.ts";
 import { STYLES_REFERO_PRESETS } from "../lib/styles-refero.ts";
 import { resolveTenantFromRequest } from "../lib/tenant.ts";
@@ -34,10 +35,8 @@ const ssrBackendBaseUrl =
 
 const publicApiBaseUrl =
   runtimeEnv?.PUBLIC_API_BASE_URL ||
-  runtimeEnv?.BACKEND_API_URL ||
   import.meta.env.PUBLIC_API_BASE_URL ||
-  import.meta.env.BACKEND_API_URL ||
-  "http://localhost:8080";
+  "";
 
 const cdnBaseUrl =
   runtimeEnv?.PUBLIC_CDN_BASE_URL || import.meta.env.PUBLIC_CDN_BASE_URL;
@@ -59,6 +58,7 @@ const tenant = resolveTenantFromRequest(
 const client = new DataPlaneClient({
   baseUrl: ssrBackendBaseUrl,
   allowFallback: !isProductionRuntime(),
+  authHeadersProvider: () => buildBackendAuthHeaders(ssrBackendBaseUrl),
 });
 
 const resolveParams =

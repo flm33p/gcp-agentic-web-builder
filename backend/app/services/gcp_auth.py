@@ -158,7 +158,7 @@ def _rsa_public_key_from_jwk(jwk: dict[str, Any]) -> rsa.RSAPublicKey:
 
 
 class GoogleOidcTokenVerifier:
-    """Verifies RS256 Google OIDC ID tokens issued for Cloud Scheduler invocations."""
+    """Verifies RS256 Google OIDC ID tokens issued for Cloud Run, Studio, MCP, and Scheduler."""
 
     _ALLOWED_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
 
@@ -217,18 +217,18 @@ class GoogleOidcTokenVerifier:
         self._jwks_expires_at = now + timedelta(seconds=3600)
         return keys
 
-    async def verify_scheduler_id_token(
+    async def verify_google_id_token(
         self,
         token: str,
         *,
-        expected_email: str,
+        allowed_emails: set[str],
         expected_audiences: set[str],
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Verify RS256 signature, issuer, expiry, audience, and Cloud Scheduler SA email."""
+        """Verify RS256 signature, issuer, expiry, audience, and authorized email."""
         parts = token.split(".")
         if len(parts) != 3:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
         header_b64, payload_b64, sig_b64 = parts
 
         try:
@@ -236,14 +236,14 @@ class GoogleOidcTokenVerifier:
             claims = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
             signature = _b64url_decode(sig_b64)
         except (ValueError, UnicodeDecodeError) as exc:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.") from exc
+            raise UnauthorizedAdminError("Invalid Google OIDC token.") from exc
 
         if not isinstance(header, dict) or not isinstance(claims, dict):
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         kid = str(header.get("kid") or "").strip()
         if header.get("alg") != "RS256" or not kid:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         jwks = await self._fetch_jwks()
         public_key = jwks.get(kid)
@@ -251,7 +251,7 @@ class GoogleOidcTokenVerifier:
             jwks = await self._fetch_jwks(force_refresh=True)
             public_key = jwks.get(kid)
         if public_key is None:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
         try:
@@ -262,22 +262,22 @@ class GoogleOidcTokenVerifier:
                 hashes.SHA256(),
             )
         except (InvalidSignature, ValueError) as exc:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.") from exc
+            raise UnauthorizedAdminError("Invalid Google OIDC token.") from exc
 
         now_ts = (now or datetime.now(UTC)).timestamp()
         issuer = str(claims.get("iss") or "").strip()
         if issuer not in self._ALLOWED_ISSUERS:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         raw_exp = claims.get("exp")
         if not isinstance(raw_exp, (int, float)) or float(raw_exp) <= now_ts - 30:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         raw_iat = claims.get("iat")
         if raw_iat is not None and (
             not isinstance(raw_iat, (int, float)) or float(raw_iat) > now_ts + 30
         ):
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         raw_verified = claims.get("email_verified")
         email_verified = (
@@ -285,17 +285,33 @@ class GoogleOidcTokenVerifier:
             or (isinstance(raw_verified, str) and raw_verified.strip().lower() == "true")
         )
         token_email = str(claims.get("email") or "").strip().lower()
-        target_email = expected_email.strip().lower()
-        if (
-            not email_verified
-            or not target_email
-            or not hmac.compare_digest(token_email, target_email)
-        ):
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+        normalized_emails = {e.strip().lower() for e in allowed_emails if e and e.strip()}
+        email_matched = any(
+            hmac.compare_digest(token_email, allowed_email)
+            for allowed_email in normalized_emails
+        )
+        if not email_verified or not token_email or not email_matched:
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
-        normalized_audiences = {a.strip().rstrip("/") for a in expected_audiences if a.strip()}
+        normalized_audiences = {a.strip().rstrip("/") for a in expected_audiences if a and a.strip()}
         token_aud = str(claims.get("aud") or "").strip().rstrip("/")
-        if not token_aud or token_aud not in normalized_audiences:
-            raise UnauthorizedAdminError("Invalid Google OIDC Scheduler token.")
+        if not token_aud or (normalized_audiences and token_aud not in normalized_audiences):
+            raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         return claims
+
+    async def verify_scheduler_id_token(
+        self,
+        token: str,
+        *,
+        expected_email: str,
+        expected_audiences: set[str],
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Verify RS256 signature, issuer, expiry, audience, and Cloud Scheduler SA email."""
+        return await self.verify_google_id_token(
+            token,
+            allowed_emails={expected_email.strip().lower()} if expected_email else set(),
+            expected_audiences=expected_audiences,
+            now=now,
+        )

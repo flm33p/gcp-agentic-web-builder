@@ -161,7 +161,6 @@ class DeploymentTarget(StrEnum):
     """Target hosting & edge routing strategy per site or platform."""
 
     GCP_PRIMARY = "gcp_primary"
-    CLOUDFLARE_EDGE = "cloudflare_edge"
     HYBRID_LOAD_BALANCED = "hybrid_load_balanced"
 
 
@@ -173,4 +172,29 @@ class PlannedSectionType(StrEnum):
     RAG_ASSISTANT = "rag_assistant"
     MEDIA_GALLERY = "media_gallery"
     SANDBOX_HTML = "sandbox_html"
+
+
+class EvaluatorInputFieldType(StrEnum):
+    """Adaptive domain input field types rendered by the System 1 Evaluator."""
+
+    TEXT = "text"
+    TEXTAREA = "textarea"
+    NUMBER = "number"
+    SELECT = "select"
+    BOOLEAN = "boolean"
+
+
+class RagMode(StrEnum):
+    """Presentation and output modes for System 2 RAG Assistant widgets."""
+
+    MARKDOWN_ASSISTANT = "markdown_assistant"
+    LATEX_DOCUMENT = "latex_document"
+
+
+class ComparisonWinner(StrEnum):
+    """Outcome of an A/B System 1 comparison evaluation."""
+
+    A = "a"
+    B = "b"
+    TIE = "tie"
 

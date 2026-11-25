@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 
 /// Supported authentication providers for the private Admin SPA.
 enum AdminAuthProvider {
-  firebaseGoogleOAuth('firebase_google_oauth', 'Firebase Auth / Google OAuth JWT'),
-  bearerToken('bearer_token', 'Control Plane Bearer Token');
+  googleOidc('google_oidc', 'Google Identity OIDC (studio.)'),
+  localDev('local_dev', 'Desarrollo Local');
 
   const AdminAuthProvider(this.id, this.label);
   final String id;
@@ -115,12 +115,24 @@ class AuthService extends ChangeNotifier {
   static String _normalizeBaseUrl(String raw) {
     final String trimmed = raw.trim();
     if (trimmed.isEmpty) {
-      return detectDefaultBackendBaseUrl();
+      return '';
     }
     return trimmed.endsWith('/') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
   }
 
-  /// Validates and decodes an OAuth / Firebase JWT payload claims if present.
+  static bool isLocalBackendUrl(String cleanUrl) {
+    if (cleanUrl.isEmpty) {
+      return false;
+    }
+    final Uri? parsed = Uri.tryParse(cleanUrl);
+    if (parsed == null) {
+      return false;
+    }
+    final String host = parsed.host.toLowerCase();
+    return host == 'localhost' || host == '127.0.0.1';
+  }
+
+  /// Validates and decodes an OAuth / Google OIDC JWT payload claims if present.
   static Map<String, dynamic>? decodeJwtClaims(String jwt) {
     final List<String> parts = jwt.trim().split('.');
     if (parts.length != 3) {
@@ -139,7 +151,7 @@ class AuthService extends ChangeNotifier {
     return null;
   }
 
-  /// Signs in using OAuth JWT (Firebase Auth / Google Identity) + Control Plane Bearer token.
+  /// Signs in using Google Identity OIDC ID Token (studio.) or local development session.
   void signIn({
     required String backendBaseUrl,
     required String bearerToken,
@@ -149,21 +161,27 @@ class AuthService extends ChangeNotifier {
     bool demoMode = false,
   }) {
     final String cleanUrl = _normalizeBaseUrl(backendBaseUrl);
-    final Uri? parsedUri = Uri.tryParse(cleanUrl);
-    if (parsedUri == null ||
-        !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
-        parsedUri.host.isEmpty) {
-      throw ArgumentError('La URL del backend debe comenzar por http:// o https://');
+    if (cleanUrl.isNotEmpty) {
+      final Uri? parsedUri = Uri.tryParse(cleanUrl);
+      if (parsedUri == null ||
+          !(parsedUri.isScheme('http') || parsedUri.isScheme('https')) ||
+          parsedUri.host.isEmpty) {
+        throw ArgumentError('La URL del backend debe comenzar por http:// o https://');
+      }
     }
     final String cleanToken = bearerToken.trim();
-    if (!demoMode && cleanToken.isEmpty) {
-      throw ArgumentError('Debes indicar el MCP_ADMIN_TOKEN / Bearer Token.');
+    if (!demoMode && !isLocalBackendUrl(cleanUrl) && cleanToken.isEmpty) {
+      throw ArgumentError(
+        'Debes indicar un Google OIDC ID Token válido para autenticar el Control Plane.',
+      );
     }
 
     String resolvedEmail = adminEmail.trim().isEmpty ? 'admin@tudominio.com' : adminEmail.trim();
     String resolvedName = 'Platform Admin';
-    final String? trimmedJwt = oauthJwt?.trim();
-    if (provider == AdminAuthProvider.firebaseGoogleOAuth &&
+    final String? trimmedJwt = (oauthJwt != null && oauthJwt.trim().isNotEmpty)
+        ? oauthJwt.trim()
+        : (cleanToken.split('.').length == 3 ? cleanToken : null);
+    if (provider == AdminAuthProvider.googleOidc &&
         trimmedJwt != null &&
         trimmedJwt.isNotEmpty) {
       final Map<String, dynamic>? claims = decodeJwtClaims(trimmedJwt);
@@ -183,7 +201,7 @@ class AuthService extends ChangeNotifier {
       displayName: resolvedName,
       provider: provider,
       backendBaseUrl: cleanUrl,
-      bearerToken: cleanToken.isEmpty ? 'demo-admin-token' : cleanToken,
+      bearerToken: cleanToken,
       oauthJwt: (trimmedJwt != null && trimmedJwt.isNotEmpty) ? trimmedJwt : null,
       demoMode: demoMode,
       authenticatedAt: DateTime.now().toUtc(),
@@ -195,8 +213,8 @@ class AuthService extends ChangeNotifier {
   void signInDemo({String backendBaseUrl = 'http://localhost:8080'}) {
     signIn(
       backendBaseUrl: backendBaseUrl,
-      bearerToken: 'dev-mcp-admin-token',
-      provider: AdminAuthProvider.bearerToken,
+      bearerToken: '',
+      provider: AdminAuthProvider.localDev,
       adminEmail: 'architect@gcp-web-engine.dev',
       demoMode: true,
     );

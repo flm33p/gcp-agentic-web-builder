@@ -15,7 +15,6 @@ from app.schemas.common import (
 
 _FORBIDDEN_PROD_SECRETS: frozenset[str] = frozenset(
     {
-        "dev-mcp-admin-token",  # nosec B105
         "dev-secret-vault-master-key",  # nosec B105
     }
 )
@@ -34,7 +33,6 @@ class Settings(BaseSettings):
     environment: str = Field(default="development")
     port: int = Field(default=8080, ge=1, le=65535)
     log_level: str = Field(default="INFO")
-    mcp_admin_token: str = Field(default="dev-mcp-admin-token", repr=False)
     secret_vault_key: str = Field(default="dev-secret-vault-master-key", repr=False)
 
     # Google Cloud Platform (Free Tier / Serverless)
@@ -54,6 +52,12 @@ class Settings(BaseSettings):
     iam_credentials_base_url: str = Field(default="https://iamcredentials.googleapis.com")
     scheduler_service_account_email: str | None = Field(default=None)
     scheduler_oidc_audience: str | None = Field(default=None)
+    admin_panel_service_account_email: str | None = Field(default=None)
+    web_engine_service_account_email: str | None = Field(default=None)
+    admin_allowed_emails: str = Field(default="")
+    google_oauth_client_id: str | None = Field(default=None)
+    backend_oidc_audience: str | None = Field(default=None)
+    require_oidc_auth: bool = Field(default=False)
     google_oidc_certs_url: str = Field(
         default="https://www.googleapis.com/oauth2/v3/certs"
     )
@@ -128,32 +132,51 @@ class Settings(BaseSettings):
 
     request_timeout_seconds: float = Field(default=50.0, ge=1.0, le=300.0)
 
-    @model_validator(mode="after")
-    def validate_production_secrets(self) -> "Settings":
-        """Fail closed when running in production/Cloud Run with default or weak secrets."""
-        is_prod = self.environment.strip().lower() in {
+    @property
+    def is_production_runtime(self) -> bool:
+        """Return True when running in production/staging or inside Cloud Run."""
+        return self.environment.strip().lower() in {
             "prod",
             "production",
             "staging",
         } or bool(os.environ.get("K_SERVICE"))
-        if not is_prod:
+
+    @property
+    def allowed_admin_emails_set(self) -> frozenset[str]:
+        """Parse comma/whitespace-separated ADMIN_ALLOWED_EMAILS into normalized set."""
+        raw = self.admin_allowed_emails.replace(";", ",").replace(" ", ",")
+        return frozenset(
+            item.strip().lower() for item in raw.split(",") if item.strip()
+        )
+
+    @property
+    def oidc_enforcement_enabled(self) -> bool:
+        """Return True when Control Plane endpoints must enforce Google OIDC ID tokens."""
+        return bool(
+            self.is_production_runtime
+            or self.require_oidc_auth
+            or (self.admin_panel_service_account_email or "").strip()
+            or self.allowed_admin_emails_set
+            or (self.scheduler_service_account_email or "").strip()
+        )
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Fail closed when running in production/Cloud Run with default or weak secrets."""
+        if not self.is_production_runtime:
             return self
 
-        for field_name, value in (
-            ("MCP_ADMIN_TOKEN", self.mcp_admin_token),
-            ("SECRET_VAULT_KEY", self.secret_vault_key),
+        cleaned = (self.secret_vault_key or "").strip()
+        lowered = cleaned.lower()
+        if (
+            len(cleaned) < 16
+            or lowered in _FORBIDDEN_PROD_SECRETS
+            or lowered.startswith(("replace-with-", "changeme"))
         ):
-            cleaned = (value or "").strip()
-            lowered = cleaned.lower()
-            if (
-                len(cleaned) < 16
-                or lowered in _FORBIDDEN_PROD_SECRETS
-                or lowered.startswith(("replace-with-", "changeme"))
-            ):
-                raise ValueError(
-                    f"{field_name} must be configured with a non-default secret "
-                    "(>=16 chars) when running in production or Cloud Run."
-                )
+            raise ValueError(
+                "SECRET_VAULT_KEY must be configured with a non-default secret "
+                "(>=16 chars) when running in production or Cloud Run."
+            )
         return self
 
     def resolve_gemini_model(

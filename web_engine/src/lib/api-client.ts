@@ -48,6 +48,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "bento",
       primary_color: "#2563EB",
@@ -58,6 +59,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       font_body: "Inter",
       border_radius_px: 16,
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -122,6 +124,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         ],
       },
     ],
+    sources: [],
     collections: [
       {
         collection_name: "projects",
@@ -255,6 +258,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "terminal",
       primary_color: "#22C55E",
@@ -265,6 +269,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       font_body: "JetBrains Mono",
       border_radius_px: 4,
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -358,6 +363,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         ],
       },
     ],
+    sources: [],
     collections: [
       {
         collection_name: "projects",
@@ -462,6 +468,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "brutalist",
       primary_color: "#EF4444",
@@ -472,6 +479,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       font_body: "Inter",
       border_radius_px: 0,
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -516,6 +524,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         ],
       },
     ],
+    sources: [],
     collections: [],
     rag_indexes: [],
     inference_bindings: [
@@ -595,6 +604,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "minimal",
       primary_color: "#18181B",
@@ -605,6 +615,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       font_body: "Inter",
       border_radius_px: 8,
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -645,6 +656,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
         ],
       },
     ],
+    sources: [],
     collections: [
       {
         collection_name: "news",
@@ -783,18 +795,36 @@ export class DataPlaneClient {
   private readonly baseUrl: string;
   private readonly allowFallback: boolean;
   private readonly fetchImpl: typeof fetch;
+  private readonly authHeadersProvider?: () => Promise<Record<string, string>>;
 
   constructor(options?: {
     baseUrl?: string;
     allowFallback?: boolean;
     fetchImpl?: typeof fetch;
+    authHeadersProvider?: () => Promise<Record<string, string>>;
   }) {
-    this.baseUrl = (options?.baseUrl ?? "http://localhost:8080").replace(
-      /\/+$/,
-      "",
-    );
+    const rawBase = options?.baseUrl === undefined ? "http://localhost:8080" : options.baseUrl;
+    this.baseUrl = rawBase.trim().replace(/\/+$/, "");
     this.allowFallback = options?.allowFallback ?? !isProductionRuntime();
     this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.authHeadersProvider = options?.authHeadersProvider;
+  }
+
+  private buildUrl(dataPlanePath: string): string {
+    const cleanPath = dataPlanePath.startsWith("/") ? dataPlanePath : `/${dataPlanePath}`;
+    if (!this.baseUrl) {
+      return `/api${cleanPath}`;
+    }
+    return `${this.baseUrl}/api/v1${cleanPath}`;
+  }
+
+  private async buildHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+    const authHeaders = this.authHeadersProvider ? await this.authHeadersProvider() : {};
+    return {
+      Accept: "application/json",
+      ...authHeaders,
+      ...(extra ?? {}),
+    };
   }
 
   async resolvePublicSite(query: {
@@ -813,11 +843,10 @@ export class DataPlaneClient {
       params.set("root", "true");
     }
 
-    const url = `${this.baseUrl}/api/v1/sites/resolve?${params.toString()}`;
+    const url = this.buildUrl(`/sites/resolve?${params.toString()}`);
     try {
-      const resp = await this.fetchImpl(url, {
-        headers: { Accept: "application/json" },
-      });
+      const headers = await this.buildHeaders();
+      const resp = await this.fetchImpl(url, { headers });
       if (resp.ok) {
         return (await resp.json()) as ResolveSiteResponse;
       }
@@ -888,11 +917,10 @@ export class DataPlaneClient {
   }
 
   async fetchSiteSpec(siteId: string): Promise<SiteSpec | null> {
-    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/spec`;
+    const url = this.buildUrl(`/sites/${encodeURIComponent(siteId)}/spec`);
     try {
-      const resp = await this.fetchImpl(url, {
-        headers: { Accept: "application/json" },
-      });
+      const headers = await this.buildHeaders();
+      const resp = await this.fetchImpl(url, { headers });
       if (resp.ok) {
         return (await resp.json()) as SiteSpec;
       }
@@ -916,12 +944,13 @@ export class DataPlaneClient {
     if (options?.tag) params.set("tag", options.tag);
     if (options?.limit) params.set("limit", String(options.limit));
     const qs = params.toString();
-    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/collections/${encodeURIComponent(collectionName)}${qs ? `?${qs}` : ""}`;
+    const url = this.buildUrl(
+      `/sites/${encodeURIComponent(siteId)}/collections/${encodeURIComponent(collectionName)}${qs ? `?${qs}` : ""}`,
+    );
 
     try {
-      const resp = await this.fetchImpl(url, {
-        headers: { Accept: "application/json" },
-      });
+      const headers = await this.buildHeaders();
+      const resp = await this.fetchImpl(url, { headers });
       if (resp.ok) {
         return (await resp.json()) as CollectionQueryResponse;
       }
@@ -967,14 +996,14 @@ export class DataPlaneClient {
     siteId: string,
     payload: VisitorAIActionRequest,
   ): Promise<VisitorAIActionResponse> {
-    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/ai-action`;
+    const url = this.buildUrl(`/sites/${encodeURIComponent(siteId)}/ai-action`);
     try {
+      const headers = await this.buildHeaders({
+        "Content-Type": "application/json",
+      });
       const resp = await this.fetchImpl(url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        headers,
         body: JSON.stringify(payload),
       });
       if (resp.ok) {

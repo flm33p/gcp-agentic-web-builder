@@ -30,6 +30,11 @@ import {
   isProductionRuntime,
   resolveMediaCdnUrl,
 } from "../src/lib/api-client.ts";
+import {
+  buildBackendAuthHeaders,
+  clearOidcTokenCache,
+  proxyDataPlaneRequest,
+} from "../src/lib/gcp-oidc.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
 import {
   buildSandboxSrcDoc,
@@ -105,6 +110,9 @@ Deno.test("OpenAPI 3.1 contract parity between backend/openapi.json and web_engi
 
   const openApiThemes = schema.components.schemas.StyleTheme.enum ?? [];
   assert.deepEqual([...openApiThemes].sort(), [...ALL_STYLE_THEMES].sort());
+
+  const deploymentTargets = schema.components.schemas.DeploymentTarget.enum ?? [];
+  assert.deepEqual(deploymentTargets, ["gcp_primary", "hybrid_load_balanced"]);
 
   const siteSpecProps = Object.keys(
     schema.components.schemas.SiteSpec.properties ?? {},
@@ -561,4 +569,99 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+Deno.test("Same-origin proxy routes and Cloud Run OIDC IAM headers work without exposing backend tokens", async () => {
+  for (const routeFile of [
+    "src/pages/api/sites/resolve.ts",
+    "src/pages/api/sites/[site_id]/spec.ts",
+    "src/pages/api/sites/[site_id]/collections/[name].ts",
+    "src/pages/api/sites/[site_id]/ai-action.ts",
+    "src/pages/api/sites/[site_id]/media/[asset_id].ts",
+  ]) {
+    const content = await Deno.readTextFile(routeFile);
+    assert.ok(content.includes("proxyDataPlaneRequest"), `Missing proxyDataPlaneRequest in ${routeFile}`);
+    assert.ok(content.includes("prerender = false"), `Missing prerender=false in ${routeFile}`);
+  }
+
+  // Same-origin DataPlaneClient (baseUrl: "") calls /api/sites/...
+  const seenSameOriginUrls: string[] = [];
+  const sameOriginClient = new DataPlaneClient({
+    baseUrl: "",
+    allowFallback: false,
+    fetchImpl: async (input) => {
+      seenSameOriginUrls.push(typeof input === "string" ? input : input.toString());
+      return new Response(
+        JSON.stringify({
+          site_id: "portfolio",
+          collection_name: "projects",
+          items: [],
+          total: 0,
+          tokens_consumed: 0,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+  await sameOriginClient.fetchSiteCollection("portfolio", "projects");
+  assert.equal(seenSameOriginUrls[0], "/api/sites/portfolio/collections/projects");
+
+  clearOidcTokenCache();
+  const fakePayload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 1800 }))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const fakeJwt = `eyJhbGciOiJSUzI1NiJ9.${fakePayload}.sig`;
+
+  const capturedUpstream: Array<{ url: string; auth: string | null; clientIp: string | null }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const headers = new Headers(init?.headers);
+    if (url.includes("/computeMetadata/v1/instance/service-accounts/default/identity")) {
+      assert.equal(headers.get("Metadata-Flavor"), "Google");
+      return new Response(fakeJwt, { status: 200 });
+    }
+    capturedUpstream.push({
+      url,
+      auth: headers.get("Authorization"),
+      clientIp: headers.get("CF-Connecting-IP"),
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  const authHeaders = await buildBackendAuthHeaders("https://awb-backend-test.run.app", {
+    envOverride: {
+      GCP_USE_METADATA_AUTH: "true",
+      GCP_METADATA_SERVER_URL: "http://metadata.test",
+    },
+    fetchImpl: mockFetch,
+  });
+  assert.equal(authHeaders.Authorization, `Bearer ${fakeJwt}`);
+
+  const proxyResp = await proxyDataPlaneRequest(
+    "/api/v1/sites/portfolio/ai-action",
+    new Request("https://portfolio.flm33p.com/api/sites/portfolio/ai-action", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.10",
+      },
+      body: JSON.stringify({ widget_id: "rag-assistant", locale: "es", input_text: "hola" }),
+    }),
+    {
+      envOverride: {
+        BACKEND_API_URL: "https://awb-backend-test.run.app",
+        GCP_USE_METADATA_AUTH: "true",
+        GCP_METADATA_SERVER_URL: "http://metadata.test",
+      },
+      fetchImpl: mockFetch,
+    },
+  );
+  assert.equal(proxyResp.status, 200);
+  assert.equal(capturedUpstream[0].url, "https://awb-backend-test.run.app/api/v1/sites/portfolio/ai-action");
+  assert.equal(capturedUpstream[0].auth, `Bearer ${fakeJwt}`);
+  assert.equal(capturedUpstream[0].clientIp, "198.51.100.10");
 });

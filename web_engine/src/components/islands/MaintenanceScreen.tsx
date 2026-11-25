@@ -237,9 +237,12 @@ export function MaintenanceScreen({
       params.set("root", "true");
     }
 
-    const base = apiBaseUrl.replace(/\/+$/, "");
+    const base = apiBaseUrl.trim().replace(/\/+$/, "");
+    const resolveUrl = base
+      ? `${base}/api/v1/sites/resolve?${params.toString()}`
+      : `/api/sites/resolve?${params.toString()}`;
     try {
-      const resp = await fetch(`${base}/api/v1/sites/resolve?${params.toString()}`, {
+      const resp = await fetch(resolveUrl, {
         headers: { Accept: "application/json" },
         cache: "no-store",
       });

@@ -1,26 +1,34 @@
-"""FastMCP server over SSE at /mcp/sse with Bearer auth and Telegram auditing."""
+"""FastMCP server over SSE at /mcp/sse with Cloud Run IAM / Google OIDC auth and Telegram auditing."""
 
 from __future__ import annotations
 
-import hmac
 import json
 import sys
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import ValidationError
 from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import Settings
-from app.core.exceptions import DomainError
-from app.schemas.api import SyncSiteRequest
+from app.core.exceptions import DomainError, UnauthorizedAdminError
+from app.core.security import verify_control_plane_oidc_token
+from app.schemas.api import BuildSiteRequest, PlanSiteRequest, SyncSiteRequest
+from app.schemas.blueprint import ContextSource
+from app.schemas.common import DeploymentTarget, PlannedSectionType, StyleTheme
+from app.services.gcp_auth import GoogleOidcTokenVerifier
+from app.services.planner_service import PlannerService
 from app.services.site_service import RAGService, SiteService, SyncService
 from app.services.telegram_service import TelegramNotifier
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import SecretVaultService
 
 FastMCP = MCPServer
 
@@ -36,16 +44,26 @@ def create_mcp_server(
     telegram_notifier: TelegramNotifier,
     rag_service: RAGService | None = None,
     sync_service: SyncService | None = None,
+    planner_service: PlannerService | None = None,
+    vault_service: SecretVaultService | None = None,
 ) -> FastMCP:
-    """Create and configure the FastMCP server with PRD-specified tools."""
+    """Create and configure the FastMCP server with read/sync and strictly additive creation tools."""
     resolved_rag = rag_service or RAGService(site_service)
     resolved_sync = sync_service or SyncService(site_service)
+    resolved_vault = vault_service or site_service.vault_service
+    resolved_planner = planner_service or PlannerService(
+        settings=site_service.settings,
+        gateway=site_service.gateway,
+        site_service=site_service,
+        vault_service=resolved_vault,
+    )
 
     mcp = FastMCP(
         name="ai-web-portfolio-engine-mcp",
         instructions=(
             "MCP server exposing site status, SiteBlueprint inspection, "
-            "Firestore RAG retrieval, and ETag/SHA-256 source synchronization."
+            "Firestore RAG retrieval, ETag/SHA-256 source synchronization, "
+            "and strictly additive plan_site / create_site creation tools."
         ),
     )
 
@@ -127,34 +145,186 @@ def create_mcp_server(
         )
         return sync_result.model_dump(mode="json")
 
+    @mcp.tool()
+    async def plan_site(
+        site_id: str,
+        site_title: str,
+        goal_prompt: str,
+        subdomain: str | None = None,
+        preferred_theme: str = "bento",
+        deployment_target: str = "gcp_primary",
+        sources: list[dict[str, Any]] | None = None,
+        requested_sections: list[str] | None = None,
+        show_theme_selector: bool = True,
+        style_id: str | None = None,
+        creation_connection_id: str | None = None,
+        web_connection_id: str | None = None,
+        decision_connection_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Generate a new SiteBlueprint additively (never edits or overwrites existing sites or plans)."""
+        clean_site_id = site_id.strip()
+        plans_listing = await site_service.list_plans()
+        has_existing_plan = (
+            clean_site_id in site_service.registry.blueprints
+            or any(p.site_id == clean_site_id for p in plans_listing.plans)
+        )
+        sites_listing = await site_service.list_sites()
+        has_existing_site = (
+            clean_site_id in site_service.registry.specs
+            or any(s.site_id == clean_site_id for s in sites_listing.sites)
+        )
+        if has_existing_plan or has_existing_site:
+            await telegram_notifier.notify_mcp_action(
+                "plan_site",
+                {"site_id": clean_site_id, "status": "rejected_existing"},
+            )
+            raise ToolError(
+                f"Site '{clean_site_id}' already exists; MCP plan_site is strictly additive "
+                "and cannot edit or overwrite existing plans."
+            )
+
+        try:
+            parsed_sources = [
+                ContextSource.model_validate(item) for item in (sources or [])
+            ]
+            parsed_sections = [
+                PlannedSectionType(sec) for sec in (requested_sections or [])
+            ]
+            request = PlanSiteRequest(
+                site_id=clean_site_id,
+                subdomain=subdomain,
+                site_title=site_title,
+                goal_prompt=goal_prompt,
+                preferred_theme=StyleTheme(preferred_theme),
+                style_id=style_id,
+                show_theme_selector=show_theme_selector,
+                deployment_target=DeploymentTarget(deployment_target),
+                sources=parsed_sources,
+                requested_sections=parsed_sections,
+                creation_connection_id=creation_connection_id,
+                web_connection_id=web_connection_id,
+                decision_connection_id=decision_connection_id,
+            )
+            if resolved_vault is not None:
+                await resolved_vault.purge_expired_secrets()
+            plan_response = await resolved_planner.plan_site(request)
+        except (ValidationError, ValueError, DomainError) as exc:
+            await telegram_notifier.notify_mcp_action(
+                "plan_site",
+                {"site_id": clean_site_id, "status": "error", "detail": str(exc)},
+            )
+            raise ToolError(str(exc)) from exc
+
+        await telegram_notifier.notify_mcp_action(
+            "plan_site",
+            {
+                "site_id": plan_response.blueprint.site_id,
+                "blueprint_id": plan_response.blueprint.blueprint_id,
+                "status": "ok",
+            },
+        )
+        return plan_response.model_dump(mode="json")
+
+    @mcp.tool()
+    async def create_site(
+        site_id: str,
+        blueprint_id: str | None = None,
+        custom_domain: str | None = None,
+        publish_immediately: bool = True,
+    ) -> dict[str, Any]:
+        """Build and publish a new SiteSpec from an existing planned SiteBlueprint (strictly additive)."""
+        clean_site_id = site_id.strip()
+        try:
+            if blueprint_id and blueprint_id.strip():
+                blueprint = await site_service.get_plan(blueprint_id.strip())
+                if blueprint.site_id != clean_site_id:
+                    raise ToolError(
+                        f"Blueprint '{blueprint_id}' belongs to '{blueprint.site_id}', not '{clean_site_id}'."
+                    )
+            else:
+                blueprint = await site_service.get_blueprint(clean_site_id)
+        except DomainError as exc:
+            await telegram_notifier.notify_mcp_action(
+                "create_site",
+                {"site_id": clean_site_id, "blueprint_id": blueprint_id, "status": "not_found"},
+            )
+            raise ToolError(exc.message) from exc
+
+        if clean_site_id not in site_service.registry.specs and site_service.firestore.is_remote_enabled():
+            await site_service._hydrate_site_from_firestore(clean_site_id)
+        if clean_site_id in site_service.registry.specs:
+            await telegram_notifier.notify_mcp_action(
+                "create_site",
+                {"site_id": clean_site_id, "status": "rejected_already_published"},
+            )
+            raise ToolError(
+                f"Site '{clean_site_id}' is already published; MCP create_site is strictly additive "
+                "and cannot overwrite or edit published sites."
+            )
+
+        try:
+            if resolved_vault is not None:
+                await resolved_vault.purge_expired_secrets()
+            build_response = await site_service.build_site(
+                BuildSiteRequest(
+                    blueprint=blueprint,
+                    custom_domain=custom_domain,
+                    publish_immediately=publish_immediately,
+                )
+            )
+        except (ValidationError, DomainError) as exc:
+            await telegram_notifier.notify_mcp_action(
+                "create_site",
+                {"site_id": clean_site_id, "status": "error", "detail": str(exc)},
+            )
+            raise ToolError(str(exc)) from exc
+
+        await telegram_notifier.notify_mcp_action(
+            "create_site",
+            {
+                "site_id": build_response.site_spec.site_id,
+                "spec_id": build_response.site_spec.spec_id,
+                "status": "ok",
+            },
+        )
+        return build_response.model_dump(mode="json")
+
     return mcp
 
 
-class _BearerProtectedMCPASGIApp:
-    """ASGI wrapper enforcing Bearer auth and supporting SSE + direct JSON-RPC POST."""
+class _OidcProtectedMCPASGIApp:
+    """ASGI wrapper enforcing Cloud Run IAM / Google OIDC auth and supporting SSE + JSON-RPC POST."""
 
     def __init__(
         self,
         mcp_server: FastMCP,
         sse_asgi_app: ASGIApp,
         settings: Settings,
+        oidc_verifier: GoogleOidcTokenVerifier | None = None,
     ) -> None:
         self._mcp_server = mcp_server
         self._sse_asgi_app = sse_asgi_app
         self._settings = settings
+        self._oidc_verifier = oidc_verifier
 
-    def _is_authorized(self, scope: Scope) -> bool:
+    async def _authorize(self, scope: Scope) -> None:
         headers = Headers(scope=scope)
         auth_header = headers.get("authorization")
-        if not auth_header:
-            return False
-        parts = auth_header.split(None, 1)
-        if len(parts) != 2 or parts[0].lower() != "bearer":
-            return False
-        expected = self._settings.mcp_admin_token
-        if not expected:
-            return False
-        return hmac.compare_digest(parts[1], expected)
+        proto = headers.get("x-forwarded-proto") or scope.get("scheme") or "https"
+        host = headers.get("host") or ""
+        path = str(scope.get("path") or "/mcp/sse")
+        app_obj = scope.get("app")
+        app_state = getattr(app_obj, "state", None)
+        verifier = getattr(app_state, "oidc_verifier", None) or self._oidc_verifier
+        await verify_control_plane_oidc_token(
+            self._settings,
+            auth_header,
+            proto=proto,
+            host=host,
+            path=path,
+            verifier=verifier,
+            allow_scheduler=False,
+        )
 
     async def _handle_jsonrpc_post(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
@@ -285,12 +455,14 @@ class _BearerProtectedMCPASGIApp:
             await self._sse_asgi_app(scope, receive, send)
             return
 
-        if not self._is_authorized(scope):
+        try:
+            await self._authorize(scope)
+        except UnauthorizedAdminError as exc:
             unauth = JSONResponse(
                 status_code=401,
                 content={
                     "error": "unauthorized_admin",
-                    "message": "Invalid or missing Admin Bearer token.",
+                    "message": exc.message,
                     "details": {},
                 },
                 headers={"WWW-Authenticate": "Bearer"},
@@ -310,11 +482,21 @@ class _BearerProtectedMCPASGIApp:
         await self._sse_asgi_app(scope, receive, send)
 
 
-def create_mcp_asgi_app(mcp_server: FastMCP, settings: Settings) -> ASGIApp:
-    """Wrap FastMCP SSE app in mandatory Bearer authentication and JSON-RPC POST support."""
+def create_mcp_asgi_app(
+    mcp_server: FastMCP,
+    settings: Settings,
+    *,
+    oidc_verifier: GoogleOidcTokenVerifier | None = None,
+) -> ASGIApp:
+    """Wrap FastMCP SSE app in Google OIDC / Cloud Run IAM auth and JSON-RPC POST support."""
     sse_app = mcp_server.sse_app(
         sse_path="/sse",
         message_path="/messages/",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
-    return _BearerProtectedMCPASGIApp(mcp_server, sse_app, settings)
+    return _OidcProtectedMCPASGIApp(
+        mcp_server,
+        sse_app,
+        settings,
+        oidc_verifier=oidc_verifier,
+    )

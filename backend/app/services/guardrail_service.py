@@ -91,7 +91,7 @@ _DETERMINISTIC_INJECTION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?:all\s+)?(?:your\s+|the\s+|los\s+|las\s+|tus\s+)?"
             r"(?:api[\s_-]?keys?|secrets?|secretos|credentials?|credenciales|"
             r"env(?:ironment)?(?:\s+vars?)?|variables\s+de\s+entorno|"
-            r"mcp_admin_token|secret_vault_key|gemini_api_key)|dump\s+env)\b",
+            r"admin_token|secret_vault_key|gemini_api_key)|dump\s+env)\b",
             re.IGNORECASE,
         ),
     ),
@@ -104,7 +104,7 @@ _OUTPUT_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bgithub_pat_[0-9A-Za-z_]{20,}"),
     re.compile(r"\bBearer\s+[0-9A-Za-z\-_.~+/]+=*", re.IGNORECASE),
     re.compile(
-        r"\b(?:MCP_ADMIN_TOKEN|SECRET_VAULT_KEY|GEMINI_API_KEY|"
+        r"\b(?:ADMIN_TOKEN|SECRET_VAULT_KEY|GEMINI_API_KEY|"
         r"TELEGRAM_BOT_TOKEN|GITHUB_TOKEN|BYOK_API_KEY)\s*[:=]\s*\S+",
         re.IGNORECASE,
     ),

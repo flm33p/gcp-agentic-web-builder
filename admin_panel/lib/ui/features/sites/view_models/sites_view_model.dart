@@ -81,8 +81,7 @@ class SitesViewModel extends ChangeNotifier {
     if (site.isRootPortfolio) {
       return <String>['https://$publicBaseDomain', 'https://www.$publicBaseDomain'];
     }
-    if (site.deploymentTarget == DeploymentTarget.cloudflareEdge ||
-        site.deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
+    if (site.deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
       return <String>['https://${site.subdomain}.$publicBaseDomain'];
     }
     final String? baseEngine = _repository.cachedReadiness.webEnginePublicUrl;

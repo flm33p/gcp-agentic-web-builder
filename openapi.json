@@ -133,13 +133,20 @@
       },
       "AdminSettingsResponse": {
         "additionalProperties": false,
-        "description": "Complete Control Plane configuration, named connections, secret statuses, and readiness.",
+        "description": "Complete Control Plane configuration, named connections, secret statuses, styles, and readiness.",
         "properties": {
           "connections": {
             "items": {
               "$ref": "#/components/schemas/InferenceConnectionItem"
             },
             "title": "Connections",
+            "type": "array"
+          },
+          "custom_styles": {
+            "items": {
+              "$ref": "#/components/schemas/CustomStyleTheme"
+            },
+            "title": "Custom Styles",
             "type": "array"
           },
           "purged_expired_keys": {
@@ -394,6 +401,115 @@
         "title": "CapabilityReadiness",
         "type": "object"
       },
+      "CatalogItem": {
+        "additionalProperties": false,
+        "description": "Flexible catalog card item requiring at least one populated field.",
+        "properties": {
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "collection_name": {
+            "default": "catalog",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "item_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "manually_edited": {
+            "default": false,
+            "title": "Manually Edited",
+            "type": "boolean"
+          },
+          "media_asset_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Asset Ids",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "title": "CatalogItem",
+        "type": "object"
+      },
       "ChaosTriggerRequest": {
         "additionalProperties": false,
         "description": "Controlled fault-injection payload for Chaos Engineering tests.",
@@ -495,6 +611,13 @@
         "additionalProperties": false,
         "description": "Zero-token Firestore collection query payload served to Astro + React.",
         "properties": {
+          "catalog_items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Catalog Items",
+            "type": "array"
+          },
           "collection_name": {
             "title": "Collection Name",
             "type": "string"
@@ -531,6 +654,16 @@
         ],
         "title": "CollectionQueryResponse",
         "type": "object"
+      },
+      "ComparisonWinner": {
+        "description": "Outcome of an A/B System 1 comparison evaluation.",
+        "enum": [
+          "a",
+          "b",
+          "tie"
+        ],
+        "title": "ComparisonWinner",
+        "type": "string"
       },
       "ComponentSpec": {
         "additionalProperties": false,
@@ -569,10 +702,29 @@
           "engine_type": {
             "$ref": "#/components/schemas/InferenceEngineType"
           },
+          "evaluator_input_schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluatorInputSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latex_pdf_mode": {
+            "default": false,
+            "title": "Latex Pdf Mode",
+            "type": "boolean"
+          },
           "props": {
             "additionalProperties": true,
             "title": "Props",
             "type": "object"
+          },
+          "rag_mode": {
+            "$ref": "#/components/schemas/RagMode",
+            "default": "markdown_assistant"
           },
           "sandbox_iframe": {
             "anyOf": [
@@ -613,8 +765,15 @@
       },
       "ContextSource": {
         "additionalProperties": false,
-        "description": "Heterogeneous source attached by Admin (GitHub repo, PDF, URL, media).",
+        "description": "Global site source attached by Admin (GitHub repo, PDF, URL, media).",
         "properties": {
+          "applies_to_sections": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To Sections",
+            "type": "array"
+          },
           "content_sha256": {
             "anyOf": [
               {
@@ -655,6 +814,11 @@
           "source_type": {
             "$ref": "#/components/schemas/SourceType"
           },
+          "sync_enabled": {
+            "default": true,
+            "title": "Sync Enabled",
+            "type": "boolean"
+          },
           "title": {
             "anyOf": [
               {
@@ -680,6 +844,137 @@
           "uri_or_ref"
         ],
         "title": "ContextSource",
+        "type": "object"
+      },
+      "CustomStyleTheme": {
+        "additionalProperties": false,
+        "description": "Global reusable style theme preset or custom WCAG-validated design tokens.",
+        "properties": {
+          "accent_color": {
+            "default": "#10B981",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Accent Color",
+            "type": "string"
+          },
+          "active_bg_color": {
+            "default": "#2563EB",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Active Bg Color",
+            "type": "string"
+          },
+          "active_text_color": {
+            "default": "#FFFFFF",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Active Text Color",
+            "type": "string"
+          },
+          "background_color": {
+            "default": "#0B0F19",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Background Color",
+            "type": "string"
+          },
+          "base_preset": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "border_radius_px": {
+            "default": 12,
+            "maximum": 32.0,
+            "minimum": 0.0,
+            "title": "Border Radius Px",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "font_body": {
+            "default": "Inter",
+            "maxLength": 128,
+            "title": "Font Body",
+            "type": "string"
+          },
+          "font_heading": {
+            "default": "Inter",
+            "maxLength": 128,
+            "title": "Font Heading",
+            "type": "string"
+          },
+          "is_builtin": {
+            "default": false,
+            "title": "Is Builtin",
+            "type": "boolean"
+          },
+          "muted_text_color": {
+            "default": "#94A3B8",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Muted Text Color",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "primary_color": {
+            "default": "#2563EB",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "style_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$",
+            "title": "Style Id",
+            "type": "string"
+          },
+          "surface_color": {
+            "default": "#111827",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Surface Color",
+            "type": "string"
+          },
+          "text_color": {
+            "default": "#F8FAFC",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Text Color",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "style_id",
+          "name"
+        ],
+        "title": "CustomStyleTheme",
         "type": "object"
       },
       "DecisionAnswerResult": {
@@ -1060,6 +1355,30 @@
             "description": "Ordered rubric levels from lowest (0) to highest (N-1) when type='score'.",
             "title": "Score Criteria"
           },
+          "title_en": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
+          },
+          "title_es": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Es"
+          },
           "type": {
             "$ref": "#/components/schemas/DecisionQuestionType",
             "description": "Question mode: noul (boolean), choice (single-select), score (rubric)."
@@ -1117,7 +1436,6 @@
         "description": "Target hosting & edge routing strategy per site or platform.",
         "enum": [
           "gcp_primary",
-          "cloudflare_edge",
           "hybrid_load_balanced"
         ],
         "title": "DeploymentTarget",
@@ -1131,6 +1449,18 @@
             "default": "#10B981",
             "pattern": "^#[0-9A-Fa-f]{6}$",
             "title": "Accent Color",
+            "type": "string"
+          },
+          "active_bg_color": {
+            "default": "#2563EB",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Active Bg Color",
+            "type": "string"
+          },
+          "active_text_color": {
+            "default": "#FFFFFF",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Active Text Color",
             "type": "string"
           },
           "background_color": {
@@ -1158,16 +1488,52 @@
             "title": "Font Heading",
             "type": "string"
           },
+          "muted_text_color": {
+            "default": "#94A3B8",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Muted Text Color",
+            "type": "string"
+          },
           "primary_color": {
             "default": "#2563EB",
             "pattern": "^#[0-9A-Fa-f]{6}$",
             "title": "Primary Color",
             "type": "string"
           },
+          "style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Id"
+          },
+          "style_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Name"
+          },
           "surface_color": {
             "default": "#111827",
             "pattern": "^#[0-9A-Fa-f]{6}$",
             "title": "Surface Color",
+            "type": "string"
+          },
+          "text_color": {
+            "default": "#F8FAFC",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Text Color",
             "type": "string"
           },
           "theme": {
@@ -1586,6 +1952,180 @@
           "message"
         ],
         "title": "EndpointProbeResponse",
+        "type": "object"
+      },
+      "EvaluatorInputField": {
+        "additionalProperties": false,
+        "description": "Adaptive domain input field rendered by the System 1 Evaluator.",
+        "properties": {
+          "field_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9_-]+$",
+            "title": "Field Id",
+            "type": "string"
+          },
+          "field_type": {
+            "$ref": "#/components/schemas/EvaluatorInputFieldType",
+            "default": "textarea"
+          },
+          "label_en": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Label En",
+            "type": "string"
+          },
+          "label_es": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Label Es",
+            "type": "string"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value"
+          },
+          "min_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Value"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "placeholder_en": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Placeholder En",
+            "type": "string"
+          },
+          "placeholder_es": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Placeholder Es",
+            "type": "string"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "field_id",
+          "label_es",
+          "label_en"
+        ],
+        "title": "EvaluatorInputField",
+        "type": "object"
+      },
+      "EvaluatorInputFieldType": {
+        "description": "Adaptive domain input field types rendered by the System 1 Evaluator.",
+        "enum": [
+          "text",
+          "textarea",
+          "number",
+          "select",
+          "boolean"
+        ],
+        "title": "EvaluatorInputFieldType",
+        "type": "string"
+      },
+      "EvaluatorInputSchema": {
+        "additionalProperties": false,
+        "description": "Domain-specific input schema and optional A/B comparison config for System 1.",
+        "properties": {
+          "comparison_label_a_en": {
+            "default": "Option A",
+            "maxLength": 120,
+            "title": "Comparison Label A En",
+            "type": "string"
+          },
+          "comparison_label_a_es": {
+            "default": "Opción A",
+            "maxLength": 120,
+            "title": "Comparison Label A Es",
+            "type": "string"
+          },
+          "comparison_label_b_en": {
+            "default": "Option B",
+            "maxLength": 120,
+            "title": "Comparison Label B En",
+            "type": "string"
+          },
+          "comparison_label_b_es": {
+            "default": "Opción B",
+            "maxLength": 120,
+            "title": "Comparison Label B Es",
+            "type": "string"
+          },
+          "example_input_en": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Example Input En",
+            "type": "string"
+          },
+          "example_input_es": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Example Input Es",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorInputField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "submit_label_en": {
+            "default": "Evaluate",
+            "maxLength": 120,
+            "title": "Submit Label En",
+            "type": "string"
+          },
+          "submit_label_es": {
+            "default": "Evaluar",
+            "maxLength": 120,
+            "title": "Submit Label Es",
+            "type": "string"
+          },
+          "supports_comparison": {
+            "default": false,
+            "title": "Supports Comparison",
+            "type": "boolean"
+          }
+        },
+        "title": "EvaluatorInputSchema",
         "type": "object"
       },
       "ExportConfig": {
@@ -2083,8 +2623,23 @@
           "engine_type": {
             "$ref": "#/components/schemas/InferenceEngineType"
           },
+          "evaluator_input_schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluatorInputSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "fallback": {
             "$ref": "#/components/schemas/FallbackPolicy"
+          },
+          "latex_pdf_mode": {
+            "default": false,
+            "title": "Latex Pdf Mode",
+            "type": "boolean"
           },
           "max_output_tokens": {
             "default": 1024,
@@ -2134,6 +2689,10 @@
               }
             ],
             "title": "Rag Collection"
+          },
+          "rag_mode": {
+            "$ref": "#/components/schemas/RagMode",
+            "default": "markdown_assistant"
           },
           "rate_limit": {
             "$ref": "#/components/schemas/RateLimitPolicy"
@@ -2478,7 +3037,7 @@
       },
       "PageSectionSpec": {
         "additionalProperties": false,
-        "description": "Rendered page section with localized titles and validated components.",
+        "description": "Rendered page section with localized titles, optional hybrid HTML templates, and slots.",
         "properties": {
           "components": {
             "items": {
@@ -2486,6 +3045,30 @@
             },
             "title": "Components",
             "type": "array"
+          },
+          "html_template_en": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Template En"
+          },
+          "html_template_es": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Template Es"
           },
           "layout_variant": {
             "default": "grid",
@@ -2503,6 +3086,13 @@
             "minLength": 1,
             "title": "Section Id",
             "type": "string"
+          },
+          "slot_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slot Ids",
+            "type": "array"
           },
           "title_i18n": {
             "additionalProperties": {
@@ -2722,6 +3312,11 @@
             "title": "Requested Sections",
             "type": "array"
           },
+          "show_theme_selector": {
+            "default": true,
+            "title": "Show Theme Selector",
+            "type": "boolean"
+          },
           "site_id": {
             "maxLength": 128,
             "minLength": 1,
@@ -2740,6 +3335,18 @@
             },
             "title": "Sources",
             "type": "array"
+          },
+          "style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Id"
           },
           "subdomain": {
             "anyOf": [
@@ -3040,6 +3647,15 @@
         "title": "RagIndexConfig",
         "type": "object"
       },
+      "RagMode": {
+        "description": "Presentation and output modes for System 2 RAG Assistant widgets.",
+        "enum": [
+          "markdown_assistant",
+          "latex_document"
+        ],
+        "title": "RagMode",
+        "type": "string"
+      },
       "RateLimitPolicy": {
         "additionalProperties": false,
         "description": "Per-IP and daily quota limits enforced on the public Data Plane.",
@@ -3314,6 +3930,13 @@
             "$ref": "#/components/schemas/PlannedSectionType",
             "default": "catalog_db"
           },
+          "slot_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Slot Ids",
+            "type": "array"
+          },
           "storage_strategy": {
             "$ref": "#/components/schemas/StorageStrategy"
           },
@@ -3490,6 +4113,13 @@
             "title": "Blueprint Id",
             "type": "string"
           },
+          "catalog_items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Catalog Items",
+            "type": "array"
+          },
           "collections": {
             "items": {
               "$ref": "#/components/schemas/FirestoreCollectionSchema"
@@ -3619,6 +4249,11 @@
             "title": "Sections",
             "type": "array"
           },
+          "show_theme_selector": {
+            "default": true,
+            "title": "Show Theme Selector",
+            "type": "boolean"
+          },
           "site_description": {
             "maxLength": 1000,
             "minLength": 1,
@@ -3643,6 +4278,18 @@
             },
             "title": "Sources",
             "type": "array"
+          },
+          "style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Id"
           },
           "subdomain": {
             "maxLength": 63,
@@ -3713,6 +4360,13 @@
         "additionalProperties": false,
         "description": "Published, immutable site specification consumed by Astro + React and ZIP exporter.",
         "properties": {
+          "available_styles": {
+            "items": {
+              "$ref": "#/components/schemas/CustomStyleTheme"
+            },
+            "title": "Available Styles",
+            "type": "array"
+          },
           "blueprint_id": {
             "maxLength": 128,
             "minLength": 1,
@@ -3887,11 +4541,23 @@
             "title": "Rag Indexes",
             "type": "array"
           },
+          "show_theme_selector": {
+            "default": true,
+            "title": "Show Theme Selector",
+            "type": "boolean"
+          },
           "site_id": {
             "maxLength": 128,
             "minLength": 1,
             "title": "Site Id",
             "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Sources",
+            "type": "array"
           },
           "spec_id": {
             "maxLength": 128,
@@ -4207,7 +4873,7 @@
       },
       "UpdateSiteStateRequest": {
         "additionalProperties": false,
-        "description": "Toggle maintenance mode or assign the single root portfolio flag.",
+        "description": "Toggle maintenance mode, root portfolio flag, or theme selector visibility.",
         "properties": {
           "is_root_portfolio": {
             "anyOf": [
@@ -4230,6 +4896,17 @@
               }
             ],
             "title": "Maintenance Mode"
+          },
+          "show_theme_selector": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Theme Selector"
           }
         },
         "title": "UpdateSiteStateRequest",
@@ -4476,6 +5153,23 @@
         "additionalProperties": false,
         "description": "Unified runtime request from Astro React islands routed via Data Plane.",
         "properties": {
+          "comparison_input_text": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Input Text"
+          },
+          "comparison_structured_inputs": {
+            "additionalProperties": true,
+            "title": "Comparison Structured Inputs",
+            "type": "object"
+          },
           "decision_questions": {
             "anyOf": [
               {
@@ -4507,6 +5201,11 @@
             "$ref": "#/components/schemas/LocaleCode",
             "default": "es"
           },
+          "structured_inputs": {
+            "additionalProperties": true,
+            "title": "Structured Inputs",
+            "type": "object"
+          },
           "widget_id": {
             "maxLength": 128,
             "minLength": 1,
@@ -4529,6 +5228,30 @@
             "default": false,
             "title": "Cached",
             "type": "boolean"
+          },
+          "comparison_decision_answers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DecisionAnswerResult"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Decision Answers"
+          },
+          "comparison_winner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonWinner"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "decision_answers": {
             "anyOf": [
@@ -4569,6 +5292,17 @@
             "title": "Latency Ms",
             "type": "number"
           },
+          "latex_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latex Source"
+          },
           "model_used": {
             "title": "Model Used",
             "type": "string"
@@ -4582,6 +5316,16 @@
           "provider_used": {
             "title": "Provider Used",
             "type": "string"
+          },
+          "rag_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RagMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "records": {
             "anyOf": [
@@ -4643,6 +5387,21 @@
           "engine_type": {
             "$ref": "#/components/schemas/InferenceEngineType"
           },
+          "evaluator_input_schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluatorInputSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latex_pdf_mode": {
+            "default": false,
+            "title": "Latex Pdf Mode",
+            "type": "boolean"
+          },
           "purpose_instructions": {
             "default": "",
             "description": "Editable functional purpose instructions for this widget.",
@@ -4661,6 +5420,10 @@
               }
             ],
             "title": "Rag Index Id"
+          },
+          "rag_mode": {
+            "$ref": "#/components/schemas/RagMode",
+            "default": "markdown_assistant"
           },
           "rationale": {
             "maxLength": 1000,

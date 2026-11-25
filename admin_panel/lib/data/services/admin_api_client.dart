@@ -127,10 +127,13 @@ class AdminApiClient {
   }
 
   /// GET /health — Service health, circuit breakers, and isolated plane quotas.
-  Future<HealthResponse> fetchHealth(String baseUrl) async {
+  Future<HealthResponse> fetchHealth(
+    String baseUrl, {
+    String? bearerToken,
+  }) async {
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/health'),
-      headers: _buildHeaders(),
+      headers: _buildHeaders(bearerToken: bearerToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);

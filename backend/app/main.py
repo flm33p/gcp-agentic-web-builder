@@ -76,6 +76,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         telegram_notifier=telegram_notifier,
         rag_service=rag_service,
         sync_service=sync_service,
+        planner_service=planner_service,
+        vault_service=secret_vault_service,
     )
 
     application.state.settings = resolved_settings
@@ -106,7 +108,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(api_v1_router)
     application.mount(
         "/mcp",
-        create_mcp_asgi_app(mcp_server, resolved_settings),
+        create_mcp_asgi_app(
+            mcp_server,
+            resolved_settings,
+            oidc_verifier=oidc_verifier,
+        ),
     )
 
     return application

@@ -31,6 +31,27 @@ enum CollectionFieldType {
   }
 }
 
+/// Outcome of an A/B System 1 comparison evaluation.
+enum ComparisonWinner {
+  a('a'),
+  b('b'),
+  tie('tie');
+
+  const ComparisonWinner(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static ComparisonWinner fromJson(String raw) {
+    for (final ComparisonWinner item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'ComparisonWinner', 'Unknown ComparisonWinner value: $raw');
+  }
+}
+
 /// Logical inference section owning an independent named connection.
 enum ConnectionRole {
   creation('creation'),
@@ -99,7 +120,6 @@ enum DecisionQuestionType {
 /// Target hosting & edge routing strategy per site or platform.
 enum DeploymentTarget {
   gcpPrimary('gcp_primary'),
-  cloudflareEdge('cloudflare_edge'),
   hybridLoadBalanced('hybrid_load_balanced');
 
   const DeploymentTarget(this.value);
@@ -114,6 +134,29 @@ enum DeploymentTarget {
       }
     }
     throw ArgumentError.value(raw, 'DeploymentTarget', 'Unknown DeploymentTarget value: $raw');
+  }
+}
+
+/// Adaptive domain input field types rendered by the System 1 Evaluator.
+enum EvaluatorInputFieldType {
+  text('text'),
+  textarea('textarea'),
+  number('number'),
+  select('select'),
+  boolean('boolean');
+
+  const EvaluatorInputFieldType(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static EvaluatorInputFieldType fromJson(String raw) {
+    for (final EvaluatorInputFieldType item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'EvaluatorInputFieldType', 'Unknown EvaluatorInputFieldType value: $raw');
   }
 }
 
@@ -263,6 +306,26 @@ enum RagDistanceMeasure {
       }
     }
     throw ArgumentError.value(raw, 'RagDistanceMeasure', 'Unknown RagDistanceMeasure value: $raw');
+  }
+}
+
+/// Presentation and output modes for System 2 RAG Assistant widgets.
+enum RagMode {
+  markdownAssistant('markdown_assistant'),
+  latexDocument('latex_document');
+
+  const RagMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static RagMode fromJson(String raw) {
+    for (final RagMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'RagMode', 'Unknown RagMode value: $raw');
   }
 }
 
@@ -770,10 +833,11 @@ class AdminSettingsPayload {
   }
 }
 
-/// Complete Control Plane configuration, named connections, secret statuses, and readiness.
+/// Complete Control Plane configuration, named connections, secret statuses, styles, and readiness.
 class AdminSettingsResponse {
   const AdminSettingsResponse({
     this.connections = const <InferenceConnectionItem>[],
+    this.customStyles = const <CustomStyleTheme>[],
     this.purgedExpiredKeys = const <SecretProviderKey>[],
     this.readiness = const CapabilityReadiness(),
     required this.secrets,
@@ -782,6 +846,7 @@ class AdminSettingsResponse {
   });
 
   final List<InferenceConnectionItem> connections;
+  final List<CustomStyleTheme> customStyles;
   final List<SecretProviderKey> purgedExpiredKeys;
   final CapabilityReadiness readiness;
   final List<SecretStatusItem> secrets;
@@ -791,6 +856,7 @@ class AdminSettingsResponse {
   factory AdminSettingsResponse.fromJson(Map<String, dynamic> json) {
     return AdminSettingsResponse(
       connections: json['connections'] == null ? const <InferenceConnectionItem>[] : (json['connections'] as List<dynamic>).map<InferenceConnectionItem>((dynamic e) => InferenceConnectionItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      customStyles: json['custom_styles'] == null ? const <CustomStyleTheme>[] : (json['custom_styles'] as List<dynamic>).map<CustomStyleTheme>((dynamic e) => CustomStyleTheme.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       purgedExpiredKeys: json['purged_expired_keys'] == null ? const <SecretProviderKey>[] : (json['purged_expired_keys'] as List<dynamic>).map<SecretProviderKey>((dynamic e) => SecretProviderKey.fromJson(e as String)).toList(),
       readiness: json['readiness'] == null ? const CapabilityReadiness() : CapabilityReadiness.fromJson(Map<String, dynamic>.from(json['readiness'] as Map<dynamic, dynamic>)),
       secrets: (json['secrets'] as List<dynamic>).map<SecretStatusItem>((dynamic e) => SecretStatusItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -802,6 +868,7 @@ class AdminSettingsResponse {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'connections': connections.map((InferenceConnectionItem e) => e.toJson()).toList(),
+      'custom_styles': customStyles.map((CustomStyleTheme e) => e.toJson()).toList(),
       'purged_expired_keys': purgedExpiredKeys.map((SecretProviderKey e) => e.toJson()).toList(),
       'readiness': readiness.toJson(),
       'secrets': secrets.map((SecretStatusItem e) => e.toJson()).toList(),
@@ -812,6 +879,7 @@ class AdminSettingsResponse {
 
   AdminSettingsResponse copyWith({
     List<InferenceConnectionItem>? connections,
+    List<CustomStyleTheme>? customStyles,
     List<SecretProviderKey>? purgedExpiredKeys,
     CapabilityReadiness? readiness,
     List<SecretStatusItem>? secrets,
@@ -820,6 +888,7 @@ class AdminSettingsResponse {
   }) {
     return AdminSettingsResponse(
       connections: connections ?? this.connections,
+      customStyles: customStyles ?? this.customStyles,
       purgedExpiredKeys: purgedExpiredKeys ?? this.purgedExpiredKeys,
       readiness: readiness ?? this.readiness,
       secrets: secrets ?? this.secrets,
@@ -1101,6 +1170,95 @@ class CapabilityReadiness {
   }
 }
 
+/// Flexible catalog card item requiring at least one populated field.
+class CatalogItem {
+  const CatalogItem({
+    this.attributes = const <String, dynamic>{},
+    this.collectionName = 'catalog',
+    this.description,
+    required this.itemId,
+    this.manuallyEdited = false,
+    this.mediaAssetIds = const <String>[],
+    this.summary,
+    this.tags = const <String>[],
+    this.title,
+    this.updatedAt,
+    this.url,
+  });
+
+  final Map<String, dynamic> attributes;
+  final String collectionName;
+  final String? description;
+  final String itemId;
+  final bool manuallyEdited;
+  final List<String> mediaAssetIds;
+  final String? summary;
+  final List<String> tags;
+  final String? title;
+  final DateTime? updatedAt;
+  final String? url;
+
+  factory CatalogItem.fromJson(Map<String, dynamic> json) {
+    return CatalogItem(
+      attributes: json['attributes'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['attributes'] as Map<dynamic, dynamic>),
+      collectionName: json['collection_name'] as String? ?? 'catalog',
+      description: json['description'] as String?,
+      itemId: json['item_id'] as String,
+      manuallyEdited: json['manually_edited'] as bool? ?? false,
+      mediaAssetIds: json['media_asset_ids'] == null ? const <String>[] : (json['media_asset_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      summary: json['summary'] as String?,
+      tags: json['tags'] == null ? const <String>[] : (json['tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      title: json['title'] as String?,
+      updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
+      url: json['url'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'attributes': attributes,
+      'collection_name': collectionName,
+      if (description case final v?) 'description': v,
+      'item_id': itemId,
+      'manually_edited': manuallyEdited,
+      'media_asset_ids': mediaAssetIds,
+      if (summary case final v?) 'summary': v,
+      'tags': tags,
+      if (title case final v?) 'title': v,
+      if (updatedAt case final v?) 'updated_at': v.toUtc().toIso8601String(),
+      if (url case final v?) 'url': v,
+    };
+  }
+
+  CatalogItem copyWith({
+    Map<String, dynamic>? attributes,
+    String? collectionName,
+    Object? description = _unset,
+    String? itemId,
+    bool? manuallyEdited,
+    List<String>? mediaAssetIds,
+    Object? summary = _unset,
+    List<String>? tags,
+    Object? title = _unset,
+    Object? updatedAt = _unset,
+    Object? url = _unset,
+  }) {
+    return CatalogItem(
+      attributes: attributes ?? this.attributes,
+      collectionName: collectionName ?? this.collectionName,
+      description: identical(description, _unset) ? this.description : description as String?,
+      itemId: itemId ?? this.itemId,
+      manuallyEdited: manuallyEdited ?? this.manuallyEdited,
+      mediaAssetIds: mediaAssetIds ?? this.mediaAssetIds,
+      summary: identical(summary, _unset) ? this.summary : summary as String?,
+      tags: tags ?? this.tags,
+      title: identical(title, _unset) ? this.title : title as String?,
+      updatedAt: identical(updatedAt, _unset) ? this.updatedAt : updatedAt as DateTime?,
+      url: identical(url, _unset) ? this.url : url as String?,
+    );
+  }
+}
+
 /// Controlled fault-injection payload for Chaos Engineering tests.
 class ChaosTriggerRequest {
   const ChaosTriggerRequest({
@@ -1239,6 +1397,7 @@ class CollectionFieldSpec {
 /// Zero-token Firestore collection query payload served to Astro + React.
 class CollectionQueryResponse {
   const CollectionQueryResponse({
+    this.catalogItems = const <CatalogItem>[],
     required this.collectionName,
     required this.items,
     required this.siteId,
@@ -1246,6 +1405,7 @@ class CollectionQueryResponse {
     required this.total,
   });
 
+  final List<CatalogItem> catalogItems;
   final String collectionName;
   final List<Map<String, dynamic>> items;
   final String siteId;
@@ -1254,6 +1414,7 @@ class CollectionQueryResponse {
 
   factory CollectionQueryResponse.fromJson(Map<String, dynamic> json) {
     return CollectionQueryResponse(
+      catalogItems: json['catalog_items'] == null ? const <CatalogItem>[] : (json['catalog_items'] as List<dynamic>).map<CatalogItem>((dynamic e) => CatalogItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       collectionName: json['collection_name'] as String,
       items: (json['items'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
       siteId: json['site_id'] as String,
@@ -1264,6 +1425,7 @@ class CollectionQueryResponse {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'catalog_items': catalogItems.map((CatalogItem e) => e.toJson()).toList(),
       'collection_name': collectionName,
       'items': items,
       'site_id': siteId,
@@ -1273,6 +1435,7 @@ class CollectionQueryResponse {
   }
 
   CollectionQueryResponse copyWith({
+    List<CatalogItem>? catalogItems,
     String? collectionName,
     List<Map<String, dynamic>>? items,
     String? siteId,
@@ -1280,6 +1443,7 @@ class CollectionQueryResponse {
     int? total,
   }) {
     return CollectionQueryResponse(
+      catalogItems: catalogItems ?? this.catalogItems,
       collectionName: collectionName ?? this.collectionName,
       items: items ?? this.items,
       siteId: siteId ?? this.siteId,
@@ -1297,7 +1461,10 @@ class ComponentSpec {
     required this.componentId,
     required this.componentKind,
     required this.engineType,
+    this.evaluatorInputSchema,
+    this.latexPdfMode = false,
     this.props = const <String, dynamic>{},
+    this.ragMode = RagMode.markdownAssistant,
     this.sandboxIframe,
     required this.widgetId,
   });
@@ -1307,7 +1474,10 @@ class ComponentSpec {
   final String componentId;
   final String componentKind;
   final InferenceEngineType engineType;
+  final EvaluatorInputSchema? evaluatorInputSchema;
+  final bool latexPdfMode;
   final Map<String, dynamic> props;
+  final RagMode ragMode;
   final SandboxIframeConfig? sandboxIframe;
   final String widgetId;
 
@@ -1318,7 +1488,10 @@ class ComponentSpec {
       componentId: json['component_id'] as String,
       componentKind: json['component_kind'] as String,
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
+      evaluatorInputSchema: json['evaluator_input_schema'] == null ? null : EvaluatorInputSchema.fromJson(Map<String, dynamic>.from(json['evaluator_input_schema'] as Map<dynamic, dynamic>)),
+      latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       props: json['props'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['props'] as Map<dynamic, dynamic>),
+      ragMode: json['rag_mode'] == null ? RagMode.markdownAssistant : RagMode.fromJson(json['rag_mode'] as String),
       sandboxIframe: json['sandbox_iframe'] == null ? null : SandboxIframeConfig.fromJson(Map<String, dynamic>.from(json['sandbox_iframe'] as Map<dynamic, dynamic>)),
       widgetId: json['widget_id'] as String,
     );
@@ -1331,7 +1504,10 @@ class ComponentSpec {
       'component_id': componentId,
       'component_kind': componentKind,
       'engine_type': engineType.toJson(),
+      if (evaluatorInputSchema case final v?) 'evaluator_input_schema': v.toJson(),
+      'latex_pdf_mode': latexPdfMode,
       'props': props,
+      'rag_mode': ragMode.toJson(),
       if (sandboxIframe case final v?) 'sandbox_iframe': v.toJson(),
       'widget_id': widgetId,
     };
@@ -1343,7 +1519,10 @@ class ComponentSpec {
     String? componentId,
     String? componentKind,
     InferenceEngineType? engineType,
+    Object? evaluatorInputSchema = _unset,
+    bool? latexPdfMode,
     Map<String, dynamic>? props,
+    RagMode? ragMode,
     Object? sandboxIframe = _unset,
     String? widgetId,
   }) {
@@ -1353,40 +1532,49 @@ class ComponentSpec {
       componentId: componentId ?? this.componentId,
       componentKind: componentKind ?? this.componentKind,
       engineType: engineType ?? this.engineType,
+      evaluatorInputSchema: identical(evaluatorInputSchema, _unset) ? this.evaluatorInputSchema : evaluatorInputSchema as EvaluatorInputSchema?,
+      latexPdfMode: latexPdfMode ?? this.latexPdfMode,
       props: props ?? this.props,
+      ragMode: ragMode ?? this.ragMode,
       sandboxIframe: identical(sandboxIframe, _unset) ? this.sandboxIframe : sandboxIframe as SandboxIframeConfig?,
       widgetId: widgetId ?? this.widgetId,
     );
   }
 }
 
-/// Heterogeneous source attached by Admin (GitHub repo, PDF, URL, media).
+/// Global site source attached by Admin (GitHub repo, PDF, URL, media).
 class ContextSource {
   const ContextSource({
+    this.appliesToSections = const <String>[],
     this.contentSha256,
     this.etag,
     this.metadata = const <String, String>{},
     required this.sourceId,
     required this.sourceType,
+    this.syncEnabled = true,
     this.title,
     required this.uriOrRef,
   });
 
+  final List<String> appliesToSections;
   final String? contentSha256;
   final String? etag;
   final Map<String, String> metadata;
   final String sourceId;
   final SourceType sourceType;
+  final bool syncEnabled;
   final String? title;
   final String uriOrRef;
 
   factory ContextSource.fromJson(Map<String, dynamic> json) {
     return ContextSource(
+      appliesToSections: json['applies_to_sections'] == null ? const <String>[] : (json['applies_to_sections'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       contentSha256: json['content_sha256'] as String?,
       etag: json['etag'] as String?,
       metadata: json['metadata'] == null ? const <String, String>{} : (json['metadata'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       sourceId: json['source_id'] as String,
       sourceType: SourceType.fromJson(json['source_type'] as String),
+      syncEnabled: json['sync_enabled'] as bool? ?? true,
       title: json['title'] as String?,
       uriOrRef: json['uri_or_ref'] as String,
     );
@@ -1394,33 +1582,170 @@ class ContextSource {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'applies_to_sections': appliesToSections,
       if (contentSha256 case final v?) 'content_sha256': v,
       if (etag case final v?) 'etag': v,
       'metadata': metadata,
       'source_id': sourceId,
       'source_type': sourceType.toJson(),
+      'sync_enabled': syncEnabled,
       if (title case final v?) 'title': v,
       'uri_or_ref': uriOrRef,
     };
   }
 
   ContextSource copyWith({
+    List<String>? appliesToSections,
     Object? contentSha256 = _unset,
     Object? etag = _unset,
     Map<String, String>? metadata,
     String? sourceId,
     SourceType? sourceType,
+    bool? syncEnabled,
     Object? title = _unset,
     String? uriOrRef,
   }) {
     return ContextSource(
+      appliesToSections: appliesToSections ?? this.appliesToSections,
       contentSha256: identical(contentSha256, _unset) ? this.contentSha256 : contentSha256 as String?,
       etag: identical(etag, _unset) ? this.etag : etag as String?,
       metadata: metadata ?? this.metadata,
       sourceId: sourceId ?? this.sourceId,
       sourceType: sourceType ?? this.sourceType,
+      syncEnabled: syncEnabled ?? this.syncEnabled,
       title: identical(title, _unset) ? this.title : title as String?,
       uriOrRef: uriOrRef ?? this.uriOrRef,
+    );
+  }
+}
+
+/// Global reusable style theme preset or custom WCAG-validated design tokens.
+class CustomStyleTheme {
+  const CustomStyleTheme({
+    this.accentColor = '#10B981',
+    this.activeBgColor = '#2563EB',
+    this.activeTextColor = '#FFFFFF',
+    this.backgroundColor = '#0B0F19',
+    this.basePreset = StyleTheme.bento,
+    this.borderRadiusPx = 12,
+    this.createdAt,
+    this.description = '',
+    this.fontBody = 'Inter',
+    this.fontHeading = 'Inter',
+    this.isBuiltin = false,
+    this.mutedTextColor = '#94A3B8',
+    required this.name,
+    this.primaryColor = '#2563EB',
+    required this.styleId,
+    this.surfaceColor = '#111827',
+    this.textColor = '#F8FAFC',
+    this.updatedAt,
+  });
+
+  final String accentColor;
+  final String activeBgColor;
+  final String activeTextColor;
+  final String backgroundColor;
+  final StyleTheme basePreset;
+  final int borderRadiusPx;
+  final DateTime? createdAt;
+  final String description;
+  final String fontBody;
+  final String fontHeading;
+  final bool isBuiltin;
+  final String mutedTextColor;
+  final String name;
+  final String primaryColor;
+  final String styleId;
+  final String surfaceColor;
+  final String textColor;
+  final DateTime? updatedAt;
+
+  factory CustomStyleTheme.fromJson(Map<String, dynamic> json) {
+    return CustomStyleTheme(
+      accentColor: json['accent_color'] as String? ?? '#10B981',
+      activeBgColor: json['active_bg_color'] as String? ?? '#2563EB',
+      activeTextColor: json['active_text_color'] as String? ?? '#FFFFFF',
+      backgroundColor: json['background_color'] as String? ?? '#0B0F19',
+      basePreset: json['base_preset'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['base_preset'] as String),
+      borderRadiusPx: (json['border_radius_px'] as num?)?.toInt() ?? 12,
+      createdAt: json['created_at'] == null ? null : DateTime.parse(json['created_at'] as String),
+      description: json['description'] as String? ?? '',
+      fontBody: json['font_body'] as String? ?? 'Inter',
+      fontHeading: json['font_heading'] as String? ?? 'Inter',
+      isBuiltin: json['is_builtin'] as bool? ?? false,
+      mutedTextColor: json['muted_text_color'] as String? ?? '#94A3B8',
+      name: json['name'] as String,
+      primaryColor: json['primary_color'] as String? ?? '#2563EB',
+      styleId: json['style_id'] as String,
+      surfaceColor: json['surface_color'] as String? ?? '#111827',
+      textColor: json['text_color'] as String? ?? '#F8FAFC',
+      updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'accent_color': accentColor,
+      'active_bg_color': activeBgColor,
+      'active_text_color': activeTextColor,
+      'background_color': backgroundColor,
+      'base_preset': basePreset.toJson(),
+      'border_radius_px': borderRadiusPx,
+      if (createdAt case final v?) 'created_at': v.toUtc().toIso8601String(),
+      'description': description,
+      'font_body': fontBody,
+      'font_heading': fontHeading,
+      'is_builtin': isBuiltin,
+      'muted_text_color': mutedTextColor,
+      'name': name,
+      'primary_color': primaryColor,
+      'style_id': styleId,
+      'surface_color': surfaceColor,
+      'text_color': textColor,
+      if (updatedAt case final v?) 'updated_at': v.toUtc().toIso8601String(),
+    };
+  }
+
+  CustomStyleTheme copyWith({
+    String? accentColor,
+    String? activeBgColor,
+    String? activeTextColor,
+    String? backgroundColor,
+    StyleTheme? basePreset,
+    int? borderRadiusPx,
+    Object? createdAt = _unset,
+    String? description,
+    String? fontBody,
+    String? fontHeading,
+    bool? isBuiltin,
+    String? mutedTextColor,
+    String? name,
+    String? primaryColor,
+    String? styleId,
+    String? surfaceColor,
+    String? textColor,
+    Object? updatedAt = _unset,
+  }) {
+    return CustomStyleTheme(
+      accentColor: accentColor ?? this.accentColor,
+      activeBgColor: activeBgColor ?? this.activeBgColor,
+      activeTextColor: activeTextColor ?? this.activeTextColor,
+      backgroundColor: backgroundColor ?? this.backgroundColor,
+      basePreset: basePreset ?? this.basePreset,
+      borderRadiusPx: borderRadiusPx ?? this.borderRadiusPx,
+      createdAt: identical(createdAt, _unset) ? this.createdAt : createdAt as DateTime?,
+      description: description ?? this.description,
+      fontBody: fontBody ?? this.fontBody,
+      fontHeading: fontHeading ?? this.fontHeading,
+      isBuiltin: isBuiltin ?? this.isBuiltin,
+      mutedTextColor: mutedTextColor ?? this.mutedTextColor,
+      name: name ?? this.name,
+      primaryColor: primaryColor ?? this.primaryColor,
+      styleId: styleId ?? this.styleId,
+      surfaceColor: surfaceColor ?? this.surfaceColor,
+      textColor: textColor ?? this.textColor,
+      updatedAt: identical(updatedAt, _unset) ? this.updatedAt : updatedAt as DateTime?,
     );
   }
 }
@@ -1736,6 +2061,8 @@ class DecisionQuestionSpec {
     this.noulTrueDescription,
     required this.questionId,
     this.scoreCriteria,
+    this.titleEn,
+    this.titleEs,
     required this.type,
   });
 
@@ -1745,6 +2072,8 @@ class DecisionQuestionSpec {
   final String? noulTrueDescription;
   final String questionId;
   final List<String>? scoreCriteria;
+  final String? titleEn;
+  final String? titleEs;
   final DecisionQuestionType type;
 
   factory DecisionQuestionSpec.fromJson(Map<String, dynamic> json) {
@@ -1755,6 +2084,8 @@ class DecisionQuestionSpec {
       noulTrueDescription: json['noul_true_description'] as String?,
       questionId: json['question_id'] as String,
       scoreCriteria: json['score_criteria'] == null ? null : (json['score_criteria'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      titleEn: json['title_en'] as String?,
+      titleEs: json['title_es'] as String?,
       type: DecisionQuestionType.fromJson(json['type'] as String),
     );
   }
@@ -1767,6 +2098,8 @@ class DecisionQuestionSpec {
       if (noulTrueDescription case final v?) 'noul_true_description': v,
       'question_id': questionId,
       if (scoreCriteria case final v?) 'score_criteria': v,
+      if (titleEn case final v?) 'title_en': v,
+      if (titleEs case final v?) 'title_es': v,
       'type': type.toJson(),
     };
   }
@@ -1778,6 +2111,8 @@ class DecisionQuestionSpec {
     Object? noulTrueDescription = _unset,
     String? questionId,
     Object? scoreCriteria = _unset,
+    Object? titleEn = _unset,
+    Object? titleEs = _unset,
     DecisionQuestionType? type,
   }) {
     return DecisionQuestionSpec(
@@ -1787,6 +2122,8 @@ class DecisionQuestionSpec {
       noulTrueDescription: identical(noulTrueDescription, _unset) ? this.noulTrueDescription : noulTrueDescription as String?,
       questionId: questionId ?? this.questionId,
       scoreCriteria: identical(scoreCriteria, _unset) ? this.scoreCriteria : scoreCriteria as List<String>?,
+      titleEn: identical(titleEn, _unset) ? this.titleEn : titleEn as String?,
+      titleEs: identical(titleEs, _unset) ? this.titleEs : titleEs as String?,
       type: type ?? this.type,
     );
   }
@@ -1843,33 +2180,51 @@ class DeleteResourceResponse {
 class DesignTokens {
   const DesignTokens({
     this.accentColor = '#10B981',
+    this.activeBgColor = '#2563EB',
+    this.activeTextColor = '#FFFFFF',
     this.backgroundColor = '#0B0F19',
     this.borderRadiusPx = 12,
     this.fontBody = 'Inter',
     this.fontHeading = 'Inter',
+    this.mutedTextColor = '#94A3B8',
     this.primaryColor = '#2563EB',
+    this.styleId,
+    this.styleName,
     this.surfaceColor = '#111827',
+    this.textColor = '#F8FAFC',
     this.theme = StyleTheme.bento,
   });
 
   final String accentColor;
+  final String activeBgColor;
+  final String activeTextColor;
   final String backgroundColor;
   final int borderRadiusPx;
   final String fontBody;
   final String fontHeading;
+  final String mutedTextColor;
   final String primaryColor;
+  final String? styleId;
+  final String? styleName;
   final String surfaceColor;
+  final String textColor;
   final StyleTheme theme;
 
   factory DesignTokens.fromJson(Map<String, dynamic> json) {
     return DesignTokens(
       accentColor: json['accent_color'] as String? ?? '#10B981',
+      activeBgColor: json['active_bg_color'] as String? ?? '#2563EB',
+      activeTextColor: json['active_text_color'] as String? ?? '#FFFFFF',
       backgroundColor: json['background_color'] as String? ?? '#0B0F19',
       borderRadiusPx: (json['border_radius_px'] as num?)?.toInt() ?? 12,
       fontBody: json['font_body'] as String? ?? 'Inter',
       fontHeading: json['font_heading'] as String? ?? 'Inter',
+      mutedTextColor: json['muted_text_color'] as String? ?? '#94A3B8',
       primaryColor: json['primary_color'] as String? ?? '#2563EB',
+      styleId: json['style_id'] as String?,
+      styleName: json['style_name'] as String?,
       surfaceColor: json['surface_color'] as String? ?? '#111827',
+      textColor: json['text_color'] as String? ?? '#F8FAFC',
       theme: json['theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['theme'] as String),
     );
   }
@@ -1877,34 +2232,52 @@ class DesignTokens {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'accent_color': accentColor,
+      'active_bg_color': activeBgColor,
+      'active_text_color': activeTextColor,
       'background_color': backgroundColor,
       'border_radius_px': borderRadiusPx,
       'font_body': fontBody,
       'font_heading': fontHeading,
+      'muted_text_color': mutedTextColor,
       'primary_color': primaryColor,
+      if (styleId case final v?) 'style_id': v,
+      if (styleName case final v?) 'style_name': v,
       'surface_color': surfaceColor,
+      'text_color': textColor,
       'theme': theme.toJson(),
     };
   }
 
   DesignTokens copyWith({
     String? accentColor,
+    String? activeBgColor,
+    String? activeTextColor,
     String? backgroundColor,
     int? borderRadiusPx,
     String? fontBody,
     String? fontHeading,
+    String? mutedTextColor,
     String? primaryColor,
+    Object? styleId = _unset,
+    Object? styleName = _unset,
     String? surfaceColor,
+    String? textColor,
     StyleTheme? theme,
   }) {
     return DesignTokens(
       accentColor: accentColor ?? this.accentColor,
+      activeBgColor: activeBgColor ?? this.activeBgColor,
+      activeTextColor: activeTextColor ?? this.activeTextColor,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       borderRadiusPx: borderRadiusPx ?? this.borderRadiusPx,
       fontBody: fontBody ?? this.fontBody,
       fontHeading: fontHeading ?? this.fontHeading,
+      mutedTextColor: mutedTextColor ?? this.mutedTextColor,
       primaryColor: primaryColor ?? this.primaryColor,
+      styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
+      styleName: identical(styleName, _unset) ? this.styleName : styleName as String?,
       surfaceColor: surfaceColor ?? this.surfaceColor,
+      textColor: textColor ?? this.textColor,
       theme: theme ?? this.theme,
     );
   }
@@ -2284,6 +2657,178 @@ class EndpointProbeResponse {
       reachable: reachable ?? this.reachable,
       smokeTestOutput: identical(smokeTestOutput, _unset) ? this.smokeTestOutput : smokeTestOutput as String?,
       statusCode: identical(statusCode, _unset) ? this.statusCode : statusCode as int?,
+    );
+  }
+}
+
+/// Adaptive domain input field rendered by the System 1 Evaluator.
+class EvaluatorInputField {
+  const EvaluatorInputField({
+    required this.fieldId,
+    this.fieldType = EvaluatorInputFieldType.textarea,
+    required this.labelEn,
+    required this.labelEs,
+    this.maxValue,
+    this.minValue,
+    this.options = const <String>[],
+    this.placeholderEn = '',
+    this.placeholderEs = '',
+    this.required = true,
+    this.unit,
+  });
+
+  final String fieldId;
+  final EvaluatorInputFieldType fieldType;
+  final String labelEn;
+  final String labelEs;
+  final double? maxValue;
+  final double? minValue;
+  final List<String> options;
+  final String placeholderEn;
+  final String placeholderEs;
+  final bool required;
+  final String? unit;
+
+  factory EvaluatorInputField.fromJson(Map<String, dynamic> json) {
+    return EvaluatorInputField(
+      fieldId: json['field_id'] as String,
+      fieldType: json['field_type'] == null ? EvaluatorInputFieldType.textarea : EvaluatorInputFieldType.fromJson(json['field_type'] as String),
+      labelEn: json['label_en'] as String,
+      labelEs: json['label_es'] as String,
+      maxValue: (json['max_value'] as num?)?.toDouble(),
+      minValue: (json['min_value'] as num?)?.toDouble(),
+      options: json['options'] == null ? const <String>[] : (json['options'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      placeholderEn: json['placeholder_en'] as String? ?? '',
+      placeholderEs: json['placeholder_es'] as String? ?? '',
+      required: json['required'] as bool? ?? true,
+      unit: json['unit'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'field_id': fieldId,
+      'field_type': fieldType.toJson(),
+      'label_en': labelEn,
+      'label_es': labelEs,
+      if (maxValue case final v?) 'max_value': v,
+      if (minValue case final v?) 'min_value': v,
+      'options': options,
+      'placeholder_en': placeholderEn,
+      'placeholder_es': placeholderEs,
+      'required': required,
+      if (unit case final v?) 'unit': v,
+    };
+  }
+
+  EvaluatorInputField copyWith({
+    String? fieldId,
+    EvaluatorInputFieldType? fieldType,
+    String? labelEn,
+    String? labelEs,
+    Object? maxValue = _unset,
+    Object? minValue = _unset,
+    List<String>? options,
+    String? placeholderEn,
+    String? placeholderEs,
+    bool? required,
+    Object? unit = _unset,
+  }) {
+    return EvaluatorInputField(
+      fieldId: fieldId ?? this.fieldId,
+      fieldType: fieldType ?? this.fieldType,
+      labelEn: labelEn ?? this.labelEn,
+      labelEs: labelEs ?? this.labelEs,
+      maxValue: identical(maxValue, _unset) ? this.maxValue : maxValue as double?,
+      minValue: identical(minValue, _unset) ? this.minValue : minValue as double?,
+      options: options ?? this.options,
+      placeholderEn: placeholderEn ?? this.placeholderEn,
+      placeholderEs: placeholderEs ?? this.placeholderEs,
+      required: required ?? this.required,
+      unit: identical(unit, _unset) ? this.unit : unit as String?,
+    );
+  }
+}
+
+/// Domain-specific input schema and optional A/B comparison config for System 1.
+class EvaluatorInputSchema {
+  const EvaluatorInputSchema({
+    this.comparisonLabelAEn = 'Option A',
+    this.comparisonLabelAEs = 'Opción A',
+    this.comparisonLabelBEn = 'Option B',
+    this.comparisonLabelBEs = 'Opción B',
+    this.exampleInputEn = '',
+    this.exampleInputEs = '',
+    this.fields = const <EvaluatorInputField>[],
+    this.submitLabelEn = 'Evaluate',
+    this.submitLabelEs = 'Evaluar',
+    this.supportsComparison = false,
+  });
+
+  final String comparisonLabelAEn;
+  final String comparisonLabelAEs;
+  final String comparisonLabelBEn;
+  final String comparisonLabelBEs;
+  final String exampleInputEn;
+  final String exampleInputEs;
+  final List<EvaluatorInputField> fields;
+  final String submitLabelEn;
+  final String submitLabelEs;
+  final bool supportsComparison;
+
+  factory EvaluatorInputSchema.fromJson(Map<String, dynamic> json) {
+    return EvaluatorInputSchema(
+      comparisonLabelAEn: json['comparison_label_a_en'] as String? ?? 'Option A',
+      comparisonLabelAEs: json['comparison_label_a_es'] as String? ?? 'Opción A',
+      comparisonLabelBEn: json['comparison_label_b_en'] as String? ?? 'Option B',
+      comparisonLabelBEs: json['comparison_label_b_es'] as String? ?? 'Opción B',
+      exampleInputEn: json['example_input_en'] as String? ?? '',
+      exampleInputEs: json['example_input_es'] as String? ?? '',
+      fields: json['fields'] == null ? const <EvaluatorInputField>[] : (json['fields'] as List<dynamic>).map<EvaluatorInputField>((dynamic e) => EvaluatorInputField.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      submitLabelEn: json['submit_label_en'] as String? ?? 'Evaluate',
+      submitLabelEs: json['submit_label_es'] as String? ?? 'Evaluar',
+      supportsComparison: json['supports_comparison'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'comparison_label_a_en': comparisonLabelAEn,
+      'comparison_label_a_es': comparisonLabelAEs,
+      'comparison_label_b_en': comparisonLabelBEn,
+      'comparison_label_b_es': comparisonLabelBEs,
+      'example_input_en': exampleInputEn,
+      'example_input_es': exampleInputEs,
+      'fields': fields.map((EvaluatorInputField e) => e.toJson()).toList(),
+      'submit_label_en': submitLabelEn,
+      'submit_label_es': submitLabelEs,
+      'supports_comparison': supportsComparison,
+    };
+  }
+
+  EvaluatorInputSchema copyWith({
+    String? comparisonLabelAEn,
+    String? comparisonLabelAEs,
+    String? comparisonLabelBEn,
+    String? comparisonLabelBEs,
+    String? exampleInputEn,
+    String? exampleInputEs,
+    List<EvaluatorInputField>? fields,
+    String? submitLabelEn,
+    String? submitLabelEs,
+    bool? supportsComparison,
+  }) {
+    return EvaluatorInputSchema(
+      comparisonLabelAEn: comparisonLabelAEn ?? this.comparisonLabelAEn,
+      comparisonLabelAEs: comparisonLabelAEs ?? this.comparisonLabelAEs,
+      comparisonLabelBEn: comparisonLabelBEn ?? this.comparisonLabelBEn,
+      comparisonLabelBEs: comparisonLabelBEs ?? this.comparisonLabelBEs,
+      exampleInputEn: exampleInputEn ?? this.exampleInputEn,
+      exampleInputEs: exampleInputEs ?? this.exampleInputEs,
+      fields: fields ?? this.fields,
+      submitLabelEn: submitLabelEn ?? this.submitLabelEn,
+      submitLabelEs: submitLabelEs ?? this.submitLabelEs,
+      supportsComparison: supportsComparison ?? this.supportsComparison,
     );
   }
 }
@@ -2787,13 +3332,16 @@ class InferenceBinding {
     this.connectionName,
     this.decisionQuestions = const <DecisionQuestionSpec>[],
     required this.engineType,
+    this.evaluatorInputSchema,
     this.fallback = const FallbackPolicy(),
+    this.latexPdfMode = false,
     this.maxOutputTokens = 1024,
     required this.modelName,
     this.modelTier = ModelTier.low,
     this.plane = InferencePlane.dataPlane,
     required this.primaryProvider,
     this.ragCollection,
+    this.ragMode = RagMode.markdownAssistant,
     this.rateLimit = const RateLimitPolicy(),
     this.reasoningEffort,
     this.systemInstructions,
@@ -2809,13 +3357,16 @@ class InferenceBinding {
   final String? connectionName;
   final List<DecisionQuestionSpec> decisionQuestions;
   final InferenceEngineType engineType;
+  final EvaluatorInputSchema? evaluatorInputSchema;
   final FallbackPolicy fallback;
+  final bool latexPdfMode;
   final int maxOutputTokens;
   final String modelName;
   final ModelTier modelTier;
   final InferencePlane plane;
   final String primaryProvider;
   final String? ragCollection;
+  final RagMode ragMode;
   final RateLimitPolicy rateLimit;
   final ReasoningEffort? reasoningEffort;
   final String? systemInstructions;
@@ -2832,13 +3383,16 @@ class InferenceBinding {
       connectionName: json['connection_name'] as String?,
       decisionQuestions: json['decision_questions'] == null ? const <DecisionQuestionSpec>[] : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
+      evaluatorInputSchema: json['evaluator_input_schema'] == null ? null : EvaluatorInputSchema.fromJson(Map<String, dynamic>.from(json['evaluator_input_schema'] as Map<dynamic, dynamic>)),
       fallback: json['fallback'] == null ? const FallbackPolicy() : FallbackPolicy.fromJson(Map<String, dynamic>.from(json['fallback'] as Map<dynamic, dynamic>)),
+      latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
       modelName: json['model_name'] as String,
       modelTier: json['model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['model_tier'] as String),
       plane: json['plane'] == null ? InferencePlane.dataPlane : InferencePlane.fromJson(json['plane'] as String),
       primaryProvider: json['primary_provider'] as String,
       ragCollection: json['rag_collection'] as String?,
+      ragMode: json['rag_mode'] == null ? RagMode.markdownAssistant : RagMode.fromJson(json['rag_mode'] as String),
       rateLimit: json['rate_limit'] == null ? const RateLimitPolicy() : RateLimitPolicy.fromJson(Map<String, dynamic>.from(json['rate_limit'] as Map<dynamic, dynamic>)),
       reasoningEffort: json['reasoning_effort'] == null ? null : ReasoningEffort.fromJson(json['reasoning_effort'] as String),
       systemInstructions: json['system_instructions'] as String?,
@@ -2857,13 +3411,16 @@ class InferenceBinding {
       if (connectionName case final v?) 'connection_name': v,
       'decision_questions': decisionQuestions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'engine_type': engineType.toJson(),
+      if (evaluatorInputSchema case final v?) 'evaluator_input_schema': v.toJson(),
       'fallback': fallback.toJson(),
+      'latex_pdf_mode': latexPdfMode,
       'max_output_tokens': maxOutputTokens,
       'model_name': modelName,
       'model_tier': modelTier.toJson(),
       'plane': plane.toJson(),
       'primary_provider': primaryProvider,
       if (ragCollection case final v?) 'rag_collection': v,
+      'rag_mode': ragMode.toJson(),
       'rate_limit': rateLimit.toJson(),
       if (reasoningEffort case final v?) 'reasoning_effort': v.toJson(),
       if (systemInstructions case final v?) 'system_instructions': v,
@@ -2881,13 +3438,16 @@ class InferenceBinding {
     Object? connectionName = _unset,
     List<DecisionQuestionSpec>? decisionQuestions,
     InferenceEngineType? engineType,
+    Object? evaluatorInputSchema = _unset,
     FallbackPolicy? fallback,
+    bool? latexPdfMode,
     int? maxOutputTokens,
     String? modelName,
     ModelTier? modelTier,
     InferencePlane? plane,
     String? primaryProvider,
     Object? ragCollection = _unset,
+    RagMode? ragMode,
     RateLimitPolicy? rateLimit,
     Object? reasoningEffort = _unset,
     Object? systemInstructions = _unset,
@@ -2903,13 +3463,16 @@ class InferenceBinding {
       connectionName: identical(connectionName, _unset) ? this.connectionName : connectionName as String?,
       decisionQuestions: decisionQuestions ?? this.decisionQuestions,
       engineType: engineType ?? this.engineType,
+      evaluatorInputSchema: identical(evaluatorInputSchema, _unset) ? this.evaluatorInputSchema : evaluatorInputSchema as EvaluatorInputSchema?,
       fallback: fallback ?? this.fallback,
+      latexPdfMode: latexPdfMode ?? this.latexPdfMode,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       modelName: modelName ?? this.modelName,
       modelTier: modelTier ?? this.modelTier,
       plane: plane ?? this.plane,
       primaryProvider: primaryProvider ?? this.primaryProvider,
       ragCollection: identical(ragCollection, _unset) ? this.ragCollection : ragCollection as String?,
+      ragMode: ragMode ?? this.ragMode,
       rateLimit: rateLimit ?? this.rateLimit,
       reasoningEffort: identical(reasoningEffort, _unset) ? this.reasoningEffort : reasoningEffort as ReasoningEffort?,
       systemInstructions: identical(systemInstructions, _unset) ? this.systemInstructions : systemInstructions as String?,
@@ -3175,28 +3738,37 @@ class MediaAssetRef {
   }
 }
 
-/// Rendered page section with localized titles and validated components.
+/// Rendered page section with localized titles, optional hybrid HTML templates, and slots.
 class PageSectionSpec {
   const PageSectionSpec({
     this.components = const <ComponentSpec>[],
+    this.htmlTemplateEn,
+    this.htmlTemplateEs,
     this.layoutVariant = 'grid',
     required this.order,
     required this.sectionId,
+    this.slotIds = const <String>[],
     required this.titleI18n,
   });
 
   final List<ComponentSpec> components;
+  final String? htmlTemplateEn;
+  final String? htmlTemplateEs;
   final String layoutVariant;
   final int order;
   final String sectionId;
+  final List<String> slotIds;
   final Map<String, String> titleI18n;
 
   factory PageSectionSpec.fromJson(Map<String, dynamic> json) {
     return PageSectionSpec(
       components: json['components'] == null ? const <ComponentSpec>[] : (json['components'] as List<dynamic>).map<ComponentSpec>((dynamic e) => ComponentSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      htmlTemplateEn: json['html_template_en'] as String?,
+      htmlTemplateEs: json['html_template_es'] as String?,
       layoutVariant: json['layout_variant'] as String? ?? 'grid',
       order: (json['order'] as num).toInt(),
       sectionId: json['section_id'] as String,
+      slotIds: json['slot_ids'] == null ? const <String>[] : (json['slot_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       titleI18n: (json['title_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
     );
   }
@@ -3204,25 +3776,34 @@ class PageSectionSpec {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'components': components.map((ComponentSpec e) => e.toJson()).toList(),
+      if (htmlTemplateEn case final v?) 'html_template_en': v,
+      if (htmlTemplateEs case final v?) 'html_template_es': v,
       'layout_variant': layoutVariant,
       'order': order,
       'section_id': sectionId,
+      'slot_ids': slotIds,
       'title_i18n': titleI18n,
     };
   }
 
   PageSectionSpec copyWith({
     List<ComponentSpec>? components,
+    Object? htmlTemplateEn = _unset,
+    Object? htmlTemplateEs = _unset,
     String? layoutVariant,
     int? order,
     String? sectionId,
+    List<String>? slotIds,
     Map<String, String>? titleI18n,
   }) {
     return PageSectionSpec(
       components: components ?? this.components,
+      htmlTemplateEn: identical(htmlTemplateEn, _unset) ? this.htmlTemplateEn : htmlTemplateEn as String?,
+      htmlTemplateEs: identical(htmlTemplateEs, _unset) ? this.htmlTemplateEs : htmlTemplateEs as String?,
       layoutVariant: layoutVariant ?? this.layoutVariant,
       order: order ?? this.order,
       sectionId: sectionId ?? this.sectionId,
+      slotIds: slotIds ?? this.slotIds,
       titleI18n: titleI18n ?? this.titleI18n,
     );
   }
@@ -3300,9 +3881,11 @@ class PlanSiteRequest {
     this.ragModel,
     this.ragProvider,
     this.requestedSections = const <PlannedSectionType>[],
+    this.showThemeSelector = true,
     required this.siteId,
     required this.siteTitle,
     this.sources = const <ContextSource>[],
+    this.styleId,
     this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     this.visitorRateLimitPerMin,
@@ -3325,9 +3908,11 @@ class PlanSiteRequest {
   final String? ragModel;
   final GenerativeProvider? ragProvider;
   final List<PlannedSectionType> requestedSections;
+  final bool showThemeSelector;
   final String siteId;
   final String siteTitle;
   final List<ContextSource> sources;
+  final String? styleId;
   final String? subdomain;
   final List<LocaleCode> supportedLocales;
   final int? visitorRateLimitPerMin;
@@ -3351,9 +3936,11 @@ class PlanSiteRequest {
       ragModel: json['rag_model'] as String?,
       ragProvider: json['rag_provider'] == null ? null : GenerativeProvider.fromJson(json['rag_provider'] as String),
       requestedSections: json['requested_sections'] == null ? const <PlannedSectionType>[] : (json['requested_sections'] as List<dynamic>).map<PlannedSectionType>((dynamic e) => PlannedSectionType.fromJson(e as String)).toList(),
+      showThemeSelector: json['show_theme_selector'] as bool? ?? true,
       siteId: json['site_id'] as String,
       siteTitle: json['site_title'] as String,
       sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      styleId: json['style_id'] as String?,
       subdomain: json['subdomain'] as String?,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt(),
@@ -3379,9 +3966,11 @@ class PlanSiteRequest {
       if (ragModel case final v?) 'rag_model': v,
       if (ragProvider case final v?) 'rag_provider': v.toJson(),
       'requested_sections': requestedSections.map((PlannedSectionType e) => e.toJson()).toList(),
+      'show_theme_selector': showThemeSelector,
       'site_id': siteId,
       'site_title': siteTitle,
       'sources': sources.map((ContextSource e) => e.toJson()).toList(),
+      if (styleId case final v?) 'style_id': v,
       if (subdomain case final v?) 'subdomain': v,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       if (visitorRateLimitPerMin case final v?) 'visitor_rate_limit_per_min': v,
@@ -3406,9 +3995,11 @@ class PlanSiteRequest {
     Object? ragModel = _unset,
     Object? ragProvider = _unset,
     List<PlannedSectionType>? requestedSections,
+    bool? showThemeSelector,
     String? siteId,
     String? siteTitle,
     List<ContextSource>? sources,
+    Object? styleId = _unset,
     Object? subdomain = _unset,
     List<LocaleCode>? supportedLocales,
     Object? visitorRateLimitPerMin = _unset,
@@ -3431,9 +4022,11 @@ class PlanSiteRequest {
       ragModel: identical(ragModel, _unset) ? this.ragModel : ragModel as String?,
       ragProvider: identical(ragProvider, _unset) ? this.ragProvider : ragProvider as GenerativeProvider?,
       requestedSections: requestedSections ?? this.requestedSections,
+      showThemeSelector: showThemeSelector ?? this.showThemeSelector,
       siteId: siteId ?? this.siteId,
       siteTitle: siteTitle ?? this.siteTitle,
       sources: sources ?? this.sources,
+      styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
       subdomain: identical(subdomain, _unset) ? this.subdomain : subdomain as String?,
       supportedLocales: supportedLocales ?? this.supportedLocales,
       visitorRateLimitPerMin: identical(visitorRateLimitPerMin, _unset) ? this.visitorRateLimitPerMin : visitorRateLimitPerMin as int?,
@@ -3984,6 +4577,7 @@ class SectionBlueprint {
     this.referenceSources = const <ContextSource>[],
     required this.sectionId,
     this.sectionType = PlannedSectionType.catalogDb,
+    this.slotIds = const <String>[],
     required this.storageStrategy,
     required this.titleEn,
     required this.titleEs,
@@ -3998,6 +4592,7 @@ class SectionBlueprint {
   final List<ContextSource> referenceSources;
   final String sectionId;
   final PlannedSectionType sectionType;
+  final List<String> slotIds;
   final StorageStrategy storageStrategy;
   final String titleEn;
   final String titleEs;
@@ -4013,6 +4608,7 @@ class SectionBlueprint {
       referenceSources: json['reference_sources'] == null ? const <ContextSource>[] : (json['reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       sectionId: json['section_id'] as String,
       sectionType: json['section_type'] == null ? PlannedSectionType.catalogDb : PlannedSectionType.fromJson(json['section_type'] as String),
+      slotIds: json['slot_ids'] == null ? const <String>[] : (json['slot_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       storageStrategy: StorageStrategy.fromJson(json['storage_strategy'] as String),
       titleEn: json['title_en'] as String,
       titleEs: json['title_es'] as String,
@@ -4030,6 +4626,7 @@ class SectionBlueprint {
       'reference_sources': referenceSources.map((ContextSource e) => e.toJson()).toList(),
       'section_id': sectionId,
       'section_type': sectionType.toJson(),
+      'slot_ids': slotIds,
       'storage_strategy': storageStrategy.toJson(),
       'title_en': titleEn,
       'title_es': titleEs,
@@ -4046,6 +4643,7 @@ class SectionBlueprint {
     List<ContextSource>? referenceSources,
     String? sectionId,
     PlannedSectionType? sectionType,
+    List<String>? slotIds,
     StorageStrategy? storageStrategy,
     String? titleEn,
     String? titleEs,
@@ -4060,6 +4658,7 @@ class SectionBlueprint {
       referenceSources: referenceSources ?? this.referenceSources,
       sectionId: sectionId ?? this.sectionId,
       sectionType: sectionType ?? this.sectionType,
+      slotIds: slotIds ?? this.slotIds,
       storageStrategy: storageStrategy ?? this.storageStrategy,
       titleEn: titleEn ?? this.titleEn,
       titleEs: titleEs ?? this.titleEs,
@@ -4242,6 +4841,7 @@ class SignedUrlUploadTarget {
 class SiteBlueprint {
   const SiteBlueprint({
     required this.blueprintId,
+    this.catalogItems = const <CatalogItem>[],
     this.collections = const <FirestoreCollectionSchema>[],
     required this.createdAt,
     this.creationConnectionId,
@@ -4258,10 +4858,12 @@ class SiteBlueprint {
     this.ragIndexes = const <RagIndexConfig>[],
     this.recommendedTheme = StyleTheme.bento,
     this.sections = const <SectionBlueprint>[],
+    this.showThemeSelector = true,
     required this.siteDescription,
     required this.siteId,
     required this.siteTitle,
     this.sources = const <ContextSource>[],
+    this.styleId,
     required this.subdomain,
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     required this.updatedAt,
@@ -4271,6 +4873,7 @@ class SiteBlueprint {
   });
 
   final String blueprintId;
+  final List<CatalogItem> catalogItems;
   final List<FirestoreCollectionSchema> collections;
   final DateTime createdAt;
   final String? creationConnectionId;
@@ -4287,10 +4890,12 @@ class SiteBlueprint {
   final List<RagIndexConfig> ragIndexes;
   final StyleTheme recommendedTheme;
   final List<SectionBlueprint> sections;
+  final bool showThemeSelector;
   final String siteDescription;
   final String siteId;
   final String siteTitle;
   final List<ContextSource> sources;
+  final String? styleId;
   final String subdomain;
   final List<LocaleCode> supportedLocales;
   final DateTime updatedAt;
@@ -4301,6 +4906,7 @@ class SiteBlueprint {
   factory SiteBlueprint.fromJson(Map<String, dynamic> json) {
     return SiteBlueprint(
       blueprintId: json['blueprint_id'] as String,
+      catalogItems: json['catalog_items'] == null ? const <CatalogItem>[] : (json['catalog_items'] as List<dynamic>).map<CatalogItem>((dynamic e) => CatalogItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       collections: json['collections'] == null ? const <FirestoreCollectionSchema>[] : (json['collections'] as List<dynamic>).map<FirestoreCollectionSchema>((dynamic e) => FirestoreCollectionSchema.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       createdAt: DateTime.parse(json['created_at'] as String),
       creationConnectionId: json['creation_connection_id'] as String?,
@@ -4317,10 +4923,12 @@ class SiteBlueprint {
       ragIndexes: json['rag_indexes'] == null ? const <RagIndexConfig>[] : (json['rag_indexes'] as List<dynamic>).map<RagIndexConfig>((dynamic e) => RagIndexConfig.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       recommendedTheme: json['recommended_theme'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['recommended_theme'] as String),
       sections: json['sections'] == null ? const <SectionBlueprint>[] : (json['sections'] as List<dynamic>).map<SectionBlueprint>((dynamic e) => SectionBlueprint.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      showThemeSelector: json['show_theme_selector'] as bool? ?? true,
       siteDescription: json['site_description'] as String,
       siteId: json['site_id'] as String,
       siteTitle: json['site_title'] as String,
       sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      styleId: json['style_id'] as String?,
       subdomain: json['subdomain'] as String,
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       updatedAt: DateTime.parse(json['updated_at'] as String),
@@ -4333,6 +4941,7 @@ class SiteBlueprint {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'blueprint_id': blueprintId,
+      'catalog_items': catalogItems.map((CatalogItem e) => e.toJson()).toList(),
       'collections': collections.map((FirestoreCollectionSchema e) => e.toJson()).toList(),
       'created_at': createdAt.toUtc().toIso8601String(),
       if (creationConnectionId case final v?) 'creation_connection_id': v,
@@ -4349,10 +4958,12 @@ class SiteBlueprint {
       'rag_indexes': ragIndexes.map((RagIndexConfig e) => e.toJson()).toList(),
       'recommended_theme': recommendedTheme.toJson(),
       'sections': sections.map((SectionBlueprint e) => e.toJson()).toList(),
+      'show_theme_selector': showThemeSelector,
       'site_description': siteDescription,
       'site_id': siteId,
       'site_title': siteTitle,
       'sources': sources.map((ContextSource e) => e.toJson()).toList(),
+      if (styleId case final v?) 'style_id': v,
       'subdomain': subdomain,
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
@@ -4364,6 +4975,7 @@ class SiteBlueprint {
 
   SiteBlueprint copyWith({
     String? blueprintId,
+    List<CatalogItem>? catalogItems,
     List<FirestoreCollectionSchema>? collections,
     DateTime? createdAt,
     Object? creationConnectionId = _unset,
@@ -4380,10 +4992,12 @@ class SiteBlueprint {
     List<RagIndexConfig>? ragIndexes,
     StyleTheme? recommendedTheme,
     List<SectionBlueprint>? sections,
+    bool? showThemeSelector,
     String? siteDescription,
     String? siteId,
     String? siteTitle,
     List<ContextSource>? sources,
+    Object? styleId = _unset,
     String? subdomain,
     List<LocaleCode>? supportedLocales,
     DateTime? updatedAt,
@@ -4393,6 +5007,7 @@ class SiteBlueprint {
   }) {
     return SiteBlueprint(
       blueprintId: blueprintId ?? this.blueprintId,
+      catalogItems: catalogItems ?? this.catalogItems,
       collections: collections ?? this.collections,
       createdAt: createdAt ?? this.createdAt,
       creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
@@ -4409,10 +5024,12 @@ class SiteBlueprint {
       ragIndexes: ragIndexes ?? this.ragIndexes,
       recommendedTheme: recommendedTheme ?? this.recommendedTheme,
       sections: sections ?? this.sections,
+      showThemeSelector: showThemeSelector ?? this.showThemeSelector,
       siteDescription: siteDescription ?? this.siteDescription,
       siteId: siteId ?? this.siteId,
       siteTitle: siteTitle ?? this.siteTitle,
       sources: sources ?? this.sources,
+      styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
       subdomain: subdomain ?? this.subdomain,
       supportedLocales: supportedLocales ?? this.supportedLocales,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -4426,6 +5043,7 @@ class SiteBlueprint {
 /// Published, immutable site specification consumed by Astro + React and ZIP exporter.
 class SiteSpec {
   const SiteSpec({
+    this.availableStyles = const <CustomStyleTheme>[],
     required this.blueprintId,
     this.collections = const <FirestoreCollectionSchema>[],
     this.creationConnectionId,
@@ -4448,7 +5066,9 @@ class SiteSpec {
     this.pages = const <PageSpec>[],
     required this.publishedAt,
     this.ragIndexes = const <RagIndexConfig>[],
+    this.showThemeSelector = true,
     required this.siteId,
+    this.sources = const <ContextSource>[],
     required this.specId,
     this.status = SiteStatus.published,
     required this.subdomain,
@@ -4459,6 +5079,7 @@ class SiteSpec {
     this.webConnectionName,
   });
 
+  final List<CustomStyleTheme> availableStyles;
   final String blueprintId;
   final List<FirestoreCollectionSchema> collections;
   final String? creationConnectionId;
@@ -4481,7 +5102,9 @@ class SiteSpec {
   final List<PageSpec> pages;
   final DateTime publishedAt;
   final List<RagIndexConfig> ragIndexes;
+  final bool showThemeSelector;
   final String siteId;
+  final List<ContextSource> sources;
   final String specId;
   final SiteStatus status;
   final String subdomain;
@@ -4493,6 +5116,7 @@ class SiteSpec {
 
   factory SiteSpec.fromJson(Map<String, dynamic> json) {
     return SiteSpec(
+      availableStyles: json['available_styles'] == null ? const <CustomStyleTheme>[] : (json['available_styles'] as List<dynamic>).map<CustomStyleTheme>((dynamic e) => CustomStyleTheme.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       blueprintId: json['blueprint_id'] as String,
       collections: json['collections'] == null ? const <FirestoreCollectionSchema>[] : (json['collections'] as List<dynamic>).map<FirestoreCollectionSchema>((dynamic e) => FirestoreCollectionSchema.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       creationConnectionId: json['creation_connection_id'] as String?,
@@ -4515,7 +5139,9 @@ class SiteSpec {
       pages: json['pages'] == null ? const <PageSpec>[] : (json['pages'] as List<dynamic>).map<PageSpec>((dynamic e) => PageSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       publishedAt: DateTime.parse(json['published_at'] as String),
       ragIndexes: json['rag_indexes'] == null ? const <RagIndexConfig>[] : (json['rag_indexes'] as List<dynamic>).map<RagIndexConfig>((dynamic e) => RagIndexConfig.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      showThemeSelector: json['show_theme_selector'] as bool? ?? true,
       siteId: json['site_id'] as String,
+      sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       specId: json['spec_id'] as String,
       status: json['status'] == null ? SiteStatus.published : SiteStatus.fromJson(json['status'] as String),
       subdomain: json['subdomain'] as String,
@@ -4529,6 +5155,7 @@ class SiteSpec {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'available_styles': availableStyles.map((CustomStyleTheme e) => e.toJson()).toList(),
       'blueprint_id': blueprintId,
       'collections': collections.map((FirestoreCollectionSchema e) => e.toJson()).toList(),
       if (creationConnectionId case final v?) 'creation_connection_id': v,
@@ -4551,7 +5178,9 @@ class SiteSpec {
       'pages': pages.map((PageSpec e) => e.toJson()).toList(),
       'published_at': publishedAt.toUtc().toIso8601String(),
       'rag_indexes': ragIndexes.map((RagIndexConfig e) => e.toJson()).toList(),
+      'show_theme_selector': showThemeSelector,
       'site_id': siteId,
+      'sources': sources.map((ContextSource e) => e.toJson()).toList(),
       'spec_id': specId,
       'status': status.toJson(),
       'subdomain': subdomain,
@@ -4564,6 +5193,7 @@ class SiteSpec {
   }
 
   SiteSpec copyWith({
+    List<CustomStyleTheme>? availableStyles,
     String? blueprintId,
     List<FirestoreCollectionSchema>? collections,
     Object? creationConnectionId = _unset,
@@ -4586,7 +5216,9 @@ class SiteSpec {
     List<PageSpec>? pages,
     DateTime? publishedAt,
     List<RagIndexConfig>? ragIndexes,
+    bool? showThemeSelector,
     String? siteId,
+    List<ContextSource>? sources,
     String? specId,
     SiteStatus? status,
     String? subdomain,
@@ -4597,6 +5229,7 @@ class SiteSpec {
     Object? webConnectionName = _unset,
   }) {
     return SiteSpec(
+      availableStyles: availableStyles ?? this.availableStyles,
       blueprintId: blueprintId ?? this.blueprintId,
       collections: collections ?? this.collections,
       creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
@@ -4619,7 +5252,9 @@ class SiteSpec {
       pages: pages ?? this.pages,
       publishedAt: publishedAt ?? this.publishedAt,
       ragIndexes: ragIndexes ?? this.ragIndexes,
+      showThemeSelector: showThemeSelector ?? this.showThemeSelector,
       siteId: siteId ?? this.siteId,
+      sources: sources ?? this.sources,
       specId: specId ?? this.specId,
       status: status ?? this.status,
       subdomain: subdomain ?? this.subdomain,
@@ -4874,20 +5509,23 @@ class SyncSiteResponse {
   }
 }
 
-/// Toggle maintenance mode or assign the single root portfolio flag.
+/// Toggle maintenance mode, root portfolio flag, or theme selector visibility.
 class UpdateSiteStateRequest {
   const UpdateSiteStateRequest({
     this.isRootPortfolio,
     this.maintenanceMode,
+    this.showThemeSelector,
   });
 
   final bool? isRootPortfolio;
   final bool? maintenanceMode;
+  final bool? showThemeSelector;
 
   factory UpdateSiteStateRequest.fromJson(Map<String, dynamic> json) {
     return UpdateSiteStateRequest(
       isRootPortfolio: json['is_root_portfolio'] as bool?,
       maintenanceMode: json['maintenance_mode'] as bool?,
+      showThemeSelector: json['show_theme_selector'] as bool?,
     );
   }
 
@@ -4895,16 +5533,19 @@ class UpdateSiteStateRequest {
     return <String, dynamic>{
       if (isRootPortfolio case final v?) 'is_root_portfolio': v,
       if (maintenanceMode case final v?) 'maintenance_mode': v,
+      if (showThemeSelector case final v?) 'show_theme_selector': v,
     };
   }
 
   UpdateSiteStateRequest copyWith({
     Object? isRootPortfolio = _unset,
     Object? maintenanceMode = _unset,
+    Object? showThemeSelector = _unset,
   }) {
     return UpdateSiteStateRequest(
       isRootPortfolio: identical(isRootPortfolio, _unset) ? this.isRootPortfolio : isRootPortfolio as bool?,
       maintenanceMode: identical(maintenanceMode, _unset) ? this.maintenanceMode : maintenanceMode as bool?,
+      showThemeSelector: identical(showThemeSelector, _unset) ? this.showThemeSelector : showThemeSelector as bool?,
     );
   }
 }
@@ -5141,51 +5782,69 @@ class ValidationError {
 /// Unified runtime request from Astro React islands routed via Data Plane.
 class VisitorAIActionRequest {
   const VisitorAIActionRequest({
+    this.comparisonInputText,
+    this.comparisonStructuredInputs = const <String, dynamic>{},
     this.decisionQuestions,
     this.filters = const <String, String>{},
     required this.inputText,
     this.locale = LocaleCode.es,
+    this.structuredInputs = const <String, dynamic>{},
     required this.widgetId,
   });
 
+  final String? comparisonInputText;
+  final Map<String, dynamic> comparisonStructuredInputs;
   final List<DecisionQuestionSpec>? decisionQuestions;
   final Map<String, String> filters;
   final String inputText;
   final LocaleCode locale;
+  final Map<String, dynamic> structuredInputs;
   final String widgetId;
 
   factory VisitorAIActionRequest.fromJson(Map<String, dynamic> json) {
     return VisitorAIActionRequest(
+      comparisonInputText: json['comparison_input_text'] as String?,
+      comparisonStructuredInputs: json['comparison_structured_inputs'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['comparison_structured_inputs'] as Map<dynamic, dynamic>),
       decisionQuestions: json['decision_questions'] == null ? null : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       filters: json['filters'] == null ? const <String, String>{} : (json['filters'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       inputText: json['input_text'] as String,
       locale: json['locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['locale'] as String),
+      structuredInputs: json['structured_inputs'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['structured_inputs'] as Map<dynamic, dynamic>),
       widgetId: json['widget_id'] as String,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (comparisonInputText case final v?) 'comparison_input_text': v,
+      'comparison_structured_inputs': comparisonStructuredInputs,
       if (decisionQuestions case final v?) 'decision_questions': v.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'filters': filters,
       'input_text': inputText,
       'locale': locale.toJson(),
+      'structured_inputs': structuredInputs,
       'widget_id': widgetId,
     };
   }
 
   VisitorAIActionRequest copyWith({
+    Object? comparisonInputText = _unset,
+    Map<String, dynamic>? comparisonStructuredInputs,
     Object? decisionQuestions = _unset,
     Map<String, String>? filters,
     String? inputText,
     LocaleCode? locale,
+    Map<String, dynamic>? structuredInputs,
     String? widgetId,
   }) {
     return VisitorAIActionRequest(
+      comparisonInputText: identical(comparisonInputText, _unset) ? this.comparisonInputText : comparisonInputText as String?,
+      comparisonStructuredInputs: comparisonStructuredInputs ?? this.comparisonStructuredInputs,
       decisionQuestions: identical(decisionQuestions, _unset) ? this.decisionQuestions : decisionQuestions as List<DecisionQuestionSpec>?,
       filters: filters ?? this.filters,
       inputText: inputText ?? this.inputText,
       locale: locale ?? this.locale,
+      structuredInputs: structuredInputs ?? this.structuredInputs,
       widgetId: widgetId ?? this.widgetId,
     );
   }
@@ -5195,28 +5854,36 @@ class VisitorAIActionRequest {
 class VisitorAIActionResponse {
   const VisitorAIActionResponse({
     this.cached = false,
+    this.comparisonDecisionAnswers,
+    this.comparisonWinner,
     this.decisionAnswers,
     required this.engineUsed,
     this.generatedText,
     this.inputTokens = 0,
     required this.latencyMs,
+    this.latexSource,
     required this.modelUsed,
     this.outputTokens = 0,
     required this.providerUsed,
+    this.ragMode,
     this.records,
     required this.siteId,
     required this.widgetId,
   });
 
   final bool cached;
+  final Map<String, DecisionAnswerResult>? comparisonDecisionAnswers;
+  final ComparisonWinner? comparisonWinner;
   final Map<String, DecisionAnswerResult>? decisionAnswers;
   final InferenceEngineType engineUsed;
   final String? generatedText;
   final int inputTokens;
   final double latencyMs;
+  final String? latexSource;
   final String modelUsed;
   final int outputTokens;
   final String providerUsed;
+  final RagMode? ragMode;
   final List<Map<String, dynamic>>? records;
   final String siteId;
   final String widgetId;
@@ -5224,14 +5891,18 @@ class VisitorAIActionResponse {
   factory VisitorAIActionResponse.fromJson(Map<String, dynamic> json) {
     return VisitorAIActionResponse(
       cached: json['cached'] as bool? ?? false,
+      comparisonDecisionAnswers: json['comparison_decision_answers'] == null ? null : (json['comparison_decision_answers'] as Map<dynamic, dynamic>).map<String, DecisionAnswerResult>((dynamic k, dynamic v) => MapEntry<String, DecisionAnswerResult>(k as String, DecisionAnswerResult.fromJson(Map<String, dynamic>.from(v as Map<dynamic, dynamic>)))),
+      comparisonWinner: json['comparison_winner'] == null ? null : ComparisonWinner.fromJson(json['comparison_winner'] as String),
       decisionAnswers: json['decision_answers'] == null ? null : (json['decision_answers'] as Map<dynamic, dynamic>).map<String, DecisionAnswerResult>((dynamic k, dynamic v) => MapEntry<String, DecisionAnswerResult>(k as String, DecisionAnswerResult.fromJson(Map<String, dynamic>.from(v as Map<dynamic, dynamic>)))),
       engineUsed: InferenceEngineType.fromJson(json['engine_used'] as String),
       generatedText: json['generated_text'] as String?,
       inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
       latencyMs: (json['latency_ms'] as num).toDouble(),
+      latexSource: json['latex_source'] as String?,
       modelUsed: json['model_used'] as String,
       outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
       providerUsed: json['provider_used'] as String,
+      ragMode: json['rag_mode'] == null ? null : RagMode.fromJson(json['rag_mode'] as String),
       records: json['records'] == null ? null : (json['records'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
       siteId: json['site_id'] as String,
       widgetId: json['widget_id'] as String,
@@ -5241,14 +5912,18 @@ class VisitorAIActionResponse {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'cached': cached,
+      if (comparisonDecisionAnswers case final v?) 'comparison_decision_answers': v.map<String, dynamic>((String k, DecisionAnswerResult item) => MapEntry<String, dynamic>(k, item.toJson())),
+      if (comparisonWinner case final v?) 'comparison_winner': v.toJson(),
       if (decisionAnswers case final v?) 'decision_answers': v.map<String, dynamic>((String k, DecisionAnswerResult item) => MapEntry<String, dynamic>(k, item.toJson())),
       'engine_used': engineUsed.toJson(),
       if (generatedText case final v?) 'generated_text': v,
       'input_tokens': inputTokens,
       'latency_ms': latencyMs,
+      if (latexSource case final v?) 'latex_source': v,
       'model_used': modelUsed,
       'output_tokens': outputTokens,
       'provider_used': providerUsed,
+      if (ragMode case final v?) 'rag_mode': v.toJson(),
       if (records case final v?) 'records': v,
       'site_id': siteId,
       'widget_id': widgetId,
@@ -5257,28 +5932,36 @@ class VisitorAIActionResponse {
 
   VisitorAIActionResponse copyWith({
     bool? cached,
+    Object? comparisonDecisionAnswers = _unset,
+    Object? comparisonWinner = _unset,
     Object? decisionAnswers = _unset,
     InferenceEngineType? engineUsed,
     Object? generatedText = _unset,
     int? inputTokens,
     double? latencyMs,
+    Object? latexSource = _unset,
     String? modelUsed,
     int? outputTokens,
     String? providerUsed,
+    Object? ragMode = _unset,
     Object? records = _unset,
     String? siteId,
     String? widgetId,
   }) {
     return VisitorAIActionResponse(
       cached: cached ?? this.cached,
+      comparisonDecisionAnswers: identical(comparisonDecisionAnswers, _unset) ? this.comparisonDecisionAnswers : comparisonDecisionAnswers as Map<String, DecisionAnswerResult>?,
+      comparisonWinner: identical(comparisonWinner, _unset) ? this.comparisonWinner : comparisonWinner as ComparisonWinner?,
       decisionAnswers: identical(decisionAnswers, _unset) ? this.decisionAnswers : decisionAnswers as Map<String, DecisionAnswerResult>?,
       engineUsed: engineUsed ?? this.engineUsed,
       generatedText: identical(generatedText, _unset) ? this.generatedText : generatedText as String?,
       inputTokens: inputTokens ?? this.inputTokens,
       latencyMs: latencyMs ?? this.latencyMs,
+      latexSource: identical(latexSource, _unset) ? this.latexSource : latexSource as String?,
       modelUsed: modelUsed ?? this.modelUsed,
       outputTokens: outputTokens ?? this.outputTokens,
       providerUsed: providerUsed ?? this.providerUsed,
+      ragMode: identical(ragMode, _unset) ? this.ragMode : ragMode as RagMode?,
       records: identical(records, _unset) ? this.records : records as List<Map<String, dynamic>>?,
       siteId: siteId ?? this.siteId,
       widgetId: widgetId ?? this.widgetId,
@@ -5292,8 +5975,11 @@ class WidgetBlueprint {
     required this.bindingId,
     this.collectionName,
     required this.engineType,
+    this.evaluatorInputSchema,
+    this.latexPdfMode = false,
     this.purposeInstructions = '',
     this.ragIndexId,
+    this.ragMode = RagMode.markdownAssistant,
     required this.rationale,
     this.referenceSources = const <ContextSource>[],
     required this.storageStrategy,
@@ -5306,8 +5992,11 @@ class WidgetBlueprint {
   final String bindingId;
   final String? collectionName;
   final InferenceEngineType engineType;
+  final EvaluatorInputSchema? evaluatorInputSchema;
+  final bool latexPdfMode;
   final String purposeInstructions;
   final String? ragIndexId;
+  final RagMode ragMode;
   final String rationale;
   final List<ContextSource> referenceSources;
   final StorageStrategy storageStrategy;
@@ -5321,8 +6010,11 @@ class WidgetBlueprint {
       bindingId: json['binding_id'] as String,
       collectionName: json['collection_name'] as String?,
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
+      evaluatorInputSchema: json['evaluator_input_schema'] == null ? null : EvaluatorInputSchema.fromJson(Map<String, dynamic>.from(json['evaluator_input_schema'] as Map<dynamic, dynamic>)),
+      latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       purposeInstructions: json['purpose_instructions'] as String? ?? '',
       ragIndexId: json['rag_index_id'] as String?,
+      ragMode: json['rag_mode'] == null ? RagMode.markdownAssistant : RagMode.fromJson(json['rag_mode'] as String),
       rationale: json['rationale'] as String,
       referenceSources: json['reference_sources'] == null ? const <ContextSource>[] : (json['reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       storageStrategy: StorageStrategy.fromJson(json['storage_strategy'] as String),
@@ -5338,8 +6030,11 @@ class WidgetBlueprint {
       'binding_id': bindingId,
       if (collectionName case final v?) 'collection_name': v,
       'engine_type': engineType.toJson(),
+      if (evaluatorInputSchema case final v?) 'evaluator_input_schema': v.toJson(),
+      'latex_pdf_mode': latexPdfMode,
       'purpose_instructions': purposeInstructions,
       if (ragIndexId case final v?) 'rag_index_id': v,
+      'rag_mode': ragMode.toJson(),
       'rationale': rationale,
       'reference_sources': referenceSources.map((ContextSource e) => e.toJson()).toList(),
       'storage_strategy': storageStrategy.toJson(),
@@ -5354,8 +6049,11 @@ class WidgetBlueprint {
     String? bindingId,
     Object? collectionName = _unset,
     InferenceEngineType? engineType,
+    Object? evaluatorInputSchema = _unset,
+    bool? latexPdfMode,
     String? purposeInstructions,
     Object? ragIndexId = _unset,
+    RagMode? ragMode,
     String? rationale,
     List<ContextSource>? referenceSources,
     StorageStrategy? storageStrategy,
@@ -5368,8 +6066,11 @@ class WidgetBlueprint {
       bindingId: bindingId ?? this.bindingId,
       collectionName: identical(collectionName, _unset) ? this.collectionName : collectionName as String?,
       engineType: engineType ?? this.engineType,
+      evaluatorInputSchema: identical(evaluatorInputSchema, _unset) ? this.evaluatorInputSchema : evaluatorInputSchema as EvaluatorInputSchema?,
+      latexPdfMode: latexPdfMode ?? this.latexPdfMode,
       purposeInstructions: purposeInstructions ?? this.purposeInstructions,
       ragIndexId: identical(ragIndexId, _unset) ? this.ragIndexId : ragIndexId as String?,
+      ragMode: ragMode ?? this.ragMode,
       rationale: rationale ?? this.rationale,
       referenceSources: referenceSources ?? this.referenceSources,
       storageStrategy: storageStrategy ?? this.storageStrategy,

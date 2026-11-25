@@ -56,12 +56,76 @@ export type SourceType =
   | "raw_text"
   | "media_asset";
 
-export interface DesignTokens {
-  theme: StyleTheme;
+export type EvaluatorInputFieldType =
+  | "text"
+  | "textarea"
+  | "number"
+  | "select"
+  | "boolean";
+
+export type RagMode = "markdown_assistant" | "latex_document";
+
+export type ComparisonWinner = "a" | "b" | "tie";
+
+export interface ContextSource {
+  source_id: string;
+  source_type: SourceType;
+  uri_or_ref: string;
+  title?: string | null;
+  etag?: string | null;
+  content_sha256?: string | null;
+  metadata?: Record<string, string>;
+  applies_to_sections?: string[];
+  sync_enabled?: boolean;
+}
+
+export interface CatalogItem {
+  item_id: string;
+  collection_name: string;
+  title?: string | null;
+  summary?: string | null;
+  description?: string | null;
+  url?: string | null;
+  tags: string[];
+  media_asset_ids: string[];
+  attributes: Record<string, unknown>;
+  manually_edited: boolean;
+  updated_at?: string | null;
+}
+
+export interface CustomStyleTheme {
+  style_id: string;
+  name: string;
+  description: string;
+  is_builtin: boolean;
+  base_preset: StyleTheme;
   primary_color: string;
   accent_color: string;
   background_color: string;
   surface_color: string;
+  text_color: string;
+  muted_text_color: string;
+  active_bg_color: string;
+  active_text_color: string;
+  font_heading: string;
+  font_body: string;
+  border_radius_px: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface DesignTokens {
+  theme: StyleTheme;
+  style_id?: string | null;
+  style_name?: string | null;
+  primary_color: string;
+  accent_color: string;
+  background_color: string;
+  surface_color: string;
+  text_color?: string;
+  muted_text_color?: string;
+  active_bg_color?: string;
+  active_text_color?: string;
   font_heading: string;
   font_body: string;
   border_radius_px: number;
@@ -83,6 +147,33 @@ export interface SandboxIframeConfig {
   sandbox_attributes: string[];
 }
 
+export interface EvaluatorInputField {
+  field_id: string;
+  field_type: EvaluatorInputFieldType;
+  label_es: string;
+  label_en: string;
+  placeholder_es: string;
+  placeholder_en: string;
+  required: boolean;
+  options: string[];
+  min_value?: number | null;
+  max_value?: number | null;
+  unit?: string | null;
+}
+
+export interface EvaluatorInputSchema {
+  fields: EvaluatorInputField[];
+  supports_comparison: boolean;
+  comparison_label_a_es: string;
+  comparison_label_a_en: string;
+  comparison_label_b_es: string;
+  comparison_label_b_en: string;
+  example_input_es: string;
+  example_input_en: string;
+  submit_label_es: string;
+  submit_label_en: string;
+}
+
 export interface ComponentSpec {
   component_id: string;
   widget_id: string;
@@ -91,6 +182,9 @@ export interface ComponentSpec {
   binding_id: string;
   collection_name: string | null;
   props: Record<string, unknown>;
+  evaluator_input_schema?: EvaluatorInputSchema | null;
+  rag_mode?: RagMode;
+  latex_pdf_mode?: boolean;
   sandbox_iframe: SandboxIframeConfig | null;
 }
 
@@ -99,6 +193,9 @@ export interface PageSectionSpec {
   order: number;
   title_i18n: Record<string, string>;
   layout_variant: string;
+  html_template_es?: string | null;
+  html_template_en?: string | null;
+  slot_ids?: string[];
   components: ComponentSpec[];
 }
 
@@ -112,7 +209,6 @@ export interface PageSpec {
 
 export type DeploymentTarget =
   | "gcp_primary"
-  | "cloudflare_edge"
   | "hybrid_load_balanced";
 
 export interface ExportConfig {
@@ -178,6 +274,8 @@ export interface FallbackPolicy {
 
 export interface DecisionQuestionSpec {
   question_id: string;
+  title_es?: string | null;
+  title_en?: string | null;
   type: DecisionQuestionType;
   instructions: string;
   noul_true_description?: string | null;
@@ -218,6 +316,9 @@ export interface InferenceBinding {
   use_vertex_ai: boolean;
   system_instructions: string | null;
   decision_questions: DecisionQuestionSpec[];
+  evaluator_input_schema?: EvaluatorInputSchema | null;
+  rag_mode?: RagMode;
+  latex_pdf_mode?: boolean;
   rag_collection: string | null;
   top_k: number;
   temperature: number;
@@ -241,8 +342,11 @@ export interface SiteSpec {
   custom_domain: string | null;
   supported_locales: LocaleCode[];
   default_locale: LocaleCode;
+  show_theme_selector: boolean;
   design_tokens: DesignTokens;
+  available_styles: CustomStyleTheme[];
   pages: PageSpec[];
+  sources: ContextSource[];
   collections: FirestoreCollectionSchema[];
   rag_indexes: RagIndexConfig[];
   inference_bindings: InferenceBinding[];
@@ -276,6 +380,7 @@ export interface CollectionQueryResponse {
   site_id: string;
   collection_name: string;
   items: Record<string, unknown>[];
+  catalog_items?: CatalogItem[];
   total: number;
   tokens_consumed: number;
 }
@@ -284,6 +389,9 @@ export interface VisitorAIActionRequest {
   widget_id: string;
   locale: LocaleCode;
   input_text: string;
+  comparison_input_text?: string | null;
+  structured_inputs?: Record<string, unknown>;
+  comparison_structured_inputs?: Record<string, unknown>;
   decision_questions?: DecisionQuestionSpec[] | null;
   filters?: Record<string, string>;
 }
@@ -299,6 +407,10 @@ export interface VisitorAIActionResponse {
   input_tokens: number;
   output_tokens: number;
   decision_answers: Record<string, DecisionAnswerResult> | null;
+  comparison_decision_answers?: Record<string, DecisionAnswerResult> | null;
+  comparison_winner?: ComparisonWinner | null;
+  rag_mode?: RagMode | null;
+  latex_source?: string | null;
   generated_text: string | null;
   records: Record<string, unknown>[] | null;
 }

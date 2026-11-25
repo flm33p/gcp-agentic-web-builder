@@ -91,10 +91,11 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
         return httpx.Response(404)
 
     scheduler_email = "awb-scheduler-sa@demo-proj.iam.gserviceaccount.com"
+    admin_sa_email = "awb-admin-panel-sa@demo-proj.iam.gserviceaccount.com"
     backend_url = "https://awb-backend.run.app"
     settings = Settings(
-        mcp_admin_token="test-admin-token-0123456789",  # nosec B106
         gemini_api_key="scheduler-gemini-key",
+        admin_panel_service_account_email=admin_sa_email,
         scheduler_service_account_email=scheduler_email,
         scheduler_oidc_audience=backend_url,
         google_oidc_certs_url="https://jwks.test/certs",
@@ -112,6 +113,11 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
         "exp": int((now + timedelta(minutes=10)).timestamp()),
     }
     valid_oidc_jwt = _sign_rs256_jwt(scheduler_key, kid, valid_claims)
+    admin_sa_oidc_jwt = _sign_rs256_jwt(
+        scheduler_key,
+        kid,
+        {**valid_claims, "email": admin_sa_email},
+    )
     wrong_email_jwt = _sign_rs256_jwt(
         scheduler_key,
         kid,
@@ -137,7 +143,7 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
     mock_client = httpx.AsyncClient(transport=transport)
     app.state.oidc_verifier = GoogleOidcTokenVerifier(settings, http_client=mock_client)
     with TestClient(app) as client:
-        admin_headers = {"Authorization": "Bearer test-admin-token-0123456789"}
+        admin_headers = {"Authorization": f"Bearer {admin_sa_oidc_jwt}"}
         plan_resp = client.post(
             "/api/v1/admin/sites/plan",
             headers=admin_headers,
@@ -176,13 +182,13 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
         assert sync_ok.status_code == 200
         assert sync_ok.json()["site_id"] == "ai-news"
 
-        # 2. Standard Admin Bearer token still works on /sync
-        sync_bearer = client.post(
+        # 2. Admin SA OIDC token still works on /sync
+        sync_admin = client.post(
             "/api/v1/admin/sites/ai-news/sync",
             headers=admin_headers,
             json={"force": False},
         )
-        assert sync_bearer.status_code == 200
+        assert sync_admin.status_code == 200
 
         # 3. Scheduler OIDC token is strictly rejected on other Control Plane endpoints
         settings_denied = client.get(
@@ -298,7 +304,6 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
     seed_settings = Settings(
         gcp_project_id="test-proj",
         firestore_emulator_host="localhost:8085",
-        mcp_admin_token="admin-tok-0123456789",  # nosec B106
         secret_vault_key="vault-master-key-0123456789",  # nosec B106
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(fs_handler)) as fs_client:
@@ -343,7 +348,6 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
         cold_settings = Settings(
             gcp_project_id="test-proj",
             firestore_emulator_host="localhost:8085",
-            mcp_admin_token="admin-tok-0123456789",  # nosec B106
             secret_vault_key="vault-master-key-0123456789",  # nosec B106
         )
         repo2 = FirestoreRepository(cold_settings, http_client=fs_client)
@@ -364,12 +368,11 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
 def test_production_settings_fail_closed_on_default_or_weak_secrets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Production and Cloud Run environments must reject default or short secrets."""
+    """Production and Cloud Run environments must reject default or short vault keys."""
     monkeypatch.delenv("K_SERVICE", raising=False)
     dev_settings = Settings(environment="development")
-    assert dev_settings.mcp_admin_token == "dev-mcp-admin-token"
+    assert dev_settings.secret_vault_key == "dev-secret-vault-master-key"
 
-    valid_token = "unit-test-token-" + ("a" * 16)
     valid_vault = "unit-test-vault-" + ("b" * 16)
 
     with pytest.raises(ValidationError):
@@ -378,7 +381,6 @@ def test_production_settings_fail_closed_on_default_or_weak_secrets(
     with pytest.raises(ValidationError):
         Settings(
             environment="production",
-            mcp_admin_token=valid_token,
             secret_vault_key="replace-with-placeholder-key",
         )
 
@@ -386,13 +388,12 @@ def test_production_settings_fail_closed_on_default_or_weak_secrets(
     with pytest.raises(ValidationError):
         Settings(
             environment="development",
-            mcp_admin_token="short",
-            secret_vault_key=valid_vault,
+            secret_vault_key="short",
         )
 
     valid_prod = Settings(
         environment="prod",
-        mcp_admin_token=valid_token,
         secret_vault_key=valid_vault,
     )
     assert valid_prod.environment == "prod"
+    assert valid_prod.oidc_enforcement_enabled is True

@@ -392,14 +392,25 @@ def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
         "https://markdown.new/https://example.com"
     )
 
+    from tests.helpers import OidcTestHelper
+
     settings = Settings(
-        mcp_admin_token="zip-test-token",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@flm33p.com",
+        backend_oidc_audience="https://awb-backend.run.app",
+        google_oidc_certs_url="https://jwks.test/certs",
         gemini_api_key="zip-gemini-key",
     )
     app = create_app(settings)
+    oidc_helper = OidcTestHelper.create(settings)
+    app.state.oidc_verifier = oidc_helper.verifier
     install_fake_creation_llm(app.state.dual_gateway)
     client = TestClient(app)
-    headers = {"Authorization": "Bearer zip-test-token"}
+    token = oidc_helper.mint_token(
+        email="admin@flm33p.com",
+        audience="https://awb-backend.run.app",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
 
     plan_resp = client.post(
         "/api/v1/admin/sites/plan",
