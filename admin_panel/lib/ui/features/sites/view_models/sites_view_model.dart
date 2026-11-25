@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
+import '../../../../domain/use_cases/plan_and_build_use_case.dart';
+import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_browser_actions.dart';
 
 /// Filter pills for the `Mis Sitios Web` operational table.
@@ -11,7 +13,7 @@ enum SiteFilterTab { all, active, maintenance }
 
 /// ViewModel for View 3 (`Mis Sitios Web`): Live URLs, Active/Maintenance switch,
 /// single atomic Root Portfolio tick, ETag/SHA-256 Sync, Admin-only .zip export,
-/// Reopen Plan, and Delete Site.
+/// Reopen Plan, live Catalog CRUD/batch AI, and Delete Site.
 class SitesViewModel extends ChangeNotifier {
   SitesViewModel({
     required AdminRepository repository,
@@ -26,6 +28,13 @@ class SitesViewModel extends ChangeNotifier {
   bool _isLoading = false;
   bool _isLoadingVersions = false;
   final Set<String> _busySiteIds = <String>{};
+  final Map<String, bool> _showThemeSelectorBySite = <String, bool>{};
+  String? _activeCatalogSiteId;
+  String _activeCatalogCollection = 'projects';
+  List<CatalogItem> _catalogItems = <CatalogItem>[];
+  List<MediaAssetRef> _activeCatalogMedia = <MediaAssetRef>[];
+  bool _isLoadingCatalog = false;
+  bool _isBatchGeneratingCatalog = false;
   String? _statusMessage;
   String? _errorMessage;
 
@@ -35,10 +44,20 @@ class SitesViewModel extends ChangeNotifier {
   ListSiteVersionsResponse? get inspectedVersions => _inspectedVersions;
   bool get isLoading => _isLoading;
   bool get isLoadingVersions => _isLoadingVersions;
+  String? get activeCatalogSiteId => _activeCatalogSiteId;
+  String get activeCatalogCollection => _activeCatalogCollection;
+  List<CatalogItem> get catalogItems =>
+      List<CatalogItem>.unmodifiable(_catalogItems);
+  List<MediaAssetRef> get activeCatalogMedia =>
+      List<MediaAssetRef>.unmodifiable(_activeCatalogMedia);
+  bool get isLoadingCatalog => _isLoadingCatalog;
+  bool get isBatchGeneratingCatalog => _isBatchGeneratingCatalog;
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
 
   bool isSiteBusy(String siteId) => _busySiteIds.contains(siteId);
+  bool showThemeSelectorFor(String siteId) =>
+      _showThemeSelectorBySite[siteId] ?? true;
 
   String get publicBaseDomain =>
       _repository.cachedReadiness.publicBaseDomain ?? 'flm33p.com';
@@ -85,8 +104,7 @@ class SitesViewModel extends ChangeNotifier {
     if (site.isRootPortfolio) {
       return <String>['https://$publicBaseDomain', 'https://www.$publicBaseDomain'];
     }
-    if (site.deploymentTarget == DeploymentTarget.cloudflareEdge ||
-        site.deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
+    if (site.deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
       return <String>['https://${site.subdomain}.$publicBaseDomain'];
     }
     final String? baseEngine = _repository.cachedReadiness.webEnginePublicUrl;
@@ -296,6 +314,11 @@ class SitesViewModel extends ChangeNotifier {
       if (_inspectedSpec?.siteId == siteId) {
         _inspectedSpec = null;
       }
+      if (_activeCatalogSiteId == siteId) {
+        _activeCatalogSiteId = null;
+        _catalogItems = <CatalogItem>[];
+        _activeCatalogMedia = <MediaAssetRef>[];
+      }
       final ListSitesResponse listResp = await _repository.listSites();
       _sites = listResp.sites;
       _statusMessage = 'Sitio "$siteId" eliminado permanentemente.';
@@ -304,6 +327,182 @@ class SitesViewModel extends ChangeNotifier {
     } finally {
       _busySiteIds.remove(siteId);
       notifyListeners();
+    }
+  }
+
+  Future<void> toggleShowThemeSelector(SiteSummary site, bool show) async {
+    _busySiteIds.add(site.siteId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      await _repository.updateSiteState(
+        site.siteId,
+        UpdateSiteStateRequest(showThemeSelector: show),
+      );
+      _showThemeSelectorBySite[site.siteId] = show;
+      _statusMessage = show
+          ? 'Selector público de temas activado en "${site.siteTitle}".'
+          : 'Selector público de temas ocultado en "${site.siteTitle}".';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _busySiteIds.remove(site.siteId);
+      notifyListeners();
+    }
+  }
+
+  Future<void> openCatalogEditor(SiteSummary site) async {
+    _activeCatalogSiteId = site.siteId;
+    _isLoadingCatalog = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteSpec spec = await _repository.getPublishedSiteSpec(site.siteId);
+      _showThemeSelectorBySite[site.siteId] = spec.showThemeSelector;
+      _activeCatalogMedia = List<MediaAssetRef>.from(spec.mediaCatalogue);
+      final String? col = spec.collections.isNotEmpty
+          ? spec.collections.first.collectionName
+          : null;
+      _activeCatalogCollection = col ?? 'projects';
+      final CatalogItemsListResponse listResp =
+          await _repository.listCatalogItems(
+        site.siteId,
+        collectionName: col,
+      );
+      _activeCatalogCollection = listResp.collectionName;
+      _catalogItems = List<CatalogItem>.from(listResp.items);
+      _statusMessage =
+          'Catálogo "${listResp.collectionName}" de "${site.siteTitle}" cargado (${_catalogItems.length} fichas).';
+    } catch (err) {
+      _errorMessage = err.toString();
+    } finally {
+      _isLoadingCatalog = false;
+      notifyListeners();
+    }
+  }
+
+  void closeCatalogEditor() {
+    _activeCatalogSiteId = null;
+    _catalogItems = <CatalogItem>[];
+    _activeCatalogMedia = <MediaAssetRef>[];
+    notifyListeners();
+  }
+
+  Future<bool> saveCatalogItem(
+    UpsertCatalogItemRequest request, {
+    String? existingItemId,
+  }) async {
+    final String? siteId = _activeCatalogSiteId;
+    if (siteId == null) {
+      return false;
+    }
+    _errorMessage = null;
+    try {
+      if (existingItemId != null && existingItemId.isNotEmpty) {
+        final CatalogItem updated = await _repository.updateCatalogItem(
+          siteId,
+          existingItemId,
+          request,
+        );
+        _catalogItems = _catalogItems
+            .map((CatalogItem it) => it.itemId == existingItemId ? updated : it)
+            .toList();
+      } else {
+        final CatalogItem created =
+            await _repository.createCatalogItem(siteId, request);
+        _catalogItems = <CatalogItem>[..._catalogItems, created];
+      }
+      _statusMessage =
+          'Ficha de catálogo guardada manualmente (0 tokens IA, protegida con manually_edited=true).';
+      notifyListeners();
+      return true;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> deleteCatalogItem(String itemId) async {
+    final String? siteId = _activeCatalogSiteId;
+    if (siteId == null) {
+      return false;
+    }
+    _errorMessage = null;
+    try {
+      await _repository.deleteCatalogItem(
+        siteId,
+        itemId,
+        collectionName: _activeCatalogCollection,
+      );
+      _catalogItems = _catalogItems
+          .where((CatalogItem it) => it.itemId != itemId)
+          .toList();
+      _statusMessage = 'Ficha "$itemId" eliminada del catálogo.';
+      notifyListeners();
+      return true;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<CatalogBatchGenerateResponse?> batchGenerateCatalog(
+    CatalogBatchGenerateRequest request,
+  ) async {
+    final String? siteId = _activeCatalogSiteId;
+    if (siteId == null) {
+      return null;
+    }
+    _isBatchGeneratingCatalog = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final CatalogBatchGenerateResponse resp =
+          await _repository.batchGenerateSiteCatalog(siteId, request);
+      final Map<String, CatalogItem> updatedById = <String, CatalogItem>{
+        for (final CatalogItem it in resp.updatedItems) it.itemId: it,
+      };
+      _catalogItems = _catalogItems
+          .map((CatalogItem it) => updatedById[it.itemId] ?? it)
+          .toList();
+      _statusMessage =
+          'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
+      return resp;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return null;
+    } finally {
+      _isBatchGeneratingCatalog = false;
+      notifyListeners();
+    }
+  }
+
+  Future<MediaAssetRef?> uploadCatalogMediaFile(PickedLocalFile file) async {
+    final String? siteId = _activeCatalogSiteId;
+    if (siteId == null) {
+      return null;
+    }
+    try {
+      final String mime = file.mimeType.trim().isNotEmpty
+          ? file.mimeType.trim()
+          : PlanAndBuildUseCase.inferMediaMimeType(file.name);
+      final UploadedMediaRecord rec = await _repository.uploadMediaViaSignedUrl(
+        siteId: siteId,
+        isDraft: false,
+        filename: file.name,
+        contentType: mime,
+        bytes: file.bytes,
+      );
+      _activeCatalogMedia = <MediaAssetRef>[..._activeCatalogMedia, rec.asset];
+      notifyListeners();
+      return rec.asset;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return null;
     }
   }
 }

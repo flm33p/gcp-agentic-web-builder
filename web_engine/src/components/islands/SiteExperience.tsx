@@ -1,15 +1,15 @@
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
 import type {
   ComponentSpec,
   LocaleCode,
   PageBlockSpec,
   SiteSpec,
-  StyleTheme,
 } from "../../types/openapi.ts";
 import { pickLocalizedText } from "../../lib/i18n.ts";
 import {
   designTokensToCssVars,
-  resolveDesignTokens,
+  getSelectableStyles,
+  resolveStyleById,
 } from "../../lib/design-tokens.ts";
 import { CatalogIsland } from "./CatalogIsland.tsx";
 import { FilterableCardGrid } from "./FilterableCardGrid.tsx";
@@ -23,27 +23,27 @@ export interface SiteExperienceProps {
   spec: SiteSpec;
   initialCollections: Record<string, Record<string, unknown>[]>;
   initialLocale: LocaleCode;
-  apiBaseUrl: string;
-  cdnBaseUrl?: string;
-  displayHost?: string | null;
 }
 
 export function SiteExperience({
   spec,
   initialCollections,
   initialLocale,
-  apiBaseUrl,
-  cdnBaseUrl,
-  displayHost,
 }: SiteExperienceProps) {
-  const [activeTheme, setActiveTheme] = useState<StyleTheme>(
-    spec.design_tokens.theme,
+  const selectableStyles = useMemo(() => getSelectableStyles(spec), [spec]);
+  const [activeStyleId, setActiveStyleId] = useState<string>(
+    spec.design_tokens.style_id ?? spec.design_tokens.theme,
   );
   const [locale, setLocale] = useState<LocaleCode>(initialLocale);
 
   const activeTokens = useMemo(
-    () => resolveDesignTokens(spec.design_tokens, activeTheme),
-    [spec.design_tokens, activeTheme],
+    () =>
+      resolveStyleById(
+        spec.design_tokens,
+        selectableStyles,
+        activeStyleId,
+      ),
+    [spec.design_tokens, selectableStyles, activeStyleId],
   );
   const cssVars = useMemo(
     () => designTokensToCssVars(activeTokens),
@@ -87,14 +87,13 @@ export function SiteExperience({
           locale={locale}
           spec={spec}
           items={initialCollections[colName] ?? []}
-          mediaCatalogue={spec.media_catalogue}
-          cdnBaseUrl={cdnBaseUrl}
         />
       );
     }
 
     if (
-      comp.component_kind === "FilterableCardGrid" &&
+      (comp.component_kind === "FilterableCardGrid" ||
+        comp.engine_type === "DATABASE_ONLY") &&
       comp.collection_name
     ) {
       return (
@@ -106,12 +105,14 @@ export function SiteExperience({
           locale={locale}
           spec={spec}
           initialItems={initialCollections[comp.collection_name] ?? []}
-          apiBaseUrl={apiBaseUrl}
         />
       );
     }
 
-    if (comp.component_kind === "SemaphoreEvaluator") {
+    if (
+      comp.component_kind === "SemaphoreEvaluator" ||
+      comp.engine_type === "DECISION_MODEL"
+    ) {
       const sampleInput =
         typeof comp.props[`sample_input_${locale}`] === "string"
           ? String(comp.props[`sample_input_${locale}`])
@@ -124,24 +125,9 @@ export function SiteExperience({
           title={compTitle}
           locale={locale}
           spec={spec}
+          component={comp}
           binding={binding}
           sampleInput={sampleInput}
-          apiBaseUrl={apiBaseUrl}
-        />
-      );
-    }
-
-    if (comp.component_kind === "RagSynthesisBox") {
-      return (
-        <RagSynthesisBox
-          key={comp.component_id}
-          siteId={spec.site_id}
-          widgetId={comp.widget_id}
-          title={compTitle}
-          locale={locale}
-          spec={spec}
-          binding={binding}
-          apiBaseUrl={apiBaseUrl}
         />
       );
     }
@@ -153,7 +139,6 @@ export function SiteExperience({
           spec={spec}
           assets={spec.media_catalogue}
           locale={locale}
-          cdnBaseUrl={cdnBaseUrl}
         />
       );
     }
@@ -171,7 +156,18 @@ export function SiteExperience({
       );
     }
 
-    return null;
+    return (
+      <RagSynthesisBox
+        key={comp.component_id}
+        siteId={spec.site_id}
+        widgetId={comp.widget_id}
+        title={compTitle}
+        locale={locale}
+        spec={spec}
+        component={comp}
+        binding={binding}
+      />
+    );
   };
 
   const renderBlock = (block: PageBlockSpec) => {
@@ -198,7 +194,10 @@ export function SiteExperience({
 
     if (block.kind === "special_slot" && block.component) {
       return (
-        <div key={block.block_id} data-awb-slot={block.slot_section_id ?? block.block_id}>
+        <div
+          key={block.block_id}
+          data-awb-slot={block.slot_section_id ?? block.block_id}
+        >
           {renderComponent(block.component)}
         </div>
       );
@@ -227,23 +226,22 @@ export function SiteExperience({
     (a, b) => a.order - b.order,
   );
 
+  const hasDedicatedMediaBlock =
+    blocks.some((b) => b.component?.component_kind === "MediaGalleryIsland") ||
+    legacySections.some((s) =>
+      s.components.some((c) => c.component_kind === "MediaGalleryIsland"),
+    );
+
   return (
     <div
-      data-awb-theme={activeTheme}
-      style={cssVars as React.CSSProperties}
+      data-awb-theme={activeTokens.theme}
+      data-style-id={activeTokens.style_id ?? activeTokens.theme}
+      style={cssVars as CSSProperties}
       className="min-h-screen bg-awb-bg text-awb-text transition-colors duration-200"
     >
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <header className="mb-8 space-y-4">
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-semibold">
-                {displayHost ?? spec.subdomain}
-              </span>
-              <span className="text-xs text-awb-muted">
-                v{spec.version} · {spec.deployment_target}
-              </span>
-            </div>
             <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
               {pageTitle}
             </h1>
@@ -253,13 +251,36 @@ export function SiteExperience({
               </p>
             )}
           </div>
+
+          {blocks.length === 0 && legacySections.length > 1 && (
+            <nav
+              aria-label="Sections"
+              className="flex flex-wrap items-center gap-2 pt-1"
+            >
+              {legacySections.map((section) => (
+                <a
+                  key={section.section_id}
+                  href={`#${section.section_id}`}
+                  className="border border-awb-border px-3 py-1 text-xs font-medium text-awb-text transition hover:opacity-80"
+                  style={{ borderRadius: "var(--awb-radius)" }}
+                >
+                  {pickLocalizedText(
+                    section.title_i18n,
+                    locale,
+                    section.section_id,
+                  )}
+                </a>
+              ))}
+            </nav>
+          )}
         </header>
 
         <ThemeLocaleToolbar
           spec={spec}
-          activeTheme={activeTheme}
+          styles={selectableStyles}
+          activeStyleId={activeStyleId}
           locale={locale}
-          onThemeChange={setActiveTheme}
+          onStyleChange={setActiveStyleId}
           onLocaleChange={setLocale}
         />
 
@@ -273,7 +294,11 @@ export function SiteExperience({
                   section.section_id,
                 );
                 return (
-                  <section key={section.section_id} className="space-y-4">
+                  <section
+                    key={section.section_id}
+                    id={section.section_id}
+                    className="space-y-4"
+                  >
                     <div className="border-b border-awb-border pb-2">
                       <h2 className="font-heading text-2xl font-semibold">
                         {secTitle}
@@ -285,6 +310,16 @@ export function SiteExperience({
                   </section>
                 );
               })}
+
+          {!hasDedicatedMediaBlock && spec.media_catalogue.length > 0 && (
+            <section id="sec-media" className="space-y-4">
+              <MediaGalleryIsland
+                spec={spec}
+                assets={spec.media_catalogue}
+                locale={locale}
+              />
+            </section>
+          )}
         </main>
       </div>
     </div>

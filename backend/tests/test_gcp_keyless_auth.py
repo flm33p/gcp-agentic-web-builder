@@ -139,13 +139,12 @@ async def test_media_service_keyless_iam_sign_blob_v4_signature() -> None:
     )
 
     # Also test FastAPI endpoint wiring uses generate_signed_urls_async
-    app = create_app(Settings(mcp_admin_token="test-admin-token", gcs_media_bucket="local-bucket"))
+    app = create_app(Settings(gcs_media_bucket="local-bucket"))
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         app.state.media_service = MediaService(settings, http_client=client)
         with TestClient(app) as api_client:
             res = api_client.post(
                 "/api/v1/admin/media/signed-url",
-                headers={"Authorization": "Bearer test-admin-token"},
                 json={
                     "site_id": "repo-landing",
                     "files": [

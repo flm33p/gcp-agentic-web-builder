@@ -48,16 +48,26 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "bento",
+      style_id: "bento",
+      style_name: "Bento Studio",
       primary_color: "#2563EB",
       accent_color: "#10B981",
       background_color: "#0B0F19",
       surface_color: "#111827",
+      text_color: "#F8FAFC",
+      muted_color: "#94A3B8",
+      muted_text_color: "#94A3B8",
+      active_bg_color: "#2563EB",
+      active_text_color: "#FFFFFF",
       font_heading: "Space Grotesk",
       font_body: "Inter",
       border_radius_px: 16,
+      color_scheme: "dark",
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -230,6 +240,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     guardrail_connection_id: null,
     guardrail_connection_name: null,
     visitor_rate_limit_per_min: 30,
+    sources: [],
     i18n_dictionary: {
       es: { site_title: "Portfolio Cloud & AI Architect" },
       en: { site_title: "Cloud & AI Architect Portfolio" },
@@ -255,16 +266,26 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "terminal",
+      style_id: "terminal",
+      style_name: "Terminal Phosphor",
       primary_color: "#22C55E",
       accent_color: "#10B981",
       background_color: "#09090B",
       surface_color: "#18181B",
+      text_color: "#E4E4E7",
+      muted_color: "#A1A1AA",
+      muted_text_color: "#A1A1AA",
+      active_bg_color: "#22C55E",
+      active_text_color: "#09090B",
       font_heading: "JetBrains Mono",
       font_body: "JetBrains Mono",
       border_radius_px: 4,
+      color_scheme: "dark",
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -440,6 +461,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     guardrail_connection_id: null,
     guardrail_connection_name: null,
     visitor_rate_limit_per_min: 30,
+    sources: [],
     i18n_dictionary: {},
     export_config: {
       zip_export_enabled: true,
@@ -462,16 +484,26 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "brutalist",
-      primary_color: "#EF4444",
-      accent_color: "#FACC15",
+      style_id: "brutalist",
+      style_name: "Brutalist Poster",
+      primary_color: "#B91C1C",
+      accent_color: "#CA8A04",
       background_color: "#FFFBEB",
       surface_color: "#FEF3C7",
+      text_color: "#111827",
+      muted_color: "#374151",
+      muted_text_color: "#374151",
+      active_bg_color: "#111827",
+      active_text_color: "#FFFBEB",
       font_heading: "Space Grotesk",
       font_body: "Inter",
       border_radius_px: 0,
+      color_scheme: "light",
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -572,6 +604,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     guardrail_connection_id: null,
     guardrail_connection_name: null,
     visitor_rate_limit_per_min: 30,
+    sources: [],
     media_catalogue: [],
     i18n_dictionary: {},
     export_config: {
@@ -595,16 +628,26 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     live_urls: [],
     supported_locales: ["es", "en"],
     default_locale: "es",
+    show_theme_selector: true,
     design_tokens: {
       theme: "minimal",
+      style_id: "minimal",
+      style_name: "Minimal Editorial",
       primary_color: "#18181B",
       accent_color: "#3B82F6",
       background_color: "#FFFFFF",
       surface_color: "#F4F4F5",
+      text_color: "#09090B",
+      muted_color: "#52525B",
+      muted_text_color: "#52525B",
+      active_bg_color: "#18181B",
+      active_text_color: "#FFFFFF",
       font_heading: "Plus Jakarta Sans",
       font_body: "Inter",
       border_radius_px: 8,
+      color_scheme: "light",
     },
+    available_styles: [],
     pages: [
       {
         page_id: "page-home",
@@ -691,6 +734,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     guardrail_connection_id: null,
     guardrail_connection_name: null,
     visitor_rate_limit_per_min: 30,
+    sources: [],
     media_catalogue: [],
     i18n_dictionary: {},
     export_config: {
@@ -768,33 +812,127 @@ export const FALLBACK_COLLECTIONS: Record<
   },
 };
 
+export function resolveSiteMediaUrl(siteId: string, assetId: string): string {
+  return `/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(assetId)}`;
+}
+
+export function resolveMediaProxyUrl(
+  siteId: string,
+  assetOrId: MediaAssetRef | string,
+): string {
+  if (typeof assetOrId === "string") {
+    const trimmed = assetOrId.trim();
+    if (trimmed.startsWith("/api/sites/")) return trimmed;
+    if (trimmed.startsWith("/api/v1/sites/")) {
+      return `/api/sites/${trimmed.slice("/api/v1/sites/".length)}`;
+    }
+    if (
+      trimmed.startsWith("https://") &&
+      !trimmed.startsWith("https://storage.googleapis.com/")
+    ) {
+      return trimmed;
+    }
+    return resolveSiteMediaUrl(siteId, trimmed);
+  }
+  return resolveSiteMediaUrl(siteId, assetOrId.asset_id);
+}
+
 export function resolveMediaCdnUrl(
   asset: MediaAssetRef,
   cdnBaseUrl?: string,
 ): string {
-  if (asset.cdn_url && asset.cdn_url.startsWith("http")) {
+  if (cdnBaseUrl && asset.gcs_object_path) {
+    const base = cdnBaseUrl.replace(/\/+$/, "");
+    return `${base}/${asset.gcs_object_path.replace(/^\/+/, "")}`;
+  }
+  if (asset.cdn_url && asset.cdn_url.startsWith("/api/sites/")) {
     return asset.cdn_url;
   }
-  const base = (cdnBaseUrl ?? "https://storage.googleapis.com").replace(/\/+$/, "");
-  return `${base}/${asset.gcs_object_path.replace(/^\/+/, "")}`;
+  if (asset.cdn_url && asset.cdn_url.startsWith("/api/v1/sites/")) {
+    return `/api/sites/${asset.cdn_url.slice("/api/v1/sites/".length)}`;
+  }
+  if (
+    asset.cdn_url &&
+    asset.cdn_url.startsWith("https://") &&
+    !asset.cdn_url.startsWith("https://storage.googleapis.com/")
+  ) {
+    return asset.cdn_url;
+  }
+  const siteMatch = asset.gcs_object_path?.match(/^sites\/([^/]+)\//);
+  const inferredSiteId = siteMatch ? siteMatch[1] : "portfolio";
+  return resolveSiteMediaUrl(inferredSiteId, asset.asset_id);
 }
+
+async function extractErrorMessage(resp: Response): Promise<string> {
+  try {
+    const body = (await resp.json()) as {
+      detail?: string | { message?: string };
+      message?: string;
+    };
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      return body.detail;
+    }
+    if (
+      body.detail &&
+      typeof body.detail === "object" &&
+      typeof body.detail.message === "string"
+    ) {
+      return body.detail.message;
+    }
+    if (typeof body.message === "string" && body.message.trim()) {
+      return body.message;
+    }
+  } catch {
+    // Fallback to HTTP status
+  }
+  return `Data Plane HTTP ${resp.status}`;
+}
+
+export type AuthHeadersProvider = () => Promise<Record<string, string>>;
 
 export class DataPlaneClient {
   private readonly baseUrl: string;
   private readonly allowFallback: boolean;
   private readonly fetchImpl: typeof fetch;
+  private readonly authHeadersProvider?: AuthHeadersProvider;
 
   constructor(options?: {
     baseUrl?: string;
     allowFallback?: boolean;
     fetchImpl?: typeof fetch;
+    authHeadersProvider?: AuthHeadersProvider;
   }) {
-    this.baseUrl = (options?.baseUrl ?? "http://localhost:8080").replace(
-      /\/+$/,
-      "",
-    );
-    this.allowFallback = options?.allowFallback ?? !isProductionRuntime();
+    this.baseUrl = (options?.baseUrl ?? "").replace(/\/+$/, "");
+    this.allowFallback = options?.allowFallback ?? false;
     this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.authHeadersProvider = options?.authHeadersProvider;
+  }
+
+  private buildUrl(relativePath: string): string {
+    const cleanRel = relativePath.startsWith("/")
+      ? relativePath
+      : `/${relativePath}`;
+    if (!this.baseUrl) {
+      return `/api${cleanRel}`;
+    }
+    if (this.baseUrl.endsWith("/api/v1") || this.baseUrl.endsWith("/api")) {
+      return `${this.baseUrl}${cleanRel}`;
+    }
+    return `${this.baseUrl}/api/v1${cleanRel}`;
+  }
+
+  private async buildHeaders(
+    extra?: Record<string, string>,
+  ): Promise<Record<string, string>> {
+    const base: Record<string, string> = {
+      Accept: "application/json",
+      ...extra,
+    };
+    if (this.authHeadersProvider) {
+      const authHeaders = await this.authHeadersProvider();
+      return { ...base, ...authHeaders };
+    }
+    return base;
   }
 
   async resolvePublicSite(query: {
@@ -813,11 +951,10 @@ export class DataPlaneClient {
       params.set("root", "true");
     }
 
-    const url = `${this.baseUrl}/api/v1/sites/resolve?${params.toString()}`;
+    const url = this.buildUrl(`/sites/resolve?${params.toString()}`);
     try {
-      const resp = await this.fetchImpl(url, {
-        headers: { Accept: "application/json" },
-      });
+      const headers = await this.buildHeaders();
+      const resp = await this.fetchImpl(url, { headers });
       if (resp.ok) {
         return (await resp.json()) as ResolveSiteResponse;
       }
@@ -888,11 +1025,10 @@ export class DataPlaneClient {
   }
 
   async fetchSiteSpec(siteId: string): Promise<SiteSpec | null> {
-    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/spec`;
+    const url = this.buildUrl(`/sites/${encodeURIComponent(siteId)}/spec`);
     try {
-      const resp = await this.fetchImpl(url, {
-        headers: { Accept: "application/json" },
-      });
+      const headers = await this.buildHeaders();
+      const resp = await this.fetchImpl(url, { headers });
       if (resp.ok) {
         return (await resp.json()) as SiteSpec;
       }
@@ -910,20 +1046,25 @@ export class DataPlaneClient {
   async fetchSiteCollection(
     siteId: string,
     collectionName: string,
-    options?: { tag?: string; limit?: number },
+    options?: { tag?: string; limit?: number; throwOnError?: boolean },
   ): Promise<CollectionQueryResponse> {
     const params = new URLSearchParams();
     if (options?.tag) params.set("tag", options.tag);
     if (options?.limit) params.set("limit", String(options.limit));
     const qs = params.toString();
-    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/collections/${encodeURIComponent(collectionName)}${qs ? `?${qs}` : ""}`;
+    const url = this.buildUrl(
+      `/sites/${encodeURIComponent(siteId)}/collections/${encodeURIComponent(collectionName)}${qs ? `?${qs}` : ""}`,
+    );
 
     try {
-      const resp = await this.fetchImpl(url, {
-        headers: { Accept: "application/json" },
-      });
+      const headers = await this.buildHeaders();
+      const resp = await this.fetchImpl(url, { headers });
       if (resp.ok) {
         return (await resp.json()) as CollectionQueryResponse;
+      }
+      if (options?.throwOnError) {
+        const message = await extractErrorMessage(resp);
+        throw new Error(message);
       }
       if (!this.allowFallback) {
         return {
@@ -934,7 +1075,10 @@ export class DataPlaneClient {
           tokens_consumed: 0,
         };
       }
-    } catch {
+    } catch (err) {
+      if (options?.throwOnError) {
+        throw err instanceof Error ? err : new Error("Collection query failed.");
+      }
       if (!this.allowFallback) {
         return {
           site_id: siteId,
@@ -967,95 +1111,19 @@ export class DataPlaneClient {
     siteId: string,
     payload: VisitorAIActionRequest,
   ): Promise<VisitorAIActionResponse> {
-    const url = `${this.baseUrl}/api/v1/sites/${encodeURIComponent(siteId)}/ai-action`;
-    try {
-      const resp = await this.fetchImpl(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
-      if (resp.ok) {
-        return (await resp.json()) as VisitorAIActionResponse;
-      }
-      const errText = await resp.text();
-      throw new Error(`Data Plane HTTP ${resp.status}: ${errText}`);
-    } catch (err) {
-      if (!this.allowFallback) {
-        throw err;
-      }
-      return this.offlinePreviewAction(siteId, payload);
+    const url = this.buildUrl(`/sites/${encodeURIComponent(siteId)}/ai-action`);
+    const headers = await this.buildHeaders({
+      "Content-Type": "application/json",
+    });
+    const resp = await this.fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (resp.ok) {
+      return (await resp.json()) as VisitorAIActionResponse;
     }
-  }
-
-  private offlinePreviewAction(
-    siteId: string,
-    payload: VisitorAIActionRequest,
-  ): VisitorAIActionResponse {
-    const spec = FALLBACK_SITE_SPECS[siteId];
-    const binding = spec?.inference_bindings.find(
-      (b) => b.widget_id === payload.widget_id,
-    );
-    const locale: LocaleCode = payload.locale ?? "es";
-
-    if (binding?.engine_type === "DECISION_MODEL") {
-      const lowered = payload.input_text.toLowerCase();
-      const strongMatch =
-        lowered.includes("rtx") ||
-        lowered.includes("32gb") ||
-        lowered.includes("oled");
-      const scoreProb = strongMatch ? 0.91 : 0.48;
-      return {
-        site_id: siteId,
-        widget_id: payload.widget_id,
-        engine_used: "DECISION_MODEL",
-        provider_used: "calibrated_fallback",
-        model_used: "calibrated-rubric-offline",
-        cached: false,
-        latency_ms: 14.2,
-        input_tokens: Math.ceil(payload.input_text.length / 4),
-        output_tokens: 0,
-        decision_answers: {
-          overall_tier: {
-            question_id: "overall_tier",
-            type: "score",
-            winning_option: strongMatch ? "2" : "1",
-            noul_probability: null,
-            expected_score: strongMatch ? 1.88 : 1.02,
-            normalized_score: scoreProb,
-            confidence: scoreProb,
-            semaphore: strongMatch ? "strong" : "medium",
-            probabilities: [
-              { option_id: "0", label: "Weak", probability: strongMatch ? 0.02 : 0.19 },
-              { option_id: "1", label: "Medium", probability: strongMatch ? 0.07 : 0.56 },
-              { option_id: "2", label: "Strong", probability: strongMatch ? 0.91 : 0.25 },
-            ],
-          },
-        },
-        generated_text: null,
-        records: null,
-      };
-    }
-
-    const header =
-      locale === "es"
-        ? "Vista previa offline (Data Plane local):"
-        : "Offline preview (Local Data Plane):";
-    return {
-      site_id: siteId,
-      widget_id: payload.widget_id,
-      engine_used: binding?.engine_type ?? "GENERATIVE_RAG",
-      provider_used: "gemini_ai_studio",
-      model_used: binding?.model_name ?? "gemini-4-hydrogen",
-      cached: false,
-      latency_ms: 42.0,
-      input_tokens: Math.ceil(payload.input_text.length / 4),
-      output_tokens: 48,
-      decision_answers: null,
-      generated_text: `${header}\n\n${payload.input_text.slice(0, 220)}\n\n- Grounded in Firestore Vector Search (${siteId})`,
-      records: null,
-    };
+    const errMsg = await extractErrorMessage(resp);
+    throw new Error(errMsg);
   }
 }

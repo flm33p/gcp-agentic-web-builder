@@ -1,4 +1,4 @@
-"""Control Plane Admin endpoints protected by Bearer authentication."""
+"""Control Plane Admin endpoints protected by Google OIDC / Cloud Run IAM authentication."""
 
 from __future__ import annotations
 
@@ -15,10 +15,11 @@ from app.api.v1.dependencies import (
     get_planner_service,
     get_secret_vault_service,
     get_site_service,
+    get_style_service,
     get_sync_service,
     get_telegram_notifier,
 )
-from app.core.security import verify_admin_bearer_token, verify_admin_or_scheduler_token
+from app.core.security import verify_admin_oidc_token, verify_admin_or_scheduler_oidc_token
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
@@ -27,18 +28,26 @@ from app.schemas.api import (
     BuildSiteRequest,
     BuildSiteResponse,
     CancelRunResponse,
+    CatalogBatchGenerateRequest,
+    CatalogBatchGenerateResponse,
+    CatalogItemsListResponse,
     ChaosTriggerRequest,
     ChaosTriggerResponse,
+    CreateStyleRequest,
     DeleteResourceResponse,
     DispatchSyncResponse,
     DuplicatePlanRequest,
     EndpointProbeRequest,
     EndpointProbeResponse,
+    GenerateStyleRequest,
+    GenerateStyleResponse,
     HarnessExecuteRequest,
+    HarnessSkillDescriptor,
     ListPlansResponse,
     ListRunsResponse,
     ListSitesResponse,
     ListSiteVersionsResponse,
+    ListStylesResponse,
     ParseDesignMdRequest,
     ParseDesignMdResponse,
     PlanSiteRequest,
@@ -47,35 +56,41 @@ from app.schemas.api import (
     SaveDraftRequest,
     SignedUrlRequest,
     SignedUrlResponse,
+    SiteSourcesResponse,
     SiteStateUpdateResponse,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteSourcesRequest,
     UpdateSiteStateRequest,
+    UpsertCatalogItemRequest,
     UpsertConnectionRequest,
     UpsertSecretRequest,
     UpsertTelegramRequest,
 )
-from app.schemas.blueprint import HarnessRunRecord, SiteBlueprint
+from app.schemas.blueprint import CatalogItem, HarnessRunRecord, SiteBlueprint
 from app.schemas.common import SecretProviderKey
+from app.schemas.site_spec import CustomStyleTheme
 from app.services.design_tokens_service import parse_design_md_tokens
 from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.harness_service import HarnessService
+from app.services.harness_skills import SkillRegistry
 from app.services.media_service import MediaService
 from app.services.planner_service import PlannerService
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import SiteService, SyncService
+from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 
 router = APIRouter(
     prefix="/admin",
     tags=["Control Plane (Admin)"],
-    dependencies=[Depends(verify_admin_bearer_token)],
+    dependencies=[Depends(verify_admin_oidc_token)],
 )
 
 sync_router = APIRouter(
     prefix="/admin",
     tags=["Control Plane (Admin)"],
-    dependencies=[Depends(verify_admin_or_scheduler_token)],
+    dependencies=[Depends(verify_admin_or_scheduler_oidc_token)],
 )
 
 
@@ -408,15 +423,200 @@ async def restore_site_version(
 
 
 @router.get(
+    "/sites/{site_id}/catalog",
+    response_model=CatalogItemsListResponse,
+    summary="List Site Catalog Items",
+)
+async def list_site_catalog_items(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    collection_name: Annotated[str | None, Query(max_length=64)] = None,
+) -> CatalogItemsListResponse:
+    """List individual catalog items for a planned or published site."""
+    return await site_service.list_catalog_items(site_id, collection_name=collection_name)
+
+
+@router.post(
+    "/sites/{site_id}/catalog",
+    response_model=CatalogItem,
+    summary="Create Individual Catalog Item",
+)
+async def create_site_catalog_item(
+    site_id: str,
+    body: UpsertCatalogItemRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> CatalogItem:
+    """Create a manually curated catalog item (requires >= 1 populated field)."""
+    return await site_service.create_catalog_item(site_id, body)
+
+
+@router.put(
+    "/sites/{site_id}/catalog/{item_id}",
+    response_model=CatalogItem,
+    summary="Update Individual Catalog Item",
+)
+async def update_site_catalog_item(
+    site_id: str,
+    item_id: str,
+    body: UpsertCatalogItemRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> CatalogItem:
+    """Update an individual catalog item preserving manual curation protection during sync."""
+    return await site_service.update_catalog_item(site_id, item_id, body)
+
+
+@router.delete(
+    "/sites/{site_id}/catalog/{item_id}",
+    response_model=DeleteResourceResponse,
+    summary="Delete Individual Catalog Item",
+)
+async def delete_site_catalog_item(
+    site_id: str,
+    item_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    collection_name: Annotated[str | None, Query(max_length=64)] = None,
+) -> DeleteResourceResponse:
+    """Remove an individual catalog item from Firestore and blueprint."""
+    return await site_service.delete_catalog_item(
+        site_id, item_id, collection_name=collection_name
+    )
+
+
+@router.post(
+    "/sites/{site_id}/catalog/ai-generate",
+    response_model=CatalogBatchGenerateResponse,
+    summary="Batch AI Generate Empty Catalog Columns",
+)
+async def batch_generate_site_catalog(
+    site_id: str,
+    body: CatalogBatchGenerateRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> CatalogBatchGenerateResponse:
+    """Enrich selected empty catalog columns using multimodal LLM and System 1 tag classifier."""
+    await vault_service.purge_expired_secrets()
+    return await site_service.batch_generate_catalog_items(site_id, body)
+
+
+@router.post(
+    "/plans/{blueprint_id}/catalog/ai-generate",
+    response_model=CatalogBatchGenerateResponse,
+    summary="Batch AI Generate Plan Catalog Columns",
+)
+async def batch_generate_plan_catalog(
+    blueprint_id: str,
+    body: CatalogBatchGenerateRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> CatalogBatchGenerateResponse:
+    """Enrich selected empty catalog columns directly on a persisted SiteBlueprint."""
+    await vault_service.purge_expired_secrets()
+    return await site_service.batch_generate_plan_catalog_items(blueprint_id, body)
+
+
+@router.get(
+    "/sites/{site_id}/sources",
+    response_model=SiteSourcesResponse,
+    summary="Get Unified Global Context Sources",
+)
+async def get_site_sources(
+    site_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> SiteSourcesResponse:
+    """Return unified global ContextSources for a planned or published site."""
+    return await site_service.get_site_sources(site_id)
+
+
+@router.put(
+    "/sites/{site_id}/sources",
+    response_model=SiteSourcesResponse,
+    summary="Update Unified Global Context Sources",
+)
+async def update_site_sources(
+    site_id: str,
+    body: UpdateSiteSourcesRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> SiteSourcesResponse:
+    """Replace unified global ContextSources across blueprint, published SiteSpec, and RAG index."""
+    return await site_service.update_site_sources(site_id, body)
+
+
+@router.get(
+    "/styles",
+    response_model=ListStylesResponse,
+    summary="List Built-in & Custom WCAG AA Style Themes",
+)
+async def list_styles(
+    style_service: Annotated[StyleService, Depends(get_style_service)],
+) -> ListStylesResponse:
+    """List built-in presets and custom WCAG-validated style themes."""
+    return await style_service.list_styles()
+
+
+@router.post(
+    "/styles",
+    response_model=CustomStyleTheme,
+    summary="Create Custom Style Theme (WCAG AA Validated)",
+)
+async def create_style(
+    body: CreateStyleRequest,
+    style_service: Annotated[StyleService, Depends(get_style_service)],
+) -> CustomStyleTheme:
+    """Validate WCAG AA contrast ratios and persist a custom named style theme."""
+    return await style_service.create_style(body)
+
+
+@router.post(
+    "/styles/generate",
+    response_model=GenerateStyleResponse,
+    summary="AI-Assisted Custom Style Generation (WCAG AA Guaranteed)",
+)
+async def generate_style_with_ai(
+    body: GenerateStyleRequest,
+    style_service: Annotated[StyleService, Depends(get_style_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> GenerateStyleResponse:
+    """Generate a custom theme palette using Creation LLM with deterministic WCAG AA repair."""
+    await vault_service.purge_expired_secrets()
+    return await style_service.generate_style_with_ai(body)
+
+
+@router.delete(
+    "/styles/{style_id}",
+    response_model=DeleteResourceResponse,
+    summary="Delete Custom Style Theme",
+)
+async def delete_style(
+    style_id: str,
+    style_service: Annotated[StyleService, Depends(get_style_service)],
+) -> DeleteResourceResponse:
+    """Delete a custom style theme (built-in presets are protected)."""
+    return await style_service.delete_style(style_id)
+
+
+@router.get(
+    "/harness/skills",
+    response_model=list[HarnessSkillDescriptor],
+    summary="List Modular Harness v3 Skills",
+)
+async def list_harness_skills() -> list[HarnessSkillDescriptor]:
+    """List the 4 modular on-demand Harness v3 skills."""
+    return SkillRegistry().list_skills()
+
+
+@router.get(
     "/settings",
     response_model=AdminSettingsResponse,
     summary="Get Control Plane Configuration, Connections & Secret Vault",
 )
 async def get_admin_settings(
     vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+    style_service: Annotated[StyleService, Depends(get_style_service)],
 ) -> AdminSettingsResponse:
-    """Return Control Plane settings, named connections, and non-secret vault statuses (never plaintext or masked)."""
-    return await vault_service.get_admin_settings()
+    """Return Control Plane settings, named connections, custom styles, and non-secret vault statuses."""
+    resp = await vault_service.get_admin_settings()
+    styles = await style_service.list_styles()
+    return resp.model_copy(update={"custom_styles": styles.styles})
 
 
 @router.put(

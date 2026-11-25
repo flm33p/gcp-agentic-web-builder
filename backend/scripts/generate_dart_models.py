@@ -8,6 +8,7 @@ identical output to `admin_panel/tool/generate_openapi_models.dart`.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -88,8 +89,8 @@ class FieldInfo:
 
 
 def snake_to_camel(raw: str) -> str:
-    """Convert snake_case or SCREAMING_SNAKE_CASE into Dart lowerCamelCase."""
-    parts = [part for part in raw.split("_") if part]
+    """Convert snake_case, kebab-case, or SCREAMING_SNAKE_CASE into Dart lowerCamelCase."""
+    parts = [part for part in re.split(r"[_-]+", raw) if part]
     if not parts:
         return raw
     first = parts[0].lower()

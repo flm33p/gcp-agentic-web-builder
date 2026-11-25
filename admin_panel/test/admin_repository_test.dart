@@ -9,17 +9,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+String _fakeGoogleJwt({String email = 'admin@example.test'}) {
+  final String header = base64UrlEncode(utf8.encode('{"alg":"RS256","typ":"JWT"}')).replaceAll('=', '');
+  final String payload = base64UrlEncode(
+    utf8.encode(jsonEncode(<String, dynamic>{'email': email, 'name': 'Admin Test'})),
+  ).replaceAll('=', '');
+  return '$header.$payload.sig';
+}
+
 void main() {
   group('AdminApiClient & AdminRepository Control Plane Flows', () {
     late AuthService authService;
+    late String sampleJwt;
 
     setUp(() {
+      sampleJwt = _fakeGoogleJwt();
       authService = AuthService(initialBaseUrl: 'https://api.example.test');
-      authService.signIn(
+      authService.signInWithGoogleIdToken(
         backendBaseUrl: 'https://api.example.test',
-        bearerToken: 'secret-admin-token',
-        provider: AdminAuthProvider.firebaseGoogleOAuth,
-        adminEmail: 'admin@example.test',
+        idToken: sampleJwt,
       );
     });
 
@@ -309,7 +317,7 @@ void main() {
         if (request.url.path == '/api/v1/admin/sites/portfolio/export.zip') {
           expect(
             request.headers['Authorization'],
-            equals('Bearer secret-admin-token'),
+            equals('Bearer $sampleJwt'),
           );
           return http.Response.bytes(
             <int>[0x50, 0x4B, 0x03, 0x04],
@@ -352,7 +360,7 @@ void main() {
       final ListSitesResponse listResp = await repo.listSites();
       expect(listResp.sites.single.siteId, equals('portfolio'));
       expect(listResp.sites.single.isRootPortfolio, isTrue);
-      expect(capturedAuthHeader, equals('Bearer secret-admin-token'));
+      expect(capturedAuthHeader, equals('Bearer $sampleJwt'));
 
       final ListPlansResponse plansResp = await repo.listPlans();
       expect(plansResp.plans.single.blueprintId, equals('bp-001'));
@@ -674,6 +682,119 @@ void main() {
           .toList();
       expect(events.first.kind, equals(HarnessEventKind.runStarted));
       expect(events.last.kind, equals(HarnessEventKind.runCompleted));
+    });
+
+    test(
+        'Demo mode supports Custom WCAG AA styles (+ IA), showThemeSelector toggle, and Catalog CRUD + Batch AI',
+        () async {
+      final AuthService demoAuth = AuthService();
+      demoAuth.signInDemo();
+      final AdminRepository repo = AdminRepository(
+        apiClient: AdminApiClient(),
+        authService: demoAuth,
+      );
+
+      final ListStylesResponse stylesBefore = await repo.listStyles();
+      expect(stylesBefore.styles.length, greaterThanOrEqualTo(8));
+
+      // WCAG AA low-contrast rejected with 422
+      await expectLater(
+        repo.createStyle(
+          const CreateStyleRequest(
+            name: 'Low Contrast',
+            primaryColor: '#2563EB',
+            accentColor: '#10B981',
+            backgroundColor: '#FFFFFF',
+            surfaceColor: '#F4F4F5',
+            textColor: '#EEEEEE',
+            mutedTextColor: '#CCCCCC',
+            activeBgColor: '#FFFFFF',
+            activeTextColor: '#EEEEEE',
+          ),
+        ),
+        throwsA(isA<AdminApiException>()),
+      );
+
+      final CustomStyleTheme createdStyle = await repo.createStyle(
+        const CreateStyleRequest(
+          name: 'Studio Midnight',
+          basePreset: StyleTheme.obsidian,
+          primaryColor: '#635BFF',
+          accentColor: '#2DD4BF',
+          backgroundColor: '#0B0F19',
+          surfaceColor: '#111827',
+          textColor: '#F8FAFC',
+          mutedTextColor: '#94A3B8',
+          activeBgColor: '#2563EB',
+          activeTextColor: '#FFFFFF',
+        ),
+      );
+      expect(createdStyle.styleId, equals('studio-midnight'));
+
+      final GenerateStyleResponse aiStyle = await repo.generateStyleWithAi(
+        const GenerateStyleRequest(
+          name: 'Aurora AI',
+          prompt: 'Elegante y oscuro con cian',
+          basePreset: StyleTheme.obsidian,
+          saveImmediately: true,
+        ),
+      );
+      expect(aiStyle.wcagAaPassed, isTrue);
+      expect(aiStyle.saved, isTrue);
+
+      await expectLater(
+        repo.deleteStyle('bento'),
+        throwsA(isA<AdminApiException>()),
+      );
+      final DeleteResourceResponse delStyle =
+          await repo.deleteStyle('studio-midnight');
+      expect(delStyle.deleted, isTrue);
+
+      // Catalog CRUD + Batch AI
+      await expectLater(
+        repo.createCatalogItem(
+          'portfolio',
+          const UpsertCatalogItemRequest(collectionName: 'projects'),
+        ),
+        throwsA(isA<AdminApiException>()),
+      );
+
+      final CatalogItem createdItem = await repo.createCatalogItem(
+        'portfolio',
+        const UpsertCatalogItemRequest(
+          collectionName: 'projects',
+          title: 'AI Item Sin Resumen',
+          manuallyEdited: true,
+        ),
+      );
+      expect(createdItem.title, equals('AI Item Sin Resumen'));
+
+      final CatalogBatchGenerateResponse batchResp =
+          await repo.batchGenerateSiteCatalog(
+        'portfolio',
+        CatalogBatchGenerateRequest(
+          collectionName: 'projects',
+          itemIds: <String>[createdItem.itemId],
+          targetColumns: const <CatalogGeneratableField>[
+            CatalogGeneratableField.summary,
+            CatalogGeneratableField.tags,
+          ],
+          allowedTags: const <String>['Cloud', 'IA'],
+          onlyEmptyFields: true,
+        ),
+      );
+      expect(batchResp.fieldsFilled, greaterThanOrEqualTo(2));
+      expect(batchResp.usedDecisionModelForTags, isTrue);
+      expect(
+        batchResp.updatedItems.single.summary,
+        isNotNull,
+      );
+
+      final SiteStateUpdateResponse stateResp = await repo.updateSiteState(
+        'portfolio',
+        const UpdateSiteStateRequest(showThemeSelector: false),
+      );
+      expect(stateResp.siteSpec.showThemeSelector, isFalse);
     });
   });
 }

@@ -29,6 +29,7 @@ import {
   FALLBACK_SITE_SPECS,
   isProductionRuntime,
   resolveMediaCdnUrl,
+  resolveMediaProxyUrl,
 } from "../src/lib/api-client.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
 import {
@@ -39,8 +40,29 @@ import {
   ALL_STYLE_THEMES,
   buildDesignTokensStylesheet,
   designTokensToCssVars,
+  getSelectableStyles,
   resolveDesignTokens,
+  resolveStyleById,
 } from "../src/lib/design-tokens.ts";
+import {
+  collectAvailableTags,
+  filterCatalogItems,
+  normalizeCatalogCard,
+} from "../src/lib/catalog-helpers.ts";
+import {
+  buildEvaluationPayloadText,
+  computeAverageNormalizedScore,
+} from "../src/lib/evaluator-helpers.ts";
+import {
+  compileLatexToPdf,
+  compileLatexToPdfFallback,
+  validateClientLatexSafety,
+} from "../src/lib/latex-wasm.ts";
+import {
+  isSafeMarkdownUrl,
+  parseInlineMarkdown,
+  parseMarkdownBlocks,
+} from "../src/lib/markdown.ts";
 import { resolveTenantFromRequest } from "../src/lib/tenant.ts";
 import {
   crc32,
@@ -213,6 +235,12 @@ Deno.test("Design tokens and CSS custom property generation across 8 themes", ()
     assert.ok(css.includes("--awb-primary:"));
     assert.ok(css.includes(".awb-card"));
   }
+  const resolvedStyle = resolveStyleById(
+    FALLBACK_SITE_SPECS.portfolio.design_tokens,
+    getSelectableStyles(FALLBACK_SITE_SPECS.portfolio),
+    "obsidian",
+  );
+  assert.equal(resolvedStyle.theme, "obsidian");
   assert.equal(pickLocalizedText({ es: "Hola", en: "Hello" }, "en"), "Hello");
   assert.equal(t(null, "es", "semaphore_strong"), "Fuerte");
   assert.equal(semaphoreLabel("weak", "en"), "Weak");
@@ -332,7 +360,7 @@ Deno.test("DataPlaneClient fetches SiteSpec, 0-token collections, and System 1/2
   const mediaUrl = resolveMediaCdnUrl(
     FALLBACK_SITE_SPECS["repo-landing"].media_catalogue[0],
   );
-  assert.ok(mediaUrl.startsWith("https://"));
+  assert.equal(mediaUrl, "/api/sites/repo-landing/media/asset-demo-img");
 });
 
 Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and collections", () => {
@@ -470,12 +498,198 @@ Deno.test("Public security guardrails remove ZIP export and visitor BYOK from we
 
   const ragSrc = await Deno.readTextFile("src/components/islands/RagSynthesisBox.tsx");
   assert.ok(!ragSrc.toLowerCase().includes("byok"));
+  assert.ok(!ragSrc.includes("window.print"));
 
   const indexSrc = await Deno.readTextFile("src/pages/index.astro");
   assert.ok(!indexSrc.includes("FALLBACK_SITE_SPECS"));
   assert.ok(!indexSrc.includes("/api/export/"));
   assert.ok(indexSrc.includes("MaintenanceScreen"));
   assert.ok(indexSrc.includes("X-AWB-Maintenance"));
+});
+
+Deno.test("Evaluator helpers serialize structured fields and compute averages cleanly", () => {
+  const payload = buildEvaluationPayloadText(
+    [
+      {
+        field_id: "gpu",
+        field_type: "text",
+        label_es: "GPU",
+        label_en: "GPU",
+        placeholder_es: "RTX 4070",
+        placeholder_en: "RTX 4070",
+        required: true,
+        options: [],
+      },
+      {
+        field_id: "ram_gb",
+        field_type: "number",
+        label_es: "RAM",
+        label_en: "RAM",
+        placeholder_es: "32",
+        placeholder_en: "32",
+        required: true,
+        options: [],
+        unit: "GB",
+      },
+      {
+        field_id: "oled",
+        field_type: "boolean",
+        label_es: "Pantalla OLED",
+        label_en: "OLED Display",
+        placeholder_es: "",
+        placeholder_en: "",
+        required: false,
+        options: [],
+      },
+    ],
+    { gpu: "RTX 4080", ram_gb: 32, oled: true },
+    "Notas extra",
+    "es",
+  );
+  assert.ok(payload.inputText.includes("RTX 4080"));
+  assert.ok(payload.inputText.includes("32 GB"));
+  assert.equal(payload.structuredInputs.ram_gb, 32);
+  assert.equal(payload.structuredInputs.oled, true);
+
+  const avg = computeAverageNormalizedScore({
+    a: {
+      question_id: "a",
+      type: "score",
+      winning_option: "2",
+      noul_probability: null,
+      expected_score: 1.8,
+      normalized_score: 0.8,
+      confidence: 0.85,
+      semaphore: "strong",
+      probabilities: [],
+    },
+    b: {
+      question_id: "b",
+      type: "noul",
+      winning_option: "true",
+      noul_probability: 0.6,
+      expected_score: null,
+      normalized_score: 0.6,
+      confidence: 0.6,
+      semaphore: "medium",
+      probabilities: [],
+    },
+  });
+  assert.equal(Math.round(avg * 100), 70);
+});
+
+Deno.test("Markdown parser and LaTeX WASM->PDF compiler validate safety and generate valid PDF bytes", async () => {
+  const md = "# Informe Técnico\n\nTexto con **negrita** y [enlace](https://example.com) y [malo](javascript:alert(1)).\n\n- Punto uno\n- Punto dos\n\n| Col A | Col B |\n| --- | --- |\n| 1 | 2 |";
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks[0].kind, "heading");
+  assert.equal(blocks[2].kind, "list");
+  assert.equal(blocks[3].kind, "table");
+
+  const inline = parseInlineMarkdown("Ver [ok](https://example.com) y [xss](javascript:alert(1))");
+  assert.equal(inline.filter((tok) => tok.kind === "link").length, 1);
+  assert.equal(isSafeMarkdownUrl("javascript:alert(1)"), false);
+  assert.equal(isSafeMarkdownUrl("https://example.com"), true);
+
+  const unsafeTex = "\\documentclass{article}\n\\begin{document}\n\\write18{id}\n\\end{document}";
+  assert.equal(validateClientLatexSafety(unsafeTex).safe, false);
+
+  const safeTex = `\\documentclass{article}
+\\title{Currículum Técnico}
+\\author{Ana López}
+\\begin{document}
+\\maketitle
+\\section{Experiencia}
+\\begin{itemize}
+  \\item Arquitectura serverless en Google Cloud con \\textbf{FastAPI} y Astro.
+\\end{itemize}
+\\end{document}`;
+  assert.equal(validateClientLatexSafety(safeTex).safe, true);
+
+  const pdfBytes = compileLatexToPdfFallback(safeTex);
+  const pdfText = new TextDecoder().decode(pdfBytes);
+  assert.ok(pdfText.startsWith("%PDF-1.4"));
+  assert.ok(pdfText.includes("xref"));
+  assert.ok(pdfText.includes("%%EOF"));
+
+  const compiled = await compileLatexToPdf(safeTex);
+  assert.equal(compiled.engine, "browser_pdf_fallback");
+  assert.ok(compiled.pdfBytes.length > 100);
+});
+
+Deno.test("Catalog helpers resolve /api/sites media proxy, support 1-field items, and filter stably", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS["repo-landing"],
+    media_catalogue: [
+      {
+        asset_id: "img-1",
+        gcs_object_path: "sites/repo-landing/img-1.webp",
+        cdn_url: "https://storage.googleapis.com/private-bucket/img-1.webp",
+        mime_type: "image/webp",
+        size_bytes: 2048,
+        alt_text_es: "Captura",
+        alt_text_en: "Screenshot",
+      },
+      {
+        asset_id: "vid-1",
+        gcs_object_path: "sites/repo-landing/vid-1.mp4",
+        cdn_url: "/api/v1/sites/repo-landing/media/vid-1",
+        mime_type: "video/mp4",
+        size_bytes: 8192,
+        alt_text_es: "Demo",
+        alt_text_en: "Demo",
+      },
+    ],
+  };
+
+  const proxyUrl = resolveMediaProxyUrl("repo-landing", spec.media_catalogue[0]);
+  assert.equal(proxyUrl, "/api/sites/repo-landing/media/img-1");
+
+  const videoOnlyCard = normalizeCatalogCard(
+    {
+      item_id: "only-media",
+      media_asset_ids: ["img-1", "vid-1"],
+      attributes: { ram: "32GB" },
+    },
+    spec,
+    "repo-landing",
+    "es",
+  );
+  assert.equal(videoOnlyCard.title, null);
+  assert.equal(videoOnlyCard.summary, null);
+  assert.equal(videoOnlyCard.media.length, 2);
+  assert.equal(videoOnlyCard.media[0].src, "/api/sites/repo-landing/media/img-1");
+  assert.equal(videoOnlyCard.media[1].src, "/api/sites/repo-landing/media/vid-1");
+  assert.equal(videoOnlyCard.media[1].isVideo, true);
+  assert.equal(videoOnlyCard.attributes[0].value, "32GB");
+
+  const items = FALLBACK_COLLECTIONS.portfolio.projects;
+  const tags = collectAvailableTags(items);
+  assert.ok(tags.includes("gcp"));
+  assert.equal(filterCatalogItems(items, { tag: "gcp" }).length, 1);
+  assert.equal(filterCatalogItems(items, { searchTerm: "Signed URL" }).length, 1);
+});
+
+Deno.test("Lote 5 E2E: Astro SSR proxy routes and Admin OIDC proxy enforce zero static tokens", async () => {
+  const ssrRoutes = [
+    "src/pages/api/sites/resolve.ts",
+    "src/pages/api/sites/[site_id]/spec.ts",
+    "src/pages/api/sites/[site_id]/ai-action.ts",
+    "src/pages/api/sites/[site_id]/collections/[name].ts",
+    "src/pages/api/sites/[site_id]/media/[asset_id].ts",
+  ];
+  for (const routePath of ssrRoutes) {
+    const routeSrc = await Deno.readTextFile(routePath);
+    assert.ok(
+      routeSrc.includes("proxyDataPlaneRequest"),
+      `${routePath} must proxy via OIDC proxyDataPlaneRequest`,
+    );
+  }
+
+  const adminProxySrc = await Deno.readTextFile("../admin_panel/proxy/server.mjs");
+  assert.ok(adminProxySrc.includes("same-origin-allow-popups"));
+  assert.ok(adminProxySrc.includes("demo_isolated"));
+  assert.ok(adminProxySrc.includes("JwksCache"));
+  assert.ok(!adminProxySrc.includes("MCP_ADMIN_TOKEN"));
 });
 
 Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomains, and respects maintenance 503", async () => {

@@ -133,6 +133,30 @@ resource "google_cloud_run_v2_service" "backend" {
         value = var.scheduler_sa_email
       }
       env {
+        name  = "REQUIRE_OIDC_AUTH"
+        value = "true"
+      }
+      env {
+        name  = "BACKEND_OIDC_AUDIENCE"
+        value = ""
+      }
+      env {
+        name  = "ADMIN_PANEL_SERVICE_ACCOUNT_EMAIL"
+        value = var.admin_panel_sa_email
+      }
+      env {
+        name  = "WEB_ENGINE_SERVICE_ACCOUNT_EMAIL"
+        value = var.web_engine_sa_email
+      }
+      env {
+        name  = "ADMIN_ALLOWED_EMAILS"
+        value = join(",", var.admin_allowed_emails)
+      }
+      env {
+        name  = "GOOGLE_OAUTH_CLIENT_ID"
+        value = var.google_oauth_client_id
+      }
+      env {
         name  = "CLOUDFLARE_PAGES_PROJECT"
         value = "${var.project_prefix}-portfolio-edge"
       }
@@ -143,19 +167,6 @@ resource "google_cloud_run_v2_service" "backend" {
       env {
         name  = "WEB_ENGINE_PUBLIC_URL"
         value = local.web_engine_public_url_effective
-      }
-
-      dynamic "env" {
-        for_each = var.enable_secret_env_injection ? [1] : []
-        content {
-          name = "MCP_ADMIN_TOKEN"
-          value_source {
-            secret_key_ref {
-              secret  = var.mcp_admin_token_secret_id
-              version = "latest"
-            }
-          }
-        }
       }
 
       dynamic "env" {
@@ -255,7 +266,11 @@ resource "google_cloud_run_v2_service" "web_engine" {
       }
       env {
         name  = "PUBLIC_API_BASE_URL"
-        value = google_cloud_run_v2_service.backend.uri
+        value = ""
+      }
+      env {
+        name  = "GCP_USE_METADATA_AUTH"
+        value = "true"
       }
       env {
         name  = "PUBLIC_BASE_DOMAIN"
@@ -285,7 +300,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
 }
 
 # ==============================================================================
-# 3. Private Admin Panel SPA (URL #1 — Protected by Bearer Auth + CF Access)
+# 3. Private Admin Panel SPA + OIDC Proxy (URL #1 — Protected by Google ID Token + IAM)
 # ==============================================================================
 resource "google_cloud_run_v2_service" "admin_panel" {
   project             = var.project_id
@@ -298,7 +313,7 @@ resource "google_cloud_run_v2_service" "admin_panel" {
   template {
     service_account                  = var.admin_panel_sa_email
     max_instance_request_concurrency = 40
-    timeout                          = "15s"
+    timeout                          = "900s"
 
     scaling {
       min_instance_count = 0
@@ -327,6 +342,18 @@ resource "google_cloud_run_v2_service" "admin_panel" {
       env {
         name  = "BACKEND_API_URL"
         value = google_cloud_run_v2_service.backend.uri
+      }
+      env {
+        name  = "GCP_USE_METADATA_AUTH"
+        value = "true"
+      }
+      env {
+        name  = "ADMIN_ALLOWED_EMAILS"
+        value = join(",", var.admin_allowed_emails)
+      }
+      env {
+        name  = "GOOGLE_OAUTH_CLIENT_ID"
+        value = var.google_oauth_client_id
       }
 
       startup_probe {
@@ -423,11 +450,10 @@ resource "google_cloud_run_v2_service" "demo_admin_panel" {
 }
 
 # ==============================================================================
-# Invoker Bindings (Public Data Plane / Static SPAs + Scheduler OIDC Invoker)
+# Invoker Bindings (Public Static/SSR Frontends + Closed IAM Backend Invokers)
 # ==============================================================================
 resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
   for_each = {
-    backend          = google_cloud_run_v2_service.backend.name
     web_engine       = google_cloud_run_v2_service.web_engine.name
     admin_panel      = google_cloud_run_v2_service.admin_panel.name
     demo_admin_panel = google_cloud_run_v2_service.demo_admin_panel.name
@@ -439,10 +465,38 @@ resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
   member   = "allUsers"
 }
 
+resource "google_cloud_run_v2_service_iam_member" "web_engine_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${var.web_engine_sa_email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "admin_panel_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${var.admin_panel_sa_email}"
+}
+
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.backend.name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${var.scheduler_sa_email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "mcp_admin_invokers" {
+  for_each = toset(distinct(concat(
+    var.mcp_invoker_members,
+    [for email in var.admin_allowed_emails : "user:${email}" if trimspace(email) != ""]
+  )))
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = each.value
 }

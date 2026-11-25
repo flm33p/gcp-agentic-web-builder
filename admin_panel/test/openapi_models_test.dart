@@ -204,6 +204,63 @@ void main() {
         GlobalDecisionScore.fromJson(score.toJson()).percentage,
         equals(85),
       );
+
+      expect(DeploymentTarget.values.length, equals(2));
+      expect(
+        () => DeploymentTarget.fromJson('cloudflare_edge'),
+        throwsArgumentError,
+      );
+
+      const CustomStyleTheme customStyle = CustomStyleTheme(
+        styleId: 'studio-neon',
+        name: 'Studio Neon',
+        basePreset: StyleTheme.bento,
+        primaryColor: '#635BFF',
+        accentColor: '#2DD4BF',
+        backgroundColor: '#0B1020',
+        surfaceColor: '#151C2E',
+        textColor: '#F8FAFC',
+        mutedTextColor: '#94A3B8',
+        activeBgColor: '#635BFF',
+        activeTextColor: '#FFFFFF',
+      );
+      expect(
+        CustomStyleTheme.fromJson(customStyle.toJson()).styleId,
+        equals('studio-neon'),
+      );
+
+      const EvaluatorSectionConfig evalCfg = EvaluatorSectionConfig(
+        decisionsPrompt: 'Compare A vs B',
+        supportsComparison: true,
+      );
+      expect(
+        EvaluatorSectionConfig.fromJson(evalCfg.toJson()).supportsComparison,
+        isTrue,
+      );
+
+      const RagSectionConfig ragCfg = RagSectionConfig(
+        ragIndexId: 'rag-cv',
+        ragMode: RagMode.latexDocument,
+        latexPdfMode: true,
+        taskGuardrailInstructions: 'Only CV answers',
+      );
+      final RagSectionConfig ragDecoded =
+          RagSectionConfig.fromJson(ragCfg.toJson());
+      expect(ragDecoded.latexPdfMode, isTrue);
+      expect(ragDecoded.ragMode, equals(RagMode.latexDocument));
+
+      const CatalogItem catalogItem = CatalogItem(
+        itemId: 'cat-1',
+        collectionName: 'projects',
+        title: 'GCP Web Engine',
+        manuallyEdited: true,
+        tags: <String>['gcp', 'astro'],
+      );
+      expect(
+        CatalogItem.fromJson(catalogItem.toJson()).manuallyEdited,
+        isTrue,
+      );
+      expect(bpDecoded.showThemeSelector, isTrue);
     });
 
     test('Dart models cover all schemas in ../backend/openapi.json if present', () {

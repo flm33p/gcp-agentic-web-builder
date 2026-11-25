@@ -84,7 +84,8 @@ class _FieldInfo {
 }
 
 String snakeToCamel(String raw) {
-  final List<String> parts = raw.split('_').where((String p) => p.isNotEmpty).toList();
+  final List<String> parts =
+      raw.split(RegExp(r'[_-]+')).where((String p) => p.isNotEmpty).toList();
   if (parts.isEmpty) {
     return raw;
   }

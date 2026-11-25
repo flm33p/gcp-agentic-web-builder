@@ -12,6 +12,8 @@ export default {
           text: "var(--awb-text)",
           muted: "var(--awb-muted)",
           border: "var(--awb-border)",
+          activeBg: "var(--awb-active-bg)",
+          activeText: "var(--awb-active-text)",
         },
       },
       borderRadius: {

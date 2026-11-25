@@ -1,0 +1,244 @@
+import type { LocaleCode, MediaAssetRef, SiteSpec } from "../types/openapi.ts";
+import { resolveMediaProxyUrl, resolveSiteMediaUrl } from "./api-client.ts";
+import { humanizeIdentifier } from "./evaluator-helpers.ts";
+
+export interface CatalogCardMedia {
+  assetId: string;
+  src: string;
+  mimeType: string;
+  isVideo: boolean;
+  alt: string;
+}
+
+export interface NormalizedCatalogCard {
+  id: string;
+  title: string | null;
+  summary: string | null;
+  description: string | null;
+  url: string | null;
+  tags: string[];
+  media: CatalogCardMedia[];
+  attributes: Array<{ key: string; label: string; value: string }>;
+}
+
+const RESERVED_ITEM_KEYS = new Set([
+  "id",
+  "item_id",
+  "collection_name",
+  "title",
+  "name",
+  "summary",
+  "description",
+  "url",
+  "tags",
+  "media_asset_ids",
+  "attributes",
+  "manually_edited",
+  "updated_at",
+  "embedding",
+  "source_id",
+  "image_url",
+  "media_url",
+]);
+
+function isSafeHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  return trimmed.startsWith("https://") || trimmed.startsWith("http://");
+}
+
+function asCleanString(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+
+function formatAttributeValue(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "string") {
+    const t = val.trim();
+    return t ? t : null;
+  }
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? String(val) : null;
+  }
+  if (typeof val === "boolean") {
+    return val ? "Yes" : "No";
+  }
+  if (Array.isArray(val)) {
+    const joined = val.map((v) => String(v).trim()).filter(Boolean).join(", ");
+    return joined || null;
+  }
+  return null;
+}
+
+export function normalizeCatalogCard(
+  item: Record<string, unknown>,
+  spec: Pick<SiteSpec, "media_catalogue">,
+  siteId: string,
+  locale: LocaleCode,
+  fallbackIndex = 0,
+): NormalizedCatalogCard {
+  const id =
+    asCleanString(item.item_id) ??
+    asCleanString(item.id) ??
+    `card-${fallbackIndex + 1}`;
+  const title = asCleanString(item.title) ?? asCleanString(item.name);
+  const summary = asCleanString(item.summary);
+  const description = asCleanString(item.description);
+  const url = isSafeHttpUrl(item.url) ? item.url.trim() : null;
+
+  const tags = Array.isArray(item.tags)
+    ? item.tags.map((t) => String(t).trim()).filter(Boolean)
+    : [];
+
+  const assetById = new Map<string, MediaAssetRef>();
+  for (const asset of spec.media_catalogue ?? []) {
+    assetById.set(asset.asset_id, asset);
+  }
+
+  const media: CatalogCardMedia[] = [];
+  const seenAssets = new Set<string>();
+  const rawMediaIds = Array.isArray(item.media_asset_ids)
+    ? item.media_asset_ids.map((m) => String(m).trim()).filter(Boolean)
+    : [];
+
+  for (const assetId of rawMediaIds) {
+    if (seenAssets.has(assetId)) continue;
+    seenAssets.add(assetId);
+    const asset = assetById.get(assetId);
+    const mimeType = asset?.mime_type ?? "image/webp";
+    const isVideo = mimeType.toLowerCase().startsWith("video/");
+    const alt = asset
+      ? (locale === "es"
+          ? asset.alt_text_es || asset.alt_text_en
+          : asset.alt_text_en || asset.alt_text_es) ||
+        title ||
+        assetId
+      : title || assetId;
+    const src = asset
+      ? resolveMediaProxyUrl(siteId, asset)
+      : resolveSiteMediaUrl(siteId, assetId);
+    media.push({ assetId, src, mimeType, isVideo, alt });
+  }
+
+  for (const urlField of [item.image_url, item.media_url]) {
+    if (isSafeHttpUrl(urlField) && !urlField.includes("storage.googleapis.com")) {
+      const cleanUrl = urlField.trim();
+      if (!seenAssets.has(cleanUrl)) {
+        seenAssets.add(cleanUrl);
+        const lowered = cleanUrl.toLowerCase();
+        const isVideo =
+          lowered.endsWith(".mp4") ||
+          lowered.endsWith(".webm") ||
+          lowered.endsWith(".mov");
+        media.push({
+          assetId: cleanUrl,
+          src: cleanUrl,
+          mimeType: isVideo ? "video/mp4" : "image/webp",
+          isVideo,
+          alt: title ?? "",
+        });
+      }
+    }
+  }
+
+  const attributes: Array<{ key: string; label: string; value: string }> = [];
+  const seenAttrKeys = new Set<string>();
+
+  if (item.attributes && typeof item.attributes === "object" && !Array.isArray(item.attributes)) {
+    for (const [k, v] of Object.entries(item.attributes as Record<string, unknown>)) {
+      const cleanKey = k.trim();
+      const formatted = formatAttributeValue(v);
+      if (!cleanKey || !formatted) continue;
+      seenAttrKeys.add(cleanKey);
+      attributes.push({
+        key: cleanKey,
+        label: humanizeIdentifier(cleanKey),
+        value: formatted,
+      });
+    }
+  }
+
+  for (const [k, v] of Object.entries(item)) {
+    if (RESERVED_ITEM_KEYS.has(k) || seenAttrKeys.has(k)) continue;
+    const formatted = formatAttributeValue(v);
+    if (!formatted) continue;
+    seenAttrKeys.add(k);
+    attributes.push({
+      key: k,
+      label: humanizeIdentifier(k),
+      value: formatted,
+    });
+  }
+
+  return {
+    id,
+    title,
+    summary,
+    description,
+    url,
+    tags,
+    media,
+    attributes,
+  };
+}
+
+export function collectAvailableTags(
+  items: Record<string, unknown>[],
+): string[] {
+  const tagSet = new Set<string>();
+  for (const item of items) {
+    if (!Array.isArray(item.tags)) continue;
+    for (const raw of item.tags) {
+      const val = String(raw).trim();
+      if (val) tagSet.add(val);
+    }
+  }
+  return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
+}
+
+export function filterCatalogItems(
+  items: Record<string, unknown>[],
+  query: { tag?: string; searchTerm?: string },
+): Record<string, unknown>[] {
+  const tagNeedle = (query.tag ?? "").trim().toLowerCase();
+  const searchNeedle = (query.searchTerm ?? "").trim().toLowerCase();
+
+  return items.filter((item) => {
+    if (tagNeedle) {
+      const tags = Array.isArray(item.tags)
+        ? item.tags.map((v) => String(v).trim().toLowerCase())
+        : [];
+      if (!tags.includes(tagNeedle)) {
+        return false;
+      }
+    }
+
+    if (!searchNeedle) {
+      return true;
+    }
+
+    const titleText = String(item.title ?? item.name ?? "").toLowerCase();
+    const summaryText = String(item.summary ?? "").toLowerCase();
+    const descText = String(item.description ?? "").toLowerCase();
+    const tagsText = Array.isArray(item.tags)
+      ? item.tags.map((v) => String(v).toLowerCase()).join(" ")
+      : "";
+    const attrsText =
+      item.attributes && typeof item.attributes === "object"
+        ? Object.entries(item.attributes as Record<string, unknown>)
+            .map(([k, v]) => `${k} ${String(v ?? "")}`)
+            .join(" ")
+            .toLowerCase()
+        : "";
+
+    return (
+      titleText.includes(searchNeedle) ||
+      summaryText.includes(searchNeedle) ||
+      descText.includes(searchNeedle) ||
+      tagsText.includes(searchNeedle) ||
+      attrsText.includes(searchNeedle)
+    );
+  });
+}

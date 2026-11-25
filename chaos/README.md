@@ -31,21 +31,21 @@ python chaos/run_experiments.py --mode inprocess
 
 ### Modo en vivo contra `docker-compose.yml` o Cloud Run
 ```bash
-export MCP_ADMIN_TOKEN="tu-token-admin"
-python chaos/run_experiments.py --mode live --base-url http://localhost:8080 --admin-token "$MCP_ADMIN_TOKEN"
+export ADMIN_OIDC_TOKEN="$(gcloud auth print-identity-token)" # Opcional en local dev
+python chaos/run_experiments.py --mode live --base-url http://localhost:8080 --admin-token "$ADMIN_OIDC_TOKEN"
 ```
 
 ## 4. Ejecución con Locust (Web UI y Headless)
 
 ### Interfaz Web Interactiva (`http://localhost:8089`)
 ```bash
-export MCP_ADMIN_TOKEN="tu-token-admin"
+export ADMIN_OIDC_TOKEN="$(gcloud auth print-identity-token)"
 locust -f chaos/locustfile.py --host http://localhost:8080
 ```
 
 ### Modo Headless (CI / Staging / Cloud Run)
 ```bash
-export MCP_ADMIN_TOKEN="tu-token-admin"
+export ADMIN_OIDC_TOKEN="$(gcloud auth print-identity-token)"
 locust -f chaos/locustfile.py \
   --host https://awb-backend-xxxx.a.run.app \
   --headless \
@@ -58,5 +58,5 @@ locust -f chaos/locustfile.py \
 Variables opcionales:
 * `CHAOS_TARGET_HOST` (por defecto `http://localhost:8080`)
 * `CHAOS_SITE_ID` (por defecto `laptop-comparator`)
-* `MCP_ADMIN_TOKEN` (token Bearer del Plano de Control)
+* `ADMIN_OIDC_TOKEN` (Google OIDC ID Token para entornos protegidos por Cloud Run IAM)
 * `CHAOS_ENABLE_EXP3_500` (`true`/`false`, activa o desactiva el disparo de fallo 500 en `Experiment3TelegramChaos500User`)

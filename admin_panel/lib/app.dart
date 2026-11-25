@@ -28,6 +28,7 @@ class AdminPanelApp extends StatefulWidget {
     this.authService,
     this.pickFilesOverride,
     this.referencePickFilesOverride,
+    this.googleIdTokenProviderOverride,
     this.demoIsolatedOverride,
   });
 
@@ -35,6 +36,7 @@ class AdminPanelApp extends StatefulWidget {
   final AuthService? authService;
   final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
   final Future<List<PickedLocalFile>> Function()? referencePickFilesOverride;
+  final Future<String> Function(String clientId)? googleIdTokenProviderOverride;
   final bool? demoIsolatedOverride;
 
   @override
@@ -100,6 +102,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     _authViewModel = AuthViewModel(
       authService: _authService,
       apiClient: _apiClient,
+      googleIdTokenProvider: widget.googleIdTokenProviderOverride,
     );
     _wizardViewModel = ProjectWizardViewModel(repository: _repository);
     _planDesignerViewModel = PlanDesignerViewModel(repository: _repository);
@@ -212,6 +215,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                     ),
                     SitesView(
                       viewModel: _sitesViewModel,
+                      pickFilesOverride: widget.pickFilesOverride,
                       onGoToWizard: () => _onDestinationSelected(0),
                       onReopenPlan: (SiteSummary site) async {
                         final SiteBlueprint? bp =

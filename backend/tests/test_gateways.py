@@ -551,13 +551,17 @@ async def test_generative_vertex_switch_and_embeddings(
 
 
 def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
-    """Verify Control Plane Bearer auth and full /plan -> /build -> public /ai-action flow."""
+    """Verify Control Plane OIDC auth and full /plan -> /build -> public /ai-action flow."""
+    from tests.helpers import install_fake_oidc_admin
+
     settings = Settings(
-        mcp_admin_token="secret-admin-token",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@example.test",
         gemini_api_key="test-gemini-key",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
+    headers = install_fake_oidc_admin(app, admin_email="admin@example.test")
     client = TestClient(app)
 
     # Public healthcheck
@@ -568,8 +572,6 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
     # Admin auth enforced
     unauth = client.get("/api/v1/admin/sites")
     assert unauth.status_code == 401
-
-    headers = {"Authorization": "Bearer secret-admin-token"}
 
     # Invalid effort (xhigh on argon mid tier) rejected cleanly with 422
     invalid_plan = client.post(
@@ -1036,6 +1038,194 @@ async def test_ollama_empty_generate_response_falls_back_to_chat_endpoint(
     assert calls[1]["url"] == "https://tunnel.example.com/api/chat"
     assert "format" not in calls[1]["json"]
     assert "think" not in calls[1]["json"]
+
+
+@pytest.mark.asyncio
+async def test_ollama_systemone_native_decision_model_clef_flash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Native Ollama decision models (clef-flash) use POST /v1/systemone with 0 output tokens."""
+    from app.gateways.generative_gateway import _normalize_ollama_base_url
+
+    assert (
+        _normalize_ollama_base_url("http://localhost:11434/v1/systemone")
+        == "http://localhost:11434"
+    )
+
+    captured: list[dict] = []
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "model": "clef-flash:latest",
+                "answers": {
+                    "is_ml_ready": {"type": "noul", "noul": 0.9502},
+                    "tier_choice": {
+                        "type": "choice",
+                        "choice": "strong",
+                        "probabilities": {"weak": 0.03, "medium": 0.07, "strong": 0.90},
+                        "confidence": 0.8452,
+                    },
+                    "gpu_rubric": {
+                        "type": "score",
+                        "score": 1.7326,
+                        "legend": {"0": "Integrated", "1": "Mid", "2": "RTX Pro"},
+                        "probabilities": {"0": 0.07, "1": 0.12, "2": 0.81},
+                        "confidence": 0.5989,
+                    },
+                },
+                "usage": {"input_tokens": 333, "output_tokens": 0},
+            }
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            captured.append({"url": url, "json": json, "headers": headers})
+            return _FakeResp()
+
+    monkeypatch.setattr("app.gateways.decision_gateway.httpx.AsyncClient", _FakeAsyncClient)
+
+    gateway = DualInferenceGateway(Settings(ollama_base_url="http://localhost:11434/v1/systemone"))
+    resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.OLLAMA_LOCAL,
+            model_name="clef-flash:latest",
+            input_text="Workstation RTX 4090, 64GB RAM, OLED",
+            questions=_sample_decision_questions(),
+            fallback_providers=[],
+            use_cache=False,
+        )
+    )
+
+    assert len(captured) == 1
+    assert captured[0]["url"] == "http://localhost:11434/v1/systemone"
+    assert captured[0]["json"]["model"] == "clef-flash:latest"
+    assert captured[0]["json"]["state"] == "Workstation RTX 4090, 64GB RAM, OLED"
+    assert captured[0]["json"]["questions"]["is_ml_ready"]["criteria"] == {
+        "true": "Has RTX dedicated GPU and 32GB RAM",
+        "false": "Has integrated GPU or <=8GB RAM",
+    }
+    assert resp.provider_used == DecisionProvider.OLLAMA_LOCAL
+    assert resp.model_used == "clef-flash:latest"
+    assert resp.fallback_triggered is False
+    assert resp.output_tokens == 0
+    assert resp.input_tokens == 333
+    assert resp.answers["is_ml_ready"].winning_option == "true"
+    assert resp.answers["is_ml_ready"].semaphore == SemaphoreLevel.STRONG
+    assert resp.answers["tier_choice"].winning_option == "strong"
+    assert resp.answers["tier_choice"].semaphore == SemaphoreLevel.STRONG
+    assert resp.answers["gpu_rubric"].winning_option == "2"
+    assert resp.answers["gpu_rubric"].semaphore == SemaphoreLevel.STRONG
+
+
+@pytest.mark.asyncio
+async def test_ollama_decision_alias_retries_systemone_on_400_generate_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Custom Ollama decision model aliases automatically retry /v1/systemone on 400 generate error."""
+    calls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict, url: str) -> None:
+            self.status_code = status_code
+            self._body = body
+            self.text = json.dumps(body)
+            self._req = httpx.Request("POST", url)
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"Client error '{self.status_code}'",
+                    request=self._req,
+                    response=httpx.Response(
+                        self.status_code, text=self.text, request=self._req
+                    ),
+                )
+
+        def json(self) -> dict:
+            return self._body
+
+    class _FakeAliasClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, json: dict, headers: dict | None = None):
+            calls.append(url)
+            if url.endswith("/api/generate"):
+                return _FakeResp(
+                    400,
+                    {"error": '"my-custom-router:latest" does not support generate'},
+                    url,
+                )
+            if url.endswith("/v1/systemone"):
+                return _FakeResp(
+                    200,
+                    {
+                        "model": "my-custom-router:latest",
+                        "answers": {
+                            "is_ml_ready": {"type": "noul", "noul": 0.91},
+                            "tier_choice": {
+                                "type": "choice",
+                                "choice": "strong",
+                                "probabilities": {"weak": 0.05, "medium": 0.15, "strong": 0.80},
+                            },
+                            "gpu_rubric": {
+                                "type": "score",
+                                "score": 1.8,
+                                "probabilities": {"0": 0.05, "1": 0.15, "2": 0.80},
+                            },
+                        },
+                        "usage": {"input_tokens": 111, "output_tokens": 0},
+                    },
+                    url,
+                )
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr("app.gateways.decision_gateway.httpx.AsyncClient", _FakeAliasClient)
+
+    gateway = DualInferenceGateway(Settings(ollama_base_url="http://localhost:11434"))
+    resp = await gateway.evaluate_decision(
+        DecisionEvaluationRequest(
+            site_id="laptop-compare",
+            plane=InferencePlane.DATA_PLANE,
+            provider=DecisionProvider.OLLAMA_LOCAL,
+            model_name="my-custom-router:latest",
+            input_text="Workstation RTX 4090",
+            questions=_sample_decision_questions(),
+            fallback_providers=[],
+            use_cache=False,
+        )
+    )
+
+    assert calls == [
+        "http://localhost:11434/api/generate",
+        "http://localhost:11434/v1/systemone",
+    ]
+    assert resp.provider_used == DecisionProvider.OLLAMA_LOCAL
+    assert resp.model_used == "my-custom-router:latest"
+    assert resp.fallback_triggered is False
+    assert resp.output_tokens == 0
+    assert resp.input_tokens == 111
+
 
 
 

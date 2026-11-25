@@ -392,14 +392,17 @@ def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
         "https://markdown.new/https://example.com"
     )
 
+    from tests.helpers import install_fake_oidc_admin
+
     settings = Settings(
-        mcp_admin_token="zip-test-token",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@example.test",
         gemini_api_key="zip-gemini-key",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
+    headers = install_fake_oidc_admin(app, admin_email="admin@example.test")
     client = TestClient(app)
-    headers = {"Authorization": "Bearer zip-test-token"}
 
     plan_resp = client.post(
         "/api/v1/admin/sites/plan",

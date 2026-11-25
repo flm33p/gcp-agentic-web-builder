@@ -48,7 +48,6 @@ from tests.helpers import FakeCreationController, install_fake_creation_llm
 def _make_settings() -> Settings:
     return Settings(
         app_env="test",
-        mcp_admin_token="test-admin-secret",
         gemini_api_key="test-gemini-key",
         decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
         rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
@@ -56,8 +55,8 @@ def _make_settings() -> Settings:
     )
 
 
-def _auth_headers(token: str = "test-admin-secret") -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+def _auth_headers() -> dict[str, str]:
+    return {}
 
 
 def _parse_sse_events(lines: list[str]) -> list[dict[str, Any]]:
@@ -681,3 +680,179 @@ async def test_task_scoped_guardrail_fail_open_vs_fail_closed() -> None:
     )
     assert closed_dec.blocked is True
     assert "fail_closed" in closed_dec.reason
+
+
+def test_harness_runs_with_named_vault_connections_and_multimodal_images() -> None:
+    """Named vault connections (.use_vertex_ai) and multimodal images run cleanly end-to-end."""
+    app = create_app(_make_settings())
+    ctrl = install_fake_creation_llm(app.state.dual_gateway)
+    client = TestClient(app)
+
+    conn_creation = client.post(
+        "/api/v1/admin/settings/connections",
+        headers=_auth_headers(),
+        json={
+            "name": "Ollama Creation",
+            "role": "creation",
+            "provider": "ollama_local",
+            "endpoint_url": "http://localhost:11434",
+            "model_name": "bonsai-2:27b",
+        },
+    )
+    assert conn_creation.status_code == 200
+    creation_id = next(
+        c["connection_id"]
+        for c in conn_creation.json()["connections"]
+        if c["name"] == "Ollama Creation"
+    )
+
+    conn_web = client.post(
+        "/api/v1/admin/settings/connections",
+        headers=_auth_headers(),
+        json={
+            "name": "Gemini Web",
+            "role": "web",
+            "provider": "gemini_ai_studio",
+            "model_name": "gemini-4-hydrogen",
+            "api_key": "test-web-key",
+        },
+    )
+    assert conn_web.status_code == 200
+    web_id = next(
+        c["connection_id"]
+        for c in conn_web.json()["connections"]
+        if c["name"] == "Gemini Web"
+    )
+
+    # 1x1 transparent PNG inline image reference
+    png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    bp = _sample_v3_blueprint(
+        site_id="named-conn-site",
+        blueprint_id="bp-named-conn",
+    ).model_copy(
+        update={
+            "creation_connection_id": creation_id,
+            "creation_connection_name": "Ollama Creation",
+            "web_connection_id": web_id,
+            "web_connection_name": "Gemini Web",
+            "general_reference_sources": [
+                ContextSource(
+                    source_id="img-1",
+                    source_type=SourceType.MEDIA_ASSET,
+                    uri_or_ref=f"data:image/png;base64,{png_b64}",
+                    title="Hero Reference",
+                )
+            ],
+            "special_sections": [
+                SpecialSectionSpec(
+                    section_id="sec-rag",
+                    kind=SpecialSectionKind.RAG,
+                    title="Asistente",
+                    instructions="Responder sobre arquitectura cloud.",
+                    rag_config=RagSectionConfig(
+                        rag_index_id="rag_asistente",
+                        guardrail_system1_enabled=False,
+                    ),
+                )
+            ],
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as stream_resp:
+        assert stream_resp.status_code == 200
+        events = _parse_sse_events(list(stream_resp.iter_lines()))
+
+    kinds = [e["kind"] for e in events]
+    assert HarnessEventKind.ERROR.value not in kinds
+    assert HarnessEventKind.RUN_COMPLETED.value in kinds
+    assert len(ctrl.calls) >= 2
+
+    runs_resp = client.get("/api/v1/admin/runs", headers=_auth_headers())
+    assert runs_resp.status_code == 200
+    latest_run = runs_resp.json()["runs"][0]
+    assert latest_run["status"] == HarnessRunStatus.COMPLETED.value
+    assert latest_run["finished_at"] is not None
+
+    site_resp = client.get(f"/api/v1/sites/{bp.site_id}/spec")
+    assert site_resp.status_code == 200
+
+
+def test_harness_unexpected_exception_emits_error_and_marks_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unexpected exceptions inside harness worker emit SSE ERROR and persist FAILED status."""
+    app = create_app(_make_settings())
+    client = TestClient(app)
+    harness = app.state.harness_service
+
+    async def _boom(_ctx: Any) -> None:
+        raise KeyError("boom")
+
+    monkeypatch.setattr(harness, "_step_2_ingest_and_analyze", _boom)
+
+    bp = _sample_v3_blueprint(site_id="boom-site", blueprint_id="bp-boom")
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as stream_resp:
+        assert stream_resp.status_code == 200
+        events = _parse_sse_events(list(stream_resp.iter_lines()))
+
+    error_events = [e for e in events if e["kind"] == HarnessEventKind.ERROR.value]
+    assert error_events
+    assert "boom" in error_events[0]["message"]
+
+    runs_resp = client.get(
+        f"/api/v1/admin/runs?site_id={bp.site_id}", headers=_auth_headers()
+    )
+    assert runs_resp.status_code == 200
+    run_rec = runs_resp.json()["runs"][0]
+    assert run_rec["status"] == HarnessRunStatus.FAILED.value
+    assert run_rec["finished_at"] is not None
+    assert "boom" in (run_rec["error_message"] or "")
+
+
+@pytest.mark.asyncio
+async def test_harness_hydrates_vault_before_resolving_connections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify HarnessService awaits vault_service.ensure_hydrated() at pipeline start."""
+    app = create_app(_make_settings())
+    install_fake_creation_llm(app.state.dual_gateway)
+    harness = app.state.harness_service
+    vault = app.state.secret_vault_service
+
+    hydrated_calls: list[str] = []
+    orig_ensure_hydrated = vault.ensure_hydrated
+
+    async def _tracked_hydrate(*, force: bool = False) -> None:
+        hydrated_calls.append("hydrated")
+        await orig_ensure_hydrated(force=force)
+
+    orig_resolve = harness._resolve_connections
+
+    def _tracked_resolve(ctx: Any) -> tuple[bool, list[str], bool, list[str], bool, list[str]]:
+        assert hydrated_calls == ["hydrated"]
+        return orig_resolve(ctx)
+
+    monkeypatch.setattr(vault, "ensure_hydrated", _tracked_hydrate)
+    monkeypatch.setattr(harness, "_resolve_connections", _tracked_resolve)
+
+    from app.schemas.api import HarnessExecuteRequest
+
+    bp = _sample_v3_blueprint(site_id="hydrate-site", blueprint_id="bp-hydrate")
+    async for _ in harness.execute_stream(HarnessExecuteRequest(blueprint=bp)):
+        pass
+
+    assert hydrated_calls == ["hydrated"]
+

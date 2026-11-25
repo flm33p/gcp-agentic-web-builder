@@ -122,6 +122,11 @@ class ResolvedConnectionCredentials:
     gcp_project_id: str | None
     gcp_region: str | None
 
+    @property
+    def use_vertex_ai(self) -> bool:
+        """Whether this named connection targets Vertex AI."""
+        return self.provider == GenerativeProvider.VERTEX_AI.value
+
 
 class SecretVaultService:
     """Encrypted API key vault, named connection store, and technical config manager."""
@@ -130,9 +135,11 @@ class SecretVaultService:
         self,
         settings: Settings,
         firestore: FirestoreRepository | None = None,
+        style_service: Any | None = None,
     ) -> None:
         self.settings = settings
         self.firestore = firestore or FirestoreRepository(settings)
+        self.style_service = style_service
         self._aes_key = self._derive_aes256_key(settings)
         self._entries: dict[SecretProviderKey, _EncryptedSecretEntry] = {}
         self._connections: dict[str, _EncryptedConnectionEntry] = {}
@@ -149,7 +156,7 @@ class SecretVaultService:
     def _derive_aes256_key(settings: Settings) -> bytes:
         """Derive a 256-bit AES-GCM key using PBKDF2-HMAC-SHA256."""
         master_material = (
-            f"{settings.secret_vault_key}:{settings.mcp_admin_token}:{settings.gcp_project_id}"
+            f"{settings.secret_vault_key}:{settings.gcp_project_id}"
         ).encode()
         salt = hashlib.sha256(
             _VAULT_SALT_PREFIX + settings.gcp_project_id.encode("utf-8")
@@ -1034,10 +1041,16 @@ class SecretVaultService:
                     )
                 )
 
+        custom_styles = []
+        if self.style_service is not None:
+            styles_resp = await self.style_service.list_styles()
+            custom_styles = [s for s in styles_resp.styles if not s.is_builtin]
+
         return AdminSettingsResponse(
             settings=self._admin_payload,
             connections=self.list_connections(),
             secrets=statuses,
+            custom_styles=custom_styles,
             readiness=self.compute_readiness(),
             purged_expired_keys=purged,
             updated_at=self._updated_at,

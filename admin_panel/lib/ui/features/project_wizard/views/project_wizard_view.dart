@@ -6,6 +6,7 @@ import '../../../core/theme/admin_theme.dart';
 import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_file_picker.dart';
 import '../../../core/widgets/admin_widgets.dart';
+import '../../../core/widgets/catalog_editor_panel.dart';
 import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/project_wizard_view_model.dart';
 import '../widgets/harness_live_console.dart';
@@ -335,17 +336,15 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             onChanged: (String v) => vm.updateProjectMetadata(siteTitle: v),
           ),
           const SizedBox(height: 12),
-          TextField(
-            key: const Key('wizard_general_instructions'),
+          AdminExpandableTextField(
+            fieldKey: const Key('wizard_general_instructions'),
+            expandButtonKey: const Key('wizard_goal_expand_button'),
             controller: _instructionsController,
-            readOnly: vm.isRunningHarness,
+            labelText: 'Instrucciones Generales para el LLM',
+            hintText:
+                'Describe el tono, secciones libres, estructura narrativa o widgets interactivos que la IA puede crear libremente en HTML/CSS...',
             minLines: 4,
             maxLines: 8,
-            decoration: const InputDecoration(
-              labelText: 'Instrucciones Generales para el LLM',
-              hintText:
-                  'Describe el tono, secciones libres, estructura narrativa o widgets interactivos que la IA puede crear libremente en HTML/CSS...',
-            ),
             onChanged: (String v) =>
                 vm.updateProjectMetadata(generalInstructions: v),
           ),
@@ -430,6 +429,15 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
           ThemePreviewCard(
             selectedTheme: vm.preferredTheme,
             onThemeChanged: vm.setTheme,
+            selectedStyleId: vm.selectedStyleId,
+            availableStyles: vm.availableStyles,
+            showThemeSelector: vm.showThemeSelector,
+            onStyleSelected: vm.selectCustomStyle,
+            onShowThemeSelectorChanged: vm.setShowThemeSelector,
+            onCreateCustomStyle: vm.createCustomStyle,
+            onGenerateCustomStyleWithAi: vm.generateCustomStyleWithAi,
+            onDeleteCustomStyle: vm.deleteCustomStyle,
+            creationConnections: vm.creationConnections,
             customTokens: vm.designTokens,
             initialDesignMd: vm.customDesignMd,
             isImporting: vm.isImportingDesignMd,
@@ -961,6 +969,27 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               ),
             ),
         ],
+        const SizedBox(height: 12),
+        CatalogEditorPanel(
+          panelKey: Key('wizard_catalog_panel_${sec.sectionId}'),
+          keyPrefix: 'wizard_catalog_${sec.sectionId}_',
+          title:
+              'Fichas de Catálogo (${cfg.collectionName.isEmpty ? sec.sectionId : cfg.collectionName})',
+          subtitle:
+              'Edita fichas 1 a 1 o genera columnas vacías con IA en lote sin perder manually_edited.',
+          collectionName: cfg.collectionName.isEmpty
+              ? sec.sectionId.replaceAll('-', '_')
+              : cfg.collectionName,
+          items: vm.catalogItems,
+          availableMedia: vm.availableMediaRefs,
+          isLoading: false,
+          isBatchGenerating: vm.isGeneratingCatalogBatch,
+          onSaveItem: vm.saveCatalogItem,
+          onDeleteItem: vm.deleteCatalogItem,
+          onBatchGenerate: vm.batchGenerateCatalog,
+          onUploadMediaFile: vm.uploadCatalogMediaFile,
+          pickFilesOverride: widget.pickFilesOverride,
+        ),
       ],
     );
   }
@@ -998,6 +1027,24 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ),
             title: const Text(
               'Enviar imágenes adjuntas también en tiempo de visita (multimodal)',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+        ),
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile.adaptive(
+            key: Key('evaluator_comparison_switch_${sec.sectionId}'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: cfg.supportsComparison,
+            onChanged: (bool v) => vm.updateSpecialSection(
+              sec.copyWith(
+                evaluatorConfig: cfg.copyWith(supportsComparison: v),
+              ),
+            ),
+            title: const Text(
+              'Comparador A vs B (evaluación dual con ganador y GlobalDecisionScore)',
               style: TextStyle(fontSize: 12),
             ),
           ),
@@ -1049,6 +1096,31 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     ),
                   ),
                   title: const Text('Guardrail System 1 activo',
+                      style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 280,
+              child: Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile.adaptive(
+                  key: Key('rag_latex_mode_switch_${sec.sectionId}'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: cfg.latexPdfMode ||
+                      cfg.ragMode == RagMode.latexDocument,
+                  onChanged: (bool v) => vm.updateSpecialSection(
+                    sec.copyWith(
+                      ragConfig: cfg.copyWith(
+                        latexPdfMode: v,
+                        ragMode: v
+                            ? RagMode.latexDocument
+                            : RagMode.markdownAssistant,
+                      ),
+                    ),
+                  ),
+                  title: const Text('Modo Documento LaTeX / CV (WASM PDF)',
                       style: TextStyle(fontSize: 12)),
                 ),
               ),
@@ -1277,7 +1349,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   static String _topologyLabel(DeploymentTarget t) {
     return switch (t) {
       DeploymentTarget.gcpPrimary => 'GCP Primary (/sites/id)',
-      DeploymentTarget.cloudflareEdge => 'Cloudflare Edge (Subdominio)',
       DeploymentTarget.hybridLoadBalanced => 'Híbrida Load-Balanced',
     };
   }

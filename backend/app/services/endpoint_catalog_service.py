@@ -10,7 +10,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.gateways.decision_gateway import DecisionGateway
+from app.gateways.decision_gateway import DecisionGateway, _is_native_ollama_decision_model
 from app.gateways.generative_gateway import (
     GenerativeGateway,
     _format_httpx_error,
@@ -229,6 +229,7 @@ class EndpointCatalogService:
 
         raw_models = data.get("models") if isinstance(data.get("models"), list) else []
         models: list[DiscoveredModelInfo] = []
+        native_decision_models: set[str] = set()
         for entry in raw_models:
             if not isinstance(entry, dict):
                 continue
@@ -237,6 +238,25 @@ class EndpointCatalogService:
                 continue
             details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
             param_size = details.get("parameter_size")
+            family = str(details.get("family") or "").strip().lower()
+            families = [
+                str(f).strip().lower()
+                for f in (details.get("families") or [])
+                if f
+            ]
+            capabilities = [
+                str(c).strip().lower()
+                for c in (entry.get("capabilities") or [])
+                if c
+            ]
+            is_native_decision = (
+                ("decision" in capabilities and "completion" not in capabilities)
+                or family in {"clef", "nimble", "tev1", "systemone"}
+                or any(f in {"clef", "nimble", "tev1", "systemone"} for f in families)
+                or _is_native_ollama_decision_model(model_id)
+            )
+            if is_native_decision:
+                native_decision_models.add(model_id)
             efforts = supported_efforts_for_model(
                 model_id, provider=GenerativeProvider.OLLAMA_LOCAL.value
             )
@@ -244,7 +264,7 @@ class EndpointCatalogService:
                 DiscoveredModelInfo(
                     model_id=model_id,
                     display_name=f"{model_id} ({param_size})" if param_size else model_id,
-                    supports_generative=True,
+                    supports_generative=not is_native_decision,
                     supports_decision=True,
                     supported_efforts=efforts,
                     default_effort=_pick_default_effort(efforts),
@@ -262,30 +282,43 @@ class EndpointCatalogService:
             if not chosen_model:
                 smoke_output = "Selecciona o introduce un modelo de Ollama para probar inferencia."
             else:
-                chosen_effort = _resolve_smoke_effort(
-                    req.reasoning_effort,
-                    chosen_model,
-                    GenerativeProvider.OLLAMA_LOCAL.value,
-                )
                 gen_settings = self._settings.model_copy(update={"ollama_base_url": base_url})
-                gw = GenerativeGateway(gen_settings, http_client=self._http_client)
-                try:
-                    text, in_tok, out_tok = await gw.synthesize(
-                        GenerativeSynthesisRequest(
-                            plane=InferencePlane.CONTROL_PLANE,
-                            provider=GenerativeProvider.OLLAMA_LOCAL,
-                            model_name=chosen_model,
-                            reasoning_effort=chosen_effort,
-                            prompt=req.test_prompt.strip(),
-                            max_output_tokens=64,
-                            use_cache=False,
-                        ),
-                        GenerativeProvider.OLLAMA_LOCAL,
-                        chosen_model,
+                if (
+                    chosen_model in native_decision_models
+                    or _is_native_ollama_decision_model(chosen_model)
+                ):
+                    smoke_output = await self._run_ollama_decision_smoke(
+                        gen_settings, chosen_model, req.test_prompt.strip()
                     )
-                    smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
-                except ProviderExecutionError as smoke_exc:
-                    smoke_output = f"Smoke test error: {smoke_exc}"
+                else:
+                    chosen_effort = _resolve_smoke_effort(
+                        req.reasoning_effort,
+                        chosen_model,
+                        GenerativeProvider.OLLAMA_LOCAL.value,
+                    )
+                    gw = GenerativeGateway(gen_settings, http_client=self._http_client)
+                    try:
+                        text, in_tok, out_tok = await gw.synthesize(
+                            GenerativeSynthesisRequest(
+                                plane=InferencePlane.CONTROL_PLANE,
+                                provider=GenerativeProvider.OLLAMA_LOCAL,
+                                model_name=chosen_model,
+                                reasoning_effort=chosen_effort,
+                                prompt=req.test_prompt.strip(),
+                                max_output_tokens=64,
+                                use_cache=False,
+                            ),
+                            GenerativeProvider.OLLAMA_LOCAL,
+                            chosen_model,
+                        )
+                        smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
+                    except ProviderExecutionError as smoke_exc:
+                        if "does not support generate" in str(smoke_exc).lower():
+                            smoke_output = await self._run_ollama_decision_smoke(
+                                gen_settings, chosen_model, req.test_prompt.strip()
+                            )
+                        else:
+                            smoke_output = f"Smoke test error: {smoke_exc}"
 
         return EndpointProbeResponse(
             provider=GenerativeProvider.OLLAMA_LOCAL.value,
@@ -298,6 +331,47 @@ class EndpointCatalogService:
             smoke_test_output=smoke_output,
             models=models,
         )
+
+    async def _run_ollama_decision_smoke(
+        self,
+        settings: Settings,
+        model_name: str,
+        prompt_text: str,
+    ) -> str:
+        """Run a System 1 smoke check against native Ollama decision models (e.g., clef-flash)."""
+        dec_gw = DecisionGateway(settings, http_client=self._http_client)
+        try:
+            answers, in_tok = await dec_gw.evaluate(
+                DecisionEvaluationRequest(
+                    plane=InferencePlane.CONTROL_PLANE,
+                    provider=DecisionProvider.OLLAMA_LOCAL,
+                    model_name=model_name,
+                    input_text=prompt_text,
+                    questions=[
+                        DecisionQuestionSpec(
+                            question_id="smoke_probe",
+                            type=DecisionQuestionType.SCORE,
+                            instructions="Evaluate clarity and technical quality.",
+                            score_criteria=[
+                                "Weak / vague",
+                                "Balanced specification",
+                                "Strong / production ready",
+                            ],
+                        )
+                    ],
+                    fallback_providers=[],
+                    use_cache=False,
+                ),
+                DecisionProvider.OLLAMA_LOCAL,
+                model_name,
+            )
+            res = answers["smoke_probe"]
+            return (
+                f"[{model_name}] system1 -> semaphore={res.semaphore.value}, "
+                f"score={res.normalized_score:.2f} (in={in_tok}, out=0)"
+            )
+        except ProviderExecutionError as exc:
+            return f"Smoke test error: {exc}"
 
     async def _probe_byok_openai(
         self,

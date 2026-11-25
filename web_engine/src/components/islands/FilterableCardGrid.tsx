@@ -1,6 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { LocaleCode, SiteSpec } from "../../types/openapi.ts";
 import { DataPlaneClient } from "../../lib/api-client.ts";
+import {
+  collectAvailableTags,
+  filterCatalogItems,
+  normalizeCatalogCard,
+} from "../../lib/catalog-helpers.ts";
 import { t } from "../../lib/i18n.ts";
 
 export interface FilterableCardGridProps {
@@ -10,7 +15,6 @@ export interface FilterableCardGridProps {
   locale: LocaleCode;
   spec: SiteSpec;
   initialItems: Record<string, unknown>[];
-  apiBaseUrl: string;
 }
 
 export function FilterableCardGrid({
@@ -20,67 +24,68 @@ export function FilterableCardGrid({
   locale,
   spec,
   initialItems,
-  apiBaseUrl,
 }: FilterableCardGridProps) {
+  const [cachedAllItems, setCachedAllItems] =
+    useState<Record<string, unknown>[]>(initialItems);
   const [items, setItems] = useState<Record<string, unknown>[]>(initialItems);
   const [selectedTag, setSelectedTag] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState<string>("");
-  const [loading, setLoading] = useState<boolean>(false);
+  const [activeMediaByCard, setActiveMediaByCard] = useState<
+    Record<string, number>
+  >({});
 
-  const availableTags = useMemo(() => {
-    const tagSet = new Set<string>();
-    for (const item of initialItems) {
-      if (Array.isArray(item.tags)) {
-        for (const tag of item.tags) {
-          const val = String(tag).trim();
-          if (val) tagSet.add(val);
-        }
-      }
-    }
-    return Array.from(tagSet);
+  useEffect(() => {
+    setCachedAllItems(initialItems);
+    setItems(initialItems);
   }, [initialItems]);
+
+  const availableTags = useMemo(
+    () => collectAvailableTags(cachedAllItems),
+    [cachedAllItems],
+  );
 
   const handleTagFilter = async (tag: string) => {
     setSelectedTag(tag);
-    setLoading(true);
+    const localFiltered = filterCatalogItems(cachedAllItems, { tag });
+    setItems(localFiltered);
+
     try {
-      const client = new DataPlaneClient({ baseUrl: apiBaseUrl });
+      const client = new DataPlaneClient({ baseUrl: "", allowFallback: false });
       const res = await client.fetchSiteCollection(siteId, collectionName, {
         tag: tag || undefined,
         limit: 50,
+        throwOnError: true,
       });
-      setItems(res.items);
-    } finally {
-      setLoading(false);
+      if (Array.isArray(res.items)) {
+        if (!tag) {
+          setCachedAllItems(res.items);
+          setItems(res.items);
+        } else if (res.items.length > 0 || localFiltered.length === 0) {
+          setItems(res.items);
+        }
+      }
+    } catch {
+      // Keep local filtered items if offline/transiently throttled
     }
   };
 
-  const visibleItems = useMemo(() => {
-    const query = searchTerm.trim().toLowerCase();
-    if (!query) return items;
-    return items.filter((item) => {
-      const titleText = String(item.title ?? "").toLowerCase();
-      const summaryText = String(item.summary ?? "").toLowerCase();
-      const tagsText = Array.isArray(item.tags)
-        ? item.tags.map((v) => String(v).toLowerCase()).join(" ")
-        : "";
-      return (
-        titleText.includes(query) ||
-        summaryText.includes(query) ||
-        tagsText.includes(query)
-      );
-    });
-  }, [items, searchTerm]);
+  const visibleItems = useMemo(
+    () => filterCatalogItems(items, { searchTerm }),
+    [items, searchTerm],
+  );
+
+  const cards = useMemo(
+    () =>
+      visibleItems.map((item, idx) =>
+        normalizeCatalogCard(item, spec, siteId, locale, idx),
+      ),
+    [visibleItems, spec, siteId, locale],
+  );
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <h3 className="text-lg font-semibold">{title}</h3>
-          <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-medium">
-            {t(spec, locale, "zero_tokens_badge")}
-          </span>
-        </div>
+        {title ? <h3 className="text-lg font-semibold">{title}</h3> : <div />}
 
         <input
           type="search"
@@ -99,84 +104,184 @@ export function FilterableCardGrid({
             type="button"
             aria-pressed={selectedTag === ""}
             onClick={() => void handleTagFilter("")}
-            className={`px-2.5 py-1 text-xs font-medium ${
+            className={`border px-2.5 py-1 text-xs font-medium transition ${
               selectedTag === ""
-                ? "bg-awb-primary text-white"
-                : "border border-awb-border text-awb-muted hover:text-awb-text"
+                ? "awb-pill-active font-semibold"
+                : "border-awb-border text-awb-text/80 hover:text-awb-text"
             }`}
-            style={{ borderRadius: "var(--awb-radius)" }}
+            style={
+              selectedTag === ""
+                ? {
+                    backgroundColor: "var(--awb-active-bg)",
+                    color: "var(--awb-active-text)",
+                    borderColor: "var(--awb-active-bg)",
+                    borderRadius: "var(--awb-radius)",
+                  }
+                : { borderRadius: "var(--awb-radius)" }
+            }
           >
             {t(spec, locale, "all_tags")}
           </button>
-          {availableTags.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              aria-pressed={selectedTag === tag}
-              onClick={() => void handleTagFilter(tag)}
-              className={`px-2.5 py-1 text-xs font-medium ${
-                selectedTag === tag
-                  ? "bg-awb-primary text-white"
-                  : "border border-awb-border text-awb-muted hover:text-awb-text"
-              }`}
-              style={{ borderRadius: "var(--awb-radius)" }}
-            >
-              #{tag}
-            </button>
-          ))}
+          {availableTags.map((tag) => {
+            const active = selectedTag === tag;
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={active}
+                onClick={() => void handleTagFilter(tag)}
+                className={`border px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? "awb-pill-active font-semibold"
+                    : "border-awb-border text-awb-text/80 hover:text-awb-text"
+                }`}
+                style={
+                  active
+                    ? {
+                        backgroundColor: "var(--awb-active-bg)",
+                        color: "var(--awb-active-text)",
+                        borderColor: "var(--awb-active-bg)",
+                        borderRadius: "var(--awb-radius)",
+                      }
+                    : { borderRadius: "var(--awb-radius)" }
+                }
+              >
+                #{tag}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {loading ? (
-        <p className="text-sm text-awb-muted">Loading {collectionName}...</p>
-      ) : visibleItems.length === 0 ? (
+      {cards.length === 0 ? (
         <p className="awb-surface-card p-6 text-sm text-awb-muted">
           {t(spec, locale, "no_items")}
         </p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visibleItems.map((item, idx) => {
-            const itemTitle = String(item.title ?? `Item ${idx + 1}`);
-            const itemSummary = String(item.summary ?? "");
-            const itemUrl = typeof item.url === "string" ? item.url : null;
-            const tags = Array.isArray(item.tags) ? item.tags.map(String) : [];
-            const stars = typeof item.stars === "number" ? item.stars : null;
+          {cards.map((card) => {
+            const mediaIndex = activeMediaByCard[card.id] ?? 0;
+            const currentMedia = card.media[mediaIndex] ?? card.media[0];
             return (
               <article
-                key={String(item.id ?? `${itemTitle}-${idx}`)}
-                className="awb-surface-card flex flex-col justify-between p-5 transition hover:-translate-y-0.5"
+                key={card.id}
+                className="awb-surface-card flex flex-col justify-between p-5"
               >
-                <div>
-                  <div className="mb-2 flex items-start justify-between gap-2">
-                    <h4 className="text-base font-semibold leading-snug">{itemTitle}</h4>
-                    {stars !== null && (
-                      <span className="text-xs font-mono text-awb-accent">★ {stars}</span>
-                    )}
-                  </div>
-                  <p className="text-sm text-awb-muted">{itemSummary}</p>
-                </div>
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="awb-badge-accent px-2 py-0.5 text-[11px] font-medium"
+                <div className="space-y-3">
+                  {currentMedia && (
+                    <div className="space-y-1.5">
+                      <div
+                        className="overflow-hidden border border-awb-border bg-black/20"
+                        style={{ borderRadius: "var(--awb-radius)" }}
                       >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                  {itemUrl && (
-                    <a
-                      href={itemUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-semibold text-awb-accent underline underline-offset-4"
-                    >
-                      URL →
-                    </a>
+                        {currentMedia.isVideo ? (
+                          <video
+                            controls
+                            preload="metadata"
+                            className="h-44 w-full object-cover"
+                          >
+                            <source
+                              src={currentMedia.src}
+                              type={currentMedia.mimeType}
+                            />
+                          </video>
+                        ) : (
+                          <img
+                            src={currentMedia.src}
+                            alt={currentMedia.alt}
+                            loading="lazy"
+                            className="h-44 w-full object-cover"
+                          />
+                        )}
+                      </div>
+                      {card.media.length > 1 && (
+                        <div className="flex items-center justify-center gap-1.5">
+                          {card.media.map((m, mIdx) => (
+                            <button
+                              key={m.assetId}
+                              type="button"
+                              aria-label={`${card.title ?? card.id} media ${mIdx + 1}`}
+                              onClick={() =>
+                                setActiveMediaByCard((prev) => ({
+                                  ...prev,
+                                  [card.id]: mIdx,
+                                }))
+                              }
+                              className={`h-5 px-2 text-[10px] font-semibold border ${
+                                mIdx === mediaIndex
+                                  ? "awb-pill-active"
+                                  : "border-awb-border text-awb-muted"
+                              }`}
+                              style={{ borderRadius: "var(--awb-radius)" }}
+                            >
+                              {mIdx + 1}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {card.title && (
+                    <h4 className="text-base font-semibold leading-snug">
+                      {card.title}
+                    </h4>
+                  )}
+
+                  {card.summary && (
+                    <p className="text-sm text-awb-muted">{card.summary}</p>
+                  )}
+
+                  {card.description && card.description !== card.summary && (
+                    <p className="text-xs leading-relaxed text-awb-text/85">
+                      {card.description}
+                    </p>
+                  )}
+
+                  {card.attributes.length > 0 && (
+                    <dl className="flex flex-wrap gap-2 pt-1">
+                      {card.attributes.map((attr) => (
+                        <div
+                          key={attr.key}
+                          className="border border-awb-border bg-awb-bg/50 px-2 py-0.5 text-[11px]"
+                          style={{ borderRadius: "var(--awb-radius)" }}
+                        >
+                          <dt className="inline font-semibold text-awb-muted">
+                            {attr.label}:{" "}
+                          </dt>
+                          <dd className="inline font-medium text-awb-text">
+                            {attr.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   )}
                 </div>
+
+                {(card.tags.length > 0 || card.url) && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {card.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="awb-badge-accent px-2 py-0.5 text-[11px] font-medium"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                    {card.url && (
+                      <a
+                        href={card.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-awb-accent underline underline-offset-4"
+                      >
+                        URL →
+                      </a>
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

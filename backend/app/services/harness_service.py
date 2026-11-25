@@ -22,7 +22,6 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
-from app.gateways.generative_gateway import resolve_image_attachments
 from app.schemas.api import (
     CancelRunResponse,
     HarnessExecuteRequest,
@@ -48,12 +47,14 @@ from app.schemas.common import (
     GenerativeProvider,
     HarnessEventKind,
     HarnessRunStatus,
+    HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
     ModelTier,
     PageBlockKind,
     PlannedSectionType,
+    RagMode,
     ReasoningEffort,
     SiteStatus,
     SourceType,
@@ -62,6 +63,7 @@ from app.schemas.common import (
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
+    EvaluatorInputSchema,
     GenerativeSynthesisRequest,
     InferenceBinding,
     MultimodalAttachment,
@@ -70,6 +72,7 @@ from app.schemas.inference import (
 )
 from app.schemas.site_spec import (
     ComponentSpec,
+    CustomStyleTheme,
     ExportConfig,
     FirestoreCollectionSchema,
     MediaAssetRef,
@@ -84,6 +87,12 @@ from app.services.design_tokens_service import (
     design_tokens_for_theme,
 )
 from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.harness_skills import SkillRegistry
+from app.services.harness_validator import (
+    sanitize_public_copy,
+    validate_free_blocks_deterministic,
+    validate_site_spec_deterministic,
+)
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, chunk_markdown_by_sections
 from app.services.readiness import (
@@ -179,6 +188,9 @@ class _HarnessRunContext:
     evaluator_questions_by_section: dict[str, list[DecisionQuestionSpec]] = field(
         default_factory=dict
     )
+    evaluator_schemas_by_section: dict[str, EvaluatorInputSchema] = field(
+        default_factory=dict
+    )
     evaluator_summary_by_section: dict[str, str] = field(default_factory=dict)
     evaluator_images_by_section: dict[str, list[MultimodalAttachment]] = field(
         default_factory=dict
@@ -264,9 +276,12 @@ def _source_to_attachment(src: ContextSource) -> MultimodalAttachment | None:
     )
 
 
-def _source_to_media_ref(src: ContextSource) -> MediaAssetRef:
+def _source_to_media_ref(src: ContextSource, *, site_id: str | None = None) -> MediaAssetRef:
     mime = _guess_media_mime(src.uri_or_ref, src.metadata.get("mime_type"))
-    cdn_url = str(src.metadata.get("cdn_url") or src.uri_or_ref).strip()
+    if site_id:
+        cdn_url = f"/api/sites/{site_id}/media/{src.source_id}"
+    else:
+        cdn_url = str(src.metadata.get("cdn_url") or src.uri_or_ref).strip()
     gcs_path = str(src.metadata.get("gcs_object_path") or f"media/{src.source_id}").strip()
     raw_size = src.metadata.get("size_bytes")
     size_bytes = int(raw_size) if isinstance(raw_size, int) and raw_size >= 0 else 0
@@ -376,6 +391,7 @@ class HarnessService:
         self.vault_service = vault_service
         self.telegram = telegram
         self.heartbeat_interval_seconds = max(0.05, float(heartbeat_interval_seconds))
+        self.skills = SkillRegistry()
         self._cancelled_runs: set[str] = set()
 
     async def cancel_run(self, run_id: str) -> CancelRunResponse:
@@ -517,7 +533,7 @@ class HarnessService:
         widget_id: str,
         system_instruction: str,
         prompt: str,
-        multimodal_refs: list[tuple[bytes, str]] | None = None,
+        multimodal_refs: list[MultimodalAttachment] | None = None,
         max_output_tokens: int = 4096,
         temperature: float = 0.25,
     ) -> dict[str, Any]:
@@ -542,7 +558,7 @@ class HarnessService:
             model_name=ctx.creation_model,
             model_tier=ModelTier.HIGH,
             reasoning_effort=ctx.creation_effort,
-            use_vertex_ai=ctx.creation_conn.use_vertex_ai if ctx.creation_conn else None,
+            use_vertex_ai=(ctx.creation_provider == GenerativeProvider.VERTEX_AI),
             system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
                 system_instruction
             ),
@@ -731,6 +747,9 @@ class HarnessService:
                 },
             )
 
+            if self.vault_service is not None:
+                await self.vault_service.ensure_hydrated()
+
             if ctx.blueprint.site_id not in self.site_service.registry.specs and self.site_service.firestore.is_remote_enabled():
                 await self.site_service._hydrate_site_from_firestore(ctx.blueprint.site_id)
 
@@ -795,8 +814,14 @@ class HarnessService:
             await self._mark_interrupted(ctx)
         except asyncio.CancelledError:
             await self._mark_interrupted(ctx)
-        except (DomainError, ProviderExecutionError, _HarnessBudgetExceeded, ValidationError, ValueError, RuntimeError) as exc:
-            err_msg = str(exc)
+        except Exception as exc:
+            logger.exception(
+                "Harness run %s failed at step %s: %s",
+                ctx.run.run_id,
+                ctx.run.current_step,
+                exc,
+            )
+            err_msg = str(exc) or type(exc).__name__
             resume_step = max(1, ctx.run.last_completed_step + 1)
             ctx.run = ctx.run.model_copy(
                 update={
@@ -1072,8 +1097,7 @@ class HarnessService:
             )
 
         if (
-            bp.deployment_target
-            in {DeploymentTarget.CLOUDFLARE_EDGE, DeploymentTarget.HYBRID_LOAD_BALANCED}
+            bp.deployment_target == DeploymentTarget.HYBRID_LOAD_BALANCED
             and not bp.subdomain
         ):
             missing.append("SUBDOMAIN")
@@ -1187,13 +1211,6 @@ class HarnessService:
         ctx.general_context_text = "\n\n".join(text_parts)[:10000]
         ctx.general_multimodal = gen_images[:4]
 
-        mm_bytes: list[tuple[bytes, str]] = []
-        if ctx.general_multimodal:
-            mm_bytes = await resolve_image_attachments(
-                ctx.general_multimodal[:3],
-                gcs_emulator_host=self.settings.gcs_emulator_host,
-            )
-
         special_desc = [
             {
                 "section_id": s.section_id,
@@ -1237,7 +1254,7 @@ class HarnessService:
                 "Output strict JSON only."
             ),
             prompt=prompt,
-            multimodal_refs=mm_bytes,
+            multimodal_refs=ctx.general_multimodal[:3],
             max_output_tokens=2048,
         )
         ctx.analysis_summary = parsed
@@ -1440,12 +1457,6 @@ class HarnessService:
             }
             for s in ctx.special_sections
         ]
-        mm_bytes: list[tuple[bytes, str]] = []
-        if ctx.general_multimodal:
-            mm_bytes = await resolve_image_attachments(
-                ctx.general_multimodal[:3],
-                gcs_emulator_host=self.settings.gcs_emulator_host,
-            )
 
         design_prompt = (
             "Design the visual web layout using sanitized HTML5 blocks with semantic `.awb-*` classes "
@@ -1472,34 +1483,66 @@ class HarnessService:
             f"design_md={ControlPlaneStructuredHarness.wrap_untrusted_source('design_md', (bp.custom_design_md or bp.design_tokens.custom_design_md or '')[:1500])}"
         )
 
+        system_instruction = self.skills.build_system_instruction(
+            HarnessSkillId.MODERN_UI_WEB,
+            base_instruction=(
+                "You are an expert UI architect crafting clean HTML5, scoped CSS variables (--awb-*), "
+                "and slot placement JSON. Output strict JSON only."
+            ),
+            include_output_contract=False,
+        )
         parsed = await self._invoke_creation_json(
             ctx,
             step_index=3,
             widget_id="harness-design",
-            system_instruction=(
-                "You are an expert UI architect crafting clean HTML5, scoped CSS variables (--awb-*), "
-                "and slot placement JSON. Output strict JSON only."
-            ),
+            system_instruction=system_instruction,
             prompt=design_prompt,
-            multimodal_refs=mm_bytes,
+            multimodal_refs=ctx.general_multimodal[:3],
             max_output_tokens=4096,
         )
 
         blocks, missing_slots = self._normalize_and_sanitize_blocks(
             ctx, parsed.get("blocks"), fallback_blocks=fallback_blocks
         )
+        all_sources = [*bp.general_reference_sources, *bp.sources]
+        valid_asset_ids = {
+            s.source_id
+            for s in all_sources
+            if s.source_type == SourceType.MEDIA_ASSET or _is_image_source(s) or _is_video_source(s)
+        }
+        verified_ext_urls = {
+            s.uri_or_ref.strip()
+            for s in all_sources
+            if s.uri_or_ref.strip().startswith("https://")
+        }
+        val_report = validate_free_blocks_deterministic(
+            site_id=bp.site_id,
+            blocks=blocks,
+            valid_asset_ids=valid_asset_ids,
+            verified_external_urls=verified_ext_urls,
+        )
 
-        if missing_slots and ctx.blueprint.harness_limits.max_repair_attempts > 0:
+        if (missing_slots or not val_report.passed) and ctx.blueprint.harness_limits.max_repair_attempts > 0:
             await self._emit(
                 ctx,
                 kind=HarnessEventKind.REPAIR_ATTEMPT,
                 step_index=3,
-                message=f"Faltan slots especiales {missing_slots}; solicitando reparación estructural al LLM.",
-                details={"missing_slots": missing_slots},
+                message=(
+                    f"Validación determinista detectó incidencias "
+                    f"(slots={missing_slots}, reglas={[v.rule for v in val_report.violations]}); "
+                    "solicitando reparación acotada al LLM."
+                ),
+                details={
+                    "missing_slots": missing_slots,
+                    "violations": [v.rule for v in val_report.violations],
+                },
             )
             repair_prompt = (
-                f"Your previous blocks JSON missed special_slot blocks for section_ids={missing_slots}. "
-                "Return ONLY valid JSON with key 'blocks' containing ALL blocks including every missing special_slot.\n"
+                "DETERMINISTIC VALIDATION FAILED on your previous blocks JSON.\n"
+                f"Missing required special_slot section_ids: {missing_slots}\n"
+                f"Validator errors:\n{val_report.error_summary() or 'None'}\n"
+                "Return ONLY valid JSON with key 'blocks' fixing ALL errors above, "
+                "using /api/sites/{site_id}/media/{asset_id} for private media and zero technical noise.\n"
                 f"Current blocks={json.dumps(blocks, ensure_ascii=False)[:2500]}\n"
                 f"Required section_ids={missing_slots}"
             )
@@ -1508,7 +1551,7 @@ class HarnessService:
                     ctx,
                     step_index=3,
                     widget_id="harness-repair-layout",
-                    system_instruction="Repair layout JSON to include every required special_slot. Strict JSON only.",
+                    system_instruction=system_instruction,
                     prompt=repair_prompt,
                     max_output_tokens=3072,
                     temperature=0.1,
@@ -1554,7 +1597,7 @@ class HarnessService:
         media_seen: dict[str, MediaAssetRef] = {}
         for src in [*bp.general_reference_sources, *bp.sources]:
             if src.source_type == SourceType.MEDIA_ASSET or _is_image_source(src) or _is_video_source(src):
-                ref = _source_to_media_ref(src)
+                ref = _source_to_media_ref(src, site_id=bp.site_id)
                 media_seen[ref.asset_id] = ref
 
         collections: list[FirestoreCollectionSchema] = []
@@ -1566,7 +1609,7 @@ class HarnessService:
             cfg = sec.catalog_config or CatalogSectionConfig(mode=CatalogMode.AI_AUTO)
             col_name = _snake_id(cfg.collection_name or sec.section_id, f"catalog_{sec.section_id}")
             for msrc in cfg.media_sources:
-                ref = _source_to_media_ref(msrc)
+                ref = _source_to_media_ref(msrc, site_id=bp.site_id)
                 media_seen[ref.asset_id] = ref
 
             fields = [
@@ -1620,7 +1663,7 @@ class HarnessService:
                     media_url = ""
                     media_type = ""
                     if man.media_ref is not None:
-                        ref = _source_to_media_ref(man.media_ref)
+                        ref = _source_to_media_ref(man.media_ref, site_id=bp.site_id)
                         media_seen[ref.asset_id] = ref
                         media_url = ref.cdn_url
                         media_type = ref.mime_type
@@ -1644,14 +1687,6 @@ class HarnessService:
                     att = _source_to_attachment(msrc)
                     if att is not None and len(cat_images) < 4:
                         cat_images.append(att)
-                mm_bytes = (
-                    await resolve_image_attachments(
-                        cat_images[:4],
-                        gcs_emulator_host=self.settings.gcs_emulator_host,
-                    )
-                    if cat_images
-                    else []
-                )
                 doc_text = "\n\n".join(
                     f"[{s.title or s.source_id}]\n{r.cleaned_markdown[:2200]}"
                     for s, r in extracted_docs
@@ -1678,9 +1713,13 @@ class HarnessService:
                     ctx,
                     step_index=4,
                     widget_id="harness-catalog",
-                    system_instruction="Structure accurate catalog items paired with uploaded media assets. Output strict JSON only.",
+                    system_instruction=self.skills.build_system_instruction(
+                        HarnessSkillId.CATALOG_MULTIMODAL,
+                        base_instruction="Structure accurate catalog items paired with uploaded media assets. Output strict JSON only.",
+                        include_output_contract=False,
+                    ),
                     prompt=prompt,
-                    multimodal_refs=mm_bytes,
+                    multimodal_refs=cat_images[:4],
                     max_output_tokens=3072,
                 )
                 raw_items = data.get("items") if isinstance(data, dict) else []
@@ -1711,7 +1750,7 @@ class HarnessService:
                         )
                 if not items and cfg.media_sources:
                     for idx, m in enumerate(cfg.media_sources):
-                        ref = _source_to_media_ref(m)
+                        ref = _source_to_media_ref(m, site_id=bp.site_id)
                         items.append(
                             {
                                 "id": _slugify_id(ref.asset_id, f"media-{idx + 1}"),
@@ -1754,14 +1793,6 @@ class HarnessService:
             sum_by_sec[sec.section_id] = summary_text
             img_by_sec[sec.section_id] = eval_images[:4]
 
-            mm_bytes = (
-                await resolve_image_attachments(
-                    eval_images[:3],
-                    gcs_emulator_host=self.settings.gcs_emulator_host,
-                )
-                if eval_images
-                else []
-            )
             explicit_criteria = [
                 {"question": c.question.model_dump(mode="json"), "weight": c.weight}
                 for c in cfg.criteria
@@ -1782,9 +1813,13 @@ class HarnessService:
                 ctx,
                 step_index=5,
                 widget_id="harness-evaluator",
-                system_instruction="Design weighted calibrated System 1 decision questions. Output strict JSON only.",
+                system_instruction=self.skills.build_system_instruction(
+                    HarnessSkillId.SYSTEM1_RUBRIC,
+                    base_instruction="Design weighted calibrated System 1 decision questions and adaptive input schema. Output strict JSON only.",
+                    include_output_contract=False,
+                ),
                 prompt=prompt,
-                multimodal_refs=mm_bytes,
+                multimodal_refs=eval_images[:3],
                 max_output_tokens=2048,
             )
             compiled: list[DecisionQuestionSpec] = []
@@ -1808,7 +1843,9 @@ class HarnessService:
                     cand = {
                         "question_id": qid,
                         "type": str(item.get("type") or "score").strip().lower(),
-                        "label": str(item.get("label") or item.get("instructions") or qid)[:120],
+                        "label": str(item.get("label") or item.get("title_es") or item.get("instructions") or qid)[:120],
+                        "title_es": str(item.get("title_es") or item.get("label") or qid)[:120],
+                        "title_en": str(item.get("title_en") or item.get("label") or qid)[:120],
                         "weight": weight,
                         "instructions": str(item.get("instructions") or cfg.decisions_prompt or sec.instructions or sec.title)[:4000],
                         "noul_true_description": item.get("noul_true_description"),
@@ -1820,6 +1857,16 @@ class HarnessService:
                         compiled.append(DecisionQuestionSpec.model_validate(cand))
                     except ValidationError:
                         continue
+            if isinstance(data, dict) and isinstance(data.get("evaluator_input_schema"), dict):
+                try:
+                    raw_schema = dict(data["evaluator_input_schema"])
+                    if cfg.supports_comparison:
+                        raw_schema["supports_comparison"] = True
+                    ctx.evaluator_schemas_by_section[sec.section_id] = EvaluatorInputSchema.model_validate(raw_schema)
+                except ValidationError as exc:
+                    logger.debug("Skipping invalid evaluator_input_schema for %s: %s", sec.section_id, exc)
+            if sec.section_id not in ctx.evaluator_schemas_by_section and cfg.evaluator_input_schema is not None:
+                ctx.evaluator_schemas_by_section[sec.section_id] = cfg.evaluator_input_schema
 
             if not compiled:
                 if cfg.criteria:
@@ -2041,6 +2088,11 @@ class HarnessService:
             elif sec.kind == SpecialSectionKind.EVALUATOR:
                 cfg = sec.evaluator_config or EvaluatorSectionConfig(decisions_prompt=sec.title)
                 compiled_qs = ctx.evaluator_questions_by_section.get(sec.section_id, [])
+                eval_schema = ctx.evaluator_schemas_by_section.get(sec.section_id) or cfg.evaluator_input_schema
+                if eval_schema is None and cfg.supports_comparison:
+                    eval_schema = EvaluatorInputSchema(supports_comparison=True)
+                elif eval_schema is not None and cfg.supports_comparison and not eval_schema.supports_comparison:
+                    eval_schema = eval_schema.model_copy(update={"supports_comparison": True})
                 ref_summary = ctx.evaluator_summary_by_section.get(sec.section_id, "")
                 eval_imgs = ctx.evaluator_images_by_section.get(sec.section_id, [])
                 bindings.append(
@@ -2056,6 +2108,7 @@ class HarnessService:
                         model_name=ctx.decision_model,
                         system_instructions=sec.instructions or cfg.decisions_prompt,
                         decision_questions=compiled_qs,
+                        evaluator_input_schema=eval_schema,
                         reference_context_text=ref_summary or None,
                         reference_images=eval_imgs,
                         pass_images_at_runtime=cfg.pass_images_at_runtime,
@@ -2071,9 +2124,10 @@ class HarnessService:
                     component_kind="SemaphoreEvaluator",
                     engine_type=InferenceEngineType.DECISION_MODEL,
                     binding_id=binding_id,
+                    evaluator_input_schema=eval_schema,
                     props={
                         "section_id": sec.section_id,
-                        "title": sec.title,
+                        "title": sanitize_public_copy(sec.title),
                         "instructions": sec.instructions,
                         "decisions_prompt": cfg.decisions_prompt,
                         "criteria": [q.model_dump(mode="json") for q in compiled_qs],
@@ -2087,7 +2141,10 @@ class HarnessService:
                     sec.model_copy(
                         update={
                             "evaluator_config": cfg.model_copy(
-                                update={"stored_reference_summary": ref_summary or None}
+                                update={
+                                    "stored_reference_summary": ref_summary or "",
+                                    "evaluator_input_schema": eval_schema,
+                                }
                             )
                         }
                     )
@@ -2100,6 +2157,13 @@ class HarnessService:
                 )
                 rag_id = cfg.rag_index_id or f"rag_{_snake_id(sec.section_id, 'assistant')}"
                 rag_imgs = ctx.rag_images_by_section.get(sec.section_id, [])
+                rag_sys_instr = sec.instructions or cfg.task_guardrail_instructions
+                if cfg.latex_pdf_mode or cfg.rag_mode == RagMode.LATEX_DOCUMENT:
+                    rag_sys_instr = self.skills.build_system_instruction(
+                        HarnessSkillId.LATEX_CV,
+                        base_instruction=rag_sys_instr,
+                        include_output_contract=True,
+                    )
                 bindings.append(
                     InferenceBinding(
                         binding_id=binding_id,
@@ -2112,12 +2176,10 @@ class HarnessService:
                         primary_provider=ctx.web_provider.value,
                         model_name=ctx.web_model,
                         reasoning_effort=ctx.web_effort,
-                        use_vertex_ai=(
-                            bool(ctx.web_conn.use_vertex_ai)
-                            if ctx.web_conn and ctx.web_conn.use_vertex_ai is not None
-                            else (ctx.web_provider == GenerativeProvider.VERTEX_AI)
-                        ),
-                        system_instructions=sec.instructions or cfg.task_guardrail_instructions,
+                        use_vertex_ai=(ctx.web_provider == GenerativeProvider.VERTEX_AI),
+                        system_instructions=rag_sys_instr[:4000],
+                        rag_mode=cfg.rag_mode,
+                        latex_pdf_mode=cfg.latex_pdf_mode,
                         reference_images=rag_imgs,
                         pass_images_at_runtime=cfg.pass_images_at_runtime,
                         task_guardrail_instructions=cfg.task_guardrail_instructions or sec.instructions,
@@ -2137,11 +2199,15 @@ class HarnessService:
                     component_kind="RagSynthesisBox",
                     engine_type=InferenceEngineType.GENERATIVE_RAG,
                     binding_id=binding_id,
+                    rag_mode=cfg.rag_mode,
+                    latex_pdf_mode=cfg.latex_pdf_mode,
                     props={
                         "section_id": sec.section_id,
-                        "title": sec.title,
+                        "title": sanitize_public_copy(sec.title),
                         "instructions": sec.instructions,
                         "rag_index_id": rag_id,
+                        "rag_mode": cfg.rag_mode.value,
+                        "latex_pdf_mode": cfg.latex_pdf_mode,
                         "task_guardrail_instructions": cfg.task_guardrail_instructions or sec.instructions,
                         "guardrail_system1_enabled": cfg.guardrail_system1_enabled,
                         "guardrail_failure_policy": cfg.guardrail_failure_policy.value,
@@ -2229,7 +2295,13 @@ class HarnessService:
             blocks=page_blocks,
         )
 
-        # Design tokens: preserve custom tokens/css_vars when provided, otherwise apply preset
+        # Design tokens: resolve custom style_id when set, preserve custom DESIGN.md/css_vars, or apply preset
+        available_styles: list[CustomStyleTheme] = []
+        style_service = getattr(self.site_service, "style_service", None)
+        if style_service is not None:
+            styles_resp = await style_service.list_styles()
+            available_styles = list(styles_resp.styles)
+
         base_tokens = design_tokens_for_theme(bp.recommended_theme)
         has_custom_tokens = bool(
             bp.custom_design_md
@@ -2243,6 +2315,10 @@ class HarnessService:
                     "custom_design_md": bp.custom_design_md or bp.design_tokens.custom_design_md,
                 }
             )
+        elif style_service is not None and bp.style_id:
+            merged_tokens = await style_service.resolve_design_tokens(
+                bp.recommended_theme, bp.style_id
+            )
         elif bp.design_tokens.theme == bp.recommended_theme:
             merged_tokens = bp.design_tokens
         else:
@@ -2255,8 +2331,17 @@ class HarnessService:
                     "surface_color": palette.surface_color,
                     "text_color": palette.text_color,
                     "muted_color": palette.muted_color,
+                    "active_bg_color": palette.active_bg_color,
+                    "active_text_color": palette.active_text_color,
                     "border_color": palette.border_color,
                 }
+            )
+
+        for cat_item in bp.catalog_items:
+            self.site_service._upsert_in_memory_collection_record(
+                bp.site_id,
+                cat_item.collection_name,
+                self.site_service._catalog_item_to_record(cat_item),
             )
 
         spec = self.site_service._with_computed_live_urls(
@@ -2274,6 +2359,9 @@ class HarnessService:
                 supported_locales=bp.supported_locales,
                 default_locale=LocaleCode(default_loc),
                 design_tokens=merged_tokens,
+                show_theme_selector=bp.show_theme_selector,
+                available_styles=available_styles,
+                sources=[*bp.general_reference_sources, *bp.sources],
                 pages=[page],
                 collections=ctx.collections,
                 rag_indexes=ctx.rag_indexes,
@@ -2293,6 +2381,16 @@ class HarnessService:
                 published_at=datetime.now(UTC),
             )
         )
+
+        spec_report = validate_site_spec_deterministic(spec, catalog_items=bp.catalog_items)
+        if not spec_report.passed:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.WARNING,
+                step_index=7,
+                message=f"Avisos del validador determinista: {spec_report.error_summary()[:600]}",
+                details={"violations": [v.rule for v in spec_report.violations]},
+            )
 
         # Save RAG chunks & sync source baselines before exposing live SiteSpec
         self.site_service.registry.rag_chunks[bp.site_id] = list(ctx.rag_chunks)

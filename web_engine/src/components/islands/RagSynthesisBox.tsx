@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import type {
+  ComponentSpec,
   InferenceBinding,
   LocaleCode,
   SiteSpec,
@@ -7,6 +8,15 @@ import type {
 } from "../../types/openapi.ts";
 import { DataPlaneClient } from "../../lib/api-client.ts";
 import { t } from "../../lib/i18n.ts";
+import {
+  compileLatexToPdf,
+  validateClientLatexSafety,
+} from "../../lib/latex-wasm.ts";
+import {
+  type MarkdownBlock,
+  parseInlineMarkdown,
+  parseMarkdownBlocks,
+} from "../../lib/markdown.ts";
 
 export interface RagSynthesisBoxProps {
   siteId: string;
@@ -14,8 +24,136 @@ export interface RagSynthesisBoxProps {
   title: string;
   locale: LocaleCode;
   spec: SiteSpec;
+  component?: ComponentSpec;
   binding?: InferenceBinding;
-  apiBaseUrl: string;
+}
+
+function renderInlineNodes(text: string): ReactNode[] {
+  return parseInlineMarkdown(text).map((tok, idx) => {
+    if (tok.kind === "bold") {
+      return <strong key={idx}>{tok.text}</strong>;
+    }
+    if (tok.kind === "italic") {
+      return <em key={idx}>{tok.text}</em>;
+    }
+    if (tok.kind === "code") {
+      return <code key={idx}>{tok.text}</code>;
+    }
+    if (tok.kind === "link") {
+      return (
+        <a
+          key={idx}
+          href={tok.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-awb-accent underline underline-offset-4"
+        >
+          {tok.label}
+        </a>
+      );
+    }
+    return <span key={idx}>{tok.text}</span>;
+  });
+}
+
+function renderMarkdownBlock(block: MarkdownBlock, key: number): ReactNode {
+  if (block.kind === "heading") {
+    if (block.level === 1) {
+      return (
+        <h3 key={key} className="text-lg font-bold">
+          {renderInlineNodes(block.text)}
+        </h3>
+      );
+    }
+    if (block.level === 2) {
+      return (
+        <h4 key={key} className="text-base font-bold">
+          {renderInlineNodes(block.text)}
+        </h4>
+      );
+    }
+    return (
+      <h5 key={key} className="text-sm font-bold">
+        {renderInlineNodes(block.text)}
+      </h5>
+    );
+  }
+  if (block.kind === "list") {
+    const ListTag = block.ordered ? "ol" : "ul";
+    return (
+      <ListTag
+        key={key}
+        className={`space-y-1 pl-5 text-sm ${block.ordered ? "list-decimal" : "list-disc"}`}
+      >
+        {block.items.map((item, idx) => (
+          <li key={idx}>{renderInlineNodes(item)}</li>
+        ))}
+      </ListTag>
+    );
+  }
+  if (block.kind === "blockquote") {
+    return (
+      <blockquote
+        key={key}
+        className="border-l-2 border-awb-accent pl-3 text-sm italic text-awb-muted"
+      >
+        {renderInlineNodes(block.text)}
+      </blockquote>
+    );
+  }
+  if (block.kind === "code") {
+    return (
+      <pre
+        key={key}
+        className="overflow-x-auto border border-awb-border bg-black/30 p-3 font-mono text-xs text-awb-text"
+        style={{ borderRadius: "var(--awb-radius)" }}
+      >
+        <code>{block.code}</code>
+      </pre>
+    );
+  }
+  if (block.kind === "table") {
+    return (
+      <div key={key} className="overflow-x-auto">
+        <table className="w-full border-collapse border border-awb-border text-xs">
+          <thead>
+            <tr className="bg-awb-surface">
+              {block.headers.map((header, idx) => (
+                <th
+                  key={idx}
+                  className="border border-awb-border px-2.5 py-1.5 text-left font-semibold"
+                >
+                  {renderInlineNodes(header)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row, rIdx) => (
+              <tr key={rIdx}>
+                {row.map((cell, cIdx) => (
+                  <td
+                    key={cIdx}
+                    className="border border-awb-border px-2.5 py-1.5"
+                  >
+                    {renderInlineNodes(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+  if (block.kind === "hr") {
+    return <hr key={key} className="border-awb-border" />;
+  }
+  return (
+    <p key={key} className="text-sm leading-relaxed">
+      {renderInlineNodes(block.text)}
+    </p>
+  );
 }
 
 export function RagSynthesisBox({
@@ -24,27 +162,55 @@ export function RagSynthesisBox({
   title,
   locale,
   spec,
+  component,
   binding,
-  apiBaseUrl,
 }: RagSynthesisBoxProps) {
   const [prompt, setPrompt] = useState<string>("");
   const [result, setResult] = useState<VisitorAIActionResponse | null>(null);
+  const [editedLatex, setEditedLatex] = useState<string>("");
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [compilingPdf, setCompilingPdf] = useState<boolean>(false);
+  const [copied, setCopied] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const isLatexMode = Boolean(
+    component?.rag_mode === "latex_document" ||
+      binding?.rag_mode === "latex_document" ||
+      component?.latex_pdf_mode ||
+      binding?.latex_pdf_mode ||
+      result?.rag_mode === "latex_document",
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreviewUrl) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+      }
+    };
+  }, [pdfPreviewUrl]);
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
     setSubmitting(true);
     setErrorMsg(null);
+    setCopied(false);
     try {
-      const client = new DataPlaneClient({ baseUrl: apiBaseUrl });
+      const client = new DataPlaneClient({ baseUrl: "", allowFallback: false });
       const res = await client.runVisitorAIAction(siteId, {
         widget_id: widgetId,
         locale,
         input_text: prompt,
       });
       setResult(res);
+      if (pdfPreviewUrl) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+        setPdfPreviewUrl(null);
+      }
+      if (res.latex_source || res.rag_mode === "latex_document") {
+        setEditedLatex(res.latex_source ?? res.generated_text ?? "");
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "RAG request failed");
     } finally {
@@ -52,22 +218,91 @@ export function RagSynthesisBox({
     }
   };
 
+  const handleCopyMarkdown = async () => {
+    if (!result?.generated_text || typeof navigator === "undefined") return;
+    try {
+      await navigator.clipboard.writeText(result.generated_text);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handleDownloadTex = () => {
+    const tex = editedLatex || result?.latex_source || result?.generated_text;
+    if (!tex) return;
+    const blob = new Blob([tex], { type: "application/x-tex;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${siteId}-document.tex`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCompilePdf = async () => {
+    const tex = editedLatex || result?.latex_source || result?.generated_text;
+    if (!tex) return;
+    const safety = validateClientLatexSafety(tex);
+    if (!safety.safe) {
+      setErrorMsg(safety.errors.join(" "));
+      return;
+    }
+    setCompilingPdf(true);
+    setErrorMsg(null);
+    try {
+      const compiled = await compileLatexToPdf(tex);
+      const buffer = new ArrayBuffer(compiled.pdfBytes.byteLength);
+      new Uint8Array(buffer).set(compiled.pdfBytes);
+      const pdfBlob = new Blob([buffer], { type: "application/pdf" });
+      if (pdfPreviewUrl) {
+        URL.revokeObjectURL(pdfPreviewUrl);
+      }
+      const nextUrl = URL.createObjectURL(pdfBlob);
+      setPdfPreviewUrl(nextUrl);
+
+      const link = document.createElement("a");
+      link.href = nextUrl;
+      link.download = `${siteId}-document.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "PDF compilation failed");
+    } finally {
+      setCompilingPdf(false);
+    }
+  };
+
+  const placeholderText = isLatexMode
+    ? t(spec, locale, "latex_placeholder")
+    : t(spec, locale, "rag_placeholder");
+  const submitCtaLabel = isLatexMode
+    ? t(spec, locale, "latex_submit_cta")
+    : t(spec, locale, "rag_submit_cta");
+
+  const latexSafety = editedLatex
+    ? validateClientLatexSafety(editedLatex)
+    : null;
+  const lineCount = editedLatex ? editedLatex.split(/\r?\n/).length : 0;
+  const markdownBlocks =
+    !isLatexMode && result?.generated_text
+      ? parseMarkdownBlocks(result.generated_text)
+      : [];
+
   return (
     <div className="awb-surface-card space-y-4 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-lg font-semibold">{title}</h3>
-        <span className="awb-badge-accent px-2.5 py-0.5 text-xs font-medium">
-          {t(spec, locale, "rag_badge")} · {binding?.model_name ?? "gemini-4-hydrogen"}
-        </span>
-      </div>
+      {title && <h3 className="text-lg font-semibold">{title}</h3>}
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
         <textarea
           rows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder={t(spec, locale, "rag_placeholder")}
-          aria-label={title}
+          placeholder={placeholderText}
+          aria-label={title || submitCtaLabel}
           className="w-full border border-awb-border bg-awb-bg p-3 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
           style={{ borderRadius: "var(--awb-radius)" }}
         />
@@ -78,19 +313,19 @@ export function RagSynthesisBox({
             disabled={submitting}
             className="awb-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
           >
-            {submitting
-              ? t(spec, locale, "generating")
-              : t(spec, locale, "rag_submit_cta")}
+            {submitting ? t(spec, locale, "generating") : submitCtaLabel}
           </button>
 
-          {result?.generated_text && (
+          {!isLatexMode && result?.generated_text && (
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => void handleCopyMarkdown()}
               className="border border-awb-border px-3 py-1.5 text-xs font-medium text-awb-text hover:opacity-80"
               style={{ borderRadius: "var(--awb-radius)" }}
             >
-              {t(spec, locale, "print_pdf_cta")}
+              {copied
+                ? t(spec, locale, "copied_markdown")
+                : t(spec, locale, "copy_markdown")}
             </button>
           )}
         </div>
@@ -102,24 +337,83 @@ export function RagSynthesisBox({
         </p>
       )}
 
-      {result?.generated_text && (
+      {!isLatexMode && markdownBlocks.length > 0 && (
         <div
           aria-live="polite"
-          className="space-y-2 border border-awb-border bg-awb-bg/70 p-4"
+          className="awb-markdown space-y-2.5 border border-awb-border bg-awb-bg/70 p-4"
           style={{ borderRadius: "var(--awb-radius)" }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-awb-muted">
-            <span>
-              {result.provider_used} ({result.model_used})
-            </span>
-            <span>
-              {result.latency_ms.toFixed(1)} ms · tokens={result.input_tokens}+
-              {result.output_tokens}
-            </span>
+          {markdownBlocks.map((block, idx) => renderMarkdownBlock(block, idx))}
+        </div>
+      )}
+
+      {isLatexMode && (result?.generated_text || editedLatex) && (
+        <div
+          aria-live="polite"
+          className="space-y-3 border border-awb-border bg-awb-bg/70 p-4"
+          style={{ borderRadius: "var(--awb-radius)" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor={`${widgetId}-tex-editor`}
+              className="text-xs font-semibold text-awb-text"
+            >
+              {t(spec, locale, "latex_editor_label")} · {lineCount} lines
+            </label>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadTex}
+                className="border border-awb-border px-3 py-1.5 text-xs font-semibold text-awb-text hover:opacity-80"
+                style={{ borderRadius: "var(--awb-radius)" }}
+              >
+                {t(spec, locale, "download_tex_cta")}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  compilingPdf || Boolean(latexSafety && !latexSafety.safe)
+                }
+                onClick={() => void handleCompilePdf()}
+                className="awb-btn-primary px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+              >
+                {compilingPdf
+                  ? t(spec, locale, "compiling_pdf")
+                  : t(spec, locale, "compile_pdf_cta")}
+              </button>
+            </div>
           </div>
-          <pre className="whitespace-pre-wrap font-body text-sm leading-relaxed text-awb-text">
-            {result.generated_text}
-          </pre>
+
+          <textarea
+            id={`${widgetId}-tex-editor`}
+            rows={14}
+            value={editedLatex}
+            onChange={(e) => setEditedLatex(e.target.value)}
+            spellCheck={false}
+            className="w-full border border-awb-border bg-black/30 p-3 font-mono text-xs leading-relaxed text-awb-text focus:outline-none focus:ring-2 focus:ring-awb-primary"
+            style={{ borderRadius: "var(--awb-radius)" }}
+          />
+
+          {latexSafety && !latexSafety.safe && (
+            <p role="alert" className="text-xs text-rose-400">
+              {latexSafety.errors.join(" ")}
+            </p>
+          )}
+
+          {pdfPreviewUrl && (
+            <div className="space-y-2 pt-2">
+              <p className="text-xs font-semibold text-awb-accent">
+                {t(spec, locale, "pdf_ready_label")}
+              </p>
+              <iframe
+                title={`${siteId} PDF Preview`}
+                src={pdfPreviewUrl}
+                className="h-96 w-full border border-awb-border bg-white"
+                style={{ borderRadius: "var(--awb-radius)" }}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

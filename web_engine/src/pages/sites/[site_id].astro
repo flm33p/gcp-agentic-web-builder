@@ -3,6 +3,7 @@ import SiteLayout from "../../layouts/SiteLayout.astro";
 import { MaintenanceScreen } from "../../components/islands/MaintenanceScreen.tsx";
 import { SiteExperience } from "../../components/islands/SiteExperience.tsx";
 import { DataPlaneClient, isProductionRuntime } from "../../lib/api-client.ts";
+import { buildBackendAuthHeaders } from "../../lib/gcp-oidc.ts";
 import { pickLocalizedText, t } from "../../lib/i18n.ts";
 import { DESIGN_THEME_PRESETS } from "../../lib/design-tokens.ts";
 import { resolveTenantFromRequest } from "../../lib/tenant.ts";
@@ -20,15 +21,6 @@ const ssrBackendBaseUrl =
   import.meta.env.PUBLIC_API_BASE_URL ||
   "http://localhost:8080";
 
-const publicApiBaseUrl =
-  runtimeEnv?.PUBLIC_API_BASE_URL ||
-  runtimeEnv?.BACKEND_API_URL ||
-  import.meta.env.PUBLIC_API_BASE_URL ||
-  import.meta.env.BACKEND_API_URL ||
-  "http://localhost:8080";
-
-const cdnBaseUrl =
-  runtimeEnv?.PUBLIC_CDN_BASE_URL || import.meta.env.PUBLIC_CDN_BASE_URL;
 const publicBaseDomain =
   runtimeEnv?.PUBLIC_BASE_DOMAIN || import.meta.env.PUBLIC_BASE_DOMAIN;
 
@@ -47,6 +39,7 @@ const tenant = resolveTenantFromRequest(
 const client = new DataPlaneClient({
   baseUrl: ssrBackendBaseUrl,
   allowFallback: !isProductionRuntime(),
+  authHeadersProvider: () => buildBackendAuthHeaders(ssrBackendBaseUrl),
 });
 
 const resolution = await client.resolvePublicSite({ siteId });
@@ -118,9 +111,6 @@ const hostLabel =
       spec={spec}
       initialCollections={initialCollections}
       initialLocale={tenant.locale}
-      apiBaseUrl={publicApiBaseUrl}
-      cdnBaseUrl={cdnBaseUrl}
-      displayHost={tenant.requestHost}
     />
   ) : (
     <MaintenanceScreen
@@ -131,7 +121,6 @@ const hostLabel =
       siteTitle={resolution.site_title}
       queryKind="site_id"
       queryValue={siteId}
-      apiBaseUrl={publicApiBaseUrl}
     />
   )}
 </SiteLayout>

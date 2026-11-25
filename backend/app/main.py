@@ -22,6 +22,7 @@ from app.services.site_service import (
     SiteService,
     SyncService,
 )
+from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 
 
@@ -44,6 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     site_registry = InMemorySiteRegistry()
     telegram_notifier = TelegramNotifier(resolved_settings)
     firestore_repository = FirestoreRepository(resolved_settings)
+    media_service = MediaService(resolved_settings)
     secret_vault_service = SecretVaultService(
         settings=resolved_settings,
         firestore=firestore_repository,
@@ -52,6 +54,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings,
         vault_service=secret_vault_service,
     )
+    style_service = StyleService(
+        settings=resolved_settings,
+        gateway=dual_gateway,
+        firestore=firestore_repository,
+        vault_service=secret_vault_service,
+    )
+    secret_vault_service.style_service = style_service
     ingestion_service = IngestionService(resolved_settings)
     site_service = SiteService(
         settings=resolved_settings,
@@ -61,6 +70,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         firestore=firestore_repository,
         ingestion_service=ingestion_service,
         vault_service=secret_vault_service,
+        style_service=style_service,
+        media_service=media_service,
     )
     rag_service = RAGService(site_service)
     sync_service = SyncService(site_service)
@@ -77,13 +88,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vault_service=secret_vault_service,
         telegram=telegram_notifier,
     )
-    media_service = MediaService(resolved_settings)
     oidc_verifier = GoogleOidcTokenVerifier(resolved_settings)
     mcp_server = create_mcp_server(
         site_service=site_service,
         telegram_notifier=telegram_notifier,
         rag_service=rag_service,
         sync_service=sync_service,
+        planner_service=planner_service,
+        vault_service=secret_vault_service,
     )
 
     application.state.settings = resolved_settings
@@ -93,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.firestore_repository = firestore_repository
     application.state.secret_vault_service = secret_vault_service
     application.state.ingestion_service = ingestion_service
+    application.state.style_service = style_service
     application.state.site_service = site_service
     application.state.rag_service = rag_service
     application.state.sync_service = sync_service
@@ -115,7 +128,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(api_v1_router)
     application.mount(
         "/mcp",
-        create_mcp_asgi_app(mcp_server, resolved_settings),
+        create_mcp_asgi_app(
+            mcp_server,
+            resolved_settings,
+            oidc_verifier=oidc_verifier,
+        ),
     )
 
     return application

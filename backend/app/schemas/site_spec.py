@@ -3,19 +3,46 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from app.schemas.blueprint import FirestoreCollectionSchema, RagIndexConfig
+from app.schemas.blueprint import ContextSource, FirestoreCollectionSchema, RagIndexConfig
 from app.schemas.common import (
+    ColorSchemeMode,
     DeploymentTarget,
     DesignTokens,
     InferenceEngineType,
     LocaleCode,
     PageBlockKind,
+    RagMode,
     SiteStatus,
     StrictBaseModel,
+    StyleTheme,
 )
-from app.schemas.inference import InferenceBinding
+from app.schemas.inference import EvaluatorInputSchema, InferenceBinding
+
+
+class CustomStyleTheme(StrictBaseModel):
+    """Named reusable visual style theme stored globally and validated against WCAG AA."""
+
+    style_id: str = Field(..., min_length=1, max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    is_builtin: bool = Field(default=False)
+    base_preset: StyleTheme = Field(default=StyleTheme.BENTO)
+    primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
+    background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
+    surface_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
+    text_color: str = Field(default="#F8FAFC", pattern=r"^#[0-9A-Fa-f]{6}$")
+    muted_text_color: str = Field(default="#94A3B8", pattern=r"^#[0-9A-Fa-f]{6}$")
+    active_bg_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    active_text_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    font_heading: str = Field(default="Inter", max_length=128)
+    font_body: str = Field(default="Inter", max_length=128)
+    border_radius_px: int = Field(default=12, ge=0, le=32)
+    color_scheme: ColorSchemeMode = Field(default=ColorSchemeMode.DARK)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class MediaAssetRef(StrictBaseModel):
@@ -48,7 +75,19 @@ class ComponentSpec(StrictBaseModel):
     binding_id: str = Field(..., min_length=1, max_length=128)
     collection_name: str | None = Field(default=None, max_length=64)
     props: dict[str, Any] = Field(default_factory=dict)
+    evaluator_input_schema: EvaluatorInputSchema | None = Field(default=None)
+    rag_mode: RagMode = Field(default=RagMode.MARKDOWN_ASSISTANT)
+    latex_pdf_mode: bool = Field(default=False)
     sandbox_iframe: SandboxIframeConfig | None = None
+
+    @model_validator(mode="after")
+    def sync_rag_mode(self) -> "ComponentSpec":
+        """Keep rag_mode and latex_pdf_mode consistent across components."""
+        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
+            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
+        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
+            object.__setattr__(self, "latex_pdf_mode", True)
+        return self
 
 
 class PageSectionSpec(StrictBaseModel):
@@ -58,6 +97,9 @@ class PageSectionSpec(StrictBaseModel):
     order: int = Field(..., ge=0)
     title_i18n: dict[str, str]
     layout_variant: str = Field(default="grid", max_length=64)
+    html_template_es: str | None = Field(default=None, max_length=32000)
+    html_template_en: str | None = Field(default=None, max_length=32000)
+    slot_ids: list[str] = Field(default_factory=list)
     components: list[ComponentSpec] = Field(default_factory=list)
 
 
@@ -140,6 +182,18 @@ class SiteSpec(StrictBaseModel):
     )
     default_locale: LocaleCode = Field(default=LocaleCode.ES)
     design_tokens: DesignTokens = Field(default_factory=DesignTokens)
+    show_theme_selector: bool = Field(
+        default=True,
+        description="Controls whether the public theme selector toolbar is shown to visitors.",
+    )
+    available_styles: list[CustomStyleTheme] = Field(
+        default_factory=list,
+        description="Selectable built-in and custom styles bundled for this site.",
+    )
+    sources: list[ContextSource] = Field(
+        default_factory=list,
+        description="Global unified ContextSources attached to the site.",
+    )
     pages: list[PageSpec] = Field(default_factory=list)
     collections: list[FirestoreCollectionSchema] = Field(default_factory=list)
     rag_indexes: list[RagIndexConfig] = Field(default_factory=list)
@@ -161,6 +215,7 @@ class SiteSpec(StrictBaseModel):
 
 __all__ = [
     "ComponentSpec",
+    "CustomStyleTheme",
     "DesignTokens",
     "ExportConfig",
     "MediaAssetRef",

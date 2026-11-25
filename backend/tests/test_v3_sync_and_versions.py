@@ -41,7 +41,6 @@ from tests.helpers import FakeCreationController, install_fake_creation_llm
 def _make_settings() -> Settings:
     return Settings(
         app_env="test",
-        mcp_admin_token="test-admin-secret",  # nosec B106
         gemini_api_key="test-gemini-key",
         decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
         rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
@@ -49,8 +48,8 @@ def _make_settings() -> Settings:
     )
 
 
-def _auth_headers(token: str = "test-admin-secret") -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+def _auth_headers() -> dict[str, str]:
+    return {}
 
 
 def _sync_blueprint(
@@ -308,10 +307,21 @@ async def test_sync_sources_daily_quota_and_invalid_patch_rollback() -> None:
 
 
 def test_sync_dispatch_endpoint_runs_only_due_sections() -> None:
-    """POST /api/v1/admin/sync/dispatch requires auth and executes only due periodic sections."""
-    settings = _make_settings()
+    """POST /api/v1/admin/sync/dispatch requires OIDC auth and executes only due periodic sections."""
+    from tests.helpers import install_fake_oidc_admin
+
+    settings = Settings(
+        app_env="test",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@example.test",
+        gemini_api_key="test-gemini-key",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+    )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
+    oidc_headers = install_fake_oidc_admin(app, admin_email="admin@example.test")
 
     bodies: dict[str, str] = {
         "due-site": "# Due\nInitial due body",
@@ -362,7 +372,7 @@ def test_sync_dispatch_endpoint_runs_only_due_sections() -> None:
             with client.stream(
                 "POST",
                 "/api/v1/admin/projects/run",
-                headers=_auth_headers(),
+                headers=oidc_headers,
                 json={"blueprint": bp_obj.model_dump(mode="json")},
             ) as resp:
                 assert resp.status_code == 200
@@ -392,7 +402,7 @@ def test_sync_dispatch_endpoint_runs_only_due_sections() -> None:
         unauth = client.post("/api/v1/admin/sync/dispatch")
         assert unauth.status_code == 401
 
-        dispatched = client.post("/api/v1/admin/sync/dispatch", headers=_auth_headers())
+        dispatched = client.post("/api/v1/admin/sync/dispatch", headers=oidc_headers)
         assert dispatched.status_code == 200
         payload = dispatched.json()
         assert payload["checked_sites"] == 3

@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.core.exceptions import ProviderExecutionError
+from app.core.exceptions import ProviderExecutionError, UnauthorizedAdminError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.gateways.generative_gateway import _deterministic_unit_embedding
 from app.schemas.common import GenerativeProvider, InferencePlane
@@ -29,6 +29,7 @@ _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "harness-catalog",
     "harness-evaluator",
     "sync-patch",
+    "catalog-batch-generate",
 }
 
 
@@ -407,6 +408,38 @@ def _build_default_widget_output(
             ensure_ascii=False,
         )
 
+    if req.widget_id == "catalog-batch-generate":
+        ids: list[str] = []
+        marker = '"item_id":'
+        pos = 0
+        while True:
+            idx = req.prompt.find(marker, pos)
+            if idx < 0:
+                break
+            q1 = req.prompt.find('"', idx + len(marker))
+            q2 = req.prompt.find('"', q1 + 1) if q1 >= 0 else -1
+            if q1 >= 0 and q2 > q1:
+                ids.append(req.prompt[q1 + 1 : q2])
+                pos = q2 + 1
+            else:
+                break
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        "item_id": iid,
+                        "title": f"AI Title {iid}",
+                        "summary": f"AI enriched summary for {iid}.",
+                        "description": f"Detailed AI description for {iid}.",
+                        "url": f"https://example.org/{iid}",
+                        "tags": ["Cloud", "IA"],
+                    }
+                    for iid in ids
+                ]
+            },
+            ensure_ascii=False,
+        )
+
     return json.dumps({"ok": True})
 
 
@@ -463,3 +496,43 @@ def install_fake_creation_llm(
     gateway.synthesize = _fake_synthesize  # type: ignore[method-assign]
     gateway.generative_gateway.embed_texts = _fake_embed_texts  # type: ignore[method-assign]
     return ctrl
+
+
+class FakeOidcTokenVerifier:
+    """Deterministic in-memory Google OIDC verifier for unit and integration tests."""
+
+    def __init__(
+        self,
+        *,
+        valid_token: str,
+        email: str = "admin@example.test",
+    ) -> None:
+        self.valid_token = valid_token
+        self.email = email.strip().lower()
+
+    async def verify_google_id_token(
+        self,
+        token: str,
+        *,
+        allowed_emails: set[str],
+        expected_audiences: set[str],
+        now: Any = None,
+    ) -> dict[str, Any]:
+        del expected_audiences, now
+        if token != self.valid_token or self.email not in allowed_emails:
+            raise UnauthorizedAdminError("Invalid or unauthorized Google OIDC ID token.")
+        return {"email": self.email, "email_verified": True}
+
+
+def install_fake_oidc_admin(
+    app: Any,
+    *,
+    admin_email: str = "admin@example.test",
+    token: str = "eyJhbGciOiJSUzI1NiJ9.eyJlbWFpbCI6ImFkbWluQGV4YW1wbGUudGVzdCJ9.sig",
+) -> dict[str, str]:
+    """Attach FakeOidcTokenVerifier to app.state.oidc_verifier and return Bearer headers."""
+    app.state.oidc_verifier = FakeOidcTokenVerifier(
+        valid_token=token,
+        email=admin_email,
+    )
+    return {"Authorization": f"Bearer {token}"}

@@ -876,4 +876,137 @@ class PlanAndBuildUseCase {
       updatedAt: DateTime.now().toUtc(),
     );
   }
+
+  /// Toggles "Modo Documento LaTeX / CV" across repeatable RAG sections, widgets, and bindings.
+  SiteBlueprint updateRagLatexMode(
+    SiteBlueprint blueprint, {
+    required String sectionId,
+    required String widgetId,
+    required bool enabled,
+  }) {
+    final RagMode nextMode =
+        enabled ? RagMode.latexDocument : RagMode.markdownAssistant;
+    String? targetBindingId;
+
+    final List<SpecialSectionSpec> nextSpecial =
+        blueprint.specialSections.map((SpecialSectionSpec sec) {
+      if (sec.sectionId != sectionId || sec.ragConfig == null) {
+        return sec;
+      }
+      return sec.copyWith(
+        ragConfig: sec.ragConfig!.copyWith(
+          ragMode: nextMode,
+          latexPdfMode: enabled,
+        ),
+      );
+    }).toList();
+
+    final List<SectionBlueprint> nextSections =
+        blueprint.sections.map((SectionBlueprint sec) {
+      if (sec.sectionId != sectionId) {
+        return sec;
+      }
+      final List<WidgetBlueprint> nextWidgets =
+          sec.widgets.map((WidgetBlueprint w) {
+        if (w.widgetId != widgetId) {
+          return w;
+        }
+        targetBindingId = w.bindingId;
+        return w.copyWith(
+          latexPdfMode: enabled,
+          ragMode: nextMode,
+        );
+      }).toList();
+      return sec.copyWith(widgets: nextWidgets);
+    }).toList();
+
+    final List<InferenceBinding> nextBindings =
+        blueprint.inferenceBindings.map((InferenceBinding b) {
+      if (b.widgetId == widgetId ||
+          b.bindingId == targetBindingId ||
+          b.sectionId == sectionId) {
+        return b.copyWith(
+          latexPdfMode: enabled,
+          ragMode: nextMode,
+        );
+      }
+      return b;
+    }).toList();
+
+    return blueprint.copyWith(
+      specialSections: nextSpecial,
+      sections: nextSections,
+      inferenceBindings: nextBindings,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Toggles A/B comparison support on an Evaluator special section & binding.
+  SiteBlueprint updateEvaluatorComparisonMode(
+    SiteBlueprint blueprint, {
+    required String sectionId,
+    required bool supportsComparison,
+  }) {
+    final List<SpecialSectionSpec> nextSpecial =
+        blueprint.specialSections.map((SpecialSectionSpec sec) {
+      if (sec.sectionId != sectionId || sec.evaluatorConfig == null) {
+        return sec;
+      }
+      return sec.copyWith(
+        evaluatorConfig: sec.evaluatorConfig!.copyWith(
+          supportsComparison: supportsComparison,
+        ),
+      );
+    }).toList();
+
+    final List<InferenceBinding> nextBindings =
+        blueprint.inferenceBindings.map((InferenceBinding b) {
+      if (b.sectionId != sectionId ||
+          b.engineType != InferenceEngineType.decisionModel) {
+        return b;
+      }
+      final EvaluatorInputSchema baseSchema =
+          b.evaluatorInputSchema ?? const EvaluatorInputSchema();
+      return b.copyWith(
+        evaluatorInputSchema:
+            baseSchema.copyWith(supportsComparison: supportsComparison),
+      );
+    }).toList();
+
+    return blueprint.copyWith(
+      specialSections: nextSpecial,
+      inferenceBindings: nextBindings,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Inserts or replaces an individual catalog item inside a [SiteBlueprint].
+  SiteBlueprint upsertCatalogItem(
+    SiteBlueprint blueprint,
+    CatalogItem item,
+  ) {
+    final List<CatalogItem> nextItems = <CatalogItem>[
+      ...blueprint.catalogItems
+          .where((CatalogItem existing) => existing.itemId != item.itemId),
+      item,
+    ];
+    return blueprint.copyWith(
+      catalogItems: nextItems,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Deletes an individual catalog item from a [SiteBlueprint].
+  SiteBlueprint deleteCatalogItem(
+    SiteBlueprint blueprint,
+    String itemId,
+  ) {
+    final List<CatalogItem> nextItems = blueprint.catalogItems
+        .where((CatalogItem existing) => existing.itemId != itemId)
+        .toList();
+    return blueprint.copyWith(
+      catalogItems: nextItems,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
 }
