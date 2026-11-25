@@ -44,6 +44,8 @@ from app.schemas.inference import (
     supported_efforts_for_model,
 )
 from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.harness_skills import SECTION_CANONICAL_SLOTS, SkillRegistry
+from app.services.harness_validator import sanitize_public_copy
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -795,6 +797,20 @@ class PlannerService:
         plan_max_tokens = (
             1024 if creation_provider == GenerativeProvider.OLLAMA_LOCAL else 2048
         )
+        if (
+            not body.requested_sections
+            or PlannedSectionType.DECISION_EVALUATOR in body.requested_sections
+        ):
+            rubric_skill = SkillRegistry().build_system_instruction(
+                "system1-rubric",
+                base_instruction="You are a senior GCP & Astro web architect. Respond strictly with valid JSON matching the requested schema.",
+                include_output_contract=False,
+            )
+        else:
+            rubric_skill = (
+                "You are a senior GCP & Astro web architect. "
+                "Respond strictly with valid JSON matching the requested schema."
+            )
         synth_req = GenerativeSynthesisRequest(
             site_id=body.site_id,
             widget_id="planner-harness",
@@ -805,8 +821,7 @@ class PlannerService:
             model_tier=body.planner_model_tier,
             reasoning_effort=creation_effort,
             system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
-                "You are a senior GCP & Astro web architect. "
-                "Respond strictly with valid JSON matching the requested schema."
+                rubric_skill
             ),
             prompt=planner_prompt,
             temperature=0.2,
@@ -1046,19 +1061,20 @@ class PlannerService:
                     section_id=defaults["section_id"],
                     section_type=sec_type,
                     order=len(sections),
-                    title_es=title_es or defaults["title_es"],
-                    title_en=title_en or defaults["title_en"],
+                    title_es=sanitize_public_copy(title_es) or defaults["title_es"],
+                    title_en=sanitize_public_copy(title_en) or defaults["title_en"],
                     layout_variant=layout_variant or defaults["layout_variant"],
                     storage_strategy=defaults["storage_strategy"],
                     purpose_instructions=purpose_instructions,
+                    slot_ids=[SECTION_CANONICAL_SLOTS[sec_type]],
                     enabled=is_enabled,
                     recommended_by_ai=(sec_type in llm_sections_by_type) or is_enabled,
                     widgets=[
                         WidgetBlueprint(
                             widget_id=defaults["widget_id"],
                             widget_type=defaults["widget_type"],
-                            title_es=widget_title_es or defaults["widget_title_es"],
-                            title_en=widget_title_en or defaults["widget_title_en"],
+                            title_es=sanitize_public_copy(widget_title_es) or defaults["widget_title_es"],
+                            title_en=sanitize_public_copy(widget_title_en) or defaults["widget_title_en"],
                             storage_strategy=defaults["storage_strategy"],
                             engine_type=defaults["engine_type"],
                             binding_id=binding_id,

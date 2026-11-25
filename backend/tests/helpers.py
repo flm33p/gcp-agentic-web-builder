@@ -31,6 +31,10 @@ _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "build-structure-items",
     "build-synthesize-evaluator",
     "build-sandbox-html",
+    "build-hybrid-ui",
+    "catalog-batch-generate",
+    "style-generate-ai",
+    "sync-refresh-copy",
 }
 
 
@@ -56,13 +60,13 @@ def _build_default_plan_json(req: GenerativeSynthesisRequest) -> dict[str, Any]:
         {
             "section_type": "catalog_db",
             "enabled": True,
-            "title_es": "Catálogo Estructurado (0 Tokens)",
-            "title_en": "Structured Catalog (0 Tokens)",
+            "title_es": "Catálogo Estructurado",
+            "title_en": "Structured Catalog",
             "layout_variant": "bento-grid",
-            "purpose_instructions": "Indexar y mostrar ítems estructurados filtrables sin consumir tokens.",
+            "purpose_instructions": "Indexar y mostrar ítems estructurados filtrables.",
             "widget_title_es": "Elementos Destacados",
             "widget_title_en": "Featured Items",
-            "rationale": "Zero-token Firestore catalog querying.",
+            "rationale": "Firestore catalog querying.",
         },
         {
             "section_type": "decision_evaluator",
@@ -199,6 +203,8 @@ def _build_default_widget_output(
         questions = controller.evaluator_questions_override or [
             {
                 "question_id": "meets_baseline",
+                "title_es": "Cumple Requisitos Mínimos",
+                "title_en": "Meets Minimum Baseline",
                 "type": "noul",
                 "instructions": "Verify minimum requirements based on purpose and reference files.",
                 "noul_true_description": "Satisfies reference baseline criteria",
@@ -206,6 +212,8 @@ def _build_default_widget_output(
             },
             {
                 "question_id": "fit_bucket",
+                "title_es": "Nivel de Ajuste",
+                "title_en": "Fit Classification",
                 "type": "choice",
                 "instructions": "Select the best classification tier from reference rubric.",
                 "choice_criteria": {
@@ -216,12 +224,118 @@ def _build_default_widget_output(
             },
             {
                 "question_id": "overall_fit",
+                "title_es": "Puntuación Global",
+                "title_en": "Overall Fit Score",
                 "type": "score",
                 "instructions": "Rate overall alignment against purpose and reference documents.",
                 "score_criteria": ["Weak", "Medium", "Strong"],
             },
         ]
-        return json.dumps({"decision_questions": questions}, ensure_ascii=False)
+        evaluator_input_schema = {
+            "fields": [
+                {
+                    "field_id": "candidate_summary",
+                    "field_type": "textarea",
+                    "label_es": "Especificaciones o propuesta",
+                    "label_en": "Specifications or proposal",
+                    "placeholder_es": "Describe los detalles clave a evaluar...",
+                    "placeholder_en": "Describe the key details to evaluate...",
+                    "required": True,
+                    "options": [],
+                }
+            ],
+            "supports_comparison": False,
+            "comparison_label_a_es": "Opción A",
+            "comparison_label_a_en": "Option A",
+            "comparison_label_b_es": "Opción B",
+            "comparison_label_b_en": "Option B",
+            "example_input_es": "Ejemplo de prueba adaptado al dominio.",
+            "example_input_en": "Domain-adapted sample input.",
+            "submit_label_es": "Evaluar",
+            "submit_label_en": "Evaluate",
+        }
+        return json.dumps(
+            {
+                "evaluator_input_schema": evaluator_input_schema,
+                "decision_questions": questions,
+            },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id == "build-hybrid-ui":
+        import re as _re
+
+        slot_match = _re.search(r"Required slot IDs.*?:\s*(\[[^\]]*\])", req.prompt)
+        try:
+            slot_ids = json.loads(slot_match.group(1)) if slot_match else ["catalog"]
+        except Exception:
+            slot_ids = ["catalog"]
+        slots_markup = "".join(f'<div data-awb-slot="{sid}"></div>' for sid in slot_ids)
+        return json.dumps(
+            {
+                "html_template_es": (
+                    '<section class="py-8 px-6" style="background:var(--refero-surface);color:var(--refero-text)">'
+                    f'<h2 class="text-2xl font-bold">Sección</h2>{slots_markup}</section>'
+                ),
+                "html_template_en": (
+                    '<section class="py-8 px-6" style="background:var(--refero-surface);color:var(--refero-text)">'
+                    f'<h2 class="text-2xl font-bold">Section</h2>{slots_markup}</section>'
+                ),
+            },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id == "catalog-batch-generate":
+        import re as _re
+
+        item_ids = _re.findall(r'"item_id":\s*"([^"]+)"', req.prompt)
+        generated_items = [
+            {
+                "item_id": iid,
+                "title": f"AI Title {iid}",
+                "summary": f"AI concise summary for {iid}.",
+                "description": f"AI multimodal detailed description for {iid}.",
+                "tags": ["ai-generated", "verified"],
+                "url": f"https://example.com/{iid}",
+                "attributes": {"enriched_by": "catalog-multimodal"},
+            }
+            for iid in item_ids
+        ]
+        return json.dumps({"items": generated_items}, ensure_ascii=False)
+
+    if req.widget_id == "style-generate-ai":
+        return json.dumps(
+            {
+                "description": "AI-crafted high-contrast obsidian slate theme.",
+                "primary_color": "#3B82F6",
+                "accent_color": "#10B981",
+                "background_color": "#0F172A",
+                "surface_color": "#1E293B",
+                "text_color": "#F8FAFC",
+                "muted_text_color": "#CBD5E1",
+                "active_bg_color": "#2563EB",
+                "active_text_color": "#FFFFFF",
+                "font_heading": "Space Grotesk",
+                "font_body": "Inter",
+                "border_radius_px": 12,
+            },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id == "sync-refresh-copy":
+        return json.dumps(
+            {
+                "es": {
+                    "hero_subtitle": "Actualizado dinámicamente tras sincronización en cascada.",
+                    "meta_description": "Versión sincronizada automáticamente.",
+                },
+                "en": {
+                    "hero_subtitle": "Dynamically updated after cascading synchronization.",
+                    "meta_description": "Automatically synchronized version.",
+                },
+            },
+            ensure_ascii=False,
+        )
 
     if req.widget_id == "build-bilingual-copy":
         return json.dumps(

@@ -7,6 +7,30 @@
 
 const Object _unset = Object();
 
+/// Catalog item columns eligible for AI batch generation.
+enum CatalogGeneratableField {
+  title('title'),
+  summary('summary'),
+  description('description'),
+  tags('tags'),
+  url('url'),
+  attributes('attributes');
+
+  const CatalogGeneratableField(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static CatalogGeneratableField fromJson(String raw) {
+    for (final CatalogGeneratableField item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'CatalogGeneratableField', 'Unknown CatalogGeneratableField value: $raw');
+  }
+}
+
 /// Supported field types for dynamic Firestore collections.
 enum CollectionFieldType {
   string('string'),
@@ -179,6 +203,28 @@ enum GenerativeProvider {
       }
     }
     throw ArgumentError.value(raw, 'GenerativeProvider', 'Unknown GenerativeProvider value: $raw');
+  }
+}
+
+/// Modular on-demand Harness v3 skills injected per specialized Worker.
+enum HarnessSkillId {
+  modern-ui-web('modern-ui-web'),
+  system1-rubric('system1-rubric'),
+  latex-cv('latex-cv'),
+  catalog-multimodal('catalog-multimodal');
+
+  const HarnessSkillId(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static HarnessSkillId fromJson(String raw) {
+    for (final HarnessSkillId item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'HarnessSkillId', 'Unknown HarnessSkillId value: $raw');
   }
 }
 
@@ -944,21 +990,27 @@ class BuildSiteResponse {
   const BuildSiteResponse({
     required this.collectionsProvisioned,
     required this.ragIndexesConfigured,
+    this.repairAttempts = 0,
     required this.siteSpec,
     this.telegramNotified = false,
+    this.validationWarnings = const <String>[],
   });
 
   final List<String> collectionsProvisioned;
   final List<String> ragIndexesConfigured;
+  final int repairAttempts;
   final SiteSpec siteSpec;
   final bool telegramNotified;
+  final List<String> validationWarnings;
 
   factory BuildSiteResponse.fromJson(Map<String, dynamic> json) {
     return BuildSiteResponse(
       collectionsProvisioned: (json['collections_provisioned'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       ragIndexesConfigured: (json['rag_indexes_configured'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      repairAttempts: (json['repair_attempts'] as num?)?.toInt() ?? 0,
       siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
       telegramNotified: json['telegram_notified'] as bool? ?? false,
+      validationWarnings: json['validation_warnings'] == null ? const <String>[] : (json['validation_warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
     );
   }
 
@@ -966,22 +1018,28 @@ class BuildSiteResponse {
     return <String, dynamic>{
       'collections_provisioned': collectionsProvisioned,
       'rag_indexes_configured': ragIndexesConfigured,
+      'repair_attempts': repairAttempts,
       'site_spec': siteSpec.toJson(),
       'telegram_notified': telegramNotified,
+      'validation_warnings': validationWarnings,
     };
   }
 
   BuildSiteResponse copyWith({
     List<String>? collectionsProvisioned,
     List<String>? ragIndexesConfigured,
+    int? repairAttempts,
     SiteSpec? siteSpec,
     bool? telegramNotified,
+    List<String>? validationWarnings,
   }) {
     return BuildSiteResponse(
       collectionsProvisioned: collectionsProvisioned ?? this.collectionsProvisioned,
       ragIndexesConfigured: ragIndexesConfigured ?? this.ragIndexesConfigured,
+      repairAttempts: repairAttempts ?? this.repairAttempts,
       siteSpec: siteSpec ?? this.siteSpec,
       telegramNotified: telegramNotified ?? this.telegramNotified,
+      validationWarnings: validationWarnings ?? this.validationWarnings,
     );
   }
 }
@@ -1170,6 +1228,142 @@ class CapabilityReadiness {
   }
 }
 
+/// Batch AI enrichment request targeting selected columns of catalog items.
+class CatalogBatchGenerateRequest {
+  const CatalogBatchGenerateRequest({
+    this.allowedTags = const <String>[],
+    this.collectionName,
+    this.instructions = '',
+    this.itemIds = const <String>[],
+    this.locale = LocaleCode.es,
+    this.onlyEmptyFields = true,
+    required this.targetColumns,
+  });
+
+  final List<String> allowedTags;
+  final String? collectionName;
+  final String instructions;
+  final List<String> itemIds;
+  final LocaleCode locale;
+  final bool onlyEmptyFields;
+  final List<CatalogGeneratableField> targetColumns;
+
+  factory CatalogBatchGenerateRequest.fromJson(Map<String, dynamic> json) {
+    return CatalogBatchGenerateRequest(
+      allowedTags: json['allowed_tags'] == null ? const <String>[] : (json['allowed_tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      collectionName: json['collection_name'] as String?,
+      instructions: json['instructions'] as String? ?? '',
+      itemIds: json['item_ids'] == null ? const <String>[] : (json['item_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      locale: json['locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['locale'] as String),
+      onlyEmptyFields: json['only_empty_fields'] as bool? ?? true,
+      targetColumns: (json['target_columns'] as List<dynamic>).map<CatalogGeneratableField>((dynamic e) => CatalogGeneratableField.fromJson(e as String)).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'allowed_tags': allowedTags,
+      if (collectionName case final v?) 'collection_name': v,
+      'instructions': instructions,
+      'item_ids': itemIds,
+      'locale': locale.toJson(),
+      'only_empty_fields': onlyEmptyFields,
+      'target_columns': targetColumns.map((CatalogGeneratableField e) => e.toJson()).toList(),
+    };
+  }
+
+  CatalogBatchGenerateRequest copyWith({
+    List<String>? allowedTags,
+    Object? collectionName = _unset,
+    String? instructions,
+    List<String>? itemIds,
+    LocaleCode? locale,
+    bool? onlyEmptyFields,
+    List<CatalogGeneratableField>? targetColumns,
+  }) {
+    return CatalogBatchGenerateRequest(
+      allowedTags: allowedTags ?? this.allowedTags,
+      collectionName: identical(collectionName, _unset) ? this.collectionName : collectionName as String?,
+      instructions: instructions ?? this.instructions,
+      itemIds: itemIds ?? this.itemIds,
+      locale: locale ?? this.locale,
+      onlyEmptyFields: onlyEmptyFields ?? this.onlyEmptyFields,
+      targetColumns: targetColumns ?? this.targetColumns,
+    );
+  }
+}
+
+/// Result of multimodal + System 1 batch catalog column enrichment.
+class CatalogBatchGenerateResponse {
+  const CatalogBatchGenerateResponse({
+    required this.collectionName,
+    required this.fieldsFilled,
+    required this.itemsProcessed,
+    required this.modelUsed,
+    required this.providerUsed,
+    required this.siteId,
+    this.updatedItems = const <CatalogItem>[],
+    this.usedDecisionModelForTags = false,
+  });
+
+  final String collectionName;
+  final int fieldsFilled;
+  final int itemsProcessed;
+  final String modelUsed;
+  final String providerUsed;
+  final String siteId;
+  final List<CatalogItem> updatedItems;
+  final bool usedDecisionModelForTags;
+
+  factory CatalogBatchGenerateResponse.fromJson(Map<String, dynamic> json) {
+    return CatalogBatchGenerateResponse(
+      collectionName: json['collection_name'] as String,
+      fieldsFilled: (json['fields_filled'] as num).toInt(),
+      itemsProcessed: (json['items_processed'] as num).toInt(),
+      modelUsed: json['model_used'] as String,
+      providerUsed: json['provider_used'] as String,
+      siteId: json['site_id'] as String,
+      updatedItems: json['updated_items'] == null ? const <CatalogItem>[] : (json['updated_items'] as List<dynamic>).map<CatalogItem>((dynamic e) => CatalogItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      usedDecisionModelForTags: json['used_decision_model_for_tags'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'collection_name': collectionName,
+      'fields_filled': fieldsFilled,
+      'items_processed': itemsProcessed,
+      'model_used': modelUsed,
+      'provider_used': providerUsed,
+      'site_id': siteId,
+      'updated_items': updatedItems.map((CatalogItem e) => e.toJson()).toList(),
+      'used_decision_model_for_tags': usedDecisionModelForTags,
+    };
+  }
+
+  CatalogBatchGenerateResponse copyWith({
+    String? collectionName,
+    int? fieldsFilled,
+    int? itemsProcessed,
+    String? modelUsed,
+    String? providerUsed,
+    String? siteId,
+    List<CatalogItem>? updatedItems,
+    bool? usedDecisionModelForTags,
+  }) {
+    return CatalogBatchGenerateResponse(
+      collectionName: collectionName ?? this.collectionName,
+      fieldsFilled: fieldsFilled ?? this.fieldsFilled,
+      itemsProcessed: itemsProcessed ?? this.itemsProcessed,
+      modelUsed: modelUsed ?? this.modelUsed,
+      providerUsed: providerUsed ?? this.providerUsed,
+      siteId: siteId ?? this.siteId,
+      updatedItems: updatedItems ?? this.updatedItems,
+      usedDecisionModelForTags: usedDecisionModelForTags ?? this.usedDecisionModelForTags,
+    );
+  }
+}
+
 /// Flexible catalog card item requiring at least one populated field.
 class CatalogItem {
   const CatalogItem({
@@ -1255,6 +1449,53 @@ class CatalogItem {
       title: identical(title, _unset) ? this.title : title as String?,
       updatedAt: identical(updatedAt, _unset) ? this.updatedAt : updatedAt as DateTime?,
       url: identical(url, _unset) ? this.url : url as String?,
+    );
+  }
+}
+
+/// Control Plane listing of individual catalog items for a site or plan.
+class CatalogItemsListResponse {
+  const CatalogItemsListResponse({
+    required this.collectionName,
+    this.items = const <CatalogItem>[],
+    required this.siteId,
+    required this.total,
+  });
+
+  final String collectionName;
+  final List<CatalogItem> items;
+  final String siteId;
+  final int total;
+
+  factory CatalogItemsListResponse.fromJson(Map<String, dynamic> json) {
+    return CatalogItemsListResponse(
+      collectionName: json['collection_name'] as String,
+      items: json['items'] == null ? const <CatalogItem>[] : (json['items'] as List<dynamic>).map<CatalogItem>((dynamic e) => CatalogItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      siteId: json['site_id'] as String,
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'collection_name': collectionName,
+      'items': items.map((CatalogItem e) => e.toJson()).toList(),
+      'site_id': siteId,
+      'total': total,
+    };
+  }
+
+  CatalogItemsListResponse copyWith({
+    String? collectionName,
+    List<CatalogItem>? items,
+    String? siteId,
+    int? total,
+  }) {
+    return CatalogItemsListResponse(
+      collectionName: collectionName ?? this.collectionName,
+      items: items ?? this.items,
+      siteId: siteId ?? this.siteId,
+      total: total ?? this.total,
     );
   }
 }
@@ -1615,6 +1856,119 @@ class ContextSource {
       syncEnabled: syncEnabled ?? this.syncEnabled,
       title: identical(title, _unset) ? this.title : title as String?,
       uriOrRef: uriOrRef ?? this.uriOrRef,
+    );
+  }
+}
+
+/// Manual creation payload for a named custom style theme validated for WCAG AA.
+class CreateStyleRequest {
+  const CreateStyleRequest({
+    this.accentColor = '#10B981',
+    this.activeBgColor = '#2563EB',
+    this.activeTextColor = '#FFFFFF',
+    this.backgroundColor = '#0B0F19',
+    this.basePreset = StyleTheme.bento,
+    this.borderRadiusPx = 12,
+    this.description = '',
+    this.fontBody = 'Inter',
+    this.fontHeading = 'Inter',
+    this.mutedTextColor = '#94A3B8',
+    required this.name,
+    this.primaryColor = '#2563EB',
+    this.styleId,
+    this.surfaceColor = '#111827',
+    this.textColor = '#F8FAFC',
+  });
+
+  final String accentColor;
+  final String activeBgColor;
+  final String activeTextColor;
+  final String backgroundColor;
+  final StyleTheme basePreset;
+  final int borderRadiusPx;
+  final String description;
+  final String fontBody;
+  final String fontHeading;
+  final String mutedTextColor;
+  final String name;
+  final String primaryColor;
+  final String? styleId;
+  final String surfaceColor;
+  final String textColor;
+
+  factory CreateStyleRequest.fromJson(Map<String, dynamic> json) {
+    return CreateStyleRequest(
+      accentColor: json['accent_color'] as String? ?? '#10B981',
+      activeBgColor: json['active_bg_color'] as String? ?? '#2563EB',
+      activeTextColor: json['active_text_color'] as String? ?? '#FFFFFF',
+      backgroundColor: json['background_color'] as String? ?? '#0B0F19',
+      basePreset: json['base_preset'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['base_preset'] as String),
+      borderRadiusPx: (json['border_radius_px'] as num?)?.toInt() ?? 12,
+      description: json['description'] as String? ?? '',
+      fontBody: json['font_body'] as String? ?? 'Inter',
+      fontHeading: json['font_heading'] as String? ?? 'Inter',
+      mutedTextColor: json['muted_text_color'] as String? ?? '#94A3B8',
+      name: json['name'] as String,
+      primaryColor: json['primary_color'] as String? ?? '#2563EB',
+      styleId: json['style_id'] as String?,
+      surfaceColor: json['surface_color'] as String? ?? '#111827',
+      textColor: json['text_color'] as String? ?? '#F8FAFC',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'accent_color': accentColor,
+      'active_bg_color': activeBgColor,
+      'active_text_color': activeTextColor,
+      'background_color': backgroundColor,
+      'base_preset': basePreset.toJson(),
+      'border_radius_px': borderRadiusPx,
+      'description': description,
+      'font_body': fontBody,
+      'font_heading': fontHeading,
+      'muted_text_color': mutedTextColor,
+      'name': name,
+      'primary_color': primaryColor,
+      if (styleId case final v?) 'style_id': v,
+      'surface_color': surfaceColor,
+      'text_color': textColor,
+    };
+  }
+
+  CreateStyleRequest copyWith({
+    String? accentColor,
+    String? activeBgColor,
+    String? activeTextColor,
+    String? backgroundColor,
+    StyleTheme? basePreset,
+    int? borderRadiusPx,
+    String? description,
+    String? fontBody,
+    String? fontHeading,
+    String? mutedTextColor,
+    String? name,
+    String? primaryColor,
+    Object? styleId = _unset,
+    String? surfaceColor,
+    String? textColor,
+  }) {
+    return CreateStyleRequest(
+      accentColor: accentColor ?? this.accentColor,
+      activeBgColor: activeBgColor ?? this.activeBgColor,
+      activeTextColor: activeTextColor ?? this.activeTextColor,
+      backgroundColor: backgroundColor ?? this.backgroundColor,
+      basePreset: basePreset ?? this.basePreset,
+      borderRadiusPx: borderRadiusPx ?? this.borderRadiusPx,
+      description: description ?? this.description,
+      fontBody: fontBody ?? this.fontBody,
+      fontHeading: fontHeading ?? this.fontHeading,
+      mutedTextColor: mutedTextColor ?? this.mutedTextColor,
+      name: name ?? this.name,
+      primaryColor: primaryColor ?? this.primaryColor,
+      styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
+      surfaceColor: surfaceColor ?? this.surfaceColor,
+      textColor: textColor ?? this.textColor,
     );
   }
 }
@@ -2980,6 +3334,112 @@ class FirestoreCollectionSchema {
   }
 }
 
+/// AI-assisted custom style theme generation request with WCAG AA guarantee.
+class GenerateStyleRequest {
+  const GenerateStyleRequest({
+    this.basePreset = StyleTheme.bento,
+    this.connectionId,
+    required this.name,
+    required this.prompt,
+    this.saveImmediately = false,
+  });
+
+  final StyleTheme basePreset;
+  final String? connectionId;
+  final String name;
+  final String prompt;
+  final bool saveImmediately;
+
+  factory GenerateStyleRequest.fromJson(Map<String, dynamic> json) {
+    return GenerateStyleRequest(
+      basePreset: json['base_preset'] == null ? StyleTheme.bento : StyleTheme.fromJson(json['base_preset'] as String),
+      connectionId: json['connection_id'] as String?,
+      name: json['name'] as String,
+      prompt: json['prompt'] as String,
+      saveImmediately: json['save_immediately'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'base_preset': basePreset.toJson(),
+      if (connectionId case final v?) 'connection_id': v,
+      'name': name,
+      'prompt': prompt,
+      'save_immediately': saveImmediately,
+    };
+  }
+
+  GenerateStyleRequest copyWith({
+    StyleTheme? basePreset,
+    Object? connectionId = _unset,
+    String? name,
+    String? prompt,
+    bool? saveImmediately,
+  }) {
+    return GenerateStyleRequest(
+      basePreset: basePreset ?? this.basePreset,
+      connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
+      name: name ?? this.name,
+      prompt: prompt ?? this.prompt,
+      saveImmediately: saveImmediately ?? this.saveImmediately,
+    );
+  }
+}
+
+/// AI-generated custom style theme with computed WCAG AA contrast ratios.
+class GenerateStyleResponse {
+  const GenerateStyleResponse({
+    this.contrastRatios = const <String, dynamic>{},
+    this.repairAttempted = false,
+    this.saved = false,
+    required this.style,
+    this.wcagAaPassed = true,
+  });
+
+  final Map<String, dynamic> contrastRatios;
+  final bool repairAttempted;
+  final bool saved;
+  final CustomStyleTheme style;
+  final bool wcagAaPassed;
+
+  factory GenerateStyleResponse.fromJson(Map<String, dynamic> json) {
+    return GenerateStyleResponse(
+      contrastRatios: json['contrast_ratios'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['contrast_ratios'] as Map<dynamic, dynamic>),
+      repairAttempted: json['repair_attempted'] as bool? ?? false,
+      saved: json['saved'] as bool? ?? false,
+      style: CustomStyleTheme.fromJson(Map<String, dynamic>.from(json['style'] as Map<dynamic, dynamic>)),
+      wcagAaPassed: json['wcag_aa_passed'] as bool? ?? true,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'contrast_ratios': contrastRatios,
+      'repair_attempted': repairAttempted,
+      'saved': saved,
+      'style': style.toJson(),
+      'wcag_aa_passed': wcagAaPassed,
+    };
+  }
+
+  GenerateStyleResponse copyWith({
+    Map<String, dynamic>? contrastRatios,
+    bool? repairAttempted,
+    bool? saved,
+    CustomStyleTheme? style,
+    bool? wcagAaPassed,
+  }) {
+    return GenerateStyleResponse(
+      contrastRatios: contrastRatios ?? this.contrastRatios,
+      repairAttempted: repairAttempted ?? this.repairAttempted,
+      saved: saved ?? this.saved,
+      style: style ?? this.style,
+      wcagAaPassed: wcagAaPassed ?? this.wcagAaPassed,
+    );
+  }
+}
+
 /// Input payload for System 2 generative synthesis (Gemini / Vertex / Ollama / BYOK).
 class GenerativeSynthesisRequest {
   const GenerativeSynthesisRequest({
@@ -2988,6 +3448,7 @@ class GenerativeSynthesisRequest {
     this.connectionId,
     this.fallbackProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.ollamaLocal],
     this.maxOutputTokens = 1024,
+    this.mediaParts = const <MediaInputPart>[],
     this.modelName,
     this.modelTier = ModelTier.low,
     this.plane = InferencePlane.dataPlane,
@@ -3011,6 +3472,7 @@ class GenerativeSynthesisRequest {
   final String? connectionId;
   final List<GenerativeProvider> fallbackProviders;
   final int maxOutputTokens;
+  final List<MediaInputPart> mediaParts;
   final String? modelName;
   final ModelTier modelTier;
   final InferencePlane plane;
@@ -3035,6 +3497,7 @@ class GenerativeSynthesisRequest {
       connectionId: json['connection_id'] as String?,
       fallbackProviders: json['fallback_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.ollamaLocal] : (json['fallback_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
+      mediaParts: json['media_parts'] == null ? const <MediaInputPart>[] : (json['media_parts'] as List<dynamic>).map<MediaInputPart>((dynamic e) => MediaInputPart.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       modelName: json['model_name'] as String?,
       modelTier: json['model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['model_tier'] as String),
       plane: json['plane'] == null ? InferencePlane.dataPlane : InferencePlane.fromJson(json['plane'] as String),
@@ -3061,6 +3524,7 @@ class GenerativeSynthesisRequest {
       if (connectionId case final v?) 'connection_id': v,
       'fallback_providers': fallbackProviders.map((GenerativeProvider e) => e.toJson()).toList(),
       'max_output_tokens': maxOutputTokens,
+      'media_parts': mediaParts.map((MediaInputPart e) => e.toJson()).toList(),
       if (modelName case final v?) 'model_name': v,
       'model_tier': modelTier.toJson(),
       'plane': plane.toJson(),
@@ -3086,6 +3550,7 @@ class GenerativeSynthesisRequest {
     Object? connectionId = _unset,
     List<GenerativeProvider>? fallbackProviders,
     int? maxOutputTokens,
+    List<MediaInputPart>? mediaParts,
     Object? modelName = _unset,
     ModelTier? modelTier,
     InferencePlane? plane,
@@ -3109,6 +3574,7 @@ class GenerativeSynthesisRequest {
       connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       fallbackProviders: fallbackProviders ?? this.fallbackProviders,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
+      mediaParts: mediaParts ?? this.mediaParts,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       modelTier: modelTier ?? this.modelTier,
       plane: plane ?? this.plane,
@@ -3242,6 +3708,53 @@ class HTTPValidationError {
   }) {
     return HTTPValidationError(
       detail: detail ?? this.detail,
+    );
+  }
+}
+
+/// Metadata descriptor for a modular Harness v3 skill.
+class HarnessSkillDescriptor {
+  const HarnessSkillDescriptor({
+    required this.description,
+    required this.skillId,
+    required this.title,
+    required this.version,
+  });
+
+  final String description;
+  final HarnessSkillId skillId;
+  final String title;
+  final String version;
+
+  factory HarnessSkillDescriptor.fromJson(Map<String, dynamic> json) {
+    return HarnessSkillDescriptor(
+      description: json['description'] as String,
+      skillId: HarnessSkillId.fromJson(json['skill_id'] as String),
+      title: json['title'] as String,
+      version: json['version'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'description': description,
+      'skill_id': skillId.toJson(),
+      'title': title,
+      'version': version,
+    };
+  }
+
+  HarnessSkillDescriptor copyWith({
+    String? description,
+    HarnessSkillId? skillId,
+    String? title,
+    String? version,
+  }) {
+    return HarnessSkillDescriptor(
+      description: description ?? this.description,
+      skillId: skillId ?? this.skillId,
+      title: title ?? this.title,
+      version: version ?? this.version,
     );
   }
 }
@@ -3673,6 +4186,41 @@ class ListSitesResponse {
   }
 }
 
+/// Global catalog of built-in and custom WCAG-validated styles.
+class ListStylesResponse {
+  const ListStylesResponse({
+    this.styles = const <CustomStyleTheme>[],
+    required this.total,
+  });
+
+  final List<CustomStyleTheme> styles;
+  final int total;
+
+  factory ListStylesResponse.fromJson(Map<String, dynamic> json) {
+    return ListStylesResponse(
+      styles: json['styles'] == null ? const <CustomStyleTheme>[] : (json['styles'] as List<dynamic>).map<CustomStyleTheme>((dynamic e) => CustomStyleTheme.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'styles': styles.map((CustomStyleTheme e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  ListStylesResponse copyWith({
+    List<CustomStyleTheme>? styles,
+    int? total,
+  }) {
+    return ListStylesResponse(
+      styles: styles ?? this.styles,
+      total: total ?? this.total,
+    );
+  }
+}
+
 /// Reference to an image or video uploaded directly to GCS via Signed URL.
 class MediaAssetRef {
   const MediaAssetRef({
@@ -3734,6 +4282,53 @@ class MediaAssetRef {
       gcsObjectPath: gcsObjectPath ?? this.gcsObjectPath,
       mimeType: mimeType ?? this.mimeType,
       sizeBytes: sizeBytes ?? this.sizeBytes,
+    );
+  }
+}
+
+/// Multimodal media input attachment passed to capable Creation/Vision LLMs.
+class MediaInputPart {
+  const MediaInputPart({
+    this.dataBase64,
+    this.fileUri,
+    this.label,
+    required this.mimeType,
+  });
+
+  final String? dataBase64;
+  final String? fileUri;
+  final String? label;
+  final String mimeType;
+
+  factory MediaInputPart.fromJson(Map<String, dynamic> json) {
+    return MediaInputPart(
+      dataBase64: json['data_base64'] as String?,
+      fileUri: json['file_uri'] as String?,
+      label: json['label'] as String?,
+      mimeType: json['mime_type'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (dataBase64 case final v?) 'data_base64': v,
+      if (fileUri case final v?) 'file_uri': v,
+      if (label case final v?) 'label': v,
+      'mime_type': mimeType,
+    };
+  }
+
+  MediaInputPart copyWith({
+    Object? dataBase64 = _unset,
+    Object? fileUri = _unset,
+    Object? label = _unset,
+    String? mimeType,
+  }) {
+    return MediaInputPart(
+      dataBase64: identical(dataBase64, _unset) ? this.dataBase64 : dataBase64 as String?,
+      fileUri: identical(fileUri, _unset) ? this.fileUri : fileUri as String?,
+      label: identical(label, _unset) ? this.label : label as String?,
+      mimeType: mimeType ?? this.mimeType,
     );
   }
 }
@@ -5040,6 +5635,47 @@ class SiteBlueprint {
   }
 }
 
+/// Unified global context sources for a planned or published site.
+class SiteSourcesResponse {
+  const SiteSourcesResponse({
+    required this.siteId,
+    this.sources = const <ContextSource>[],
+    required this.total,
+  });
+
+  final String siteId;
+  final List<ContextSource> sources;
+  final int total;
+
+  factory SiteSourcesResponse.fromJson(Map<String, dynamic> json) {
+    return SiteSourcesResponse(
+      siteId: json['site_id'] as String,
+      sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'site_id': siteId,
+      'sources': sources.map((ContextSource e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  SiteSourcesResponse copyWith({
+    String? siteId,
+    List<ContextSource>? sources,
+    int? total,
+  }) {
+    return SiteSourcesResponse(
+      siteId: siteId ?? this.siteId,
+      sources: sources ?? this.sources,
+      total: total ?? this.total,
+    );
+  }
+}
+
 /// Published, immutable site specification consumed by Astro + React and ZIP exporter.
 class SiteSpec {
   const SiteSpec({
@@ -5453,27 +6089,39 @@ class SyncSiteRequest {
 /// Result of conditional ETag / SHA-256 synchronization.
 class SyncSiteResponse {
   const SyncSiteResponse({
+    this.catalogItemsPreservedManual = 0,
+    this.catalogItemsUpdated = 0,
     required this.checkedSources,
     required this.embeddingsRecomputed,
+    this.newSpecVersion,
     required this.siteId,
     required this.skippedUnchanged,
+    this.specRefreshed = false,
     required this.syncedAt,
     required this.updatedSources,
   });
 
+  final int catalogItemsPreservedManual;
+  final int catalogItemsUpdated;
   final int checkedSources;
   final int embeddingsRecomputed;
+  final int? newSpecVersion;
   final String siteId;
   final int skippedUnchanged;
+  final bool specRefreshed;
   final DateTime syncedAt;
   final int updatedSources;
 
   factory SyncSiteResponse.fromJson(Map<String, dynamic> json) {
     return SyncSiteResponse(
+      catalogItemsPreservedManual: (json['catalog_items_preserved_manual'] as num?)?.toInt() ?? 0,
+      catalogItemsUpdated: (json['catalog_items_updated'] as num?)?.toInt() ?? 0,
       checkedSources: (json['checked_sources'] as num).toInt(),
       embeddingsRecomputed: (json['embeddings_recomputed'] as num).toInt(),
+      newSpecVersion: (json['new_spec_version'] as num?)?.toInt(),
       siteId: json['site_id'] as String,
       skippedUnchanged: (json['skipped_unchanged'] as num).toInt(),
+      specRefreshed: json['spec_refreshed'] as bool? ?? false,
       syncedAt: DateTime.parse(json['synced_at'] as String),
       updatedSources: (json['updated_sources'] as num).toInt(),
     );
@@ -5481,30 +6129,71 @@ class SyncSiteResponse {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'catalog_items_preserved_manual': catalogItemsPreservedManual,
+      'catalog_items_updated': catalogItemsUpdated,
       'checked_sources': checkedSources,
       'embeddings_recomputed': embeddingsRecomputed,
+      if (newSpecVersion case final v?) 'new_spec_version': v,
       'site_id': siteId,
       'skipped_unchanged': skippedUnchanged,
+      'spec_refreshed': specRefreshed,
       'synced_at': syncedAt.toUtc().toIso8601String(),
       'updated_sources': updatedSources,
     };
   }
 
   SyncSiteResponse copyWith({
+    int? catalogItemsPreservedManual,
+    int? catalogItemsUpdated,
     int? checkedSources,
     int? embeddingsRecomputed,
+    Object? newSpecVersion = _unset,
     String? siteId,
     int? skippedUnchanged,
+    bool? specRefreshed,
     DateTime? syncedAt,
     int? updatedSources,
   }) {
     return SyncSiteResponse(
+      catalogItemsPreservedManual: catalogItemsPreservedManual ?? this.catalogItemsPreservedManual,
+      catalogItemsUpdated: catalogItemsUpdated ?? this.catalogItemsUpdated,
       checkedSources: checkedSources ?? this.checkedSources,
       embeddingsRecomputed: embeddingsRecomputed ?? this.embeddingsRecomputed,
+      newSpecVersion: identical(newSpecVersion, _unset) ? this.newSpecVersion : newSpecVersion as int?,
       siteId: siteId ?? this.siteId,
       skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
+      specRefreshed: specRefreshed ?? this.specRefreshed,
       syncedAt: syncedAt ?? this.syncedAt,
       updatedSources: updatedSources ?? this.updatedSources,
+    );
+  }
+}
+
+/// Replace or reorder the unified global context sources of a site.
+class UpdateSiteSourcesRequest {
+  const UpdateSiteSourcesRequest({
+    this.sources = const <ContextSource>[],
+  });
+
+  final List<ContextSource> sources;
+
+  factory UpdateSiteSourcesRequest.fromJson(Map<String, dynamic> json) {
+    return UpdateSiteSourcesRequest(
+      sources: json['sources'] == null ? const <ContextSource>[] : (json['sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'sources': sources.map((ContextSource e) => e.toJson()).toList(),
+    };
+  }
+
+  UpdateSiteSourcesRequest copyWith({
+    List<ContextSource>? sources,
+  }) {
+    return UpdateSiteSourcesRequest(
+      sources: sources ?? this.sources,
     );
   }
 }
@@ -5546,6 +6235,83 @@ class UpdateSiteStateRequest {
       isRootPortfolio: identical(isRootPortfolio, _unset) ? this.isRootPortfolio : isRootPortfolio as bool?,
       maintenanceMode: identical(maintenanceMode, _unset) ? this.maintenanceMode : maintenanceMode as bool?,
       showThemeSelector: identical(showThemeSelector, _unset) ? this.showThemeSelector : showThemeSelector as bool?,
+    );
+  }
+}
+
+/// Create or update an individual catalog item (requires >= 1 populated field).
+class UpsertCatalogItemRequest {
+  const UpsertCatalogItemRequest({
+    this.attributes = const <String, dynamic>{},
+    this.collectionName = 'catalog',
+    this.description,
+    this.manuallyEdited = true,
+    this.mediaAssetIds = const <String>[],
+    this.summary,
+    this.tags = const <String>[],
+    this.title,
+    this.url,
+  });
+
+  final Map<String, dynamic> attributes;
+  final String collectionName;
+  final String? description;
+  final bool manuallyEdited;
+  final List<String> mediaAssetIds;
+  final String? summary;
+  final List<String> tags;
+  final String? title;
+  final String? url;
+
+  factory UpsertCatalogItemRequest.fromJson(Map<String, dynamic> json) {
+    return UpsertCatalogItemRequest(
+      attributes: json['attributes'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['attributes'] as Map<dynamic, dynamic>),
+      collectionName: json['collection_name'] as String? ?? 'catalog',
+      description: json['description'] as String?,
+      manuallyEdited: json['manually_edited'] as bool? ?? true,
+      mediaAssetIds: json['media_asset_ids'] == null ? const <String>[] : (json['media_asset_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      summary: json['summary'] as String?,
+      tags: json['tags'] == null ? const <String>[] : (json['tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      title: json['title'] as String?,
+      url: json['url'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'attributes': attributes,
+      'collection_name': collectionName,
+      if (description case final v?) 'description': v,
+      'manually_edited': manuallyEdited,
+      'media_asset_ids': mediaAssetIds,
+      if (summary case final v?) 'summary': v,
+      'tags': tags,
+      if (title case final v?) 'title': v,
+      if (url case final v?) 'url': v,
+    };
+  }
+
+  UpsertCatalogItemRequest copyWith({
+    Map<String, dynamic>? attributes,
+    String? collectionName,
+    Object? description = _unset,
+    bool? manuallyEdited,
+    List<String>? mediaAssetIds,
+    Object? summary = _unset,
+    List<String>? tags,
+    Object? title = _unset,
+    Object? url = _unset,
+  }) {
+    return UpsertCatalogItemRequest(
+      attributes: attributes ?? this.attributes,
+      collectionName: collectionName ?? this.collectionName,
+      description: identical(description, _unset) ? this.description : description as String?,
+      manuallyEdited: manuallyEdited ?? this.manuallyEdited,
+      mediaAssetIds: mediaAssetIds ?? this.mediaAssetIds,
+      summary: identical(summary, _unset) ? this.summary : summary as String?,
+      tags: tags ?? this.tags,
+      title: identical(title, _unset) ? this.title : title as String?,
+      url: identical(url, _unset) ? this.url : url as String?,
     );
   }
 }

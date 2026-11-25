@@ -7,11 +7,13 @@ from pydantic import Field, field_validator, model_validator
 
 from app.schemas.blueprint import CatalogItem, ContextSource, SiteBlueprint
 from app.schemas.common import (
+    CatalogGeneratableField,
     ComparisonWinner,
     ConnectionRole,
     DecisionProvider,
     DeploymentTarget,
     GenerativeProvider,
+    HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
     LocaleCode,
@@ -268,6 +270,8 @@ class BuildSiteResponse(StrictBaseModel):
     collections_provisioned: list[str]
     rag_indexes_configured: list[str]
     telegram_notified: bool = Field(default=False)
+    validation_warnings: list[str] = Field(default_factory=list)
+    repair_attempts: int = Field(default=0, ge=0)
 
 
 class SyncSiteRequest(StrictBaseModel):
@@ -285,6 +289,10 @@ class SyncSiteResponse(StrictBaseModel):
     updated_sources: int = Field(..., ge=0)
     skipped_unchanged: int = Field(..., ge=0)
     embeddings_recomputed: int = Field(..., ge=0)
+    catalog_items_updated: int = Field(default=0, ge=0)
+    catalog_items_preserved_manual: int = Field(default=0, ge=0)
+    spec_refreshed: bool = Field(default=False)
+    new_spec_version: int | None = Field(default=None, ge=1)
     synced_at: datetime
 
 
@@ -642,4 +650,149 @@ class VisitorAIActionResponse(StrictBaseModel):
     latex_source: str | None = None
     generated_text: str | None = None
     records: list[dict[str, Any]] | None = None
+
+
+class UpsertCatalogItemRequest(StrictBaseModel):
+    """Create or update an individual catalog item (requires >= 1 populated field)."""
+
+    collection_name: str = Field(
+        default="catalog",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z][a-z0-9_]*$",
+    )
+    title: str | None = Field(default=None, max_length=256)
+    summary: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(default=None, max_length=10000)
+    url: str | None = Field(default=None, max_length=2048)
+    tags: list[str] = Field(default_factory=list)
+    media_asset_ids: list[str] = Field(default_factory=list)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    manually_edited: bool = Field(default=True)
+
+    @model_validator(mode="after")
+    def validate_at_least_one_field(self) -> "UpsertCatalogItemRequest":
+        """Ensure at least one descriptive, tag, media, URL, or attribute field is populated."""
+        has_scalar = any(
+            isinstance(val, str) and bool(val.strip())
+            for val in (self.title, self.summary, self.description, self.url)
+        )
+        has_tags = any(isinstance(tag, str) and bool(tag.strip()) for tag in self.tags)
+        has_media = any(
+            isinstance(asset_id, str) and bool(asset_id.strip())
+            for asset_id in self.media_asset_ids
+        )
+        has_attrs = bool(self.attributes)
+        if not (has_scalar or has_tags or has_media or has_attrs):
+            raise ValueError("Catalog item request must have at least one populated field.")
+        return self
+
+
+class CatalogItemsListResponse(StrictBaseModel):
+    """Control Plane listing of individual catalog items for a site or plan."""
+
+    site_id: str
+    collection_name: str
+    items: list[CatalogItem] = Field(default_factory=list)
+    total: int = Field(..., ge=0)
+
+
+class CatalogBatchGenerateRequest(StrictBaseModel):
+    """Batch AI enrichment request targeting selected columns of catalog items."""
+
+    collection_name: str | None = Field(default=None, max_length=64)
+    item_ids: list[str] = Field(default_factory=list)
+    target_columns: list[CatalogGeneratableField] = Field(..., min_length=1)
+    only_empty_fields: bool = Field(default=True)
+    allowed_tags: list[str] = Field(default_factory=list)
+    instructions: str = Field(default="", max_length=2000)
+    locale: LocaleCode = Field(default=LocaleCode.ES)
+
+
+class CatalogBatchGenerateResponse(StrictBaseModel):
+    """Result of multimodal + System 1 batch catalog column enrichment."""
+
+    site_id: str
+    collection_name: str
+    updated_items: list[CatalogItem] = Field(default_factory=list)
+    items_processed: int = Field(..., ge=0)
+    fields_filled: int = Field(..., ge=0)
+    used_decision_model_for_tags: bool = Field(default=False)
+    provider_used: str
+    model_used: str
+
+
+class ListStylesResponse(StrictBaseModel):
+    """Global catalog of built-in and custom WCAG-validated styles."""
+
+    styles: list[CustomStyleTheme] = Field(default_factory=list)
+    total: int = Field(..., ge=0)
+
+
+class CreateStyleRequest(StrictBaseModel):
+    """Manual creation payload for a named custom style theme validated for WCAG AA."""
+
+    style_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[a-z0-9][a-z0-9_-]*$",
+    )
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    base_preset: StyleTheme = Field(default=StyleTheme.BENTO)
+    primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
+    background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")
+    surface_color: str = Field(default="#111827", pattern=r"^#[0-9A-Fa-f]{6}$")
+    text_color: str = Field(default="#F8FAFC", pattern=r"^#[0-9A-Fa-f]{6}$")
+    muted_text_color: str = Field(default="#94A3B8", pattern=r"^#[0-9A-Fa-f]{6}$")
+    active_bg_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
+    active_text_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    font_heading: str = Field(default="Inter", max_length=128)
+    font_body: str = Field(default="Inter", max_length=128)
+    border_radius_px: int = Field(default=12, ge=0, le=32)
+
+
+class GenerateStyleRequest(StrictBaseModel):
+    """AI-assisted custom style theme generation request with WCAG AA guarantee."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    base_preset: StyleTheme = Field(default=StyleTheme.BENTO)
+    connection_id: str | None = Field(default=None, max_length=128)
+    save_immediately: bool = Field(default=False)
+
+
+class GenerateStyleResponse(StrictBaseModel):
+    """AI-generated custom style theme with computed WCAG AA contrast ratios."""
+
+    style: CustomStyleTheme
+    contrast_ratios: dict[str, float] = Field(default_factory=dict)
+    wcag_aa_passed: bool = Field(default=True)
+    repair_attempted: bool = Field(default=False)
+    saved: bool = Field(default=False)
+
+
+class SiteSourcesResponse(StrictBaseModel):
+    """Unified global context sources for a planned or published site."""
+
+    site_id: str
+    sources: list[ContextSource] = Field(default_factory=list)
+    total: int = Field(..., ge=0)
+
+
+class UpdateSiteSourcesRequest(StrictBaseModel):
+    """Replace or reorder the unified global context sources of a site."""
+
+    sources: list[ContextSource] = Field(default_factory=list)
+
+
+class HarnessSkillDescriptor(StrictBaseModel):
+    """Metadata descriptor for a modular Harness v3 skill."""
+
+    skill_id: HarnessSkillId
+    title: str
+    version: str
+    description: str
 

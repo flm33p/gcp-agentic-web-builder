@@ -26,6 +26,9 @@ from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     BuildSiteRequest,
     BuildSiteResponse,
+    CatalogBatchGenerateRequest,
+    CatalogBatchGenerateResponse,
+    CatalogItemsListResponse,
     CollectionQueryResponse,
     DeleteResourceResponse,
     DuplicatePlanRequest,
@@ -33,13 +36,17 @@ from app.schemas.api import (
     ListSitesResponse,
     PlanSummary,
     ResolveSiteResponse,
+    SiteSourcesResponse,
     SiteStateUpdateResponse,
     SiteSummary,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteSourcesRequest,
     UpdateSiteStateRequest,
+    UpsertCatalogItemRequest,
 )
 from app.schemas.blueprint import (
+    CatalogItem,
     ContextSource,
     SectionBlueprint,
     SiteBlueprint,
@@ -77,15 +84,23 @@ from app.schemas.site_spec import (
 )
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.harness_engine import HarnessOrchestrator, unify_blueprint_sources
+from app.services.harness_validator import (
+    canonical_slot_for_section,
+    sanitize_public_copy,
+    validate_site_spec_deterministic,
+)
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
 from app.services.readiness import check_connection_ready, check_generative_provider_ready
 from app.services.telegram_service import TelegramNotifier
 
 if TYPE_CHECKING:
+    from app.services.media_service import MediaService
     from app.services.secret_vault_service import (
         ResolvedConnectionCredentials,
         SecretVaultService,
     )
+    from app.services.style_service import StyleService
 
 logger = logging.getLogger(__name__)
 
@@ -523,6 +538,9 @@ class SiteService:
         firestore: FirestoreRepository | None = None,
         ingestion_service: IngestionService | None = None,
         vault_service: SecretVaultService | None = None,
+        style_service: StyleService | None = None,
+        media_service: MediaService | None = None,
+        harness_orchestrator: HarnessOrchestrator | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
@@ -531,6 +549,14 @@ class SiteService:
         self.firestore = firestore or FirestoreRepository(settings)
         self.ingestion_service = ingestion_service or IngestionService(settings)
         self.vault_service = vault_service
+        self.style_service = style_service
+        self.media_service = media_service
+        self.harness = harness_orchestrator or HarnessOrchestrator(
+            settings,
+            gateway,
+            media_service=media_service,
+            vault_service=vault_service,
+        )
 
     def _ingest_site_document(self, doc: dict[str, Any]) -> str | None:
         site_id = doc.get("site_id")
@@ -1267,7 +1293,7 @@ class SiteService:
 
     @staticmethod
     def _extract_media_catalogue(bp: SiteBlueprint) -> list[MediaAssetRef]:
-        """Convert uploaded MEDIA_ASSET ContextSources into SiteSpec MediaAssetRefs."""
+        """Convert uploaded MEDIA_ASSET ContextSources into renewable SiteSpec MediaAssetRefs."""
         assets: list[MediaAssetRef] = []
         for src in bp.sources:
             if src.source_type != SourceType.MEDIA_ASSET:
@@ -1292,7 +1318,7 @@ class SiteService:
                 MediaAssetRef(
                     asset_id=src.source_id,
                     gcs_object_path=gcs_path,
-                    cdn_url=src.uri_or_ref,
+                    cdn_url=f"/api/sites/{bp.site_id}/media/{src.source_id}",
                     mime_type=mime,
                     size_bytes=size_bytes,
                     alt_text_es=alt_es,
@@ -1300,6 +1326,25 @@ class SiteService:
                 )
             )
         return assets
+
+    async def resolve_media_asset(self, site_id: str, asset_id: str) -> MediaAssetRef:
+        """Resolve a site's MediaAssetRef for renewable Signed GET V4 proxy delivery."""
+        spec = self.registry.specs.get(site_id)
+        if spec is None and self.firestore.is_remote_enabled():
+            await self._hydrate_site_from_firestore(site_id)
+            spec = self.registry.specs.get(site_id)
+        if spec is not None:
+            for asset in spec.media_catalogue:
+                if asset.asset_id == asset_id:
+                    return asset
+        bp = self.registry.blueprints.get(site_id)
+        if bp is not None:
+            for asset in self._extract_media_catalogue(bp):
+                if asset.asset_id == asset_id:
+                    return asset
+        raise ResourceNotFoundError(
+            f"Media asset '{asset_id}' not found for site '{site_id}'."
+        )
 
     @staticmethod
     def _sanitize_sandbox_html(raw_html: str) -> str:
@@ -1466,8 +1511,6 @@ class SiteService:
             for src, res in extracted_docs
             if res.cleaned_markdown.strip()
         )
-        if not doc_snippets.strip():
-            return []
         fields_spec = [
             {
                 "name": f.name,
@@ -1476,54 +1519,14 @@ class SiteService:
             }
             for f in target_col_schema.fields
         ]
-        prompt = (
-            f"Extract structured catalog items for Firestore collection '{target_col_schema.collection_name}'. "
-            "Return ONLY valid JSON: "
-            '{"items": [{"id": "slug-1", "title": "...", "summary": "...", "tags": ["tag1"]}]}\n'
-            f"Collection purpose: {target_col_schema.purpose}\n"
-            f"Fields: {json.dumps(fields_spec, ensure_ascii=False)}\n"
-            f"Source content:\n"
-            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_sources', doc_snippets[:5000])}"
+        return await self.harness.run_catalog_structuring_worker(
+            bp,
+            collection_name=target_col_schema.collection_name,
+            collection_purpose=target_col_schema.purpose,
+            fields_spec=fields_spec,
+            doc_snippets=doc_snippets,
+            invoke_json=self._try_creation_llm_json,
         )
-        data = await self._try_creation_llm_json(
-            site_id=bp.site_id,
-            widget_id="build-structure-items",
-            system_instruction="Extract accurate structured records from provided sources. Output strict JSON only.",
-            prompt=prompt,
-            max_output_tokens=2048,
-            connection_id=bp.creation_connection_id,
-        )
-        raw_items = data.get("items") if isinstance(data, dict) else None
-        if not isinstance(raw_items, list):
-            return []
-
-        structured: list[dict[str, Any]] = []
-        for idx, entry in enumerate(raw_items[:25]):
-            if not isinstance(entry, dict):
-                continue
-            title = str(entry.get("title") or entry.get("name") or "").strip()
-            if not title:
-                continue
-            item_id = re.sub(
-                r"[^a-zA-Z0-9_-]+",
-                "-",
-                str(entry.get("id") or f"item-{idx + 1}").strip().lower(),
-            ).strip("-")[:80] or f"item-{idx + 1}"
-            tags_raw = entry.get("tags")
-            tags = (
-                [str(t).strip() for t in tags_raw if str(t).strip()][:10]
-                if isinstance(tags_raw, list)
-                else []
-            )
-            normalized_item: dict[str, Any] = {
-                **entry,
-                "id": item_id,
-                "title": title[:200],
-                "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
-                "tags": tags,
-            }
-            structured.append(normalized_item)
-        return structured
 
     async def _synthesize_evaluator_criteria(
         self,
@@ -1632,8 +1635,10 @@ class SiteService:
         return fallback_html
 
     async def build_site(self, body: BuildSiteRequest) -> BuildSiteResponse:
-        """Validate blueprint, run AI enrichment, provision collections, index RAG, and publish SiteSpec."""
-        bp = body.blueprint
+        """Validate blueprint, run 6-layer Harness workers & deterministic validator, and publish SiteSpec."""
+        raw_bp = body.blueprint
+        unified_sources = unify_blueprint_sources(raw_bp)
+        bp = raw_bp.model_copy(update={"sources": unified_sources})
         if bp.site_id not in self.registry.specs and self.firestore.is_remote_enabled():
             await self._hydrate_site_from_firestore(bp.site_id)
 
@@ -1644,7 +1649,23 @@ class SiteService:
         collection_names = [c.collection_name for c in bp.collections]
         self.registry.ensure_site_collections(bp.site_id, collection_names)
 
-        # 1. Extract context sources upfront for RAG, collections, and AI enrichment
+        # 0. Seed manually curated CatalogItems from SiteBlueprint into Firestore & registry
+        for cat_item in bp.catalog_items:
+            col_target = cat_item.collection_name
+            if col_target not in collection_names and collection_names:
+                col_target = collection_names[0]
+            self.registry.collections.setdefault(bp.site_id, {}).setdefault(col_target, [])
+            rec = self._catalog_item_to_record(
+                cat_item.model_copy(update={"collection_name": col_target})
+            )
+            self._upsert_in_memory_collection_record(bp.site_id, col_target, rec)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{bp.site_id}/collections/{col_target}/{cat_item.item_id}",
+                    rec,
+                )
+
+        # 1. Extract unified global context sources upfront for RAG, collections, and AI enrichment
         overview_text = (
             f"{bp.site_title} ({bp.subdomain}): {bp.site_description}. {bp.planner_rationale}"
         )
@@ -1693,7 +1714,7 @@ class SiteService:
             if src.source_type != SourceType.MEDIA_ASSET:
                 extracted_non_media.append((src, extracted))
 
-        # 2. Creation LLM Phase A: Structure catalog items when sources had no pre-structured records
+        # 2. Worker 1 (Catalog): Structure catalog items when sources had no pre-structured records
         if (
             bp.collections
             and extracted_non_media
@@ -1707,12 +1728,15 @@ class SiteService:
                 site_cols = self.registry.collections.setdefault(bp.site_id, {})
                 existing_items = site_cols.setdefault(target_col_schema.collection_name, [])
                 by_id = {
-                    str(it.get("id") or it.get("title") or ""): it
+                    str(it.get("id") or it.get("item_id") or it.get("title") or ""): it
                     for it in existing_items
-                    if it.get("id") or it.get("title")
+                    if it.get("id") or it.get("item_id") or it.get("title")
                 }
                 for item in ai_items:
                     item_id = str(item["id"])
+                    existing_rec = by_id.get(item_id)
+                    if existing_rec and existing_rec.get("manually_edited"):
+                        continue
                     by_id[item_id] = item
                     if self.firestore.is_remote_enabled():
                         await self.firestore.upsert_document(
@@ -1721,55 +1745,106 @@ class SiteService:
                         )
                 site_cols[target_col_schema.collection_name] = list(by_id.values())
 
-        # 3. Creation LLM Phase B: Synthesize Decision Evaluator criteria from purpose + reference files
+        # 3. Worker 2 (Evaluator) & Worker 4 (LaTeX RAG): Enrich bindings via Skills + 1x repair
+        total_repair_attempts = 0
+        validation_warnings: list[str] = []
         bindings_by_id = {b.binding_id: b for b in bp.inference_bindings}
-        for sec in active_sections:
+        updated_sections_bp: list[SectionBlueprint] = []
+
+        for sec in bp.sections:
+            if not sec.enabled and sec not in active_sections:
+                updated_sections_bp.append(sec)
+                continue
+
+            new_widgets: list[WidgetBlueprint] = []
             for w in sec.widgets:
+                binding = bindings_by_id.get(w.binding_id)
                 if (
                     sec.section_type == PlannedSectionType.DECISION_EVALUATOR
                     or w.engine_type == InferenceEngineType.DECISION_MODEL
-                ):
-                    binding = bindings_by_id.get(w.binding_id)
-                    if binding is None:
-                        continue
-                    ref_sources = [*sec.reference_sources, *w.reference_sources]
+                ) and binding is not None:
+                    scoped_global = [
+                        s
+                        for s in bp.sources
+                        if s.source_type != SourceType.MEDIA_ASSET
+                        and (not s.applies_to_sections or sec.section_id in s.applies_to_sections)
+                    ]
+                    seen_ref_ids: set[str] = set()
+                    ref_sources: list[ContextSource] = []
+                    for candidate_src in [*sec.reference_sources, *w.reference_sources, *scoped_global]:
+                        if candidate_src.source_id not in seen_ref_ids:
+                            seen_ref_ids.add(candidate_src.source_id)
+                            ref_sources.append(candidate_src)
+
                     purpose_text = (
                         w.purpose_instructions
                         or sec.purpose_instructions
                         or binding.system_instructions
                         or bp.site_description
                     ).strip()
-                    if not (purpose_text or ref_sources):
-                        continue
-
-                    ref_texts: list[str] = []
-                    for r_src in ref_sources:
-                        r_ext = await self.ingestion_service.extract_source(r_src)
-                        if r_ext.cleaned_markdown.strip():
-                            ref_texts.append(
-                                f"### {r_src.title or r_src.source_id}\n{r_ext.cleaned_markdown}"
-                            )
-                    synthesized_qs = await self._synthesize_evaluator_criteria(
-                        bp,
-                        purpose_text=purpose_text,
-                        reference_docs_text="\n\n".join(ref_texts),
-                    )
-                    if synthesized_qs:
+                    if purpose_text or ref_sources:
+                        ref_texts: list[str] = []
+                        for r_src in ref_sources:
+                            r_ext = await self.ingestion_service.extract_source(r_src)
+                            if r_ext.cleaned_markdown.strip():
+                                ref_texts.append(
+                                    f"### {r_src.title or r_src.source_id}\n{r_ext.cleaned_markdown}"
+                                )
+                        eval_res = await self.harness.run_evaluator_worker(
+                            bp,
+                            purpose_text=purpose_text,
+                            reference_docs_text="\n\n".join(ref_texts),
+                            existing_schema=w.evaluator_input_schema or binding.evaluator_input_schema,
+                            invoke_json=self._try_creation_llm_json,
+                        )
+                        total_repair_attempts += eval_res.repair_attempts
+                        validation_warnings.extend(eval_res.warnings)
+                        effective_qs = eval_res.decision_questions or binding.decision_questions
+                        effective_schema = (
+                            eval_res.evaluator_input_schema
+                            or w.evaluator_input_schema
+                            or binding.evaluator_input_schema
+                        )
                         bindings_by_id[binding.binding_id] = binding.model_copy(
                             update={
-                                "decision_questions": synthesized_qs,
+                                "decision_questions": effective_qs,
+                                "evaluator_input_schema": effective_schema,
                                 "system_instructions": purpose_text[:4000] or binding.system_instructions,
                             }
                         )
+                        if effective_schema is not None:
+                            w = w.model_copy(update={"evaluator_input_schema": effective_schema})
+                elif (
+                    w.engine_type == InferenceEngineType.GENERATIVE_RAG
+                    and binding is not None
+                    and (w.latex_pdf_mode or binding.latex_pdf_mode)
+                ):
+                    bindings_by_id[binding.binding_id] = binding.model_copy(
+                        update={
+                            "latex_pdf_mode": True,
+                            "system_instructions": self.harness.build_rag_system_instruction(
+                                binding.system_instructions or w.purpose_instructions,
+                                latex_pdf_mode=True,
+                            )[:4000],
+                        }
+                    )
+                new_widgets.append(w)
 
+            updated_sections_bp.append(sec.model_copy(update={"widgets": new_widgets}))
+
+        bp = bp.model_copy(update={"sections": updated_sections_bp})
+        active_sections = [sec for sec in bp.sections if sec.enabled] or list(bp.sections)
         updated_bindings = [
             bindings_by_id.get(b.binding_id, b) for b in bp.inference_bindings
         ]
 
-        # 4. Creation LLM Phase C: Generate bilingual ES/EN copy & localized section titles
+        # 4. Worker 4 (Editorial): Bilingual ES/EN copy free of internal technical noise
         corpus_excerpt = "\n".join(str(c["text"]) for c in chunks_to_index[:6])
-        bilingual_copy = await self._generate_bilingual_copy(
-            bp, active_sections, corpus_excerpt
+        bilingual_copy = await self.harness.run_editorial_worker(
+            bp,
+            active_sections=active_sections,
+            corpus_excerpt=corpus_excerpt,
+            invoke_json=self._try_creation_llm_json,
         )
         raw_i18n = (
             bilingual_copy.get("i18n")
@@ -1785,28 +1860,52 @@ class SiteService:
         )
 
         es_dict = {
-            "site_title": bp.site_title,
+            "site_title": sanitize_public_copy(bp.site_title),
             "cta_explore": "Explorar",
-            "meta_description": bp.site_description[:160],
+            "meta_description": sanitize_public_copy(bp.site_description[:160]),
         }
         en_dict = {
-            "site_title": bp.site_title,
+            "site_title": sanitize_public_copy(bp.site_title),
             "cta_explore": "Explore",
-            "meta_description": bp.site_description[:160],
+            "meta_description": sanitize_public_copy(bp.site_description[:160]),
         }
         if isinstance(raw_i18n.get("es"), dict):
             for k, v in raw_i18n["es"].items():
                 if isinstance(v, str) and v.strip():
-                    es_dict[str(k)] = v.strip()
+                    es_dict[str(k)] = sanitize_public_copy(v)
         if isinstance(raw_i18n.get("en"), dict):
             for k, v in raw_i18n["en"].items():
                 if isinstance(v, str) and v.strip():
-                    en_dict[str(k)] = v.strip()
+                    en_dict[str(k)] = sanitize_public_copy(v)
         i18n_dictionary = {"es": es_dict, "en": en_dict}
 
-        # 5. Creation LLM Phase D: Build page sections & generate Sandbox HTML when active
-        palette = _THEME_PALETTES[bp.recommended_theme]
-        primary, accent, bg, surface = palette
+        # 5. Worker 3 (Hybrid UI) + Styles + Sandbox HTML + Deterministic Pre-Publication Check
+        media_catalogue = self._extract_media_catalogue(bp)
+        available_styles = []
+        if self.style_service is not None:
+            styles_resp = await self.style_service.list_styles()
+            available_styles = list(styles_resp.styles)
+            design_tokens = await self.style_service.resolve_design_tokens(
+                bp.recommended_theme, bp.style_id
+            )
+            palette = (
+                design_tokens.primary_color,
+                design_tokens.accent_color,
+                design_tokens.background_color,
+                design_tokens.surface_color,
+            )
+        else:
+            palette = _THEME_PALETTES[bp.recommended_theme]
+            primary, accent, bg, surface = palette
+            design_tokens = DesignTokens(
+                theme=bp.recommended_theme,
+                style_id=bp.style_id,
+                primary_color=primary,
+                accent_color=accent,
+                background_color=bg,
+                surface_color=surface,
+            )
+
         page_sections: list[PageSectionSpec] = []
         for idx, sec in enumerate(active_sections):
             sec_override = (
@@ -1814,8 +1913,27 @@ class SiteService:
                 if isinstance(raw_sec_copy.get(sec.section_id), dict)
                 else {}
             )
-            sec_title_es = str(sec_override.get("title_es") or sec.title_es).strip()
-            sec_title_en = str(sec_override.get("title_en") or sec.title_en).strip()
+            sec_title_es = sanitize_public_copy(
+                str(sec_override.get("title_es") or sec.title_es)
+            )
+            sec_title_en = sanitize_public_copy(
+                str(sec_override.get("title_en") or sec.title_en)
+            )
+            sub_es = sanitize_public_copy(str(sec_override.get("subtitle_es") or ""))
+            sub_en = sanitize_public_copy(str(sec_override.get("subtitle_en") or ""))
+
+            hybrid_res = await self.harness.run_hybrid_ui_worker(
+                bp,
+                section=sec,
+                title_es=sec_title_es or sec.section_id,
+                title_en=sec_title_en or sec.section_id,
+                subtitle_es=sub_es,
+                subtitle_en=sub_en,
+                media_assets=media_catalogue,
+                invoke_json=self._try_creation_llm_json,
+            )
+            total_repair_attempts += hybrid_res.repair_attempts
+            validation_warnings.extend(hybrid_res.warnings)
 
             comp_specs: list[ComponentSpec] = []
             for w in sec.widgets:
@@ -1833,18 +1951,19 @@ class SiteService:
                         sandbox_attributes=["allow-scripts"],
                     )
                 props: dict[str, Any] = {
-                    "title_es": w.title_es,
-                    "title_en": w.title_en,
+                    "title_es": sanitize_public_copy(w.title_es),
+                    "title_en": sanitize_public_copy(w.title_en),
                 }
-                if sec_override.get("subtitle_es"):
-                    props["subtitle_es"] = str(sec_override["subtitle_es"])
-                if sec_override.get("subtitle_en"):
-                    props["subtitle_en"] = str(sec_override["subtitle_en"])
+                if sub_es:
+                    props["subtitle_es"] = sub_es
+                if sub_en:
+                    props["subtitle_en"] = sub_en
                 if w.purpose_instructions or sec.purpose_instructions:
                     props["purpose_instructions"] = (
                         w.purpose_instructions or sec.purpose_instructions
                     )
 
+                resolved_binding = bindings_by_id.get(w.binding_id)
                 comp_specs.append(
                     ComponentSpec(
                         component_id=f"comp-{w.widget_id}",
@@ -1854,7 +1973,10 @@ class SiteService:
                         binding_id=w.binding_id,
                         collection_name=w.collection_name,
                         props=props,
-                        evaluator_input_schema=w.evaluator_input_schema,
+                        evaluator_input_schema=(
+                            w.evaluator_input_schema
+                            or (resolved_binding.evaluator_input_schema if resolved_binding else None)
+                        ),
                         rag_mode=w.rag_mode,
                         latex_pdf_mode=w.latex_pdf_mode,
                         sandbox_iframe=sandbox_cfg,
@@ -1867,7 +1989,9 @@ class SiteService:
                     order=idx,
                     title_i18n={"es": sec_title_es, "en": sec_title_en},
                     layout_variant=sec.layout_variant,
-                    slot_ids=list(sec.slot_ids),
+                    html_template_es=hybrid_res.html_template_es,
+                    html_template_en=hybrid_res.html_template_en,
+                    slot_ids=hybrid_res.slot_ids or [canonical_slot_for_section(sec.section_type)],
                     components=comp_specs,
                 )
             )
@@ -1885,7 +2009,6 @@ class SiteService:
             )
         ]
 
-        media_catalogue = self._extract_media_catalogue(bp)
         existing_spec = self.registry.specs.get(bp.site_id)
         next_version = (existing_spec.version + 1) if existing_spec else 1
         preserved_is_root = existing_spec.is_root_portfolio if existing_spec else False
@@ -1911,14 +2034,8 @@ class SiteService:
                 supported_locales=bp.supported_locales,
                 default_locale=bp.default_locale,
                 show_theme_selector=bp.show_theme_selector,
-                design_tokens=DesignTokens(
-                    theme=bp.recommended_theme,
-                    style_id=bp.style_id,
-                    primary_color=primary,
-                    accent_color=accent,
-                    background_color=bg,
-                    surface_color=surface,
-                ),
+                design_tokens=design_tokens,
+                available_styles=available_styles,
                 pages=pages,
                 sources=list(bp.sources),
                 collections=bp.collections,
@@ -1939,6 +2056,19 @@ class SiteService:
                 published_at=datetime.now(UTC),
             )
         )
+
+        # 6. Layer 4 Final Deterministic Pre-Publication Check (0 tokens)
+        site_catalog_items = [
+            self._record_to_catalog_item(rec, col_name)
+            for col_name, recs in self.registry.collections.get(bp.site_id, {}).items()
+            for rec in recs
+        ]
+        final_report = validate_site_spec_deterministic(
+            spec, catalog_items=site_catalog_items
+        )
+        if not final_report.passed:
+            for violation in final_report.violations:
+                validation_warnings.append(f"{violation.rule}: {violation.message}")
 
         updated_bp = bp.model_copy(update={"inference_bindings": updated_bindings})
         self.registry.plans[updated_bp.blueprint_id] = updated_bp
@@ -1974,7 +2104,435 @@ class SiteService:
             collections_provisioned=collection_names,
             rag_indexes_configured=[r.index_id for r in bp.rag_indexes],
             telegram_notified=telegram_notified,
+            validation_warnings=validation_warnings,
+            repair_attempts=total_repair_attempts,
         )
+
+    @staticmethod
+    def _record_to_catalog_item(rec: dict[str, Any], default_collection: str) -> CatalogItem:
+        """Convert a Firestore collection record into a validated CatalogItem."""
+        item_id = str(rec.get("item_id") or rec.get("id") or f"item-{uuid.uuid4().hex[:8]}")
+        col_name = str(rec.get("collection_name") or default_collection or "catalog")
+        if not re.match(r"^[a-z][a-z0-9_]*$", col_name):
+            col_name = "catalog"
+        reserved = {
+            "id",
+            "item_id",
+            "collection_name",
+            "title",
+            "name",
+            "summary",
+            "description",
+            "url",
+            "tags",
+            "media_asset_ids",
+            "attributes",
+            "manually_edited",
+            "updated_at",
+        }
+        attrs = dict(rec.get("attributes") or {}) if isinstance(rec.get("attributes"), dict) else {}
+        for k, v in rec.items():
+            if k not in reserved and v is not None:
+                attrs.setdefault(k, v)
+        tags_raw = rec.get("tags")
+        tags = [str(t).strip() for t in tags_raw if str(t).strip()] if isinstance(tags_raw, list) else []
+        media_raw = rec.get("media_asset_ids")
+        media_ids = (
+            [str(m).strip() for m in media_raw if str(m).strip()]
+            if isinstance(media_raw, list)
+            else []
+        )
+        title = rec.get("title") or rec.get("name")
+        summary = rec.get("summary")
+        description = rec.get("description")
+        url = rec.get("url")
+        if not any(
+            [
+                isinstance(title, str) and title.strip(),
+                isinstance(summary, str) and summary.strip(),
+                isinstance(description, str) and description.strip(),
+                isinstance(url, str) and url.strip(),
+                tags,
+                media_ids,
+                attrs,
+            ]
+        ):
+            title = item_id
+        updated_at = rec.get("updated_at")
+        parsed_dt: datetime | None = None
+        if isinstance(updated_at, datetime):
+            parsed_dt = updated_at
+        elif isinstance(updated_at, str) and updated_at.strip():
+            with contextlib.suppress(ValueError):
+                parsed_dt = datetime.fromisoformat(updated_at)
+        return CatalogItem(
+            item_id=item_id,
+            collection_name=col_name,
+            title=str(title)[:256] if title else None,
+            summary=str(summary)[:4000] if summary else None,
+            description=str(description)[:10000] if description else None,
+            url=str(url)[:2048] if url else None,
+            tags=tags,
+            media_asset_ids=media_ids,
+            attributes=attrs,
+            manually_edited=bool(rec.get("manually_edited", False)),
+            updated_at=parsed_dt,
+        )
+
+    @staticmethod
+    def _catalog_item_to_record(item: CatalogItem) -> dict[str, Any]:
+        """Serialize a CatalogItem into a Firestore-compatible record dictionary."""
+        now_iso = (item.updated_at or datetime.now(UTC)).isoformat()
+        rec: dict[str, Any] = {
+            "id": item.item_id,
+            "item_id": item.item_id,
+            "collection_name": item.collection_name,
+            "title": item.title,
+            "summary": item.summary,
+            "description": item.description,
+            "url": item.url,
+            "tags": list(item.tags),
+            "media_asset_ids": list(item.media_asset_ids),
+            "attributes": dict(item.attributes),
+            "manually_edited": item.manually_edited,
+            "updated_at": now_iso,
+        }
+        return {k: v for k, v in rec.items() if v is not None}
+
+    def _upsert_in_memory_collection_record(
+        self, site_id: str, collection_name: str, rec: dict[str, Any]
+    ) -> None:
+        site_cols = self.registry.collections.setdefault(site_id, {})
+        items = site_cols.setdefault(collection_name, [])
+        target_id = str(rec.get("item_id") or rec.get("id") or "")
+        for idx, existing in enumerate(items):
+            if str(existing.get("item_id") or existing.get("id") or "") == target_id:
+                items[idx] = rec
+                return
+        items.append(rec)
+
+    def _resolve_default_catalog_collection(self, site_id: str) -> str:
+        spec = self.registry.specs.get(site_id)
+        if spec and spec.collections:
+            return spec.collections[0].collection_name
+        bp = self.registry.blueprints.get(site_id)
+        if bp and bp.collections:
+            return bp.collections[0].collection_name
+        site_cols = self.registry.collections.get(site_id)
+        if site_cols:
+            return next(iter(site_cols.keys()))
+        return "catalog"
+
+    async def _sync_catalog_item_into_blueprint(
+        self, site_id: str, item: CatalogItem
+    ) -> None:
+        bp = self.registry.blueprints.get(site_id)
+        if bp is None:
+            return
+        updated_list = [
+            it for it in bp.catalog_items if it.item_id != item.item_id
+        ]
+        updated_list.append(item)
+        updated_bp = bp.model_copy(
+            update={"catalog_items": updated_list, "updated_at": datetime.now(UTC)}
+        )
+        await self.save_blueprint(updated_bp)
+
+    async def list_catalog_items(
+        self, site_id: str, *, collection_name: str | None = None
+    ) -> CatalogItemsListResponse:
+        """List individual CatalogItems for a planned or published site."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = collection_name or self._resolve_default_catalog_collection(site_id)
+        try:
+            col_res = await self.query_collection(site_id, col, limit=200)
+            items = list(col_res.catalog_items)
+        except ResourceNotFoundError:
+            bp = self.registry.blueprints.get(site_id)
+            items = (
+                [it for it in bp.catalog_items if not collection_name or it.collection_name == col]
+                if bp
+                else []
+            )
+        return CatalogItemsListResponse(
+            site_id=site_id,
+            collection_name=col,
+            items=items,
+            total=len(items),
+        )
+
+    async def create_catalog_item(
+        self, site_id: str, body: UpsertCatalogItemRequest
+    ) -> CatalogItem:
+        """Create an individual manually-curated CatalogItem for a site."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = body.collection_name or self._resolve_default_catalog_collection(site_id)
+        now = datetime.now(UTC)
+        item = CatalogItem(
+            item_id=f"item-{uuid.uuid4().hex[:10]}",
+            collection_name=col,
+            title=body.title,
+            summary=body.summary,
+            description=body.description,
+            url=body.url,
+            tags=list(body.tags),
+            media_asset_ids=list(body.media_asset_ids),
+            attributes=dict(body.attributes),
+            manually_edited=body.manually_edited,
+            updated_at=now,
+        )
+        rec = self._catalog_item_to_record(item)
+        self._upsert_in_memory_collection_record(site_id, col, rec)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/collections/{col}/{item.item_id}",
+                rec,
+            )
+        await self._sync_catalog_item_into_blueprint(site_id, item)
+        return item
+
+    async def update_catalog_item(
+        self, site_id: str, item_id: str, body: UpsertCatalogItemRequest
+    ) -> CatalogItem:
+        """Update an existing individual CatalogItem and mark it manually edited by default."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = body.collection_name or self._resolve_default_catalog_collection(site_id)
+        existing_list = await self.list_catalog_items(site_id, collection_name=col)
+        if not any(it.item_id == item_id for it in existing_list.items):
+            raise ResourceNotFoundError(
+                f"Catalog item '{item_id}' not found in site '{site_id}' collection '{col}'."
+            )
+
+        now = datetime.now(UTC)
+        item = CatalogItem(
+            item_id=item_id,
+            collection_name=col,
+            title=body.title,
+            summary=body.summary,
+            description=body.description,
+            url=body.url,
+            tags=list(body.tags),
+            media_asset_ids=list(body.media_asset_ids),
+            attributes=dict(body.attributes),
+            manually_edited=body.manually_edited,
+            updated_at=now,
+        )
+        rec = self._catalog_item_to_record(item)
+        self._upsert_in_memory_collection_record(site_id, col, rec)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/collections/{col}/{item_id}",
+                rec,
+            )
+        await self._sync_catalog_item_into_blueprint(site_id, item)
+        return item
+
+    async def delete_catalog_item(
+        self,
+        site_id: str,
+        item_id: str,
+        *,
+        collection_name: str | None = None,
+    ) -> DeleteResourceResponse:
+        """Delete an individual CatalogItem from Firestore, registry, and blueprint."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        col = collection_name or self._resolve_default_catalog_collection(site_id)
+        existing_list = await self.list_catalog_items(site_id, collection_name=col)
+        if not any(it.item_id == item_id for it in existing_list.items):
+            raise ResourceNotFoundError(
+                f"Catalog item '{item_id}' not found in site '{site_id}' collection '{col}'."
+            )
+
+        site_cols = self.registry.collections.setdefault(site_id, {})
+        site_cols[col] = [
+            r
+            for r in site_cols.get(col, [])
+            if str(r.get("item_id") or r.get("id") or "") != item_id
+        ]
+        if self.firestore.is_remote_enabled():
+            await self.firestore.delete_document(
+                f"sites/{site_id}/collections/{col}/{item_id}"
+            )
+        bp = self.registry.blueprints.get(site_id)
+        if bp is not None:
+            updated_bp = bp.model_copy(
+                update={
+                    "catalog_items": [it for it in bp.catalog_items if it.item_id != item_id],
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            await self.save_blueprint(updated_bp)
+
+        return DeleteResourceResponse(
+            deleted=True,
+            resource_id=item_id,
+            resource_type="catalog_item",
+            message=f"Catalog item '{item_id}' deleted.",
+        )
+
+    async def batch_generate_catalog_items(
+        self, site_id: str, body: CatalogBatchGenerateRequest
+    ) -> CatalogBatchGenerateResponse:
+        """Run AI batch generation for selected columns across catalog items."""
+        listing = await self.list_catalog_items(site_id, collection_name=body.collection_name)
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        media_assets = (
+            list(spec.media_catalogue)
+            if spec is not None
+            else (self._extract_media_catalogue(bp) if bp is not None else [])
+        )
+        media_by_id = {a.asset_id: a for a in media_assets}
+        creation_conn_id = (
+            (bp.creation_connection_id if bp else None)
+            or (spec.creation_connection_id if spec else None)
+        )
+        decision_conn_id = (
+            (bp.decision_connection_id if bp else None)
+            or (spec.decision_connection_id if spec else None)
+        )
+
+        resp = await self.harness.run_catalog_batch_worker(
+            site_id=site_id,
+            collection_name=listing.collection_name,
+            items=listing.items,
+            media_assets_by_id=media_by_id,
+            body=body,
+            creation_connection_id=creation_conn_id,
+            decision_connection_id=decision_conn_id,
+        )
+
+        for updated_item in resp.updated_items:
+            rec = self._catalog_item_to_record(updated_item)
+            self._upsert_in_memory_collection_record(site_id, listing.collection_name, rec)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{site_id}/collections/{listing.collection_name}/{updated_item.item_id}",
+                    rec,
+                )
+            await self._sync_catalog_item_into_blueprint(site_id, updated_item)
+
+        return resp
+
+    async def batch_generate_plan_catalog_items(
+        self, blueprint_id: str, body: CatalogBatchGenerateRequest
+    ) -> CatalogBatchGenerateResponse:
+        """Run AI batch column generation targeting a persisted SiteBlueprint in Revisar Planes."""
+        bp = await self.get_plan(blueprint_id)
+        self.registry.blueprints[bp.site_id] = bp
+        if bp.collections:
+            self.registry.ensure_site_collections(
+                bp.site_id, [c.collection_name for c in bp.collections]
+            )
+        for item in bp.catalog_items:
+            self._upsert_in_memory_collection_record(
+                bp.site_id,
+                item.collection_name,
+                self._catalog_item_to_record(item),
+            )
+        return await self.batch_generate_catalog_items(bp.site_id, body)
+
+    async def get_site_sources(self, site_id: str) -> SiteSourcesResponse:
+        """Return unified global ContextSources for a planned or published site."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        if spec is None and bp is None:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        if bp is not None:
+            sources = unify_blueprint_sources(bp)
+        else:
+            sources = list(spec.sources) if spec is not None else []
+        return SiteSourcesResponse(site_id=site_id, sources=sources, total=len(sources))
+
+    async def update_site_sources(
+        self, site_id: str, body: UpdateSiteSourcesRequest
+    ) -> SiteSourcesResponse:
+        """Replace unified global ContextSources on blueprint, published SiteSpec, and RAG indexes."""
+        if (
+            site_id not in self.registry.specs
+            and site_id not in self.registry.blueprints
+            and self.firestore.is_remote_enabled()
+        ):
+            await self._hydrate_site_from_firestore(site_id)
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        if spec is None and bp is None:
+            raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
+
+        seen: dict[str, ContextSource] = {}
+        for src in body.sources:
+            seen[src.source_id] = src
+        unified = list(seen.values())
+        source_ids = [s.source_id for s in unified]
+
+        if bp is not None:
+            updated_rag = [
+                r.model_copy(update={"source_ids": source_ids}) for r in bp.rag_indexes
+            ]
+            updated_bp = bp.model_copy(
+                update={
+                    "sources": unified,
+                    "rag_indexes": updated_rag,
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            await self.save_blueprint(updated_bp)
+
+        if spec is not None:
+            updated_spec_rag = [
+                r.model_copy(update={"source_ids": source_ids}) for r in spec.rag_indexes
+            ]
+            updated_spec = spec.model_copy(
+                update={"sources": unified, "rag_indexes": updated_spec_rag}
+            )
+            self.registry.specs[site_id] = updated_spec
+            if self.firestore.is_remote_enabled():
+                await self._persist_site_state(site_id)
+                await self.firestore.upsert_document(
+                    f"sites/{site_id}/specs/{updated_spec.spec_id}",
+                    updated_spec.model_dump(mode="json"),
+                )
+
+        return SiteSourcesResponse(site_id=site_id, sources=unified, total=len(unified))
 
     async def query_collection(
         self,
@@ -2030,10 +2588,12 @@ class SiteService:
                 if all(str(rec.get(k, "")).lower() == v.lower() for k, v in filters.items())
             ]
         sliced = items[:limit]
+        catalog_items = [self._record_to_catalog_item(rec, name) for rec in sliced]
         return CollectionQueryResponse(
             site_id=site_id,
             collection_name=name,
             items=sliced,
+            catalog_items=catalog_items,
             total=len(items),
             tokens_consumed=0,
         )
@@ -2094,10 +2654,10 @@ class SiteService:
         collection_names: list[str],
         source: ContextSource,
         extracted: ExtractedSourceResult,
-    ) -> None:
-        """Upsert live extracted records (e.g., GitHub projects, markdown.new news) into Firestore."""
+    ) -> tuple[int, int]:
+        """Upsert live extracted records into Firestore while strictly preserving manually_edited items."""
         if not extracted.from_live_source or not extracted.structured_items or not collection_names:
-            return
+            return 0, 0
 
         explicit_col = source.metadata.get("collection_name")
         if explicit_col and explicit_col in collection_names:
@@ -2113,20 +2673,30 @@ class SiteService:
         existing_items = site_cols.setdefault(target_col, [])
         by_key: dict[str, dict[str, Any]] = {}
         for item in existing_items:
-            key = str(item.get("id") or item.get("title") or "")
+            key = str(item.get("item_id") or item.get("id") or item.get("title") or "")
             if key:
                 by_key[key] = item
 
+        updated_count = 0
+        preserved_manual = 0
         for idx, new_item in enumerate(extracted.structured_items):
-            item_id = str(new_item.get("id") or f"{source.source_id}-{idx}")
-            by_key[item_id] = new_item
+            item_id = str(
+                new_item.get("item_id") or new_item.get("id") or f"{source.source_id}-{idx}"
+            )
+            existing = by_key.get(item_id)
+            if existing is not None and bool(existing.get("manually_edited")):
+                preserved_manual += 1
+                continue
+            by_key[item_id] = {**new_item, "id": item_id, "item_id": item_id}
+            updated_count += 1
             if self.firestore.is_remote_enabled():
                 await self.firestore.upsert_document(
                     f"sites/{site_id}/collections/{target_col}/{item_id}",
-                    new_item,
+                    by_key[item_id],
                 )
 
         site_cols[target_col] = list(by_key.values())
+        return updated_count, preserved_manual
 
     async def sync_site(
         self,
@@ -2135,7 +2705,7 @@ class SiteService:
         *,
         notify_telegram: bool = True,
     ) -> SyncSiteResponse:
-        """Detect ETag/SHA-256 deltas on site sources and recompute only changed chunk embeddings."""
+        """Detect ETag/SHA-256 deltas on global site sources and propagate cascading updates."""
         if site_id not in self.registry.blueprints and site_id not in self.registry.specs:
             hydrated = await self._hydrate_site_from_firestore(site_id)
             if not hydrated:
@@ -2148,10 +2718,15 @@ class SiteService:
             if bp
             else ([c.collection_name for c in spec.collections] if spec else [])
         )
-        sources = bp.sources if bp else []
-        target_sources = (
-            [s for s in sources if s.source_id in body.source_ids] if body.source_ids else sources
+        sources = (
+            unify_blueprint_sources(bp)
+            if bp is not None
+            else (list(spec.sources) if spec is not None else [])
         )
+        if body.source_ids:
+            target_sources = [s for s in sources if s.source_id in body.source_ids]
+        else:
+            target_sources = [s for s in sources if s.sync_enabled]
 
         existing_chunks = self.registry.rag_chunks.get(site_id)
         if existing_chunks is None and self.firestore.is_remote_enabled():
@@ -2169,6 +2744,9 @@ class SiteService:
         retained_chunk_ids_by_source: dict[str, set[str]] = {}
         updated = 0
         skipped = 0
+        catalog_items_updated = 0
+        catalog_items_preserved_manual = 0
+        updated_source_summaries: list[str] = []
 
         for src in target_sources:
             prev_fp = fingerprints.get(src.source_id, "")
@@ -2241,10 +2819,23 @@ class SiteService:
             replaced_source_ids.add(src.source_id)
             retained_chunk_ids_by_source[src.source_id] = {c.chunk_id for c in extracted.chunks}
             changed_chunks.extend(delta_chunks)
+            if extracted.cleaned_markdown.strip():
+                updated_source_summaries.append(
+                    f"[{src.source_id}] {extracted.cleaned_markdown[:800]}"
+                )
 
-            await self._populate_extracted_collections(
+            col_upd, col_pres = await self._populate_extracted_collections(
                 site_id, collection_names, src, extracted
             )
+            catalog_items_updated += col_upd
+            catalog_items_preserved_manual += col_pres
+
+        # Also count any manually edited catalog items in memory when delta occurred
+        if updated > 0 and catalog_items_preserved_manual == 0:
+            for col_recs in self.registry.collections.get(site_id, {}).values():
+                catalog_items_preserved_manual += sum(
+                    1 for rec in col_recs if bool(rec.get("manually_edited"))
+                )
 
         embeddings_recomputed = 0
         if changed_chunks:
@@ -2280,6 +2871,79 @@ class SiteService:
                 in retained_chunk_ids_by_source.get(str(c.get("source_id", "")), set())
             ]
 
+        # Stage 3 (Cascading Sync): Dynamically refresh published SiteSpec only when sources changed
+        spec_refreshed = False
+        new_spec_version: int | None = None
+        if updated > 0 and spec is not None:
+            refreshed_sources = []
+            for src in sources:
+                etag_val, sha_val = _parse_fingerprint(fingerprints.get(src.source_id, ""))
+                refreshed_sources.append(
+                    src.model_copy(
+                        update={
+                            "etag": etag_val or src.etag,
+                            "content_sha256": sha_val or src.content_sha256,
+                        }
+                    )
+                )
+
+            new_i18n = {
+                loc: dict(entries) for loc, entries in spec.i18n_dictionary.items()
+            }
+            if updated_source_summaries:
+                refresh_prompt = (
+                    "Refresh ONLY the dynamic hero_subtitle and meta_description in ES and EN "
+                    "to reflect the newly synced content below. Return ONLY valid JSON:\n"
+                    '{"es": {"hero_subtitle": "...", "meta_description": "..."}, '
+                    '"en": {"hero_subtitle": "...", "meta_description": "..."}}\n\n'
+                    f"Updated sources:\n"
+                    f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', chr(10).join(updated_source_summaries)[:3000])}"
+                )
+                refreshed_copy = await self._try_creation_llm_json(
+                    site_id=site_id,
+                    widget_id="sync-refresh-copy",
+                    system_instruction="Update concise ES/EN website summary copy from synced source changes. Output strict JSON only.",
+                    prompt=refresh_prompt,
+                    max_output_tokens=800,
+                    connection_id=spec.creation_connection_id,
+                )
+                if isinstance(refreshed_copy, dict):
+                    for loc_key in ("es", "en"):
+                        loc_patch = refreshed_copy.get(loc_key)
+                        if isinstance(loc_patch, dict):
+                            loc_dict = new_i18n.setdefault(loc_key, {})
+                            for field_key in ("hero_subtitle", "meta_description"):
+                                val = loc_patch.get(field_key)
+                                if isinstance(val, str) and val.strip():
+                                    loc_dict[field_key] = sanitize_public_copy(val)[:300]
+
+            next_ver = spec.version + 1
+            refreshed_spec = self._with_computed_live_urls(
+                spec.model_copy(
+                    update={
+                        "spec_id": f"spec-{site_id}-v{next_ver}",
+                        "version": next_ver,
+                        "sources": refreshed_sources,
+                        "i18n_dictionary": new_i18n,
+                        "published_at": datetime.now(UTC),
+                    }
+                )
+            )
+            self.registry.specs[site_id] = refreshed_spec
+            if bp is not None:
+                updated_bp = bp.model_copy(
+                    update={"sources": refreshed_sources, "updated_at": datetime.now(UTC)}
+                )
+                self.registry.blueprints[site_id] = updated_bp
+                self.registry.plans[updated_bp.blueprint_id] = updated_bp
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{site_id}/specs/{refreshed_spec.spec_id}",
+                    refreshed_spec.model_dump(mode="json"),
+                )
+            spec_refreshed = True
+            new_spec_version = next_ver
+
         synced_at = self.registry.record_sync(site_id)
         if self.firestore.is_remote_enabled():
             await self._persist_site_state(site_id)
@@ -2290,6 +2954,10 @@ class SiteService:
             updated_sources=updated,
             skipped_unchanged=skipped,
             embeddings_recomputed=embeddings_recomputed,
+            catalog_items_updated=catalog_items_updated,
+            catalog_items_preserved_manual=catalog_items_preserved_manual,
+            spec_refreshed=spec_refreshed,
+            new_spec_version=new_spec_version,
             synced_at=synced_at,
         )
         if notify_telegram and (updated > 0 or body.force):

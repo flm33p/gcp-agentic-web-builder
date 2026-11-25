@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import RedirectResponse
 
 from app.api.v1.dependencies import (
     get_dual_gateway,
+    get_media_service,
     get_rag_service,
     get_secret_vault_service,
     get_site_service,
@@ -23,17 +26,24 @@ from app.schemas.api import (
     VisitorAIActionResponse,
 )
 from app.schemas.common import (
+    ComparisonWinner,
     DecisionProvider,
     GenerativeProvider,
+    HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
+    RagMode,
 )
 from app.schemas.inference import (
+    DecisionAnswerResult,
     DecisionEvaluationRequest,
     GenerativeSynthesisRequest,
 )
 from app.schemas.site_spec import SiteSpec
 from app.services.guardrail_service import DataPlaneGuardrailService
+from app.services.harness_skills import SkillRegistry
+from app.services.harness_validator import extract_clean_latex, validate_latex_document
+from app.services.media_service import MediaService
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
 
@@ -87,6 +97,45 @@ async def query_site_collection(
         tag=tag,
         limit=limit,
     )
+
+
+@router.get(
+    "/{site_id}/media/{asset_id}",
+    summary="Redirect to Renewable V4 Signed GET URL for Private Media",
+    responses={302: {"description": "Temporary redirect to renewable GCS Signed GET URL"}},
+)
+async def resolve_site_media_asset(
+    site_id: str,
+    asset_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    media_service: Annotated[MediaService, Depends(get_media_service)],
+) -> RedirectResponse:
+    """Resolve private GCS media assets via renewable Signed GET V4 URLs with CDN caching."""
+    asset = await site_service.resolve_media_asset(site_id, asset_id)
+    signed_get_url = await media_service.generate_signed_get_url_async(
+        asset.gcs_object_path,
+        expires_in_seconds=3600,
+    )
+    return RedirectResponse(
+        url=signed_get_url,
+        status_code=302,
+        headers={
+            "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=60",
+            "X-AWB-Media-Asset-Id": asset.asset_id,
+        },
+    )
+
+
+def _format_decision_input(text: str, structured: dict[str, object]) -> str:
+    if not structured:
+        return text
+    return f"{text}\n\nStructured Inputs:\n{json.dumps(structured, ensure_ascii=False)}"
+
+
+def _average_decision_score(answers: dict[str, DecisionAnswerResult]) -> float:
+    if not answers:
+        return 0.0
+    return sum(ans.normalized_score for ans in answers.values()) / len(answers)
 
 
 @router.post(
@@ -153,7 +202,8 @@ async def execute_visitor_ai_action(
         )
 
     if binding.engine_type == InferenceEngineType.DECISION_MODEL:
-        det_decision = DataPlaneGuardrailService.screen_deterministic(body.input_text)
+        formatted_input_a = _format_decision_input(body.input_text, body.structured_inputs)
+        det_decision = DataPlaneGuardrailService.screen_deterministic(formatted_input_a)
         if det_decision.blocked:
             raise DomainError(
                 "Visitor input blocked by deterministic guardrail.",
@@ -161,6 +211,25 @@ async def execute_visitor_ai_action(
                 error_code="guardrail_blocked",
                 details={"stage": det_decision.stage, "reason": det_decision.reason},
             )
+        has_comparison = bool(
+            (body.comparison_input_text and body.comparison_input_text.strip())
+            or body.comparison_structured_inputs
+        )
+        formatted_input_b = ""
+        if has_comparison:
+            formatted_input_b = _format_decision_input(
+                (body.comparison_input_text or body.input_text).strip(),
+                body.comparison_structured_inputs,
+            )
+            det_decision_b = DataPlaneGuardrailService.screen_deterministic(formatted_input_b)
+            if det_decision_b.blocked:
+                raise DomainError(
+                    "Visitor comparison input blocked by deterministic guardrail.",
+                    status_code=400,
+                    error_code="guardrail_blocked",
+                    details={"stage": det_decision_b.stage, "reason": det_decision_b.reason},
+                )
+
         questions = body.decision_questions or binding.decision_questions
         provider = (
             DecisionProvider(binding.primary_provider)
@@ -175,13 +244,45 @@ async def execute_visitor_ai_action(
                 provider=provider,
                 connection_id=binding.connection_id or spec.decision_connection_id,
                 model_name=binding.model_name,
-                input_text=body.input_text,
+                input_text=formatted_input_a,
                 questions=questions,
                 use_cache=binding.cache.enabled,
                 client_ip=client_ip,
                 rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
             )
         )
+        comparison_answers: dict[str, DecisionAnswerResult] | None = None
+        comparison_winner: ComparisonWinner | None = None
+        total_input_tokens = dec_resp.input_tokens
+        total_latency_ms = dec_resp.latency_ms
+        if has_comparison:
+            dec_resp_b = await gateway.evaluate_decision(
+                DecisionEvaluationRequest(
+                    site_id=site_id,
+                    widget_id=body.widget_id,
+                    plane=InferencePlane.DATA_PLANE,
+                    provider=provider,
+                    connection_id=binding.connection_id or spec.decision_connection_id,
+                    model_name=binding.model_name,
+                    input_text=formatted_input_b,
+                    questions=questions,
+                    use_cache=binding.cache.enabled,
+                    client_ip=client_ip,
+                    rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
+                )
+            )
+            comparison_answers = dec_resp_b.answers
+            total_input_tokens += dec_resp_b.input_tokens
+            total_latency_ms = round(dec_resp.latency_ms + dec_resp_b.latency_ms, 3)
+            score_a = _average_decision_score(dec_resp.answers)
+            score_b = _average_decision_score(dec_resp_b.answers)
+            if abs(score_a - score_b) < 0.03:
+                comparison_winner = ComparisonWinner.TIE
+            elif score_a > score_b:
+                comparison_winner = ComparisonWinner.A
+            else:
+                comparison_winner = ComparisonWinner.B
+
         return VisitorAIActionResponse(
             site_id=site_id,
             widget_id=body.widget_id,
@@ -189,10 +290,12 @@ async def execute_visitor_ai_action(
             provider_used=dec_resp.provider_used.value,
             model_used=dec_resp.model_used,
             cached=dec_resp.cached,
-            latency_ms=dec_resp.latency_ms,
-            input_tokens=dec_resp.input_tokens,
+            latency_ms=total_latency_ms,
+            input_tokens=total_input_tokens,
             output_tokens=0,
             decision_answers=dec_resp.answers,
+            comparison_decision_answers=comparison_answers,
+            comparison_winner=comparison_winner,
         )
 
     # GENERATIVE_RAG / SCHEDULED_EXTRACTOR
@@ -249,8 +352,18 @@ async def execute_visitor_ai_action(
         else []
     )
     rag_context = DataPlaneGuardrailService.sanitize_rag_chunks(raw_rag_context)
+    is_latex_mode = bool(
+        binding.latex_pdf_mode or binding.rag_mode == RagMode.LATEX_DOCUMENT
+    )
+    effective_base_instruction = binding.system_instructions
+    if is_latex_mode:
+        effective_base_instruction = SkillRegistry().build_system_instruction(
+            HarnessSkillId.LATEX_CV,
+            base_instruction=binding.system_instructions,
+            include_output_contract=True,
+        )
     hardened_system_instruction = DataPlaneGuardrailService.build_hardened_system_instruction(
-        binding.system_instructions,
+        effective_base_instruction,
         site_id=site_id,
         locale=body.locale,
     )
@@ -259,28 +372,52 @@ async def execute_visitor_ai_action(
         rag_context,
         body.locale,
     )
-    gen_resp = await gateway.synthesize(
-        GenerativeSynthesisRequest(
-            site_id=site_id,
-            widget_id=body.widget_id,
-            plane=InferencePlane.DATA_PLANE,
-            provider=gen_provider,
-            connection_id=web_connection_id,
-            model_name=binding.model_name,
-            model_tier=binding.model_tier,
-            reasoning_effort=binding.reasoning_effort,
-            use_vertex_ai=binding.use_vertex_ai,
-            system_instruction=hardened_system_instruction,
-            prompt=isolated_prompt,
-            rag_context=rag_context,
-            response_locale=body.locale,
-            temperature=binding.temperature,
-            max_output_tokens=binding.max_output_tokens,
-            use_cache=binding.cache.enabled,
-            client_ip=client_ip,
-            rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
-        )
+    synth_req = GenerativeSynthesisRequest(
+        site_id=site_id,
+        widget_id=body.widget_id,
+        plane=InferencePlane.DATA_PLANE,
+        provider=gen_provider,
+        connection_id=web_connection_id,
+        model_name=binding.model_name,
+        model_tier=binding.model_tier,
+        reasoning_effort=binding.reasoning_effort,
+        use_vertex_ai=binding.use_vertex_ai,
+        system_instruction=hardened_system_instruction,
+        prompt=isolated_prompt,
+        rag_context=rag_context,
+        response_locale=body.locale,
+        temperature=binding.temperature,
+        max_output_tokens=binding.max_output_tokens,
+        use_cache=binding.cache.enabled,
+        client_ip=client_ip,
+        rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
     )
+    gen_resp = await gateway.synthesize(synth_req)
+    scrubbed_text = DataPlaneGuardrailService.scrub_output(gen_resp.output_text)
+    latex_source: str | None = None
+    if is_latex_mode:
+        latex_source = extract_clean_latex(scrubbed_text)
+        tex_report = validate_latex_document(latex_source)
+        if not tex_report.passed:
+            repair_prompt = (
+                f"{isolated_prompt}\n\n"
+                "REPAIR REQUIRED — Fix all LaTeX structure or security violations:\n"
+                f"{tex_report.error_summary()}\n"
+                "Output ONLY valid, self-contained LaTeX starting with \\documentclass and ending with \\end{document}."
+            )
+            repaired_resp = await gateway.synthesize(
+                synth_req.model_copy(
+                    update={"prompt": repair_prompt, "temperature": 0.1, "use_cache": False}
+                )
+            )
+            repaired_clean = extract_clean_latex(
+                DataPlaneGuardrailService.scrub_output(repaired_resp.output_text)
+            )
+            if validate_latex_document(repaired_clean).passed:
+                latex_source = repaired_clean
+                scrubbed_text = repaired_clean
+            gen_resp = repaired_resp
+
     return VisitorAIActionResponse(
         site_id=site_id,
         widget_id=body.widget_id,
@@ -291,5 +428,7 @@ async def execute_visitor_ai_action(
         latency_ms=gen_resp.latency_ms,
         input_tokens=gen_resp.input_tokens,
         output_tokens=gen_resp.output_tokens,
-        generated_text=DataPlaneGuardrailService.scrub_output(gen_resp.output_text),
+        rag_mode=RagMode.LATEX_DOCUMENT if is_latex_mode else RagMode.MARKDOWN_ASSISTANT,
+        latex_source=latex_source,
+        generated_text=scrubbed_text,
     )

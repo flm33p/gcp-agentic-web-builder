@@ -21,6 +21,7 @@ from app.services.site_service import (
     SiteService,
     SyncService,
 )
+from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 
 
@@ -52,6 +53,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vault_service=secret_vault_service,
     )
     ingestion_service = IngestionService(resolved_settings)
+    media_service = MediaService(resolved_settings)
+    style_service = StyleService(
+        resolved_settings,
+        firestore=firestore_repository,
+        gateway=dual_gateway,
+        vault_service=secret_vault_service,
+    )
     site_service = SiteService(
         settings=resolved_settings,
         registry=site_registry,
@@ -60,6 +68,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         firestore=firestore_repository,
         ingestion_service=ingestion_service,
         vault_service=secret_vault_service,
+        style_service=style_service,
+        media_service=media_service,
     )
     rag_service = RAGService(site_service)
     sync_service = SyncService(site_service)
@@ -69,7 +79,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         site_service=site_service,
         vault_service=secret_vault_service,
     )
-    media_service = MediaService(resolved_settings)
     oidc_verifier = GoogleOidcTokenVerifier(resolved_settings)
     mcp_server = create_mcp_server(
         site_service=site_service,
@@ -92,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.sync_service = sync_service
     application.state.planner_service = planner_service
     application.state.media_service = media_service
+    application.state.style_service = style_service
     application.state.oidc_verifier = oidc_verifier
     application.state.mcp_server = mcp_server
 

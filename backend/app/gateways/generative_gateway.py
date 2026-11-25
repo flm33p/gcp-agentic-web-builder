@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 from typing import TYPE_CHECKING, Any
@@ -21,6 +22,7 @@ from app.schemas.common import (
 from app.schemas.inference import (
     EmbeddingRequest,
     GenerativeSynthesisRequest,
+    MediaInputPart,
     supported_efforts_for_model,
 )
 
@@ -183,6 +185,7 @@ class GenerativeGateway:
                     or (connection.api_key if connection else None)
                     or self._settings.gemini_api_key
                 ),
+                media_parts=request.media_parts,
             )
         if provider == GenerativeProvider.VERTEX_AI:
             return await self._synthesize_google_genai(
@@ -198,6 +201,7 @@ class GenerativeGateway:
                 api_key=None,
                 gcp_project_id=connection.gcp_project_id if connection else None,
                 gcp_region=connection.gcp_region if connection else None,
+                media_parts=request.media_parts,
             )
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return await self._synthesize_ollama(
@@ -410,6 +414,7 @@ class GenerativeGateway:
         api_key: str | None,
         gcp_project_id: str | None = None,
         gcp_region: str | None = None,
+        media_parts: list[MediaInputPart] | None = None,
     ) -> tuple[str, int, int]:
         provider = (
             GenerativeProvider.VERTEX_AI
@@ -480,10 +485,34 @@ class GenerativeGateway:
             config_kwargs["safety_settings"] = safety_settings
         config = genai_types.GenerateContentConfig(**config_kwargs)
 
+        contents: Any = prompt
+        if media_parts:
+            part_items: list[Any] = [prompt]
+            for part in media_parts:
+                if part.data_base64:
+                    try:
+                        raw_bytes = base64.b64decode(part.data_base64)
+                        part_items.append(
+                            genai_types.Part.from_bytes(
+                                data=raw_bytes,
+                                mime_type=part.mime_type,
+                            )
+                        )
+                    except (ValueError, TypeError):
+                        continue
+                elif part.file_uri and part.file_uri.startswith(("https://", "gs://")):
+                    part_items.append(
+                        genai_types.Part.from_uri(
+                            file_uri=part.file_uri,
+                            mime_type=part.mime_type,
+                        )
+                    )
+            contents = part_items
+
         try:
             response = await client.aio.models.generate_content(
                 model=model_name,
-                contents=prompt,
+                contents=contents,
                 config=config,
             )
         except Exception as exc:

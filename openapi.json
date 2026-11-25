@@ -232,6 +232,12 @@
             "title": "Rag Indexes Configured",
             "type": "array"
           },
+          "repair_attempts": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Repair Attempts",
+            "type": "integer"
+          },
           "site_spec": {
             "$ref": "#/components/schemas/SiteSpec"
           },
@@ -239,6 +245,13 @@
             "default": false,
             "title": "Telegram Notified",
             "type": "boolean"
+          },
+          "validation_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Validation Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -401,6 +414,133 @@
         "title": "CapabilityReadiness",
         "type": "object"
       },
+      "CatalogBatchGenerateRequest": {
+        "additionalProperties": false,
+        "description": "Batch AI enrichment request targeting selected columns of catalog items.",
+        "properties": {
+          "allowed_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Tags",
+            "type": "array"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "instructions": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Item Ids",
+            "type": "array"
+          },
+          "locale": {
+            "$ref": "#/components/schemas/LocaleCode",
+            "default": "es"
+          },
+          "only_empty_fields": {
+            "default": true,
+            "title": "Only Empty Fields",
+            "type": "boolean"
+          },
+          "target_columns": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogGeneratableField"
+            },
+            "minItems": 1,
+            "title": "Target Columns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "target_columns"
+        ],
+        "title": "CatalogBatchGenerateRequest",
+        "type": "object"
+      },
+      "CatalogBatchGenerateResponse": {
+        "additionalProperties": false,
+        "description": "Result of multimodal + System 1 batch catalog column enrichment.",
+        "properties": {
+          "collection_name": {
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "fields_filled": {
+            "minimum": 0.0,
+            "title": "Fields Filled",
+            "type": "integer"
+          },
+          "items_processed": {
+            "minimum": 0.0,
+            "title": "Items Processed",
+            "type": "integer"
+          },
+          "model_used": {
+            "title": "Model Used",
+            "type": "string"
+          },
+          "provider_used": {
+            "title": "Provider Used",
+            "type": "string"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "updated_items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Updated Items",
+            "type": "array"
+          },
+          "used_decision_model_for_tags": {
+            "default": false,
+            "title": "Used Decision Model For Tags",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "site_id",
+          "collection_name",
+          "items_processed",
+          "fields_filled",
+          "provider_used",
+          "model_used"
+        ],
+        "title": "CatalogBatchGenerateResponse",
+        "type": "object"
+      },
+      "CatalogGeneratableField": {
+        "description": "Catalog item columns eligible for AI batch generation.",
+        "enum": [
+          "title",
+          "summary",
+          "description",
+          "tags",
+          "url",
+          "attributes"
+        ],
+        "title": "CatalogGeneratableField",
+        "type": "string"
+      },
       "CatalogItem": {
         "additionalProperties": false,
         "description": "Flexible catalog card item requiring at least one populated field.",
@@ -508,6 +648,39 @@
           "item_id"
         ],
         "title": "CatalogItem",
+        "type": "object"
+      },
+      "CatalogItemsListResponse": {
+        "additionalProperties": false,
+        "description": "Control Plane listing of individual catalog items for a site or plan.",
+        "properties": {
+          "collection_name": {
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_id",
+          "collection_name",
+          "total"
+        ],
+        "title": "CatalogItemsListResponse",
         "type": "object"
       },
       "ChaosTriggerRequest": {
@@ -844,6 +1017,114 @@
           "uri_or_ref"
         ],
         "title": "ContextSource",
+        "type": "object"
+      },
+      "CreateStyleRequest": {
+        "additionalProperties": false,
+        "description": "Manual creation payload for a named custom style theme validated for WCAG AA.",
+        "properties": {
+          "accent_color": {
+            "default": "#10B981",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Accent Color",
+            "type": "string"
+          },
+          "active_bg_color": {
+            "default": "#2563EB",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Active Bg Color",
+            "type": "string"
+          },
+          "active_text_color": {
+            "default": "#FFFFFF",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Active Text Color",
+            "type": "string"
+          },
+          "background_color": {
+            "default": "#0B0F19",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Background Color",
+            "type": "string"
+          },
+          "base_preset": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "border_radius_px": {
+            "default": 12,
+            "maximum": 32.0,
+            "minimum": 0.0,
+            "title": "Border Radius Px",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "font_body": {
+            "default": "Inter",
+            "maxLength": 128,
+            "title": "Font Body",
+            "type": "string"
+          },
+          "font_heading": {
+            "default": "Inter",
+            "maxLength": 128,
+            "title": "Font Heading",
+            "type": "string"
+          },
+          "muted_text_color": {
+            "default": "#94A3B8",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Muted Text Color",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "primary_color": {
+            "default": "#2563EB",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Id"
+          },
+          "surface_color": {
+            "default": "#111827",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Surface Color",
+            "type": "string"
+          },
+          "text_color": {
+            "default": "#F8FAFC",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Text Color",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CreateStyleRequest",
         "type": "object"
       },
       "CustomStyleTheme": {
@@ -2234,6 +2515,87 @@
         "title": "FirestoreCollectionSchema",
         "type": "object"
       },
+      "GenerateStyleRequest": {
+        "additionalProperties": false,
+        "description": "AI-assisted custom style theme generation request with WCAG AA guarantee.",
+        "properties": {
+          "base_preset": {
+            "$ref": "#/components/schemas/StyleTheme",
+            "default": "bento"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "save_immediately": {
+            "default": false,
+            "title": "Save Immediately",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "prompt"
+        ],
+        "title": "GenerateStyleRequest",
+        "type": "object"
+      },
+      "GenerateStyleResponse": {
+        "additionalProperties": false,
+        "description": "AI-generated custom style theme with computed WCAG AA contrast ratios.",
+        "properties": {
+          "contrast_ratios": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Contrast Ratios",
+            "type": "object"
+          },
+          "repair_attempted": {
+            "default": false,
+            "title": "Repair Attempted",
+            "type": "boolean"
+          },
+          "saved": {
+            "default": false,
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "style": {
+            "$ref": "#/components/schemas/CustomStyleTheme"
+          },
+          "wcag_aa_passed": {
+            "default": true,
+            "title": "Wcag Aa Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "style"
+        ],
+        "title": "GenerateStyleResponse",
+        "type": "object"
+      },
       "GenerativeProvider": {
         "description": "Supported System 2 generative and embedding providers.",
         "enum": [
@@ -2298,6 +2660,13 @@
             "minimum": 1.0,
             "title": "Max Output Tokens",
             "type": "integer"
+          },
+          "media_parts": {
+            "items": {
+              "$ref": "#/components/schemas/MediaInputPart"
+            },
+            "title": "Media Parts",
+            "type": "array"
           },
           "model_name": {
             "anyOf": [
@@ -2518,6 +2887,46 @@
         },
         "title": "HTTPValidationError",
         "type": "object"
+      },
+      "HarnessSkillDescriptor": {
+        "additionalProperties": false,
+        "description": "Metadata descriptor for a modular Harness v3 skill.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "skill_id": {
+            "$ref": "#/components/schemas/HarnessSkillId"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_id",
+          "title",
+          "version",
+          "description"
+        ],
+        "title": "HarnessSkillDescriptor",
+        "type": "object"
+      },
+      "HarnessSkillId": {
+        "description": "Modular on-demand Harness v3 skills injected per specialized Worker.",
+        "enum": [
+          "modern-ui-web",
+          "system1-rubric",
+          "latex-cv",
+          "catalog-multimodal"
+        ],
+        "title": "HarnessSkillId",
+        "type": "string"
       },
       "HealthResponse": {
         "additionalProperties": false,
@@ -2960,6 +3369,29 @@
         "title": "ListSitesResponse",
         "type": "object"
       },
+      "ListStylesResponse": {
+        "additionalProperties": false,
+        "description": "Global catalog of built-in and custom WCAG-validated styles.",
+        "properties": {
+          "styles": {
+            "items": {
+              "$ref": "#/components/schemas/CustomStyleTheme"
+            },
+            "title": "Styles",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "ListStylesResponse",
+        "type": "object"
+      },
       "LocaleCode": {
         "description": "Supported presentation and generation locales.",
         "enum": [
@@ -3023,6 +3455,58 @@
           "size_bytes"
         ],
         "title": "MediaAssetRef",
+        "type": "object"
+      },
+      "MediaInputPart": {
+        "additionalProperties": false,
+        "description": "Multimodal media input attachment passed to capable Creation/Vision LLMs.",
+        "properties": {
+          "data_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Base64"
+          },
+          "file_uri": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Uri"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "mime_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Mime Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mime_type"
+        ],
+        "title": "MediaInputPart",
         "type": "object"
       },
       "ModelTier": {
@@ -4356,6 +4840,34 @@
         "title": "SiteBlueprint",
         "type": "object"
       },
+      "SiteSourcesResponse": {
+        "additionalProperties": false,
+        "description": "Unified global context sources for a planned or published site.",
+        "properties": {
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_id",
+          "total"
+        ],
+        "title": "SiteSourcesResponse",
+        "type": "object"
+      },
       "SiteSpec": {
         "additionalProperties": false,
         "description": "Published, immutable site specification consumed by Astro + React and ZIP exporter.",
@@ -4830,6 +5342,18 @@
         "additionalProperties": false,
         "description": "Result of conditional ETag / SHA-256 synchronization.",
         "properties": {
+          "catalog_items_preserved_manual": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Catalog Items Preserved Manual",
+            "type": "integer"
+          },
+          "catalog_items_updated": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Catalog Items Updated",
+            "type": "integer"
+          },
           "checked_sources": {
             "minimum": 0.0,
             "title": "Checked Sources",
@@ -4840,6 +5364,18 @@
             "title": "Embeddings Recomputed",
             "type": "integer"
           },
+          "new_spec_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Spec Version"
+          },
           "site_id": {
             "title": "Site Id",
             "type": "string"
@@ -4848,6 +5384,11 @@
             "minimum": 0.0,
             "title": "Skipped Unchanged",
             "type": "integer"
+          },
+          "spec_refreshed": {
+            "default": false,
+            "title": "Spec Refreshed",
+            "type": "boolean"
           },
           "synced_at": {
             "format": "date-time",
@@ -4869,6 +5410,21 @@
           "synced_at"
         ],
         "title": "SyncSiteResponse",
+        "type": "object"
+      },
+      "UpdateSiteSourcesRequest": {
+        "additionalProperties": false,
+        "description": "Replace or reorder the unified global context sources of a site.",
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "UpdateSiteSourcesRequest",
         "type": "object"
       },
       "UpdateSiteStateRequest": {
@@ -4910,6 +5466,94 @@
           }
         },
         "title": "UpdateSiteStateRequest",
+        "type": "object"
+      },
+      "UpsertCatalogItemRequest": {
+        "additionalProperties": false,
+        "description": "Create or update an individual catalog item (requires >= 1 populated field).",
+        "properties": {
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "collection_name": {
+            "default": "catalog",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "manually_edited": {
+            "default": true,
+            "title": "Manually Edited",
+            "type": "boolean"
+          },
+          "media_asset_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Asset Ids",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "UpsertCatalogItemRequest",
         "type": "object"
       },
       "UpsertConnectionRequest": {
@@ -5592,6 +6236,37 @@
         ]
       }
     },
+    "/api/v1/admin/harness/skills": {
+      "get": {
+        "description": "List the 4 modular on-demand Harness v3 skills.",
+        "operationId": "list_harness_skills_api_v1_admin_harness_skills_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HarnessSkillDescriptor"
+                  },
+                  "title": "Response List Harness Skills Api V1 Admin Harness Skills Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Modular Harness v3 Skills",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/admin/media/signed-url": {
       "post": {
         "description": "Generate direct-to-GCS PUT Signed URLs avoiding Cloud Run 32 MB request limits.",
@@ -5816,6 +6491,64 @@
         ]
       }
     },
+    "/api/v1/admin/plans/{blueprint_id}/catalog/ai-generate": {
+      "post": {
+        "description": "Enrich selected empty catalog columns directly on a persisted SiteBlueprint.",
+        "operationId": "batch_generate_plan_catalog_api_v1_admin_plans__blueprint_id__catalog_ai_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint_id",
+            "required": true,
+            "schema": {
+              "title": "Blueprint Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogBatchGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBatchGenerateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Batch AI Generate Plan Catalog Columns",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/admin/plans/{blueprint_id}/duplicate": {
       "post": {
         "description": "Clone an existing persisted SiteBlueprint with fresh identifiers.",
@@ -5883,7 +6616,7 @@
     },
     "/api/v1/admin/settings": {
       "get": {
-        "description": "Return Control Plane settings, named connections, and non-secret vault statuses (never plaintext or masked).",
+        "description": "Return Control Plane settings, named connections, custom styles, and vault statuses.",
         "operationId": "get_admin_settings_api_v1_admin_settings_get",
         "responses": {
           "200": {
@@ -6461,6 +7194,324 @@
         ]
       }
     },
+    "/api/v1/admin/sites/{site_id}/catalog": {
+      "get": {
+        "description": "List individual catalog items for a planned or published site.",
+        "operationId": "list_site_catalog_items_api_v1_admin_sites__site_id__catalog_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItemsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Site Catalog Items",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      },
+      "post": {
+        "description": "Create a manually curated catalog item (requires >= 1 populated field).",
+        "operationId": "create_site_catalog_item_api_v1_admin_sites__site_id__catalog_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCatalogItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Individual Catalog Item",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/catalog/ai-generate": {
+      "post": {
+        "description": "Enrich selected empty catalog columns using multimodal LLM and System 1 tag classifier.",
+        "operationId": "batch_generate_site_catalog_api_v1_admin_sites__site_id__catalog_ai_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogBatchGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogBatchGenerateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Batch AI Generate Empty Catalog Columns",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/catalog/{item_id}": {
+      "delete": {
+        "description": "Remove an individual catalog item from Firestore and blueprint.",
+        "operationId": "delete_site_catalog_item_api_v1_admin_sites__site_id__catalog__item_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResourceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Individual Catalog Item",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      },
+      "put": {
+        "description": "Update an individual catalog item preserving manual curation protection during sync.",
+        "operationId": "update_site_catalog_item_api_v1_admin_sites__site_id__catalog__item_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCatalogItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Individual Catalog Item",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/admin/sites/{site_id}/export.zip": {
       "get": {
         "description": "Package SiteSpec, dynamic collections, and Styles Refero assets into a portable .zip.",
@@ -6500,6 +7551,110 @@
           }
         ],
         "summary": "Export Published Site as Portable ZIP (Admin Only)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/sources": {
+      "get": {
+        "description": "Return unified global ContextSources for a planned or published site.",
+        "operationId": "get_site_sources_api_v1_admin_sites__site_id__sources_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteSourcesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Unified Global Context Sources",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      },
+      "put": {
+        "description": "Replace unified global ContextSources across blueprint, published SiteSpec, and RAG index.",
+        "operationId": "update_site_sources_api_v1_admin_sites__site_id__sources_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSiteSourcesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteSourcesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Unified Global Context Sources",
         "tags": [
           "Control Plane (Admin)"
         ]
@@ -6616,6 +7771,173 @@
           }
         ],
         "summary": "Trigger ETag/SHA-256 Sync",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/styles": {
+      "get": {
+        "description": "List built-in presets and custom WCAG-validated style themes.",
+        "operationId": "list_styles_api_v1_admin_styles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListStylesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Built-in & Custom WCAG AA Style Themes",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      },
+      "post": {
+        "description": "Validate WCAG AA contrast ratios and persist a custom named style theme.",
+        "operationId": "create_style_api_v1_admin_styles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStyleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomStyleTheme"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Custom Style Theme (WCAG AA Validated)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/styles/generate": {
+      "post": {
+        "description": "Generate a custom theme palette using Creation LLM with deterministic WCAG AA repair.",
+        "operationId": "generate_style_with_ai_api_v1_admin_styles_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateStyleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateStyleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "AI-Assisted Custom Style Generation (WCAG AA Guaranteed)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/styles/{style_id}": {
+      "delete": {
+        "description": "Delete a custom style theme (built-in presets are protected).",
+        "operationId": "delete_style_api_v1_admin_styles__style_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "style_id",
+            "required": true,
+            "schema": {
+              "title": "Style Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResourceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Custom Style Theme",
         "tags": [
           "Control Plane (Admin)"
         ]
@@ -6954,6 +8276,59 @@
           }
         },
         "summary": "Query Firestore Collection (0 Tokens)",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
+    "/api/v1/sites/{site_id}/media/{asset_id}": {
+      "get": {
+        "description": "Resolve private GCS media assets via renewable Signed GET V4 URLs with CDN caching.",
+        "operationId": "resolve_site_media_asset_api_v1_sites__site_id__media__asset_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "302": {
+            "description": "Temporary redirect to renewable GCS Signed GET URL"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Redirect to Renewable V4 Signed GET URL for Private Media",
         "tags": [
           "Data Plane (Public Web Engine)"
         ]

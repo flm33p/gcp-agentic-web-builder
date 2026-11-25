@@ -118,11 +118,12 @@ class TelegramNotifier:
         )
 
     async def notify_site_synced(self, sync_result: SyncSiteResponse) -> bool:
-        """Notify admin after an ETag/SHA-256 synchronization run."""
+        """Notify admin after an ETag/SHA-256 cascading synchronization run."""
         message = (
             f"*Site Synced* `{sync_result.site_id}`\n"
             f"- Checked: `{sync_result.checked_sources}` | Updated: `{sync_result.updated_sources}`\n"
-            f"- Skipped unchanged: `{sync_result.skipped_unchanged}` | Recomputed embeddings: `{sync_result.embeddings_recomputed}`"
+            f"- Skipped unchanged: `{sync_result.skipped_unchanged}` | Recomputed embeddings: `{sync_result.embeddings_recomputed}`\n"
+            f"- Catalog updated: `{sync_result.catalog_items_updated}` | Manual preserved: `{sync_result.catalog_items_preserved_manual}` | Spec refreshed: `{sync_result.spec_refreshed}`"
         )
         return await self.send_alert(
             message,
@@ -132,6 +133,9 @@ class TelegramNotifier:
                 "checked_sources": sync_result.checked_sources,
                 "updated_sources": sync_result.updated_sources,
                 "embeddings_recomputed": sync_result.embeddings_recomputed,
+                "catalog_items_updated": sync_result.catalog_items_updated,
+                "catalog_items_preserved_manual": sync_result.catalog_items_preserved_manual,
+                "spec_refreshed": sync_result.spec_refreshed,
             },
         )
 

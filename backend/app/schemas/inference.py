@@ -392,6 +392,15 @@ class DecisionEvaluationResponse(StrictBaseModel):
     fallback_triggered: bool = Field(default=False)
 
 
+class MediaInputPart(StrictBaseModel):
+    """Multimodal media input attachment passed to capable Creation/Vision LLMs."""
+
+    mime_type: str = Field(..., min_length=3, max_length=128)
+    data_base64: str | None = Field(default=None)
+    file_uri: str | None = Field(default=None, max_length=2048)
+    label: str | None = Field(default=None, max_length=256)
+
+
 class GenerativeSynthesisRequest(StrictBaseModel):
     """Input payload for System 2 generative synthesis (Gemini / Vertex / Ollama / BYOK)."""
 
@@ -416,6 +425,7 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     system_instruction: str | None = Field(default=None, max_length=8000)
     prompt: str = Field(..., min_length=1, max_length=100000)
     rag_context: list[str] = Field(default_factory=list)
+    media_parts: list[MediaInputPart] = Field(default_factory=list)
     response_locale: LocaleCode = Field(default=LocaleCode.ES)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_output_tokens: int = Field(default=1024, ge=1, le=8192)

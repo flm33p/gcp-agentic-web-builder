@@ -18,6 +18,7 @@ from app.services.site_service import (
     SiteService,
     SyncService,
 )
+from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "get_secret_vault_service",
     "get_site_registry",
     "get_site_service",
+    "get_style_service",
     "get_sync_service",
     "get_telegram_notifier",
 ]
@@ -107,6 +109,20 @@ def get_ingestion_service(request: Request) -> IngestionService:
     return service
 
 
+def get_style_service(request: Request) -> StyleService:
+    """Retrieve shared StyleService singleton from app.state."""
+    service = getattr(request.app.state, "style_service", None)
+    if service is None:
+        service = StyleService(
+            get_app_settings(request),
+            firestore=get_firestore_repository(request),
+            gateway=get_dual_gateway(request),
+            vault_service=get_secret_vault_service(request),
+        )
+        request.app.state.style_service = service
+    return service
+
+
 def get_site_service(request: Request) -> SiteService:
     """Retrieve shared SiteService singleton from app.state."""
     service = getattr(request.app.state, "site_service", None)
@@ -119,6 +135,8 @@ def get_site_service(request: Request) -> SiteService:
             firestore=get_firestore_repository(request),
             ingestion_service=get_ingestion_service(request),
             vault_service=get_secret_vault_service(request),
+            style_service=get_style_service(request),
+            media_service=get_media_service(request),
         )
         request.app.state.site_service = service
     return service

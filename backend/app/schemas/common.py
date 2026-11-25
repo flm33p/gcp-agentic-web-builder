@@ -198,3 +198,23 @@ class ComparisonWinner(StrEnum):
     B = "b"
     TIE = "tie"
 
+
+class HarnessSkillId(StrEnum):
+    """Modular on-demand Harness v3 skills injected per specialized Worker."""
+
+    MODERN_UI_WEB = "modern-ui-web"
+    SYSTEM1_RUBRIC = "system1-rubric"
+    LATEX_CV = "latex-cv"
+    CATALOG_MULTIMODAL = "catalog-multimodal"
+
+
+class CatalogGeneratableField(StrEnum):
+    """Catalog item columns eligible for AI batch generation."""
+
+    TITLE = "title"
+    SUMMARY = "summary"
+    DESCRIPTION = "description"
+    TAGS = "tags"
+    URL = "url"
+    ATTRIBUTES = "attributes"
+
