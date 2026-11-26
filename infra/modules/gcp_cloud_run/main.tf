@@ -279,7 +279,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
       }
       env {
         name  = "BACKEND_API_URL"
-        value = google_cloud_run_v2_service.backend.uri
+        value = local.backend_deterministic_url
       }
       env {
         name  = "PUBLIC_API_BASE_URL"
@@ -318,6 +318,8 @@ resource "google_cloud_run_v2_service" "web_engine" {
       scaling,
     ]
   }
+
+  depends_on = [google_cloud_run_v2_service.backend]
 }
 
 # ==============================================================================
@@ -362,7 +364,7 @@ resource "google_cloud_run_v2_service" "admin_panel" {
       }
       env {
         name  = "BACKEND_API_URL"
-        value = google_cloud_run_v2_service.backend.uri
+        value = local.backend_deterministic_url
       }
       env {
         name  = "GCP_USE_METADATA_AUTH"
@@ -405,6 +407,8 @@ resource "google_cloud_run_v2_service" "admin_panel" {
       scaling,
     ]
   }
+
+  depends_on = [google_cloud_run_v2_service.backend]
 }
 
 # ==============================================================================
