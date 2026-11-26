@@ -279,4 +279,38 @@ void main() {
     );
     expect(plainSpan.toPlainText(), '123456:SECRET');
   });
+
+  testWidgets(
+      'Single admin-panel image switches to Demo mode at runtime via GET /auth/config panel_mode',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final MockClient mockHttp = MockClient((http.Request request) async {
+      if (request.url.path == '/auth/config') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'panel_mode': 'demo_isolated',
+            'google_oauth_client_id': '',
+            'same_origin_proxy': true,
+            'oidc_required': false,
+          }),
+          200,
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    await tester.pumpWidget(
+      AdminPanelApp(
+        apiClient: AdminApiClient(httpClient: mockHttp),
+        authService: AuthService(initialBaseUrl: 'https://builder.example.test'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('login_demo_button')), findsOneWidget);
+    expect(find.byKey(const Key('login_google_button')), findsNothing);
+  });
 }

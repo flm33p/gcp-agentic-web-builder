@@ -103,7 +103,9 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert cloud_run_tf.count("template[0].containers[0].image") == 4
     assert cloud_run_tf.replace("\r\n", "\n").count("client_version,\n      scaling,") == 4
     assert 'name  = "SCHEDULER_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
-    assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' in cloud_run_tf
+    assert 'name  = "PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
+    assert 'name  = "CLOUDFLARE_PAGES_PROJECT"' not in cloud_run_tf
+    assert cloud_run_tf.count("deletion_protection = true") == 4
     assert 'name  = "GCP_USE_METADATA_AUTH"' in cloud_run_tf
     assert 'data "google_project" "current"' in cloud_run_tf
     assert 'name  = "PUBLIC_BASE_DOMAIN"' in cloud_run_tf
@@ -122,10 +124,18 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
 
     firestore_tf = (INFRA_DIR / "modules" / "gcp_firestore" / "main.tf").read_text(encoding="utf-8")
     assert 'field_path = "section_id"' in firestore_tf
+    assert 'delete_protection_state           = "DELETE_PROTECTION_ENABLED"' in firestore_tf
+    assert 'resource "google_firestore_field" "ttl_expire_at"' in firestore_tf
+    assert 'field      = "expire_at"' in firestore_tf
 
     ops_tf = (INFRA_DIR / "modules" / "gcp_ops" / "main.tf").read_text(encoding="utf-8")
     assert 'resource "google_cloud_scheduler_job" "sync_dispatcher"' in ops_tf
     assert "/api/v1/admin/sync/dispatch" in ops_tf
+    assert 'resource "google_pubsub_subscription" "alerts_to_backend_telegram"' in ops_tf
+    assert "/api/v1/admin/ops/monitoring-alert" in ops_tf
+    assert 'type         = "pubsub"' in ops_tf
+    assert "gcp-sa-monitoring-notification" in ops_tf
+    assert "webhook_tokenauth" not in ops_tf
 
     storage_tf = (INFRA_DIR / "modules" / "gcp_storage" / "main.tf").read_text(encoding="utf-8")
     assert "uniform_bucket_level_access = true" in storage_tf
@@ -144,20 +154,23 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "roles/run.developer" in iam_tf
     assert "roles/run.admin" not in iam_tf
     assert "refs/heads/main" in iam_tf
-    assert "refs/heads/develop" in iam_tf
+    assert "refs/heads/develop" not in iam_tf
 
     cf_tf = (INFRA_DIR / "modules" / "cloudflare_edge" / "main.tf").read_text(encoding="utf-8")
-    assert "cloudflare_pages_project" in cf_tf
+    assert "cloudflare_pages_project" not in cf_tf
     assert "cloudflare_workers_script" in cf_tf
     assert "cloudflare_zero_trust_access_application" in cf_tf
     assert "content    = local.hybrid_lb_worker_script" in cf_tf
     assert "file(" not in cf_tf
+    assert '"@"     = local.web_engine_host' in cf_tf
+    assert "www     = local.web_engine_host" in cf_tf
     assert "studio  = local.admin_panel_host" in cf_tf
     assert "builder = local.demo_panel_host" in cf_tf
     assert '"*"     = local.web_engine_host' in cf_tf
     assert 'pattern     = "*.${var.cloudflare_domain}/*"' in cf_tf
     assert 'domain           = "studio.${var.cloudflare_domain}"' in cf_tf
     assert 'name = "PUBLIC_BASE_DOMAIN"' in cf_tf
+    assert 'name = "ORIGIN_VERIFY_SECRET"' in cf_tf
     for legacy in (
         '"admin"',
         '"demo-admin"',
@@ -166,6 +179,7 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
         '"noticias"',
         "admin.${var.cloudflare_domain}",
         "demo-admin.${var.cloudflare_domain}",
+        "CLOUDFLARE_PAGES_ORIGIN",
     ):
         assert legacy not in cf_tf
 
@@ -173,6 +187,7 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "studio_admin_url" in cf_outputs
     assert "builder_demo_url" in cf_outputs
     assert "wildcard_sites_pattern" in cf_outputs
+    assert "admin_access_aud" in cf_outputs
 
     worker_js = (INFRA_DIR / "modules" / "cloudflare_edge" / "worker" / "hybrid_lb.js").read_text(
         encoding="utf-8"
@@ -187,14 +202,13 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "X-Served-By" in worker_js
     assert "X-Failover-Triggered" in worker_js
     assert "GCP_ORIGIN" in worker_js
-    assert "CLOUDFLARE_PAGES_ORIGIN" in worker_js
+    assert "ORIGIN_VERIFY_SECRET" in worker_js
+    assert "X-AWB-Origin-Verify" in worker_js
     assert "PUBLIC_BASE_DOMAIN" in worker_js
     assert 'subLabel === "studio"' in worker_js
     assert 'subLabel === "builder"' in worker_js
     assert '"wildcard-subdomain"' in worker_js
-    assert "X-AWB-Maintenance" in worker_js
-    assert "primaryResp.status === 404" in worker_js
-    assert 'request.method === "GET" || request.method === "HEAD"' in worker_js
+    assert '"direct-root-origin"' in worker_js
     for legacy_site in ("repo-landing", "laptop-comparator", "ai-news", "defaultSiteId"):
         assert legacy_site not in worker_js
     # Error JSON returned to visitors must not leak upstream detail strings
@@ -216,10 +230,13 @@ def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
     assert "USER node" in admin_df
     assert "EXPOSE 8080" in admin_df
     assert "--no-web-resources-cdn" in admin_df
+    assert "PANEL_MODE" not in admin_df
     assert "HEALTHCHECK" in admin_df
     assert "/app/proxy/server.mjs" in admin_df
     assert "nginx" not in admin_df.lower()
     assert not (REPO_ROOT / "admin_panel" / "nginx.conf").exists()
+    assert (REPO_ROOT / "scripts" / "backup_firestore_to_gcs.ps1").is_file()
+    assert (REPO_ROOT / "scripts" / "backup_firestore_to_gcs.sh").is_file()
 
     proxy_mjs = (REPO_ROOT / "admin_panel" / "proxy" / "server.mjs").read_text(encoding="utf-8")
     assert "/healthz" in proxy_mjs

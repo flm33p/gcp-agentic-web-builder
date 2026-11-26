@@ -87,9 +87,6 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     ),
   ];
 
-  bool get _isDemoIsolated =>
-      widget.demoIsolatedOverride ?? AuthService.isDemoIsolatedBuild;
-
   @override
   void initState() {
     super.initState();
@@ -166,7 +163,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
           if (session == null) {
             return LoginView(
               viewModel: _authViewModel,
-              isDemoIsolated: _isDemoIsolated,
+              isDemoIsolated: widget.demoIsolatedOverride,
             );
           }
 

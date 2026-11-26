@@ -164,10 +164,22 @@ variable "monthly_budget_amount_usd" {
 }
 
 variable "telegram_webhook_url" {
-  description = "Optional Cloud Monitoring webhook endpoint forwarding 500 alerts to Telegram."
+  description = "Deprecated legacy webhook URL (alerts now route via Pub/Sub OIDC Push to /api/v1/admin/ops/monitoring-alert)."
   type        = string
   default     = ""
   sensitive   = true
+}
+
+variable "alert_5xx_threshold" {
+  description = "Backend HTTP 5xx count threshold within 60s alignment before firing Cloud Monitoring alert."
+  type        = number
+  default     = 3
+}
+
+variable "alert_5xx_duration" {
+  description = "Sustained duration before firing backend 5xx Cloud Monitoring alert."
+  type        = string
+  default     = "300s"
 }
 
 variable "enable_cloudflare" {
@@ -201,9 +213,9 @@ variable "cloudflare_admin_allowed_emails" {
 }
 
 variable "portfolio_gcp_weight" {
-  description = "Percentage of portfolio traffic routed to GCP Cloud Run before Cloudflare Pages (0-100)."
+  description = "Deprecated legacy weight (root domain now routes directly to Cloud Run web_engine)."
   type        = number
-  default     = 50
+  default     = 100
 
   validation {
     condition     = var.portfolio_gcp_weight >= 0 && var.portfolio_gcp_weight <= 100

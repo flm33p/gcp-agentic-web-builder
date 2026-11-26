@@ -11,11 +11,11 @@ class LoginView extends StatefulWidget {
   const LoginView({
     super.key,
     required this.viewModel,
-    this.isDemoIsolated = false,
+    this.isDemoIsolated,
   });
 
   final AuthViewModel viewModel;
-  final bool isDemoIsolated;
+  final bool? isDemoIsolated;
 
   @override
   State<LoginView> createState() => _LoginViewState();
@@ -31,7 +31,7 @@ class _LoginViewState extends State<LoginView> {
   @override
   void initState() {
     super.initState();
-    if (!widget.isDemoIsolated) {
+    if (widget.isDemoIsolated != true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         widget.viewModel.loadAuthConfig();
       });
@@ -46,8 +46,6 @@ class _LoginViewState extends State<LoginView> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isDemo = widget.isDemoIsolated;
-
     return Scaffold(
       body: AdminStudioBackdrop(
         child: Center(
@@ -59,6 +57,7 @@ class _LoginViewState extends State<LoginView> {
                 listenable: widget.viewModel,
                 builder: (BuildContext context, _) {
                   final AuthViewModel vm = widget.viewModel;
+                  final bool isDemo = widget.isDemoIsolated ?? vm.isDemoIsolated;
                   final bool missingClientId =
                       vm.authConfig != null &&
                       vm.resolvedGoogleClientId.isEmpty;

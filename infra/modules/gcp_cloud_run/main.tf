@@ -68,7 +68,7 @@ resource "google_cloud_run_v2_service" "backend" {
   name                = "${var.project_prefix}-backend"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = var.labels
 
   template {
@@ -138,6 +138,10 @@ resource "google_cloud_run_v2_service" "backend" {
         value = var.scheduler_sa_email
       }
       env {
+        name  = "PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL"
+        value = var.scheduler_sa_email
+      }
+      env {
         name  = "REQUIRE_OIDC_AUTH"
         value = "true"
       }
@@ -172,10 +176,6 @@ resource "google_cloud_run_v2_service" "backend" {
       env {
         name  = "GOOGLE_OAUTH_CLIENT_ID"
         value = var.google_oauth_client_id
-      }
-      env {
-        name  = "CLOUDFLARE_PAGES_PROJECT"
-        value = "${var.project_prefix}-portfolio-edge"
       }
       env {
         name  = "PUBLIC_BASE_DOMAIN"
@@ -240,7 +240,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
   name                = "${var.project_prefix}-web-engine"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = var.labels
 
   template {
@@ -328,7 +328,7 @@ resource "google_cloud_run_v2_service" "admin_panel" {
   name                = "${var.project_prefix}-admin-panel"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = merge(var.labels, { panel_mode = "private" })
 
   template {
@@ -415,7 +415,7 @@ resource "google_cloud_run_v2_service" "demo_admin_panel" {
   name                = "${var.project_prefix}-demo-admin-panel"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = merge(var.labels, { panel_mode = "demo_isolated" })
 
   template {

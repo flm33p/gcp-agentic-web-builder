@@ -692,7 +692,7 @@ Deno.test("Lote 5 E2E: Astro SSR proxy routes and Admin OIDC proxy enforce zero 
   assert.ok(!adminProxySrc.includes("MCP_ADMIN_TOKEN"));
 });
 
-Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomains, and respects maintenance 503", async () => {
+Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard, root, injects origin verify, and preserves 503", async () => {
   const workerUrl = new URL(
     "../../infra/modules/cloudflare_edge/worker/hybrid_lb.js",
     import.meta.url,
@@ -708,18 +708,22 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
     GCP_ORIGIN: "https://awb-web-engine.run.app",
     ADMIN_PANEL_ORIGIN: "https://awb-admin-panel.run.app",
     DEMO_PANEL_ORIGIN: "https://awb-demo-admin-panel.run.app",
-    CLOUDFLARE_PAGES_ORIGIN: "https://awb-portfolio-edge.pages.dev",
-    PORTFOLIO_GCP_WEIGHT: "100",
+    ORIGIN_VERIFY_SECRET: "edge-shared-secret-123",
   };
 
   const originalFetch = globalThis.fetch;
   try {
-    const calls: Array<{ url: string; forwardedHost: string | null }> = [];
+    const calls: Array<{
+      url: string;
+      forwardedHost: string | null;
+      originVerify: string | null;
+    }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const req = input instanceof Request ? input : new Request(input);
       calls.push({
         url: req.url,
         forwardedHost: req.headers.get("X-Forwarded-Host"),
+        originVerify: req.headers.get("X-AWB-Origin-Verify"),
       });
 
       if (req.url.startsWith(baseEnv.ADMIN_PANEL_ORIGIN)) {
@@ -728,20 +732,11 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
       if (req.url.startsWith(baseEnv.DEMO_PANEL_ORIGIN)) {
         return new Response("builder-ok", { status: 200 });
       }
-      if (req.url.startsWith(baseEnv.CLOUDFLARE_PAGES_ORIGIN)) {
-        if (req.url.includes("/pages-404")) {
-          return new Response("Not Found", { status: 404 });
-        }
-        return new Response("pages-ok", { status: 200 });
-      }
       if (req.headers.get("X-Forwarded-Host") === "flm33p.com" && req.url.includes("/maint")) {
         return new Response("maintenance", {
           status: 503,
           headers: { "X-AWB-Maintenance": "true" },
         });
-      }
-      if (req.headers.get("X-Forwarded-Host") === "flm33p.com" && req.url.includes("/crash")) {
-        return new Response("bad-gateway", { status: 502 });
       }
       return new Response("gcp-ok", { status: 200 });
     }) as typeof fetch;
@@ -761,7 +756,9 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
     assert.equal(builderResp.headers.get("X-Served-By"), "gcp-cloud-run-demo-isolated");
 
     const wildResp = await workerMod.default.fetch(
-      new Request("https://mi-proyecto.flm33p.com/docs"),
+      new Request("https://mi-proyecto.flm33p.com/docs", {
+        headers: { "X-AWB-Origin-Verify": "spoofed-secret" },
+      }),
       baseEnv,
     );
     assert.equal(await wildResp.text(), "gcp-ok");
@@ -770,8 +767,17 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
     const lastWildCall = calls[calls.length - 1];
     assert.equal(lastWildCall.url, "https://awb-web-engine.run.app/docs");
     assert.equal(lastWildCall.forwardedHost, "mi-proyecto.flm33p.com");
+    assert.equal(lastWildCall.originVerify, "edge-shared-secret-123");
 
-    // Intentional 503 maintenance from GCP must NOT fail over to stale Cloudflare Pages
+    const rootResp = await workerMod.default.fetch(
+      new Request("https://www.flm33p.com/"),
+      baseEnv,
+    );
+    assert.equal(await rootResp.text(), "gcp-ok");
+    assert.equal(rootResp.headers.get("X-Served-By"), "gcp-cloud-run");
+    assert.equal(rootResp.headers.get("X-LB-Strategy"), "direct-root-origin");
+    assert.equal(rootResp.headers.get("X-Failover-Triggered"), "false");
+
     const maintResp = await workerMod.default.fetch(
       new Request("https://flm33p.com/maint"),
       baseEnv,
@@ -780,26 +786,6 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
     assert.equal(await maintResp.text(), "maintenance");
     assert.equal(maintResp.headers.get("X-Served-By"), "gcp-cloud-run");
     assert.equal(maintResp.headers.get("X-Failover-Triggered"), "false");
-
-    // Real 502 outage from GCP MUST fail over to Cloudflare Pages
-    const crashResp = await workerMod.default.fetch(
-      new Request("https://flm33p.com/crash"),
-      baseEnv,
-    );
-    assert.equal(crashResp.status, 200);
-    assert.equal(await crashResp.text(), "pages-ok");
-    assert.equal(crashResp.headers.get("X-Served-By"), "cloudflare-pages");
-    assert.equal(crashResp.headers.get("X-Failover-Triggered"), "true");
-
-    // Pages 404 when weighted to Pages MUST fail over to GCP
-    const pages404Resp = await workerMod.default.fetch(
-      new Request("https://www.flm33p.com/pages-404"),
-      { ...baseEnv, PORTFOLIO_GCP_WEIGHT: "0" },
-    );
-    assert.equal(pages404Resp.status, 200);
-    assert.equal(await pages404Resp.text(), "gcp-ok");
-    assert.equal(pages404Resp.headers.get("X-Served-By"), "gcp-cloud-run");
-    assert.equal(pages404Resp.headers.get("X-Failover-Triggered"), "true");
   } finally {
     globalThis.fetch = originalFetch;
   }

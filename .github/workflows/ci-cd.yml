@@ -224,7 +224,6 @@ jobs:
             --project "${GCP_PROJECT_ID}" \
             --region "${GCP_REGION}" \
             --image "${IMAGE_URI}" \
-            --timeout 900 \
             --quiet
           BACKEND_URL="$(gcloud run services describe "${PROJECT_PREFIX}-backend" --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --format "value(status.url)")"
           echo "BACKEND_URL=${BACKEND_URL}" >> "${GITHUB_ENV}"
@@ -240,11 +239,10 @@ jobs:
             --image "${IMAGE_URI}" \
             --quiet
 
-      - name: Build, Push & Update Private Admin Panel Service
+      - name: Build, Push & Update Admin Panel Services (Private + Isolated Demo)
         run: |
           IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${PROJECT_PREFIX}-containers/admin-panel:${GITHUB_SHA}"
           docker build \
-            --build-arg PANEL_MODE=private \
             --build-arg BACKEND_API_URL="" \
             -t "${IMAGE_URI}" ./admin_panel
           docker push "${IMAGE_URI}"
@@ -252,16 +250,7 @@ jobs:
             --project "${GCP_PROJECT_ID}" \
             --region "${GCP_REGION}" \
             --image "${IMAGE_URI}" \
-            --timeout 900 \
             --quiet
-
-      - name: Build, Push & Update Isolated Demo Admin Panel Service
-        run: |
-          IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${PROJECT_PREFIX}-containers/demo-admin-panel:${GITHUB_SHA}"
-          docker build \
-            --build-arg PANEL_MODE=demo_isolated \
-            -t "${IMAGE_URI}" ./admin_panel
-          docker push "${IMAGE_URI}"
           gcloud run services update "${PROJECT_PREFIX}-demo-admin-panel" \
             --project "${GCP_PROJECT_ID}" \
             --region "${GCP_REGION}" \

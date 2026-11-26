@@ -3,7 +3,6 @@
 # ==============================================================================
 FROM ghcr.io/cirruslabs/flutter:stable AS builder
 
-ARG PANEL_MODE=private
 ARG BACKEND_API_URL=""
 
 WORKDIR /app
@@ -16,7 +15,6 @@ COPY lib ./lib
 COPY web ./web
 
 RUN flutter build web --release --no-web-resources-cdn \
-    --dart-define=PANEL_MODE=${PANEL_MODE} \
     --dart-define=BACKEND_API_URL=${BACKEND_API_URL}
 
 # ==============================================================================

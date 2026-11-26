@@ -29,13 +29,16 @@ enable_billing_budget     = false
 billing_account_id        = ""
 monthly_budget_amount_usd = 5
 
-# Phase 1: false (GCP *.run.app only). Phase 2: true (Cloudflare Worker LB + Pages + Access)
+# Phase 1: false (GCP *.run.app only). Phase 2: true (Cloudflare Worker Edge Router + Zero Trust Access)
 enable_cloudflare               = false
 cloudflare_account_id           = ""
 cloudflare_zone_id              = ""
 cloudflare_domain               = ""
 cloudflare_admin_allowed_emails = ["your-admin@gmail.com"]
 google_oauth_client_id          = ""
+cf_access_aud                   = ""
+cf_access_team_domain           = ""
+origin_verify_secret            = ""
+alert_5xx_threshold             = 3
 mcp_invoker_members             = []
-portfolio_gcp_weight            = 50
 # web_engine_public_url         = ""

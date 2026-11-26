@@ -32,6 +32,17 @@ class AuthViewModel extends ChangeNotifier {
   AdminSession? get session => _authService.session;
   bool get isAuthenticated => _authService.isAuthenticated;
 
+  bool get isDemoIsolated {
+    final String? serverMode = _authConfig?.panelMode.trim().toLowerCase();
+    if (serverMode == 'demo_isolated') {
+      return true;
+    }
+    if (serverMode == 'private') {
+      return AuthService.isDemoIsolatedBuild;
+    }
+    return AuthService.isDemoIsolatedBuild;
+  }
+
   String get resolvedGoogleClientId {
     final String fromServer = _authConfig?.googleOauthClientId.trim() ?? '';
     if (fromServer.isNotEmpty) {
@@ -52,8 +63,9 @@ class AuthViewModel extends ChangeNotifier {
       _authConfig = await _apiClient.fetchAuthConfig(baseUrl);
     } catch (_) {
       // Local Flutter dev servers without the Node proxy return HTML/404 for /auth/config.
-      _authConfig ??= const AdminAuthConfig(
-        panelMode: 'private',
+      _authConfig ??= AdminAuthConfig(
+        panelMode:
+            AuthService.isDemoIsolatedBuild ? 'demo_isolated' : 'private',
         googleOauthClientId: AuthService.configuredGoogleClientId,
         sameOriginProxy: false,
         oidcRequired: false,

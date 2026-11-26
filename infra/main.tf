@@ -150,7 +150,8 @@ module "gcp_ops" {
   enable_billing_budget     = var.enable_billing_budget
   billing_account_id        = var.billing_account_id
   monthly_budget_amount_usd = var.monthly_budget_amount_usd
-  telegram_webhook_url      = var.telegram_webhook_url
+  alert_5xx_threshold       = var.alert_5xx_threshold
+  alert_5xx_duration        = var.alert_5xx_duration
 
   depends_on = [module.gcp_cloud_run]
 }
@@ -168,5 +169,5 @@ module "cloudflare_edge" {
   admin_panel_url       = module.gcp_cloud_run.admin_panel_url
   demo_panel_url        = module.gcp_cloud_run.demo_panel_url
   admin_allowed_emails  = var.cloudflare_admin_allowed_emails
-  portfolio_gcp_weight  = var.portfolio_gcp_weight
+  origin_verify_secret  = var.origin_verify_secret
 }
