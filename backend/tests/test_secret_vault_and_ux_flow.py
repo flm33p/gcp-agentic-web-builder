@@ -78,7 +78,7 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
         assert status_payload["configured"] is True
         assert status_payload["storage_target"] == "firestore_aes256_gcm"
         assert upsert_body["readiness"]["github_ready"] is True
-        assert status_payload["fingerprint_sha256"].startswith("sha256:")
+        assert status_payload["fingerprint_sha256"].startswith("hmac-sha256:")
 
         vault: SecretVaultService = app.state.secret_vault_service
         envelope = vault._entries[SecretProviderKey.GITHUB_TOKEN]
@@ -92,7 +92,8 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
             )
             == raw_secret
         )
-        assert settings.github_token == raw_secret
+        assert settings.github_token is None
+        assert vault.get_secret_value(SecretProviderKey.GITHUB_TOKEN) == raw_secret
 
         # 3. Past expiration date on submission immediately purges and does not activate
         past_exp = (datetime.now(UTC) - timedelta(seconds=10)).isoformat()
@@ -122,6 +123,7 @@ def test_secret_vault_aes256_gcm_encryption_no_plaintext_and_auto_expiration_pur
         assert gh_after["configured"] is False
         assert SecretProviderKey.GITHUB_TOKEN not in vault._entries
         assert settings.github_token is None
+        assert vault.get_secret_value(SecretProviderKey.GITHUB_TOKEN) is None
 
 
 def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> None:
@@ -207,7 +209,7 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
                 "name": "Clef Edge Guardrail",
                 "role": "decision",
                 "provider": "cloudflare_clef",
-                "model_name": "@cf/clef/clef-flash",
+                "model_name": "@cf/cloudflare/clef-flash",
                 "cloudflare_account_id": "cf-acct-exclusivo-001",
                 "api_key": "cf-token-exclusivo-999",
             },
@@ -232,14 +234,21 @@ def test_independent_named_connections_crud_duplicate_and_unified_telegram() -> 
         assert tg_save.status_code == 200
         assert "123456:TelegramBotTokenXYZ" not in tg_save.text
         assert tg_save.json()["readiness"]["telegram_ready"] is True
-        assert settings.telegram_bot_token == "123456:TelegramBotTokenXYZ"
-        assert settings.telegram_chat_id == "-10099887766"
+        assert settings.telegram_bot_token is None
+        assert settings.telegram_chat_id is None
+        assert (
+            vault.get_secret_value(SecretProviderKey.TELEGRAM_BOT_TOKEN)
+            == "123456:TelegramBotTokenXYZ"
+        )
+        assert vault.get_secret_value(SecretProviderKey.TELEGRAM_CHAT_ID) == "-10099887766"
 
         tg_del = client.delete("/api/v1/admin/settings/integrations/telegram", headers=headers)
         assert tg_del.status_code == 200
         assert tg_del.json()["readiness"]["telegram_ready"] is False
         assert settings.telegram_bot_token is None
         assert settings.telegram_chat_id is None
+        assert vault.get_secret_value(SecretProviderKey.TELEGRAM_BOT_TOKEN) is None
+        assert vault.get_secret_value(SecretProviderKey.TELEGRAM_CHAT_ID) is None
 
         # 6. Update connection model & preserve encrypted API key when omitted on PUT
         c_upd = client.put(

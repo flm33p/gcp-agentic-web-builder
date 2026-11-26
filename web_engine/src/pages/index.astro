@@ -69,6 +69,10 @@ const resolvedSpec =
 
 const initialCollections: Record<string, Record<string, unknown>[]> = {};
 if (resolvedSpec) {
+  Astro.response.headers.set(
+    "Cache-Control",
+    "public, max-age=30, s-maxage=60, stale-while-revalidate=30",
+  );
   for (const col of resolvedSpec.collections) {
     const res = await client.fetchSiteCollection(
       resolvedSpec.site_id,

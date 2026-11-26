@@ -22,6 +22,7 @@ from app.schemas.common import (
     InferencePlane,
     ModelTier,
     ReasoningEffort,
+    SecretProviderKey,
 )
 from app.schemas.inference import (
     EmbeddingRequest,
@@ -215,6 +216,11 @@ class GenerativeGateway:
         self._http_client = http_client
         self._vault_service = vault_service
 
+    def _secret(self, key: SecretProviderKey) -> str | None:
+        if self._vault_service is not None:
+            return self._vault_service.get_secret_value(key)
+        return getattr(self._settings, key.value, None)
+
     def resolve_default_provider(
         self,
         *,
@@ -231,7 +237,7 @@ class GenerativeGateway:
             return GenerativeProvider.VERTEX_AI
         if (
             plane == InferencePlane.DATA_PLANE
-            and not self._settings.gemini_api_key
+            and not self._secret(SecretProviderKey.GEMINI_API_KEY)
             and self._settings.ollama_base_url
         ):
             return GenerativeProvider.OLLAMA_LOCAL
@@ -256,7 +262,7 @@ class GenerativeGateway:
     def is_configured(self, provider: GenerativeProvider) -> bool:
         """Report whether credentials/endpoints exist for a System 2 provider."""
         if provider == GenerativeProvider.GEMINI_AI_STUDIO:
-            return bool(self._settings.gemini_api_key)
+            return bool(self._secret(SecretProviderKey.GEMINI_API_KEY))
         if provider == GenerativeProvider.VERTEX_AI:
             return bool(self._settings.use_vertex_ai and self._settings.gcp_project_id)
         if provider == GenerativeProvider.OLLAMA_LOCAL:
@@ -299,7 +305,7 @@ class GenerativeGateway:
                 api_key=(
                     request.byok_api_key
                     or (connection.api_key if connection else None)
-                    or self._settings.gemini_api_key
+                    or self._secret(SecretProviderKey.GEMINI_API_KEY)
                 ),
                 multimodal_images=resolved_images,
             )
@@ -432,7 +438,8 @@ class GenerativeGateway:
             GenerativeProvider.GEMINI_AI_STUDIO,
             GenerativeProvider.VERTEX_AI,
         }:
-            if provider == GenerativeProvider.GEMINI_AI_STUDIO and not self._settings.gemini_api_key:
+            gemini_key = self._secret(SecretProviderKey.GEMINI_API_KEY)
+            if provider == GenerativeProvider.GEMINI_AI_STUDIO and not gemini_key:
                 if self._settings.ollama_base_url:
                     try:
                         vecs = await self._embed_ollama(request.texts)
@@ -451,7 +458,7 @@ class GenerativeGateway:
             try:
                 client = self._build_genai_client(
                     use_vertex_ai=(provider == GenerativeProvider.VERTEX_AI),
-                    api_key=self._settings.gemini_api_key,
+                    api_key=gemini_key,
                 )
                 result = await client.aio.models.embed_content(
                     model=model_name,
@@ -828,7 +835,12 @@ class GenerativeGateway:
                 details={"provider": GenerativeProvider.OLLAMA_LOCAL.value},
             )
         url = f"{effective_base}/api/embeddings"
-        model = model_name or self._settings.ollama_default_model
+        model = (model_name or self._settings.ollama_default_model or "").strip()
+        if not model:
+            raise ProviderExecutionError(
+                "Ollama embedding model is not configured.",
+                details={"provider": GenerativeProvider.OLLAMA_LOCAL.value},
+            )
         vectors: list[list[float]] = []
         for text in texts:
             data = await self._post_json(
@@ -893,7 +905,7 @@ class GenerativeGateway:
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
     ) -> tuple[str, int, int]:
-        effective_key = byok_api_key or self._settings.byok_api_key
+        effective_key = byok_api_key or self._secret(SecretProviderKey.BYOK_API_KEY)
         if not effective_key:
             raise ProviderExecutionError(
                 "BYOK provider selected without a user-supplied API key.",

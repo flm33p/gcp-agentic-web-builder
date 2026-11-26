@@ -128,6 +128,8 @@ def test_experiment_1_data_plane_rate_limit_429_preserves_control_plane() -> Non
     settings = Settings(
         environment="test",
         gemini_api_key="chaos-exp1-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         data_plane_rate_limit_per_min=5,
         gcp_use_metadata_auth=False,
     )

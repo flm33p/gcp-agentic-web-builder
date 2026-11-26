@@ -30,6 +30,8 @@ def _make_settings(*, use_metadata: bool = False) -> Settings:
         app_env="test",
         require_oidc_auth=False,
         gemini_api_key="test-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         gcs_media_bucket="test-media-bucket",
         gcp_use_metadata_auth=use_metadata,
     )

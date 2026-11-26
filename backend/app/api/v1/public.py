@@ -7,7 +7,7 @@ import logging
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
 
 from app.api.v1.dependencies import (
@@ -52,6 +52,7 @@ from app.services.site_service import RAGService, SiteService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
+_PUBLIC_READ_CACHE_CONTROL = "public, max-age=30, s-maxage=60, stale-while-revalidate=30"
 
 
 @router.get(
@@ -60,26 +61,32 @@ router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
     summary="Resolve Public Site by Root or Subdomain",
 )
 async def resolve_public_site(
+    response: Response,
     site_service: Annotated[SiteService, Depends(get_site_service)],
     subdomain: Annotated[str | None, Query(max_length=63)] = None,
     root: Annotated[bool, Query()] = False,
     site_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> ResolveSiteResponse:
     """Resolve active or maintenance status for apex root portfolio or dynamic subdomain."""
-    return await site_service.resolve_public_site(
+    result = await site_service.resolve_public_site(
         subdomain=subdomain,
         root=root,
         site_id=site_id,
     )
+    response.headers["Cache-Control"] = _PUBLIC_READ_CACHE_CONTROL
+    return result
 
 
 @router.get("/{site_id}/spec", response_model=SiteSpec, summary="Get Published SiteSpec")
 async def get_published_site_spec(
     site_id: str,
+    response: Response,
     site_service: Annotated[SiteService, Depends(get_site_service)],
 ) -> SiteSpec:
     """Return immutable published SiteSpec consumed by Astro + React multisite engine."""
-    return await site_service.get_published_spec(site_id)
+    spec = await site_service.get_published_spec(site_id)
+    response.headers["Cache-Control"] = _PUBLIC_READ_CACHE_CONTROL
+    return spec
 
 
 @router.get(
@@ -90,17 +97,20 @@ async def get_published_site_spec(
 async def query_site_collection(
     site_id: str,
     name: str,
+    response: Response,
     site_service: Annotated[SiteService, Depends(get_site_service)],
     tag: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> CollectionQueryResponse:
     """Query structured collection entries directly at zero AI token cost."""
-    return await site_service.query_collection(
+    result = await site_service.query_collection(
         site_id,
         name,
         tag=tag,
         limit=limit,
     )
+    response.headers["Cache-Control"] = _PUBLIC_READ_CACHE_CONTROL
+    return result
 
 
 @router.get(
@@ -415,6 +425,8 @@ async def execute_visitor_ai_action(
                 connection_id=web_connection_id,
                 section_id=binding.section_id,
                 rag_index_id=binding.rag_collection,
+                plane=InferencePlane.DATA_PLANE,
+                client_ip=client_ip,
             )
             if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
             else []

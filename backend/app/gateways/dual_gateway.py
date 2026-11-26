@@ -6,12 +6,12 @@ import hashlib
 import json
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from app.core.config import Settings
-from app.core.exceptions import ProviderExecutionError, RateLimitExceededError
+from app.core.exceptions import DomainError, ProviderExecutionError, RateLimitExceededError
 from app.gateways.decision_gateway import DecisionGateway, compute_global_decision_score
 from app.gateways.generative_gateway import GenerativeGateway
 from app.schemas.api import ProviderHealthStatus, QuotaPlaneSnapshot
@@ -30,6 +30,66 @@ if TYPE_CHECKING:
         ResolvedConnectionCredentials,
         SecretVaultService,
     )
+
+class _BoundedTTLCache[K, V]:
+    """In-memory LRU + TTL cache bounding RAM usage on Cloud Run 512 MiB instances."""
+
+    def __init__(self, *, maxsize: int, ttl_seconds: float) -> None:
+        self._maxsize = max(1, int(maxsize))
+        self._ttl_seconds = max(1.0, float(ttl_seconds))
+        self._entries: OrderedDict[K, tuple[float, V]] = OrderedDict()
+
+    def _purge_expired(self, now: float) -> None:
+        cutoff = now - self._ttl_seconds
+        expired = [k for k, (ts, _) in self._entries.items() if ts <= cutoff]
+        for key in expired:
+            self._entries.pop(key, None)
+
+    def get(self, key: K) -> V | None:
+        now = time.monotonic()
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        ts, value = entry
+        if now - ts > self._ttl_seconds:
+            self._entries.pop(key, None)
+            return None
+        self._entries.move_to_end(key)
+        return value
+
+    def set(self, key: K, value: V) -> None:
+        now = time.monotonic()
+        self._purge_expired(now)
+        self._entries[key] = (now, value)
+        self._entries.move_to_end(key)
+        while len(self._entries) > self._maxsize:
+            self._entries.popitem(last=False)
+
+    def __contains__(self, key: object) -> bool:
+        entry = self._entries.get(key)  # type: ignore[arg-type]
+        if entry is None:
+            return False
+        ts, _ = entry
+        if time.monotonic() - ts > self._ttl_seconds:
+            self._entries.pop(key, None)  # type: ignore[arg-type]
+            return False
+        return True
+
+    def __getitem__(self, key: K) -> V:
+        val = self.get(key)
+        if val is None:
+            raise KeyError(key)
+        return val
+
+    def __setitem__(self, key: K, value: V) -> None:
+        self.set(key, value)
+
+    def __len__(self) -> int:
+        self._purge_expired(time.monotonic())
+        return len(self._entries)
+
+    def clear(self) -> None:
+        self._entries.clear()
 
 
 @dataclass
@@ -50,7 +110,9 @@ class DualInferenceGateway:
     ) -> None:
         self._settings = settings
         self._vault_service = vault_service
-        self.decision_gateway = decision_gateway or DecisionGateway(settings)
+        self.decision_gateway = decision_gateway or DecisionGateway(
+            settings, vault_service=vault_service
+        )
         self.generative_gateway = generative_gateway or GenerativeGateway(
             settings, vault_service=vault_service
         )
@@ -63,9 +125,26 @@ class DualInferenceGateway:
                 plane=InferencePlane.DATA_PLANE
             ),
         }
-        self._rate_windows: dict[tuple[str, str], deque[float]] = defaultdict(deque)
-        self._decision_cache: dict[str, DecisionEvaluationResponse] = {}
-        self._generative_cache: dict[str, GenerativeSynthesisResponse] = {}
+        self._rate_windows: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
+        self._global_data_plane_window: deque[float] = deque()
+        self._decision_cache: _BoundedTTLCache[str, DecisionEvaluationResponse] = (
+            _BoundedTTLCache(
+                maxsize=settings.gateway_cache_max_entries,
+                ttl_seconds=settings.gateway_cache_ttl_seconds,
+            )
+        )
+        self._generative_cache: _BoundedTTLCache[str, GenerativeSynthesisResponse] = (
+            _BoundedTTLCache(
+                maxsize=settings.gateway_cache_max_entries,
+                ttl_seconds=settings.gateway_cache_ttl_seconds,
+            )
+        )
+        self._embedding_cache: _BoundedTTLCache[
+            str, tuple[GenerativeProvider, str, list[list[float]]]
+        ] = _BoundedTTLCache(
+            maxsize=settings.gateway_cache_max_entries,
+            ttl_seconds=settings.gateway_cache_ttl_seconds,
+        )
         self._circuits: dict[str, _CircuitState] = defaultdict(_CircuitState)
 
     @staticmethod
@@ -91,6 +170,21 @@ class DualInferenceGateway:
             )
         return conn
 
+    def _prune_or_evict_rate_windows(self, now: float) -> None:
+        max_keys = max(1, int(self._settings.gateway_rate_window_max_keys))
+        while len(self._rate_windows) > max_keys:
+            self._rate_windows.popitem(last=False)
+        # Sweep stale empty windows from the head when nearing capacity
+        if len(self._rate_windows) >= max_keys:
+            for key in list(self._rate_windows.keys()):
+                win = self._rate_windows[key]
+                while win and now - win[0] >= 60.0:
+                    win.popleft()
+                if not win:
+                    self._rate_windows.pop(key, None)
+                if len(self._rate_windows) < max_keys:
+                    break
+
     def _enforce_data_plane_rate_limit(
         self,
         plane: InferencePlane,
@@ -101,10 +195,31 @@ class DualInferenceGateway:
     ) -> None:
         if plane != InferencePlane.DATA_PLANE:
             return
+        now = time.monotonic()
+
+        while self._global_data_plane_window and now - self._global_data_plane_window[0] >= 60.0:
+            self._global_data_plane_window.popleft()
+        global_limit = self._settings.data_plane_global_rate_limit_per_min
+        if len(self._global_data_plane_window) >= global_limit:
+            self._quotas[InferencePlane.DATA_PLANE].rate_limited_requests += 1
+            raise RateLimitExceededError(
+                f"Global Data Plane rate limit exceeded ({global_limit}/min).",
+                details={
+                    "scope": "global_data_plane",
+                    "site_id": site_id,
+                    "limit_per_min": global_limit,
+                },
+            )
+
         ip_key = client_ip or "anonymous"
         bucket_key = (site_id, ip_key)
-        now = time.monotonic()
-        window = self._rate_windows[bucket_key]
+        window = self._rate_windows.get(bucket_key)
+        if window is None:
+            window = deque()
+            self._rate_windows[bucket_key] = window
+        self._rate_windows.move_to_end(bucket_key)
+        self._prune_or_evict_rate_windows(now)
+
         while window and now - window[0] >= 60.0:
             window.popleft()
 
@@ -117,8 +232,13 @@ class DualInferenceGateway:
             self._quotas[InferencePlane.DATA_PLANE].rate_limited_requests += 1
             raise RateLimitExceededError(
                 f"Public Data Plane rate limit exceeded ({limit}/min) for site '{site_id}'.",
-                details={"site_id": site_id, "limit_per_min": limit},
+                details={
+                    "scope": "client_site",
+                    "site_id": site_id,
+                    "limit_per_min": limit,
+                },
             )
+        self._global_data_plane_window.append(now)
         window.append(now)
 
     def _is_circuit_open(self, provider_id: str) -> bool:
@@ -350,6 +470,13 @@ class DualInferenceGateway:
                     provider, request.plane, request.model_tier
                 )
             )
+            if not (model_name or "").strip():
+                raise DomainError(
+                    "No generative model configured for provider. Select a named connection or specify model_name.",
+                    status_code=422,
+                    error_code="model_not_configured",
+                    details={"provider": provider.value},
+                )
             try:
                 text, in_tokens, out_tokens = await self.generative_gateway.synthesize(
                     request,
@@ -388,11 +515,74 @@ class DualInferenceGateway:
         )
 
     async def generate_embeddings(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        """Compute embedding vectors for site RAG indexing."""
-        started = time.perf_counter()
-        provider, model_name, vectors = await self.generative_gateway.embed_texts(
-            request
+        """Compute embedding vectors with Data Plane rate limits, LRU cache, and circuit breaker."""
+        self._enforce_data_plane_rate_limit(
+            request.plane,
+            request.site_id,
+            request.client_ip,
         )
+        conn = (
+            self._vault_service.resolve_connection(request.connection_id)
+            if (request.connection_id and self._vault_service is not None)
+            else None
+        )
+        if conn is not None:
+            resolved_provider = GenerativeProvider(conn.provider)
+            circuit_key = f"{resolved_provider.value}:{conn.connection_id}"
+            effective_model = request.model_name or conn.model_name
+        else:
+            use_vertex = (
+                self._settings.use_vertex_ai
+                if request.use_vertex_ai is None
+                else request.use_vertex_ai
+            )
+            resolved_provider = request.provider or (
+                GenerativeProvider.VERTEX_AI
+                if use_vertex
+                else GenerativeProvider.GEMINI_AI_STUDIO
+            )
+            circuit_key = resolved_provider.value
+            effective_model = request.model_name or self._settings.gemini_embedding_model
+
+        cache_key = self._compute_cache_key(
+            {
+                "kind": "embeddings",
+                "plane": request.plane.value,
+                "connection_id": request.connection_id or "",
+                "provider": resolved_provider.value,
+                "model": effective_model,
+                "texts": request.texts,
+                "use_vertex_ai": request.use_vertex_ai,
+            }
+        )
+        cached = self._embedding_cache.get(cache_key)
+        if cached is not None:
+            cached_provider, cached_model, cached_vectors = cached
+            dims = len(cached_vectors[0]) if cached_vectors else 0
+            return EmbeddingResponse(
+                provider_used=cached_provider,
+                model_used=cached_model,
+                dimensions=dims,
+                vectors=cached_vectors,
+                latency_ms=0.0,
+            )
+
+        if self._is_circuit_open(circuit_key):
+            raise ProviderExecutionError(
+                f"Circuit breaker open for embeddings provider '{resolved_provider.value}'.",
+                details={"provider": resolved_provider.value},
+            )
+
+        started = time.perf_counter()
+        try:
+            provider, model_name, vectors = await self.generative_gateway.embed_texts(
+                request
+            )
+        except ProviderExecutionError:
+            self._record_failure(circuit_key)
+            raise
+        self._record_success(circuit_key)
+        self._embedding_cache.set(cache_key, (provider, model_name, vectors))
         latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
         dimensions = len(vectors[0]) if vectors else 0
         return EmbeddingResponse(

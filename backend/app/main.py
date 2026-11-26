@@ -43,12 +43,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.openapi_version = "3.1.0"
 
     site_registry = InMemorySiteRegistry()
-    telegram_notifier = TelegramNotifier(resolved_settings)
     firestore_repository = FirestoreRepository(resolved_settings)
     media_service = MediaService(resolved_settings)
     secret_vault_service = SecretVaultService(
         settings=resolved_settings,
         firestore=firestore_repository,
+    )
+    telegram_notifier = TelegramNotifier(
+        resolved_settings,
+        vault_service=secret_vault_service,
     )
     dual_gateway = DualInferenceGateway(
         resolved_settings,
@@ -61,7 +64,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vault_service=secret_vault_service,
     )
     secret_vault_service.style_service = style_service
-    ingestion_service = IngestionService(resolved_settings)
+    ingestion_service = IngestionService(
+        resolved_settings,
+        vault_service=secret_vault_service,
+    )
     site_service = SiteService(
         settings=resolved_settings,
         registry=site_registry,

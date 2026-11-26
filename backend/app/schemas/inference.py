@@ -512,6 +512,7 @@ class EmbeddingRequest(StrictBaseModel):
     model_name: str | None = Field(default=None, max_length=128)
     texts: list[str] = Field(..., min_length=1, max_length=100)
     use_vertex_ai: bool | None = Field(default=None)
+    client_ip: str = Field(default="global", max_length=128)
 
 
 class EmbeddingResponse(StrictBaseModel):

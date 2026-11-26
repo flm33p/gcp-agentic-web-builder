@@ -65,7 +65,9 @@ def _make_settings(*, require_oidc: bool = False) -> Settings:
         gcs_media_bucket="local-media-bucket",
         decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
         rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        rag_default_model="gemini-4-hydrogen",
         creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_model="gemini-4-hydrogen",
     )
 
 

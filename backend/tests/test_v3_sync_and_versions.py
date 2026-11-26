@@ -44,7 +44,9 @@ def _make_settings() -> Settings:
         gemini_api_key="test-gemini-key",
         decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
         rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        rag_default_model="gemini-4-hydrogen",
         creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_model="gemini-4-hydrogen",
     )
 
 
@@ -317,7 +319,9 @@ def test_sync_dispatch_endpoint_runs_only_due_sections() -> None:
         gemini_api_key="test-gemini-key",
         decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
         rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        rag_default_model="gemini-4-hydrogen",
         creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_model="gemini-4-hydrogen",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)

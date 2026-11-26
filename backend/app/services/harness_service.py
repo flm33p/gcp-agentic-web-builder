@@ -104,10 +104,7 @@ from app.services.secret_vault_service import (
     ResolvedConnectionCredentials,
     SecretVaultService,
 )
-from app.services.site_service import (
-    _ADMIN_PLANS_COLLECTION,
-    SiteService,
-)
+from app.services.site_service import SiteService
 from app.services.telegram_service import TelegramNotifier
 
 logger = logging.getLogger(__name__)
@@ -154,12 +151,12 @@ class _HarnessRunContext:
 
     # Resolved connections & providers
     creation_provider: GenerativeProvider = GenerativeProvider.GEMINI_AI_STUDIO
-    creation_model: str = "gemini-2.5-pro"
+    creation_model: str = ""
     creation_effort: ReasoningEffort | None = ReasoningEffort.HIGH
     creation_conn: ResolvedConnectionCredentials | None = None
 
     web_provider: GenerativeProvider = GenerativeProvider.GEMINI_AI_STUDIO
-    web_model: str = "gemini-2.5-flash"
+    web_model: str = ""
     web_effort: ReasoningEffort | None = ReasoningEffort.MEDIUM
     web_conn: ResolvedConnectionCredentials | None = None
 
@@ -1018,8 +1015,12 @@ class HarnessService:
             )
             ctx.creation_effort = self.settings.creation_default_effort
             creation_ok, creation_miss = check_generative_provider_ready(
-                self.settings, ctx.creation_provider
+                self.settings, ctx.creation_provider, vault_service=self.vault_service
             )
+            if not ctx.creation_model.strip():
+                creation_ok = False
+                if "MODEL_NAME" not in creation_miss:
+                    creation_miss.append("MODEL_NAME")
         allowed_c = supported_efforts_for_model(
             ctx.creation_model, ModelTier.HIGH, provider=ctx.creation_provider.value
         )
@@ -1052,7 +1053,13 @@ class HarnessService:
                 )
             )
             ctx.web_effort = self.settings.rag_default_effort
-            web_ok, web_miss = check_generative_provider_ready(self.settings, ctx.web_provider)
+            web_ok, web_miss = check_generative_provider_ready(
+                self.settings, ctx.web_provider, vault_service=self.vault_service
+            )
+            if not ctx.web_model.strip():
+                web_ok = False
+                if "MODEL_NAME" not in web_miss:
+                    web_miss.append("MODEL_NAME")
 
         dec_conn = self._resolve_optional_connection(
             bp.decision_connection_id, ConnectionRole.DECISION
@@ -1077,7 +1084,7 @@ class HarnessService:
                 or self.gateway.decision_gateway.default_model_for(ctx.decision_provider)
             )
             dec_ok, dec_miss = check_decision_provider_ready(
-                self.settings, ctx.decision_provider
+                self.settings, ctx.decision_provider, vault_service=self.vault_service
             )
 
         return creation_ok, creation_miss, web_ok, web_miss, dec_ok, dec_miss
@@ -2447,26 +2454,12 @@ class HarnessService:
         self.site_service.registry.plans[updated_bp.blueprint_id] = updated_bp
         self.site_service.registry.blueprints[updated_bp.site_id] = updated_bp
         self.site_service.registry.specs[updated_bp.site_id] = spec
-        await self.site_service.record_site_version(
+        await self.site_service.publish_site_atomically(
             spec,
             change_summary="Generación y publicación con Harness Agéntico v3",
+            blueprint=updated_bp,
+            collection_schemas=ctx.collections,
         )
-
-        if self.site_service.firestore.is_remote_enabled():
-            await self.site_service.firestore.upsert_document(
-                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
-                updated_bp.model_dump(mode="json"),
-            )
-            await self.site_service._persist_site_state(bp.site_id)
-            await self.site_service.firestore.upsert_document(
-                f"sites/{bp.site_id}/specs/{spec.spec_id}",
-                spec.model_dump(mode="json"),
-            )
-            for col in ctx.collections:
-                await self.site_service.firestore.upsert_document(
-                    f"sites/{bp.site_id}/collection_schemas/{col.collection_name}",
-                    col.model_dump(mode="json"),
-                )
 
         if self.telegram is not None:
             await self.telegram.notify_site_built(spec)

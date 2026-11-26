@@ -38,3 +38,28 @@ resource "google_firestore_index" "rag_chunks_vector_index" {
     }
   }
 }
+
+resource "google_firestore_index" "rag_chunks_site_vector_index" {
+  project     = var.project_id
+  database    = google_firestore_database.default.name
+  collection  = "rag_chunks"
+  query_scope = "COLLECTION_GROUP"
+
+  fields {
+    field_path = "site_id"
+    order      = "ASCENDING"
+  }
+
+  fields {
+    field_path = "__name__"
+    order      = "ASCENDING"
+  }
+
+  fields {
+    field_path = "embedding"
+    vector_config {
+      dimension = var.firestore_vector_dimension
+      flat {}
+    }
+  }
+}

@@ -76,7 +76,10 @@ def get_telegram_notifier(request: Request) -> TelegramNotifier:
     """Retrieve shared TelegramNotifier singleton from app.state."""
     notifier = getattr(request.app.state, "telegram_notifier", None)
     if notifier is None:
-        notifier = TelegramNotifier(get_app_settings(request))
+        notifier = TelegramNotifier(
+            get_app_settings(request),
+            vault_service=get_secret_vault_service(request),
+        )
         request.app.state.telegram_notifier = notifier
     return notifier
 
@@ -107,7 +110,10 @@ def get_ingestion_service(request: Request) -> IngestionService:
     """Retrieve shared IngestionService singleton from app.state."""
     service = getattr(request.app.state, "ingestion_service", None)
     if service is None:
-        service = IngestionService(get_app_settings(request))
+        service = IngestionService(
+            get_app_settings(request),
+            vault_service=get_secret_vault_service(request),
+        )
         request.app.state.ingestion_service = service
     return service
 

@@ -27,6 +27,7 @@ from app.schemas.common import (
     GenerativeProvider,
     InferencePlane,
     ReasoningEffort,
+    SecretProviderKey,
 )
 from app.schemas.inference import (
     DecisionEvaluationRequest,
@@ -101,6 +102,11 @@ class EndpointCatalogService:
         self._settings = settings
         self._http_client = http_client
         self._vault_service = vault_service
+
+    def _secret(self, key: SecretProviderKey) -> str | None:
+        if self._vault_service is not None:
+            return self._vault_service.get_secret_value(key)
+        return getattr(self._settings, key.value, None)
 
     async def probe_endpoint(self, req: EndpointProbeRequest) -> EndpointProbeResponse:
         """Probe connectivity, discover models, and optionally run a quick smoke test."""
@@ -501,7 +507,7 @@ class EndpointCatalogService:
         effective_key = (
             req.api_key_override
             or (conn.api_key if conn else None)
-            or self._settings.gemini_api_key
+            or self._secret(SecretProviderKey.GEMINI_API_KEY)
             or ""
         ).strip()
         base_models_url = (
@@ -675,13 +681,13 @@ class EndpointCatalogService:
         account_id = (
             req.cloudflare_account_id
             or (conn.cloudflare_account_id if conn else None)
-            or self._settings.cloudflare_account_id
+            or self._secret(SecretProviderKey.CLOUDFLARE_ACCOUNT_ID)
             or ""
         ).strip()
         token = (
             req.api_key_override
             or (conn.api_key if conn else None)
-            or self._settings.cloudflare_api_token
+            or self._secret(SecretProviderKey.CLOUDFLARE_API_TOKEN)
             or ""
         ).strip()
         default_url = (
@@ -774,7 +780,7 @@ class EndpointCatalogService:
         token = (
             req.api_key_override
             or (conn.api_key if conn else None)
-            or self._settings.jev_api_key
+            or self._secret(SecretProviderKey.JEV_API_KEY)
             or ""
         ).strip()
         if not token:

@@ -37,6 +37,27 @@ class _FirestoreRestEmulator:
         self.documents: dict[str, dict[str, Any]] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/documents:commit"):
+            body = json.loads(request.content.decode("utf-8"))
+            marker = "/documents/"
+            for write in body.get("writes", []):
+                if not isinstance(write, dict):
+                    continue
+                if "update" in write and isinstance(write["update"], dict):
+                    name = str(write["update"].get("name") or "")
+                    if marker in name:
+                        rel = name.split(marker, 1)[1].strip("/")
+                        self.documents[rel] = {
+                            "name": f"projects/local/databases/(default)/documents/{rel}",
+                            "fields": write["update"].get("fields", {}),
+                        }
+                elif "delete" in write and isinstance(write["delete"], str):
+                    name = write["delete"]
+                    if marker in name:
+                        rel = name.split(marker, 1)[1].strip("/")
+                        self.documents.pop(rel, None)
+            return httpx.Response(200, json={"writeResults": []})
+
         marker = "/documents/"
         if marker not in request.url.path:
             return httpx.Response(404)
@@ -157,7 +178,13 @@ def test_plan_prerequisite_gating_422_and_explicit_503_failure() -> None:
     headers: dict[str, str] = {}
 
     # 1. Missing Creation LLM key -> 422 missing_prerequisites
-    app_no_key = create_app(Settings(gemini_api_key=None))
+    app_no_key = create_app(
+        Settings(
+            gemini_api_key=None,
+            creation_default_model="gemini-4-hydrogen",
+            rag_default_model="gemini-4-hydrogen",
+        )
+    )
     with TestClient(app_no_key) as client:
         res = client.post(
             "/api/v1/admin/sites/plan",
@@ -173,7 +200,13 @@ def test_plan_prerequisite_gating_422_and_explicit_503_failure() -> None:
         assert "GEMINI_API_KEY" in res.json()["details"]["missing"]
 
     # 2. Cloudflare/Hybrid without subdomain -> 422 (does not require Cloudflare API token)
-    app_no_cf = create_app(Settings(gemini_api_key="ok-key"))
+    app_no_cf = create_app(
+        Settings(
+            gemini_api_key="ok-key",
+            creation_default_model="gemini-4-hydrogen",
+            rag_default_model="gemini-4-hydrogen",
+        )
+    )
     install_fake_creation_llm(app_no_cf.state.dual_gateway)
     with TestClient(app_no_cf) as client:
         res_cf = client.post(
@@ -222,7 +255,13 @@ def test_plan_prerequisite_gating_422_and_explicit_503_failure() -> None:
         assert res_gcp_ok.json()["blueprint"]["subdomain"] == "my-gcp-site"
 
     # 5. Creation LLM failure or invalid JSON fails explicitly with HTTP 503
-    app_fail = create_app(Settings(gemini_api_key="ok-key"))
+    app_fail = create_app(
+        Settings(
+            gemini_api_key="ok-key",
+            creation_default_model="gemini-4-hydrogen",
+            rag_default_model="gemini-4-hydrogen",
+        )
+    )
     ctrl_bad = FakeCreationController(
         raw_override_by_widget={"planner-harness": "not valid json at all"}
     )
@@ -258,6 +297,8 @@ async def test_real_ai_build_enrichment_bilingual_catalog_evaluator_csv_json_and
     """Verify /build invokes Creation LLM for catalog items, Evaluator criteria from CSV/JSON/PDF, i18n, and sanitized Sandbox HTML."""
     settings = Settings(
         gemini_api_key="v2-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         public_base_domain="flm33p.com",
         web_engine_public_url="https://web-engine.run.app",
     )
@@ -416,6 +457,8 @@ async def test_plans_crud_and_sites_lifecycle_root_transfer_maintenance_and_reso
         gcp_project_id="lifecycle-proj",
         firestore_emulator_host="localhost:8085",
         gemini_api_key="lifecycle-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         public_base_domain="flm33p.com",
         web_engine_public_url="https://web-engine.run.app",
     )

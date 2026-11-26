@@ -12,7 +12,7 @@ import logging
 import re
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import httpx
@@ -20,7 +20,10 @@ from pydantic import Field
 
 from app.core.config import Settings
 from app.schemas.blueprint import ContextSource
-from app.schemas.common import SourceType, StrictBaseModel
+from app.schemas.common import SecretProviderKey, SourceType, StrictBaseModel
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import SecretVaultService
 
 logger = logging.getLogger(__name__)
 
@@ -407,9 +410,11 @@ class GitHubRepoExtractor:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._vault_service = vault_service
 
     @staticmethod
     def parse_owner_repo(uri_or_ref: str) -> tuple[str, str] | None:
@@ -433,14 +438,27 @@ class GitHubRepoExtractor:
             return None
         return owner, repo
 
-    def _headers(self, etag: str | None = None) -> dict[str, str]:
+    async def _resolve_github_token(self) -> str | None:
+        if self._vault_service is not None:
+            if not self._vault_service.has_fresh_hydration():
+                await self._vault_service.ensure_hydrated()
+            return self._vault_service.get_secret_value(SecretProviderKey.GITHUB_TOKEN)
+        return self._settings.github_token
+
+    def _headers(
+        self,
+        etag: str | None = None,
+        *,
+        github_token: str | None = None,
+    ) -> dict[str, str]:
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "gcp-agentic-web-builder/0.1",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        if self._settings.github_token:
-            headers["Authorization"] = f"Bearer {self._settings.github_token}"
+        effective_token = github_token if github_token is not None else self._settings.github_token
+        if effective_token:
+            headers["Authorization"] = f"Bearer {effective_token}"
         if etag:
             headers["If-None-Match"] = etag
         return headers
@@ -469,17 +487,32 @@ class GitHubRepoExtractor:
         api_base = self._settings.github_api_base_url.rstrip("/")
         repo_url = f"{api_base}/repos/{owner}/{repo}"
         effective_etag = None if force else (stored_etag or source.etag)
+        github_token = await self._resolve_github_token()
 
         try:
             if self._http_client is not None:
                 return await self._extract_with_client(
-                    self._http_client, source, api_base, owner, repo, repo_url, effective_etag
+                    self._http_client,
+                    source,
+                    api_base,
+                    owner,
+                    repo,
+                    repo_url,
+                    effective_etag,
+                    github_token=github_token,
                 )
             async with httpx.AsyncClient(
                 timeout=self._settings.request_timeout_seconds
             ) as client:
                 return await self._extract_with_client(
-                    client, source, api_base, owner, repo, repo_url, effective_etag
+                    client,
+                    source,
+                    api_base,
+                    owner,
+                    repo,
+                    repo_url,
+                    effective_etag,
+                    github_token=github_token,
                 )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("GitHub API extraction failed for '%s/%s': %s", owner, repo, exc)
@@ -494,8 +527,14 @@ class GitHubRepoExtractor:
         repo: str,
         repo_url: str,
         effective_etag: str | None,
+        *,
+        github_token: str | None = None,
     ) -> ExtractedSourceResult:
-        repo_resp = await self._get(client, repo_url, self._headers(effective_etag))
+        repo_resp = await self._get(
+            client,
+            repo_url,
+            self._headers(effective_etag, github_token=github_token),
+        )
         if repo_resp.status_code == 304:
             return ExtractedSourceResult(
                 source_id=source.source_id,
@@ -527,7 +566,9 @@ class GitHubRepoExtractor:
         # Fetch README
         readme_text = ""
         readme_resp = await self._get(
-            client, f"{api_base}/repos/{owner}/{repo}/readme", self._headers()
+            client,
+            f"{api_base}/repos/{owner}/{repo}/readme",
+            self._headers(github_token=github_token),
         )
         if readme_resp.status_code == 200:
             readme_payload = readme_resp.json()
@@ -547,7 +588,7 @@ class GitHubRepoExtractor:
         tree_resp = await self._get(
             client,
             f"{api_base}/repos/{owner}/{repo}/git/trees/{default_branch}?recursive=1",
-            self._headers(),
+            self._headers(github_token=github_token),
         )
         if tree_resp.status_code == 200:
             tree_items = tree_resp.json().get("tree", [])
@@ -562,7 +603,7 @@ class GitHubRepoExtractor:
         rel_resp = await self._get(
             client,
             f"{api_base}/repos/{owner}/{repo}/releases?per_page=5",
-            self._headers(),
+            self._headers(github_token=github_token),
         )
         if rel_resp.status_code == 200 and isinstance(rel_resp.json(), list):
             for rel in rel_resp.json()[:5]:
@@ -1086,10 +1127,13 @@ class IngestionService:
         github_http_client: httpx.AsyncClient | None = None,
         web_http_client: httpx.AsyncClient | None = None,
         doc_http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self.settings = settings
         self.github_extractor = GitHubRepoExtractor(
-            settings, http_client=github_http_client
+            settings,
+            http_client=github_http_client,
+            vault_service=vault_service,
         )
         self.document_parser = DocumentParser(settings, http_client=doc_http_client)
         self.markdown_extractor = MarkdownUrlExtractor(

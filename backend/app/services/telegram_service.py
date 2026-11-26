@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from app.core.config import Settings
 from app.schemas.api import SyncSiteResponse
+from app.schemas.common import SecretProviderKey
 from app.schemas.site_spec import SiteSpec
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import SecretVaultService
 
 logger = logging.getLogger(__name__)
 
@@ -22,15 +26,37 @@ class TelegramNotifier:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._vault_service = vault_service
         self._max_audit_events = 500
         self.audit_log: list[dict[str, Any]] = []
 
+    def _resolve_credentials_sync(self) -> tuple[str | None, str | None]:
+        if self._vault_service is not None:
+            token = self._vault_service.get_secret_value(
+                SecretProviderKey.TELEGRAM_BOT_TOKEN
+            )
+            chat_id = self._vault_service.get_secret_value(
+                SecretProviderKey.TELEGRAM_CHAT_ID
+            )
+            return (token, chat_id)
+        return (self._settings.telegram_bot_token, self._settings.telegram_chat_id)
+
+    async def _resolve_credentials(self) -> tuple[str | None, str | None]:
+        if (
+            self._vault_service is not None
+            and not self._vault_service.has_fresh_hydration()
+        ):
+            await self._vault_service.ensure_hydrated()
+        return self._resolve_credentials_sync()
+
     def is_configured(self) -> bool:
         """Return True when both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set."""
-        return bool(self._settings.telegram_bot_token and self._settings.telegram_chat_id)
+        token, chat_id = self._resolve_credentials_sync()
+        return bool((token or "").strip() and (chat_id or "").strip())
 
     def _append_audit(
         self,
@@ -59,12 +85,10 @@ class TelegramNotifier:
         metadata: dict[str, Any] | None = None,
     ) -> bool:
         """Send an operational alert to Telegram without interrupting caller flows."""
-        if not self.is_configured():
+        token, chat_id = await self._resolve_credentials()
+        if not ((token or "").strip() and (chat_id or "").strip()):
             self._append_audit(event_type, message, False, metadata)
             return False
-
-        token = self._settings.telegram_bot_token
-        chat_id = self._settings.telegram_chat_id
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         payload = {
             "chat_id": chat_id,

@@ -70,7 +70,11 @@ async def run_generative_synthesis(
 )
 async def create_embeddings(
     body: EmbeddingRequest,
+    http_request: Request,
     gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
 ) -> EmbeddingResponse:
     """Compute vector embeddings via Gemini, Ollama, or deterministic fallback."""
-    return await gateway.generate_embeddings(body)
+    effective_req = body.model_copy(
+        update={"client_ip": extract_client_ip(http_request)}
+    )
+    return await gateway.generate_embeddings(effective_req)

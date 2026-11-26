@@ -3276,6 +3276,7 @@ class DuplicatePlanRequest {
 /// Input payload for generating vector embeddings.
 class EmbeddingRequest {
   const EmbeddingRequest({
+    this.clientIp = 'global',
     this.connectionId,
     this.modelName,
     this.plane = InferencePlane.controlPlane,
@@ -3285,6 +3286,7 @@ class EmbeddingRequest {
     this.useVertexAi,
   });
 
+  final String clientIp;
   final String? connectionId;
   final String? modelName;
   final InferencePlane plane;
@@ -3295,6 +3297,7 @@ class EmbeddingRequest {
 
   factory EmbeddingRequest.fromJson(Map<String, dynamic> json) {
     return EmbeddingRequest(
+      clientIp: json['client_ip'] as String? ?? 'global',
       connectionId: json['connection_id'] as String?,
       modelName: json['model_name'] as String?,
       plane: json['plane'] == null ? InferencePlane.controlPlane : InferencePlane.fromJson(json['plane'] as String),
@@ -3307,6 +3310,7 @@ class EmbeddingRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'client_ip': clientIp,
       if (connectionId case final v?) 'connection_id': v,
       if (modelName case final v?) 'model_name': v,
       'plane': plane.toJson(),
@@ -3318,6 +3322,7 @@ class EmbeddingRequest {
   }
 
   EmbeddingRequest copyWith({
+    String? clientIp,
     Object? connectionId = _unset,
     Object? modelName = _unset,
     InferencePlane? plane,
@@ -3327,6 +3332,7 @@ class EmbeddingRequest {
     Object? useVertexAi = _unset,
   }) {
     return EmbeddingRequest(
+      clientIp: clientIp ?? this.clientIp,
       connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       plane: plane ?? this.plane,

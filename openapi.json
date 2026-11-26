@@ -2258,6 +2258,12 @@
         "additionalProperties": false,
         "description": "Input payload for generating vector embeddings.",
         "properties": {
+          "client_ip": {
+            "default": "global",
+            "maxLength": 128,
+            "title": "Client Ip",
+            "type": "string"
+          },
           "connection_id": {
             "anyOf": [
               {

@@ -23,6 +23,7 @@ from app.gateways.generative_gateway import (
 from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
+    SecretProviderKey,
     SemaphoreLevel,
 )
 from app.schemas.inference import (
@@ -36,7 +37,10 @@ from app.schemas.inference import (
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from app.services.secret_vault_service import ResolvedConnectionCredentials
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
 
 
 _NATIVE_OLLAMA_DECISION_BASES: frozenset[str] = frozenset(
@@ -143,21 +147,31 @@ class DecisionGateway:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._vault_service = vault_service
+
+    def _secret(self, key: SecretProviderKey) -> str | None:
+        if self._vault_service is not None:
+            return self._vault_service.get_secret_value(key)
+        return getattr(self._settings, key.value, None)
 
     def is_configured(self, provider: DecisionProvider) -> bool:
         """Check whether credentials or local execution are available for a provider."""
         if provider == DecisionProvider.GEMINI_DECISIONS:
-            return bool(self._settings.gemini_api_key)
+            return bool(self._secret(SecretProviderKey.GEMINI_API_KEY))
         if provider == DecisionProvider.CLOUDFLARE_CLEF:
             return bool(
-                self._settings.cloudflare_account_id
-                and self._settings.cloudflare_api_token
+                self._secret(SecretProviderKey.CLOUDFLARE_ACCOUNT_ID)
+                and self._secret(SecretProviderKey.CLOUDFLARE_API_TOKEN)
             )
         if provider == DecisionProvider.JEV_API:
-            return bool(self._settings.jev_api_key and self._settings.jev_api_url)
+            return bool(
+                self._secret(SecretProviderKey.JEV_API_KEY)
+                and self._settings.jev_api_url
+            )
         if provider == DecisionProvider.OLLAMA_LOCAL:
             return bool(self._settings.ollama_base_url)
         return provider == DecisionProvider.CALIBRATED_FALLBACK
@@ -223,7 +237,7 @@ class DecisionGateway:
         *,
         api_key: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_key = api_key or self._settings.gemini_api_key
+        effective_key = api_key or self._secret(SecretProviderKey.GEMINI_API_KEY)
         if not effective_key:
             raise ProviderExecutionError(
                 "GEMINI_API_KEY is not configured for Gemini Decisions API.",
@@ -423,8 +437,12 @@ class DecisionGateway:
         account_id: str | None = None,
         api_token: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_account = account_id or self._settings.cloudflare_account_id
-        effective_token = api_token or self._settings.cloudflare_api_token
+        effective_account = account_id or self._secret(
+            SecretProviderKey.CLOUDFLARE_ACCOUNT_ID
+        )
+        effective_token = api_token or self._secret(
+            SecretProviderKey.CLOUDFLARE_API_TOKEN
+        )
         if not (effective_account and effective_token):
             raise ProviderExecutionError(
                 "Cloudflare Workers AI credentials are not configured for Clef.",
@@ -456,7 +474,7 @@ class DecisionGateway:
         api_key: str | None = None,
         jev_url: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_key = api_key or self._settings.jev_api_key
+        effective_key = api_key or self._secret(SecretProviderKey.JEV_API_KEY)
         effective_url = jev_url or self._settings.jev_api_url
         if not effective_key:
             raise ProviderExecutionError(
