@@ -1662,11 +1662,13 @@ class HarnessService:
                 for idx, man in enumerate(cfg.manual_items):
                     media_url = ""
                     media_type = ""
+                    media_asset_ids: list[str] = []
                     if man.media_ref is not None:
                         ref = _source_to_media_ref(man.media_ref, site_id=bp.site_id)
                         media_seen[ref.asset_id] = ref
                         media_url = ref.cdn_url
                         media_type = ref.mime_type
+                        media_asset_ids = [ref.asset_id]
                     items.append(
                         {
                             "id": _slugify_id(man.item_id, f"manual-{idx + 1}"),
@@ -1674,6 +1676,7 @@ class HarnessService:
                             "title": man.title,
                             "summary": man.description,
                             "tags": list(man.tags),
+                            "media_asset_ids": media_asset_ids,
                             "media_url": media_url,
                             "media_type": media_type,
                             "link_url": man.link_url or "",
@@ -1736,6 +1739,17 @@ class HarnessService:
                             if isinstance(tags_raw, list)
                             else []
                         )
+                        raw_media_url = str(entry.get("media_url") or "").strip()
+                        matched_asset_ids: list[str] = []
+                        if raw_media_url:
+                            for aid, mref in media_seen.items():
+                                if (
+                                    raw_media_url == aid
+                                    or raw_media_url == mref.cdn_url
+                                    or raw_media_url.endswith(f"/media/{aid}")
+                                ):
+                                    matched_asset_ids.append(aid)
+                                    break
                         items.append(
                             {
                                 "id": _slugify_id(str(entry.get("id") or f"item-{idx + 1}"), f"item-{idx + 1}"),
@@ -1743,7 +1757,8 @@ class HarnessService:
                                 "title": title[:200],
                                 "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
                                 "tags": tags,
-                                "media_url": str(entry.get("media_url") or ""),
+                                "media_asset_ids": matched_asset_ids,
+                                "media_url": raw_media_url,
                                 "media_type": str(entry.get("media_type") or ""),
                                 "link_url": str(entry.get("link_url") or ""),
                             }
@@ -1758,6 +1773,7 @@ class HarnessService:
                                 "title": ref.alt_text_es or ref.asset_id,
                                 "summary": sec.instructions or bp.site_title,
                                 "tags": ["media"],
+                                "media_asset_ids": [ref.asset_id],
                                 "media_url": ref.cdn_url,
                                 "media_type": ref.mime_type,
                                 "link_url": "",

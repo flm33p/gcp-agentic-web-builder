@@ -804,3 +804,71 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard subdomai
     globalThis.fetch = originalFetch;
   }
 });
+
+Deno.test("Catalog helpers accept relative proxy media_url, hide internal fields, and resolve link_url", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS["repo-landing"],
+    media_catalogue: [
+      {
+        asset_id: "a1b2",
+        gcs_object_path: "sites/mascotas/media/a1b2-doggy.png",
+        cdn_url: "/api/sites/mascotas/media/a1b2",
+        mime_type: "image/png",
+        size_bytes: 2048,
+        alt_text_es: "Doggy",
+        alt_text_en: "Doggy",
+      },
+    ],
+  };
+
+  const card = normalizeCatalogCard(
+    {
+      id: "doggy-1",
+      section_id: "cat-1",
+      title: "Doggy",
+      summary: "Perfil",
+      media_asset_ids: ["a1b2"],
+      media_url: "/api/sites/mascotas/media/a1b2",
+      media_type: "image/png",
+      link_url: "https://example.com/doggy",
+    },
+    spec,
+    "mascotas",
+    "es",
+  );
+  assert.equal(card.media.length, 1);
+  assert.equal(card.media[0].src, "/api/sites/mascotas/media/a1b2");
+  assert.equal(card.url, "https://example.com/doggy");
+  assert.equal(
+    card.attributes.some((a) => ["section_id", "media_type", "link_url"].includes(a.key)),
+    false,
+  );
+
+  const relativeOnly = normalizeCatalogCard(
+    {
+      id: "fiz-1",
+      title: "Fiz",
+      media_url: "/api/v1/sites/mascotas/media/fiz999",
+      media_type: "image/webp",
+    },
+    spec,
+    "mascotas",
+    "es",
+  );
+  assert.equal(relativeOnly.media.length, 1);
+  assert.equal(relativeOnly.media[0].src, "/api/sites/mascotas/media/fiz999");
+});
+
+Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-width bar", async () => {
+  const toolbarSrc = await Deno.readTextFile(
+    "src/components/islands/ThemeLocaleToolbar.tsx",
+  );
+  assert.ok(toolbarSrc.includes("compact?: boolean"));
+  assert.ok(!toolbarSrc.includes(") : (\n        <div />\n      )}"));
+
+  const expSrc = await Deno.readTextFile(
+    "src/components/islands/SiteExperience.tsx",
+  );
+  assert.ok(expSrc.includes("!showThemes && showLocales"));
+  assert.ok(expSrc.includes("compact"));
+});

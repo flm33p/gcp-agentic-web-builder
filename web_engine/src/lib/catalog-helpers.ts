@@ -24,12 +24,14 @@ export interface NormalizedCatalogCard {
 const RESERVED_ITEM_KEYS = new Set([
   "id",
   "item_id",
+  "section_id",
   "collection_name",
   "title",
   "name",
   "summary",
   "description",
   "url",
+  "link_url",
   "tags",
   "media_asset_ids",
   "attributes",
@@ -39,12 +41,26 @@ const RESERVED_ITEM_KEYS = new Set([
   "source_id",
   "image_url",
   "media_url",
+  "media_type",
 ]);
 
 function isSafeHttpUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
   return trimmed.startsWith("https://") || trimmed.startsWith("http://");
+}
+
+function isSafeCatalogMediaSource(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/api/sites/") || trimmed.startsWith("/api/v1/sites/")) {
+    return true;
+  }
+  return (
+    (trimmed.startsWith("https://") || trimmed.startsWith("http://")) &&
+    !trimmed.includes("storage.googleapis.com")
+  );
 }
 
 function asCleanString(raw: unknown): string | null {
@@ -86,7 +102,11 @@ export function normalizeCatalogCard(
   const title = asCleanString(item.title) ?? asCleanString(item.name);
   const summary = asCleanString(item.summary);
   const description = asCleanString(item.description);
-  const url = isSafeHttpUrl(item.url) ? item.url.trim() : null;
+  const url = isSafeHttpUrl(item.url)
+    ? item.url.trim()
+    : isSafeHttpUrl(item.link_url)
+      ? item.link_url.trim()
+      : null;
 
   const tags = Array.isArray(item.tags)
     ? item.tags.map((t) => String(t).trim()).filter(Boolean)
@@ -99,6 +119,7 @@ export function normalizeCatalogCard(
 
   const media: CatalogCardMedia[] = [];
   const seenAssets = new Set<string>();
+  const seenSrcs = new Set<string>();
   const rawMediaIds = Array.isArray(item.media_asset_ids)
     ? item.media_asset_ids.map((m) => String(m).trim()).filter(Boolean)
     : [];
@@ -119,23 +140,29 @@ export function normalizeCatalogCard(
     const src = asset
       ? resolveMediaProxyUrl(siteId, asset)
       : resolveSiteMediaUrl(siteId, assetId);
+    seenSrcs.add(src);
     media.push({ assetId, src, mimeType, isVideo, alt });
   }
 
+  const itemMediaType = asCleanString(item.media_type)?.toLowerCase() ?? "";
   for (const urlField of [item.image_url, item.media_url]) {
-    if (isSafeHttpUrl(urlField) && !urlField.includes("storage.googleapis.com")) {
-      const cleanUrl = urlField.trim();
-      if (!seenAssets.has(cleanUrl)) {
-        seenAssets.add(cleanUrl);
-        const lowered = cleanUrl.toLowerCase();
+    if (isSafeCatalogMediaSource(urlField)) {
+      const normalizedSrc = urlField.startsWith("/")
+        ? resolveMediaProxyUrl(siteId, urlField)
+        : urlField.trim();
+      if (!seenAssets.has(normalizedSrc) && !seenSrcs.has(normalizedSrc)) {
+        seenAssets.add(normalizedSrc);
+        seenSrcs.add(normalizedSrc);
+        const lowered = normalizedSrc.toLowerCase();
         const isVideo =
+          itemMediaType.startsWith("video/") ||
           lowered.endsWith(".mp4") ||
           lowered.endsWith(".webm") ||
           lowered.endsWith(".mov");
         media.push({
-          assetId: cleanUrl,
-          src: cleanUrl,
-          mimeType: isVideo ? "video/mp4" : "image/webp",
+          assetId: normalizedSrc,
+          src: normalizedSrc,
+          mimeType: isVideo ? itemMediaType || "video/mp4" : itemMediaType || "image/webp",
           isVideo,
           alt: title ?? "",
         });

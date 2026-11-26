@@ -42,6 +42,8 @@ from app.schemas.api import (
     PlanSummary,
     ResolveSiteResponse,
     RestoreVersionResponse,
+    SignedUrlRequest,
+    SignedUrlResponse,
     SiteSourcesResponse,
     SiteStateUpdateResponse,
     SiteSummary,
@@ -117,6 +119,7 @@ from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_skills import SkillRegistry
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
+from app.services.media_service import infer_mime_type_from_path
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -191,6 +194,7 @@ class InMemorySiteRegistry:
     versions: dict[str, dict[int, SiteSpec]] = field(default_factory=dict)
     version_summaries: dict[str, dict[int, SiteVersionSummary]] = field(default_factory=dict)
     runs: dict[str, HarnessRunRecord] = field(default_factory=dict)
+    media_assets: dict[str, dict[str, MediaAssetRef]] = field(default_factory=dict)
 
     def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
         """Initialize empty lists for declared dynamic collections."""
@@ -1466,9 +1470,29 @@ class SiteService:
     @staticmethod
     def _extract_media_catalogue(bp: SiteBlueprint) -> list[MediaAssetRef]:
         """Convert uploaded MEDIA_ASSET ContextSources into SiteSpec MediaAssetRefs."""
-        assets: list[MediaAssetRef] = []
-        for src in bp.sources:
-            if src.source_type != SourceType.MEDIA_ASSET:
+        assets_by_id: dict[str, MediaAssetRef] = {}
+        candidate_sources: list[ContextSource] = [
+            *bp.general_reference_sources,
+            *bp.sources,
+        ]
+        for sec in bp.special_sections:
+            candidate_sources.extend(sec.reference_sources)
+            if sec.catalog_config is not None:
+                candidate_sources.extend(sec.catalog_config.media_sources)
+                for man in sec.catalog_config.manual_items:
+                    if man.media_ref is not None:
+                        candidate_sources.append(man.media_ref)
+
+        for src in candidate_sources:
+            mime_meta = str(src.metadata.get("mime_type") or "").lower()
+            is_media = (
+                src.source_type == SourceType.MEDIA_ASSET
+                or mime_meta.startswith(("image/", "video/"))
+                or src.uri_or_ref.lower().endswith(
+                    (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".webm", ".mov")
+                )
+            )
+            if not is_media or src.source_id in assets_by_id:
                 continue
             mime = src.metadata.get("mime_type") or (
                 "video/mp4"
@@ -1486,18 +1510,16 @@ class SiteService:
             )
             alt_es = src.metadata.get("alt_text_es") or src.title or src.source_id
             alt_en = src.metadata.get("alt_text_en") or src.title or src.source_id
-            assets.append(
-                MediaAssetRef(
-                    asset_id=src.source_id,
-                    gcs_object_path=gcs_path,
-                    cdn_url=f"/api/sites/{bp.site_id}/media/{src.source_id}",
-                    mime_type=mime,
-                    size_bytes=size_bytes,
-                    alt_text_es=alt_es,
-                    alt_text_en=alt_en,
-                )
+            assets_by_id[src.source_id] = MediaAssetRef(
+                asset_id=src.source_id,
+                gcs_object_path=gcs_path,
+                cdn_url=f"/api/sites/{bp.site_id}/media/{src.source_id}",
+                mime_type=mime,
+                size_bytes=size_bytes,
+                alt_text_es=alt_es,
+                alt_text_en=alt_en,
             )
-        return assets
+        return list(assets_by_id.values())
 
     @staticmethod
     def _sanitize_sandbox_html(raw_html: str) -> str:
@@ -2333,17 +2355,153 @@ class SiteService:
             tokens_consumed=0,
         )
 
+    async def register_uploaded_media_targets(
+        self, body: SignedUrlRequest, response: SignedUrlResponse
+    ) -> list[MediaAssetRef]:
+        """Register signed-URL media targets in registry, Firestore, and live SiteSpec."""
+        refs: list[MediaAssetRef] = []
+        site_media = self.registry.media_assets.setdefault(body.site_id, {})
+        for idx, target in enumerate(response.targets):
+            file_item = body.files[idx] if idx < len(body.files) else None
+            mime = (
+                file_item.content_type
+                if file_item is not None and file_item.content_type
+                else infer_mime_type_from_path(target.gcs_object_path)
+            )
+            size_bytes = file_item.size_bytes if file_item is not None else 0
+            ref = MediaAssetRef(
+                asset_id=target.asset_id,
+                gcs_object_path=target.gcs_object_path,
+                cdn_url=f"/api/sites/{body.site_id}/media/{target.asset_id}",
+                mime_type=mime,
+                size_bytes=size_bytes,
+                alt_text_es=target.filename[:240],
+                alt_text_en=target.filename[:240],
+            )
+            site_media[ref.asset_id] = ref
+            refs.append(ref)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{body.site_id}/media_assets/{ref.asset_id}",
+                    ref.model_dump(mode="json"),
+                )
+
+        if not body.is_draft and refs:
+            if body.site_id not in self.registry.specs and self.firestore.is_remote_enabled():
+                await self._hydrate_site_from_firestore(body.site_id)
+            spec = self.registry.specs.get(body.site_id)
+            if spec is not None:
+                existing_ids = {a.asset_id for a in spec.media_catalogue}
+                additions = [r for r in refs if r.asset_id not in existing_ids]
+                if additions:
+                    updated_spec = spec.model_copy(
+                        update={"media_catalogue": [*spec.media_catalogue, *additions]}
+                    )
+                    self.registry.specs[body.site_id] = updated_spec
+                    await self._persist_site_state(body.site_id)
+        return refs
+
+    async def _resolve_media_asset_ref(
+        self,
+        site_id: str,
+        asset_id: str,
+        *,
+        spec: SiteSpec | None = None,
+    ) -> MediaAssetRef | None:
+        """Resolve a MediaAssetRef from SiteSpec, registry, Blueprint, Firestore, or GCS prefix."""
+        effective_spec = spec or self.registry.specs.get(site_id)
+        if effective_spec is not None:
+            asset = next(
+                (a for a in effective_spec.media_catalogue if a.asset_id == asset_id),
+                None,
+            )
+            if asset is not None:
+                return asset
+
+        cached = self.registry.media_assets.get(site_id, {}).get(asset_id)
+        if cached is not None:
+            return cached
+
+        bp = self.registry.blueprints.get(site_id)
+        if bp is not None:
+            asset = next(
+                (a for a in self._extract_media_catalogue(bp) if a.asset_id == asset_id),
+                None,
+            )
+            if asset is not None:
+                self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
+                return asset
+
+        if self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(
+                f"sites/{site_id}/media_assets/{asset_id}"
+            )
+            if isinstance(doc, dict) and doc.get("gcs_object_path"):
+                with contextlib.suppress(ValidationError):
+                    asset = MediaAssetRef.model_validate(doc)
+                    self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
+                    return asset
+
+        if self.media_service is not None:
+            bp_id = (
+                effective_spec.blueprint_id
+                if effective_spec is not None
+                else (bp.blueprint_id if bp is not None else None)
+            )
+            found_path = await self.media_service.find_object_path_by_asset_id_async(
+                site_id,
+                asset_id,
+                blueprint_id=bp_id,
+            )
+            if found_path:
+                asset = MediaAssetRef(
+                    asset_id=asset_id,
+                    gcs_object_path=found_path,
+                    cdn_url=f"/api/sites/{site_id}/media/{asset_id}",
+                    mime_type=infer_mime_type_from_path(found_path),
+                    size_bytes=0,
+                    alt_text_es=asset_id,
+                    alt_text_en=asset_id,
+                )
+                self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
+                if self.firestore.is_remote_enabled():
+                    await self.firestore.upsert_document(
+                        f"sites/{site_id}/media_assets/{asset_id}",
+                        asset.model_dump(mode="json"),
+                    )
+                return asset
+        return None
+
+    async def _sync_media_assets_into_spec(
+        self, site_id: str, asset_ids: list[str]
+    ) -> None:
+        """Ensure any referenced catalog media_asset_ids are present on SiteSpec.media_catalogue."""
+        if not asset_ids:
+            return
+        spec = self.registry.specs.get(site_id)
+        if spec is None:
+            return
+        existing_ids = {a.asset_id for a in spec.media_catalogue}
+        additions: list[MediaAssetRef] = []
+        for raw_id in asset_ids:
+            aid = raw_id.strip()
+            if not aid or aid in existing_ids:
+                continue
+            resolved = await self._resolve_media_asset_ref(site_id, aid, spec=spec)
+            if resolved is not None:
+                additions.append(resolved)
+                existing_ids.add(aid)
+        if additions:
+            updated_spec = spec.model_copy(
+                update={"media_catalogue": [*spec.media_catalogue, *additions]}
+            )
+            self.registry.specs[site_id] = updated_spec
+            await self._persist_site_state(site_id)
+
     async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
         """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
         spec = await self.get_published_spec(site_id)
-        asset = next((a for a in spec.media_catalogue if a.asset_id == asset_id), None)
-        if asset is None:
-            bp = self.registry.blueprints.get(site_id)
-            if bp is not None:
-                asset = next(
-                    (a for a in self._extract_media_catalogue(bp) if a.asset_id == asset_id),
-                    None,
-                )
+        asset = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
         if asset is None:
             raise ResourceNotFoundError(
                 f"Media asset '{asset_id}' not found for site '{site_id}'."
@@ -2556,6 +2714,7 @@ class SiteService:
                 rec,
             )
         await self._sync_catalog_item_into_blueprint(site_id, item)
+        await self._sync_media_assets_into_spec(site_id, item.media_asset_ids)
         return item
 
     async def update_catalog_item(
@@ -2600,6 +2759,7 @@ class SiteService:
                 rec,
             )
         await self._sync_catalog_item_into_blueprint(site_id, item)
+        await self._sync_media_assets_into_spec(site_id, item.media_asset_ids)
         return item
 
     async def delete_catalog_item(
@@ -2857,6 +3017,10 @@ class SiteService:
             item_media_info: list[dict[str, str]] = []
             for asset_id in item.media_asset_ids:
                 ref = media_by_id.get(asset_id)
+                if ref is None:
+                    ref = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
+                    if ref is not None:
+                        media_by_id[asset_id] = ref
                 if ref is None:
                     continue
                 item_media_info.append(

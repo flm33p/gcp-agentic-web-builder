@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -25,9 +26,33 @@ from app.services.gcp_auth import (
     sign_blob_via_iam_credentials,
 )
 
+logger = logging.getLogger(__name__)
+
 _ALLOWED_UPLOAD_MIME_PREFIXES = ("image/", "video/", "application/pdf")
 _SIGNED_URL_EXPIRES_SECONDS = 900
 _SIGNED_GET_EXPIRES_SECONDS = 3600
+
+_EXT_MIME_MAP: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".pdf": "application/pdf",
+}
+
+
+def infer_mime_type_from_path(object_path: str) -> str:
+    """Infer a safe image/video/pdf MIME type from a GCS object path suffix."""
+    lower = object_path.strip().lower()
+    for ext, mime in _EXT_MIME_MAP.items():
+        if lower.endswith(ext):
+            return mime
+    return "image/webp"
 
 
 @lru_cache(maxsize=1)
@@ -322,6 +347,63 @@ class MediaService:
         )
         signature = signature_bytes.hex()
         return f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
+
+    async def find_object_path_by_asset_id_async(
+        self,
+        site_id: str,
+        asset_id: str,
+        *,
+        blueprint_id: str | None = None,
+    ) -> str | None:
+        """Look up a GCS object path by asset_id prefix for legacy/unregistered assets."""
+        clean_site = site_id.strip()
+        clean_asset = asset_id.strip()
+        if not clean_site or not clean_asset:
+            return None
+        if self._settings.gcs_emulator_host:
+            return None
+        if not self._token_provider.is_enabled() and self._http_client is None:
+            return None
+
+        prefixes: list[str] = [
+            f"sites/{clean_site}/media/{clean_asset}-",
+            f"sites/{clean_site}/media/{clean_asset}",
+        ]
+        if blueprint_id and blueprint_id.strip():
+            safe_bp = re.sub(r"[^a-zA-Z0-9_-]", "-", blueprint_id.strip()).strip("-")[:128]
+            if safe_bp:
+                prefixes.append(f"drafts/{safe_bp}/{clean_asset}-")
+
+        bucket = self._settings.gcs_media_bucket
+        list_url = f"https://storage.googleapis.com/storage/v1/b/{quote(bucket, safe='')}/o"
+        try:
+            access_token = await self._token_provider.get_access_token()
+        except (DomainError, httpx.HTTPError) as exc:
+            logger.debug("Skipping GCS prefix lookup for %s/%s: %s", clean_site, clean_asset, exc)
+            return None
+
+        headers = {"Authorization": f"Bearer {access_token}"}
+        for prefix in prefixes:
+            params = {"prefix": prefix, "maxResults": "1"}
+            try:
+                if self._http_client is not None:
+                    resp = await self._http_client.get(list_url, params=params, headers=headers)
+                else:
+                    async with httpx.AsyncClient(
+                        timeout=self._settings.request_timeout_seconds,
+                        trust_env=False,
+                    ) as client:
+                        resp = await client.get(list_url, params=params, headers=headers)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    items = payload.get("items")
+                    if isinstance(items, list) and items:
+                        name = str(items[0].get("name") or "").strip()
+                        if name:
+                            return name
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.debug("GCS prefix lookup failed for prefix %s: %s", prefix, exc)
+        return None
 
     def _prepare_upload_items(
         self, body: SignedUrlRequest

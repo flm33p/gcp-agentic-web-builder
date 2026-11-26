@@ -283,9 +283,12 @@ async def dispatch_due_syncs(
 async def generate_signed_urls(
     body: SignedUrlRequest,
     media_service: Annotated[MediaService, Depends(get_media_service)],
+    site_service: Annotated[SiteService, Depends(get_site_service)],
 ) -> SignedUrlResponse:
     """Generate direct-to-GCS PUT Signed URLs avoiding Cloud Run 32 MB request limits."""
-    return await media_service.generate_signed_urls_async(body)
+    response = await media_service.generate_signed_urls_async(body)
+    await site_service.register_uploaded_media_targets(body, response)
+    return response
 
 
 @router.post(

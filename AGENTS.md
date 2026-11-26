@@ -17,6 +17,7 @@ Este documento contiene las reglas de arquitectura, restricciones técnicas y di
 * **Versión de Python**: Python 3.12 exclusivamente.
 * **Gestor de Paquetes**: Utilizar **`uv`** (astral) para la gestión ultra-rápida y determinista de dependencias (`uv pip`, `pyproject.toml` o `uv.lock`).
 * **Tipado Estricto**: Todo el código de FastAPI debe usar **Pydantic v2** (`pydantic.BaseModel`, `Field`, `ConfigDict`) con tipado estricto en todas las entradas y salidas para garantizar contratos `OpenAPI 3.1`.
+* **Ejecución de Tests (`pytest`) en Windows**: En Windows, `asyncio` (`WindowsProactorEventLoop._make_self_pipe` -> `socket._fallback_socketpair()`) y `TestClient`/`anyio` abren un `socketpair` local en `127.0.0.1`. Si se ejecuta `pytest` dentro de un sandbox con red/loopback restringido, `socket.accept()` queda bloqueado indefinidamente. Por ello, los agentes en Windows **DEBEN ejecutar `pytest` fuera del sandbox (`BypassSandbox: true`)** (y `backend/pyproject.toml` fija `faulthandler_timeout = 30` para volcar trazas ante cualquier bloqueo). En PowerShell 5 usar `;` o `if ($LASTEXITCODE -eq 0)` en lugar de `&&`.
 * **Modelos Centrales de Dominio**:
   * `SiteBlueprint`: Plan del estudio unificado en 1 paso y 4 bloques (`special_sections`, `design_tokens`, conexiones nombradas, `harness_limits` y trazabilidad de ejecución).
   * `InferenceBinding`: Configuración del motor de inferencia por widget/sección especial (proveedor, cuota, rate-limit, fallback, caché y guardarrail `<allowed_task>`).
