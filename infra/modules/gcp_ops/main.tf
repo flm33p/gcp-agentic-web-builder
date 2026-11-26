@@ -9,16 +9,18 @@ resource "google_pubsub_topic" "alerts" {
 }
 
 resource "google_pubsub_topic_iam_member" "monitoring_publisher" {
-  project = var.project_id
-  topic   = google_pubsub_topic.alerts.name
-  role    = "roles/pubsub.publisher"
-  member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+  project    = var.project_id
+  topic      = google_pubsub_topic.alerts.name
+  role       = "roles/pubsub.publisher"
+  member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+  depends_on = [google_monitoring_notification_channel.pubsub_alerts]
 }
 
 resource "google_service_account_iam_member" "pubsub_push_oidc_token_creator" {
   service_account_id = "projects/${var.project_id}/serviceAccounts/${var.scheduler_sa_email}"
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+  depends_on         = [google_pubsub_topic.alerts]
 }
 
 resource "google_pubsub_subscription" "alerts_to_backend_telegram" {
@@ -91,8 +93,6 @@ resource "google_monitoring_notification_channel" "pubsub_alerts" {
   labels = {
     topic = google_pubsub_topic.alerts.id
   }
-
-  depends_on = [google_pubsub_topic_iam_member.monitoring_publisher]
 }
 
 resource "google_monitoring_alert_policy" "backend_500_alert" {
