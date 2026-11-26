@@ -180,7 +180,6 @@ export function SemaphoreEvaluator({
         structured_inputs: payloadA.structuredInputs,
         comparison_input_text: payloadB ? payloadB.inputText : null,
         comparison_structured_inputs: payloadB ? payloadB.structuredInputs : {},
-        decision_questions: binding?.decision_questions ?? null,
       });
       setResult(res);
     } catch (err) {

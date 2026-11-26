@@ -449,7 +449,6 @@ export interface VisitorAIActionRequest {
   comparison_input_text?: string | null;
   structured_inputs?: Record<string, unknown>;
   comparison_structured_inputs?: Record<string, unknown>;
-  decision_questions?: DecisionQuestionSpec[] | null;
   filters?: Record<string, string>;
 }
 

@@ -8298,7 +8298,6 @@ class VisitorAIActionRequest {
   const VisitorAIActionRequest({
     this.comparisonInputText,
     this.comparisonStructuredInputs = const <String, dynamic>{},
-    this.decisionQuestions,
     this.filters = const <String, String>{},
     required this.inputText,
     this.locale = LocaleCode.es,
@@ -8308,7 +8307,6 @@ class VisitorAIActionRequest {
 
   final String? comparisonInputText;
   final Map<String, dynamic> comparisonStructuredInputs;
-  final List<DecisionQuestionSpec>? decisionQuestions;
   final Map<String, String> filters;
   final String inputText;
   final LocaleCode locale;
@@ -8319,7 +8317,6 @@ class VisitorAIActionRequest {
     return VisitorAIActionRequest(
       comparisonInputText: json['comparison_input_text'] as String?,
       comparisonStructuredInputs: json['comparison_structured_inputs'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['comparison_structured_inputs'] as Map<dynamic, dynamic>),
-      decisionQuestions: json['decision_questions'] == null ? null : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       filters: json['filters'] == null ? const <String, String>{} : (json['filters'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       inputText: json['input_text'] as String,
       locale: json['locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['locale'] as String),
@@ -8332,7 +8329,6 @@ class VisitorAIActionRequest {
     return <String, dynamic>{
       if (comparisonInputText case final v?) 'comparison_input_text': v,
       'comparison_structured_inputs': comparisonStructuredInputs,
-      if (decisionQuestions case final v?) 'decision_questions': v.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'filters': filters,
       'input_text': inputText,
       'locale': locale.toJson(),
@@ -8344,7 +8340,6 @@ class VisitorAIActionRequest {
   VisitorAIActionRequest copyWith({
     Object? comparisonInputText = _unset,
     Map<String, dynamic>? comparisonStructuredInputs,
-    Object? decisionQuestions = _unset,
     Map<String, String>? filters,
     String? inputText,
     LocaleCode? locale,
@@ -8354,7 +8349,6 @@ class VisitorAIActionRequest {
     return VisitorAIActionRequest(
       comparisonInputText: identical(comparisonInputText, _unset) ? this.comparisonInputText : comparisonInputText as String?,
       comparisonStructuredInputs: comparisonStructuredInputs ?? this.comparisonStructuredInputs,
-      decisionQuestions: identical(decisionQuestions, _unset) ? this.decisionQuestions : decisionQuestions as List<DecisionQuestionSpec>?,
       filters: filters ?? this.filters,
       inputText: inputText ?? this.inputText,
       locale: locale ?? this.locale,

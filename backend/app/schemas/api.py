@@ -36,7 +36,6 @@ from app.schemas.common import (
 )
 from app.schemas.inference import (
     DecisionAnswerResult,
-    DecisionQuestionSpec,
     GlobalDecisionScore,
     validate_model_and_effort,
 )
@@ -641,7 +640,6 @@ class VisitorAIActionRequest(StrictBaseModel):
     comparison_input_text: str | None = Field(default=None, max_length=100000)
     structured_inputs: dict[str, Any] = Field(default_factory=dict)
     comparison_structured_inputs: dict[str, Any] = Field(default_factory=dict)
-    decision_questions: list[DecisionQuestionSpec] | None = Field(default=None)
     filters: dict[str, str] = Field(default_factory=dict)
 
 

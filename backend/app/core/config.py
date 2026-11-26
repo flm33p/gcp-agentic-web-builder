@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     google_oauth_client_id: str | None = Field(default=None)
     backend_oidc_audience: str | None = Field(default=None)
     require_oidc_auth: bool = Field(default=False)
+    allowed_cors_origins: str = Field(default="")
+    origin_verify_secret: str | None = Field(default=None, repr=False)
     google_oidc_certs_url: str = Field(
         default="https://www.googleapis.com/oauth2/v3/certs"
     )
@@ -149,6 +151,31 @@ class Settings(BaseSettings):
         return frozenset(
             item.strip().lower() for item in raw.split(",") if item.strip()
         )
+
+    @property
+    def backend_oidc_audiences_set(self) -> frozenset[str]:
+        """Parse comma/whitespace-separated BACKEND_OIDC_AUDIENCE into normalized set."""
+        raw = (self.backend_oidc_audience or "").replace(";", ",").replace(" ", ",")
+        return frozenset(
+            item.strip().rstrip("/") for item in raw.split(",") if item.strip()
+        )
+
+    @property
+    def allowed_cors_origins_list(self) -> list[str]:
+        """Return explicit CORS origins; localhost defaults apply only outside production."""
+        raw = (self.allowed_cors_origins or "").replace(";", ",").replace(" ", ",")
+        configured = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+        if configured:
+            return configured
+        if self.is_production_runtime:
+            return []
+        return [
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://localhost:4321",
+            "http://127.0.0.1:4321",
+            "http://localhost:3000",
+        ]
 
     @property
     def oidc_enforcement_enabled(self) -> bool:

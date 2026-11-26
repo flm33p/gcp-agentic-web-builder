@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import ipaddress
+import logging
 import math
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -28,6 +29,8 @@ from app.schemas.inference import (
     MultimodalAttachment,
     supported_efforts_for_model,
 )
+
+logger = logging.getLogger(__name__)
 
 _MAX_IMAGE_BYTES = 4 * 1024 * 1024
 _MAX_MULTIMODAL_IMAGES = 6
@@ -155,12 +158,29 @@ def _normalize_ollama_base_url(raw_url: str) -> str:
 
 def _format_httpx_error(exc: Exception, url: str, timeout_s: float) -> str:
     if isinstance(exc, httpx.TimeoutException):
-        return f"{type(exc).__name__} after {timeout_s:.0f}s waiting for {url}"
+        logger.warning(
+            "Upstream provider HTTP timeout (%s) after %.0fs waiting for %s",
+            type(exc).__name__,
+            timeout_s,
+            url,
+        )
+        return f"{type(exc).__name__} after {timeout_s:.0f}s"
     if isinstance(exc, httpx.HTTPStatusError):
         body = exc.response.text[:240].strip()
-        return f"HTTP {exc.response.status_code} from {url}: {body}"
-    detail = str(exc).strip()
-    return f"{type(exc).__name__}: {detail}" if detail else f"{type(exc).__name__} connecting to {url}"
+        logger.warning(
+            "Upstream provider HTTP %s from %s: %s",
+            exc.response.status_code,
+            url,
+            body,
+        )
+        return f"HTTP {exc.response.status_code}"
+    logger.warning(
+        "Upstream provider HTTP error (%s) connecting to %s: %s",
+        type(exc).__name__,
+        url,
+        exc,
+    )
+    return f"{type(exc).__name__}"
 
 
 def _resolve_openai_chat_url(raw_url: str) -> str:
@@ -354,8 +374,13 @@ class GenerativeGateway:
                     if len(vectors) == len(request.texts):
                         return provider, model_name, vectors
                 except Exception as exc:
+                    logger.warning(
+                        "Embedding call failed on %s: %s",
+                        provider.value,
+                        exc,
+                    )
                     raise ProviderExecutionError(
-                        f"Embedding call failed on {provider.value}: {exc}",
+                        f"Embedding call failed on {provider.value} ({type(exc).__name__}).",
                         details={"provider": provider.value},
                     ) from exc
             elif provider == GenerativeProvider.OLLAMA_LOCAL:
@@ -436,8 +461,13 @@ class GenerativeGateway:
                 if len(vectors) == len(request.texts):
                     return provider, model_name, vectors
             except Exception as exc:
+                logger.warning(
+                    "Embedding call failed on %s: %s",
+                    provider.value,
+                    exc,
+                )
                 raise ProviderExecutionError(
-                    f"Embedding call failed on {provider.value}: {exc}",
+                    f"Embedding call failed on {provider.value} ({type(exc).__name__}).",
                     details={"provider": provider.value},
                 ) from exc
 
@@ -608,13 +638,23 @@ class GenerativeGateway:
                         config=config,
                     )
                 except Exception as text_exc:
+                    logger.warning(
+                        "google-genai call failed (%s) on text fallback: %s",
+                        provider.value,
+                        text_exc,
+                    )
                     raise ProviderExecutionError(
-                        f"google-genai call failed ({provider.value}): {text_exc}",
+                        f"google-genai call failed ({provider.value}: {type(text_exc).__name__}).",
                         details={"provider": provider.value},
                     ) from text_exc
             else:
+                logger.warning(
+                    "google-genai call failed (%s): %s",
+                    provider.value,
+                    exc,
+                )
                 raise ProviderExecutionError(
-                    f"google-genai call failed ({provider.value}): {exc}",
+                    f"google-genai call failed ({provider.value}: {type(exc).__name__}).",
                     details={"provider": provider.value},
                 ) from exc
 

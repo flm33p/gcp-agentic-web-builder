@@ -121,6 +121,10 @@ module "gcp_cloud_run" {
   web_engine_public_url       = var.web_engine_public_url
   admin_allowed_emails        = var.cloudflare_admin_allowed_emails
   google_oauth_client_id      = var.google_oauth_client_id
+  backend_oidc_audience       = var.backend_oidc_audience
+  cf_access_aud               = var.cf_access_aud
+  cf_access_team_domain       = var.cf_access_team_domain
+  origin_verify_secret        = var.origin_verify_secret
   mcp_invoker_members         = var.mcp_invoker_members
 
   depends_on = [

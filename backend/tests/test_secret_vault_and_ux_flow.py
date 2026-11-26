@@ -726,8 +726,12 @@ def test_firestore_legacy_hydration_and_cors_on_unexpected_500() -> None:
 
         res_500 = client.get("/_test_unhandled_500")
         assert res_500.status_code == 500
-        assert res_500.headers.get("access-control-allow-origin") == "*"
-        assert res_500.json()["error"] == "internal_server_error"
+        assert "access-control-allow-origin" not in res_500.headers
+        body_500 = res_500.json()
+        assert body_500["error"] == "internal_server_error"
+        assert body_500["message"] == "Internal server error."
+        assert "boom unexpected" not in res_500.text
+        assert body_500["details"].get("request_id")
 
 
 

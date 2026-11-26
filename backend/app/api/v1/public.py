@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Annotated
 
@@ -15,7 +16,11 @@ from app.api.v1.dependencies import (
     get_secret_vault_service,
     get_site_service,
 )
-from app.core.exceptions import DomainError, ResourceNotFoundError
+from app.core.exceptions import (
+    DomainError,
+    ProviderExecutionError,
+    ResourceNotFoundError,
+)
 from app.core.security import extract_client_ip
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
@@ -45,6 +50,7 @@ from app.services.harness_validator import extract_clean_latex, validate_latex_d
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
 
 
@@ -232,36 +238,21 @@ async def execute_visitor_ai_action(
             return raw_text
 
         eval_input = _with_reference_context(formatted_input_a)
-        questions = body.decision_questions or binding.decision_questions
+        questions = binding.decision_questions
+        if not questions:
+            raise DomainError(
+                "Evaluator widget has no configured decision questions.",
+                status_code=422,
+                error_code="missing_decision_questions",
+            )
         provider = (
             DecisionProvider(binding.primary_provider)
             if binding.primary_provider in {p.value for p in DecisionProvider}
             else DecisionProvider.GEMINI_DECISIONS
         )
         runtime_refs = binding.reference_images if binding.pass_images_at_runtime else []
-        dec_resp = await gateway.evaluate_decision(
-            DecisionEvaluationRequest(
-                site_id=site_id,
-                widget_id=body.widget_id,
-                plane=InferencePlane.DATA_PLANE,
-                provider=provider,
-                connection_id=binding.connection_id or spec.decision_connection_id,
-                model_name=binding.model_name,
-                input_text=eval_input,
-                multimodal_refs=runtime_refs,
-                questions=questions,
-                use_cache=binding.cache.enabled,
-                client_ip=client_ip,
-                rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
-            )
-        )
-        comparison_answers: dict[str, DecisionAnswerResult] | None = None
-        comparison_global_score = None
-        comparison_winner: ComparisonWinner | None = None
-        total_input_tokens = dec_resp.input_tokens
-        total_latency_ms = dec_resp.latency_ms
-        if has_comparison:
-            dec_resp_b = await gateway.evaluate_decision(
+        try:
+            dec_resp = await gateway.evaluate_decision(
                 DecisionEvaluationRequest(
                     site_id=site_id,
                     widget_id=body.widget_id,
@@ -269,7 +260,7 @@ async def execute_visitor_ai_action(
                     provider=provider,
                     connection_id=binding.connection_id or spec.decision_connection_id,
                     model_name=binding.model_name,
-                    input_text=_with_reference_context(formatted_input_b),
+                    input_text=eval_input,
                     multimodal_refs=runtime_refs,
                     questions=questions,
                     use_cache=binding.cache.enabled,
@@ -277,6 +268,55 @@ async def execute_visitor_ai_action(
                     rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
                 )
             )
+        except ProviderExecutionError as exc:
+            logger.warning(
+                "Data Plane decision provider failure on site='%s' widget='%s': %s",
+                site_id,
+                body.widget_id,
+                exc,
+            )
+            raise DomainError(
+                "The AI provider is temporarily unavailable. Please try again shortly.",
+                status_code=503,
+                error_code="provider_unavailable",
+                details={},
+            ) from exc
+        comparison_answers: dict[str, DecisionAnswerResult] | None = None
+        comparison_global_score = None
+        comparison_winner: ComparisonWinner | None = None
+        total_input_tokens = dec_resp.input_tokens
+        total_latency_ms = dec_resp.latency_ms
+        if has_comparison:
+            try:
+                dec_resp_b = await gateway.evaluate_decision(
+                    DecisionEvaluationRequest(
+                        site_id=site_id,
+                        widget_id=body.widget_id,
+                        plane=InferencePlane.DATA_PLANE,
+                        provider=provider,
+                        connection_id=binding.connection_id or spec.decision_connection_id,
+                        model_name=binding.model_name,
+                        input_text=_with_reference_context(formatted_input_b),
+                        multimodal_refs=runtime_refs,
+                        questions=questions,
+                        use_cache=binding.cache.enabled,
+                        client_ip=client_ip,
+                        rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
+                    )
+                )
+            except ProviderExecutionError as exc:
+                logger.warning(
+                    "Data Plane comparison decision provider failure on site='%s' widget='%s': %s",
+                    site_id,
+                    body.widget_id,
+                    exc,
+                )
+                raise DomainError(
+                    "The AI provider is temporarily unavailable. Please try again shortly.",
+                    status_code=503,
+                    error_code="provider_unavailable",
+                    details={},
+                ) from exc
             comparison_answers = dec_resp_b.answers
             comparison_global_score = dec_resp_b.global_score
             total_input_tokens += dec_resp_b.input_tokens
@@ -366,18 +406,32 @@ async def execute_visitor_ai_action(
         else None
     )
     web_connection_id = binding.connection_id or spec.web_connection_id
-    raw_rag_context = (
-        await rag_service.query(
-            site_id,
-            body.input_text,
-            top_k=binding.top_k,
-            connection_id=web_connection_id,
-            section_id=binding.section_id,
-            rag_index_id=binding.rag_collection,
+    try:
+        raw_rag_context = (
+            await rag_service.query(
+                site_id,
+                body.input_text,
+                top_k=binding.top_k,
+                connection_id=web_connection_id,
+                section_id=binding.section_id,
+                rag_index_id=binding.rag_collection,
+            )
+            if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
+            else []
         )
-        if binding.engine_type == InferenceEngineType.GENERATIVE_RAG
-        else []
-    )
+    except ProviderExecutionError as exc:
+        logger.warning(
+            "Data Plane RAG embedding failure on site='%s' widget='%s': %s",
+            site_id,
+            body.widget_id,
+            exc,
+        )
+        raise DomainError(
+            "The AI provider is temporarily unavailable. Please try again shortly.",
+            status_code=503,
+            error_code="provider_unavailable",
+            details={},
+        ) from exc
     rag_context = DataPlaneGuardrailService.sanitize_rag_chunks(raw_rag_context)
     is_latex_mode = bool(
         binding.latex_pdf_mode or binding.rag_mode == RagMode.LATEX_DOCUMENT
@@ -423,31 +477,45 @@ async def execute_visitor_ai_action(
         client_ip=client_ip,
         rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
     )
-    gen_resp = await gateway.synthesize(synth_req)
-    scrubbed_text = DataPlaneGuardrailService.scrub_output(gen_resp.output_text)
-    latex_source: str | None = None
-    if is_latex_mode:
-        latex_source = extract_clean_latex(scrubbed_text)
-        tex_report = validate_latex_document(latex_source)
-        if not tex_report.passed:
-            repair_prompt = (
-                f"{isolated_prompt}\n\n"
-                "REPAIR REQUIRED — Fix all LaTeX structure or security violations:\n"
-                f"{tex_report.error_summary()}\n"
-                "Output ONLY valid, self-contained LaTeX starting with \\documentclass and ending with \\end{document}."
-            )
-            repaired_resp = await gateway.synthesize(
-                synth_req.model_copy(
-                    update={"prompt": repair_prompt, "temperature": 0.1, "use_cache": False}
+    try:
+        gen_resp = await gateway.synthesize(synth_req)
+        scrubbed_text = DataPlaneGuardrailService.scrub_output(gen_resp.output_text)
+        latex_source: str | None = None
+        if is_latex_mode:
+            latex_source = extract_clean_latex(scrubbed_text)
+            tex_report = validate_latex_document(latex_source)
+            if not tex_report.passed:
+                repair_prompt = (
+                    f"{isolated_prompt}\n\n"
+                    "REPAIR REQUIRED — Fix all LaTeX structure or security violations:\n"
+                    f"{tex_report.error_summary()}\n"
+                    "Output ONLY valid, self-contained LaTeX starting with \\documentclass and ending with \\end{document}."
                 )
-            )
-            repaired_clean = extract_clean_latex(
-                DataPlaneGuardrailService.scrub_output(repaired_resp.output_text)
-            )
-            if validate_latex_document(repaired_clean).passed:
-                latex_source = repaired_clean
-                scrubbed_text = repaired_clean
-            gen_resp = repaired_resp
+                repaired_resp = await gateway.synthesize(
+                    synth_req.model_copy(
+                        update={"prompt": repair_prompt, "temperature": 0.1, "use_cache": False}
+                    )
+                )
+                repaired_clean = extract_clean_latex(
+                    DataPlaneGuardrailService.scrub_output(repaired_resp.output_text)
+                )
+                if validate_latex_document(repaired_clean).passed:
+                    latex_source = repaired_clean
+                    scrubbed_text = repaired_clean
+                gen_resp = repaired_resp
+    except ProviderExecutionError as exc:
+        logger.warning(
+            "Data Plane generative provider failure on site='%s' widget='%s': %s",
+            site_id,
+            body.widget_id,
+            exc,
+        )
+        raise DomainError(
+            "The AI provider is temporarily unavailable. Please try again shortly.",
+            status_code=503,
+            error_code="provider_unavailable",
+            details={},
+        ) from exc
 
     return VisitorAIActionResponse(
         site_id=site_id,

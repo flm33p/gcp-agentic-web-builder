@@ -295,7 +295,7 @@ class GoogleOidcTokenVerifier:
 
         normalized_audiences = {a.strip().rstrip("/") for a in expected_audiences if a and a.strip()}
         token_aud = str(claims.get("aud") or "").strip().rstrip("/")
-        if not token_aud or (normalized_audiences and token_aud not in normalized_audiences):
+        if not normalized_audiences or not token_aud or token_aud not in normalized_audiences:
             raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         return claims

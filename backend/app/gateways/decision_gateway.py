@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import math
 import re
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,8 @@ from app.schemas.inference import (
     DecisionQuestionSpec,
     GlobalDecisionScore,
 )
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from app.services.secret_vault_service import ResolvedConnectionCredentials
@@ -269,13 +272,18 @@ class DecisionGateway:
                         questions=questions_payload,
                     )
                 except Exception as text_exc:
+                    logger.warning(
+                        "Gemini Decisions API call failed on text fallback: %s",
+                        text_exc,
+                    )
                     raise ProviderExecutionError(
-                        f"Gemini Decisions API call failed: {text_exc}",
+                        f"Gemini Decisions API call failed ({type(text_exc).__name__}).",
                         details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
                     ) from text_exc
             else:
+                logger.warning("Gemini Decisions API call failed: %s", exc)
                 raise ProviderExecutionError(
-                    f"Gemini Decisions API call failed: {exc}",
+                    f"Gemini Decisions API call failed ({type(exc).__name__}).",
                     details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
                 ) from exc
 
@@ -492,8 +500,14 @@ class DecisionGateway:
                 )
             except ProviderExecutionError as exc:
                 err_lower = str(exc).lower()
+                cause_text = (
+                    exc.__cause__.response.text.lower()
+                    if isinstance(exc.__cause__, httpx.HTTPStatusError)
+                    else ""
+                )
+                combined_err = f"{err_lower} {cause_text}"
                 if not any(
-                    marker in err_lower
+                    marker in combined_err
                     for marker in ("404", "does not support", "not found")
                 ):
                     raise
@@ -503,7 +517,15 @@ class DecisionGateway:
                 request, model_name, effective_base
             )
         except ProviderExecutionError as exc:
-            if "does not support generate" in str(exc).lower():
+            cause_text = (
+                exc.__cause__.response.text.lower()
+                if isinstance(exc.__cause__, httpx.HTTPStatusError)
+                else ""
+            )
+            if (
+                "does not support generate" in str(exc).lower()
+                or "does not support generate" in cause_text
+            ):
                 return await self._evaluate_ollama_systemone(
                     request, model_name, effective_base
                 )
@@ -616,10 +638,16 @@ class DecisionGateway:
             data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
             err_lower = str(exc).lower()
+            cause_text = (
+                exc.__cause__.response.text.lower()
+                if isinstance(exc.__cause__, httpx.HTTPStatusError)
+                else ""
+            )
+            combined_err = f"{err_lower} {cause_text}"
             if (
                 "think" in payload
                 and "400" in err_lower
-                and "does not support generate" not in err_lower
+                and "does not support generate" not in combined_err
             ):
                 payload.pop("think", None)
                 data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)

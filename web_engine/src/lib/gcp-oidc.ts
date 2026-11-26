@@ -148,8 +148,18 @@ export async function proxyDataPlaneRequest(
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("Content-Type", contentType);
 
+  const env = getRuntimeEnv(options?.envOverride);
+  const expectedOriginSecret = (env.ORIGIN_VERIFY_SECRET ?? "").trim();
+  const incomingOriginVerify = (request.headers.get("x-awb-origin-verify") ?? "").trim();
   const cfIp = request.headers.get("cf-connecting-ip");
-  if (cfIp) headers.set("CF-Connecting-IP", cfIp);
+  if (expectedOriginSecret) {
+    if (incomingOriginVerify && incomingOriginVerify === expectedOriginSecret) {
+      headers.set("X-AWB-Origin-Verify", incomingOriginVerify);
+      if (cfIp) headers.set("CF-Connecting-IP", cfIp);
+    }
+  } else if (cfIp) {
+    headers.set("CF-Connecting-IP", cfIp);
+  }
   const forwardedFor = request.headers.get("x-forwarded-for");
   if (forwardedFor) headers.set("X-Forwarded-For", forwardedFor);
 
@@ -195,7 +205,8 @@ export async function proxyDataPlaneRequest(
         lower !== "transfer-encoding" &&
         lower !== "connection" &&
         lower !== "content-encoding" &&
-        lower !== "content-length"
+        lower !== "content-length" &&
+        !lower.startsWith("access-control-")
       ) {
         respHeaders.set(key, value);
       }

@@ -61,6 +61,31 @@ variable "google_oauth_client_id" {
   default     = ""
 }
 
+variable "backend_oidc_audience" {
+  description = "Optional extra OIDC audience URL(s) (CSV) accepted by awb-backend in addition to its deterministic Cloud Run v2 URL."
+  type        = string
+  default     = ""
+}
+
+variable "cf_access_aud" {
+  description = "Optional Cloudflare Zero Trust Access Application AUD tag verified by studio. Admin Panel proxy."
+  type        = string
+  default     = ""
+}
+
+variable "cf_access_team_domain" {
+  description = "Optional Cloudflare Zero Trust team domain (e.g. myteam.cloudflareaccess.com) for Access JWT verification."
+  type        = string
+  default     = ""
+}
+
+variable "origin_verify_secret" {
+  description = "Optional shared secret sent by Cloudflare Worker (X-AWB-Origin-Verify) to trust CF-Connecting-IP."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "mcp_invoker_members" {
   description = "Additional IAM members (e.g. user:..., serviceAccount:...) granted roles/run.invoker on awb-backend for MCP access."
   type        = list(string)

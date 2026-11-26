@@ -48,6 +48,27 @@ variable "google_oauth_client_id" {
   default = ""
 }
 
+variable "backend_oidc_audience" {
+  type    = string
+  default = ""
+}
+
+variable "cf_access_aud" {
+  type    = string
+  default = ""
+}
+
+variable "cf_access_team_domain" {
+  type    = string
+  default = ""
+}
+
+variable "origin_verify_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
 variable "mcp_invoker_members" {
   type    = list(string)
   default = []
