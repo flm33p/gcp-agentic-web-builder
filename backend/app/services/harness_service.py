@@ -404,7 +404,10 @@ class HarnessService:
                     "finished_at": datetime.now(UTC),
                 }
             )
-            await self.site_service.save_run_record(updated)
+            await self.site_service.save_run_record(
+                updated,
+                update_mask=["status", "error_message", "updated_at", "finished_at", "expire_at"],
+            )
             bp = self.site_service.registry.plans.get(record.blueprint_id)
             if bp is not None:
                 await self.site_service.save_draft(
@@ -476,11 +479,24 @@ class HarnessService:
             await ctx.queue.put(event)
             return event
 
+    async def _is_remotely_cancelled(self, run_id: str) -> bool:
+        if not self.site_service.firestore.is_remote_enabled():
+            return False
+        try:
+            doc = await self.site_service.firestore.get_document(f"_admin_runs/{run_id}")
+        except DomainError:
+            return False
+        return isinstance(doc, dict) and doc.get("status") == HarnessRunStatus.CANCELLED.value
+
     async def _check_control_signals(self, ctx: _HarnessRunContext) -> None:
         if ctx.run.run_id in self._cancelled_runs:
             raise _HarnessCancelled("Ejecución cancelada por el usuario.")
         stored = self.site_service.registry.runs.get(ctx.run.run_id)
         if stored is not None and stored.status == HarnessRunStatus.CANCELLED:
+            self._cancelled_runs.add(ctx.run.run_id)
+            raise _HarnessCancelled("Ejecución cancelada por el usuario.")
+        if await self._is_remotely_cancelled(ctx.run.run_id):
+            self._cancelled_runs.add(ctx.run.run_id)
             raise _HarnessCancelled("Ejecución cancelada por el usuario.")
         if ctx.is_disconnected is not None and await ctx.is_disconnected():
             raise _HarnessInterrupted("Cliente SSE desconectado durante la ejecución.")
@@ -673,11 +689,13 @@ class HarnessService:
                     )
                 except TimeoutError:
                     if is_disconnected is not None and await is_disconnected():
-                        self._cancelled_runs.add(run_id)
-                        await self._mark_interrupted(ctx)
                         worker_task.cancel()
                         break
-                    if run_id in self._cancelled_runs:
+                    if (
+                        run_id in self._cancelled_runs
+                        or await self._is_remotely_cancelled(run_id)
+                    ):
+                        self._cancelled_runs.add(run_id)
                         worker_task.cancel()
                         break
                     async with ctx.emit_lock:
@@ -695,12 +713,11 @@ class HarnessService:
                 if item is None:
                     break
                 yield self._format_sse(item)
-
+        finally:
             if not worker_task.done():
                 worker_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await worker_task
-        finally:
             self._cancelled_runs.discard(run_id)
 
     async def _mark_interrupted(self, ctx: _HarnessRunContext) -> None:
@@ -810,7 +827,32 @@ class HarnessService:
         except _HarnessInterrupted:
             await self._mark_interrupted(ctx)
         except asyncio.CancelledError:
-            await self._mark_interrupted(ctx)
+            if (
+                ctx.run.run_id in self._cancelled_runs
+                or await self._is_remotely_cancelled(ctx.run.run_id)
+            ):
+                ctx.run = ctx.run.model_copy(
+                    update={
+                        "status": HarnessRunStatus.CANCELLED,
+                        "error_message": "Ejecución cancelada por el usuario.",
+                        "resumable_from_step": max(1, ctx.run.last_completed_step + 1),
+                        "updated_at": datetime.now(UTC),
+                        "finished_at": datetime.now(UTC),
+                    }
+                )
+                await self.site_service.save_run_record(
+                    ctx.run,
+                    update_mask=[
+                        "status",
+                        "error_message",
+                        "resumable_from_step",
+                        "updated_at",
+                        "finished_at",
+                        "expire_at",
+                    ],
+                )
+            else:
+                await self._mark_interrupted(ctx)
         except Exception as exc:
             logger.exception(
                 "Harness run %s failed at step %s: %s",

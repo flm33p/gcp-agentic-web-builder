@@ -279,7 +279,9 @@ async def test_gemini_decisions_api_connector_with_mocked_sdk(
         )
     )
 
-    assert captured["client_kwargs"]["http_options"] == {"api_version": "v1beta"}
+    http_opts = captured["client_kwargs"]["http_options"]
+    assert http_opts.api_version == "v1beta"
+    assert http_opts.timeout == 50000
     assert captured["model"] == "gemini-decision-1"
     assert resp.provider_used == DecisionProvider.GEMINI_DECISIONS
     assert resp.input_tokens == 42

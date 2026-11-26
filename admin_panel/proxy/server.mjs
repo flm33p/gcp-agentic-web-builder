@@ -607,6 +607,19 @@ export function createAdminServerHandler(options = {}) {
       const body =
         method === "GET" || method === "HEAD" ? undefined : await readRequestBody(req);
 
+      const upstreamAbort = new AbortController();
+      const abortUpstream = () => {
+        if (!res.writableEnded && !upstreamAbort.signal.aborted) {
+          upstreamAbort.abort();
+        }
+      };
+      req.on("aborted", abortUpstream);
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          abortUpstream();
+        }
+      });
+
       try {
         const targetUrl = `${backendApiUrl}${pathname}${reqUrl.search}`;
         const upstreamResp = await fetchImpl(targetUrl, {
@@ -614,6 +627,7 @@ export function createAdminServerHandler(options = {}) {
           headers: upstreamHeaders,
           body,
           redirect: "manual",
+          signal: upstreamAbort.signal,
         });
 
         const respHeaders = { ...SECURITY_HEADERS };
@@ -633,13 +647,28 @@ export function createAdminServerHandler(options = {}) {
           respHeaders["X-Accel-Buffering"] = "no";
           res.writeHead(upstreamResp.status, respHeaders);
           res.flushHeaders?.();
-          Readable.fromWeb(upstreamResp.body).pipe(res);
+          const sseStream = Readable.fromWeb(upstreamResp.body);
+          res.on("close", () => {
+            if (!res.writableEnded) {
+              abortUpstream();
+              sseStream.destroy();
+            }
+          });
+          sseStream.on("error", () => {
+            if (!res.writableEnded) {
+              res.end();
+            }
+          });
+          sseStream.pipe(res);
           return;
         }
         const buf = Buffer.from(await upstreamResp.arrayBuffer());
         res.writeHead(upstreamResp.status, respHeaders);
         res.end(buf);
       } catch (err) {
+        if (upstreamAbort.signal.aborted || res.writableEnded || res.destroyed) {
+          return;
+        }
         sendJson(res, 502, {
           error: "upstream_unreachable",
           message: err instanceof Error ? err.message : "Upstream request failed",

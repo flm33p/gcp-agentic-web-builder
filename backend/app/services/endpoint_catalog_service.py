@@ -10,6 +10,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
+from app.core.retry import execute_with_retry
 from app.gateways.decision_gateway import DecisionGateway, _is_native_ollama_decision_model
 from app.gateways.generative_gateway import (
     GenerativeGateway,
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
         ResolvedConnectionCredentials,
         SecretVaultService,
     )
+
+_DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
 
 def _derive_openai_models_url(endpoint_url: str) -> str:
@@ -101,7 +104,12 @@ class EndpointCatalogService:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._vault_service = vault_service
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
 
     def _secret(self, key: SecretProviderKey) -> str | None:
         if self._vault_service is not None:
@@ -856,20 +864,31 @@ class EndpointCatalogService:
         }
         client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.get(
-                    url, headers=req_headers, timeout=self._settings.request_timeout_seconds
+            active_client = self._http_client or (
+                self._shared_http_client
+                if httpx.AsyncClient is _DEFAULT_HTTPX_ASYNC_CLIENT
+                else None
+            )
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.get(
+                        url, headers=req_headers, timeout=self._settings.request_timeout_seconds
+                    )
                 )
             else:
                 try:
                     async with httpx.AsyncClient(timeout=client_timeout) as client:
-                        resp = await client.get(url, headers=req_headers)
+                        resp = await execute_with_retry(
+                            lambda: client.get(url, headers=req_headers)
+                        )
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
                         timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.get(url, headers=req_headers)
+                        resp = await execute_with_retry(
+                            lambda: client.get(url, headers=req_headers)
+                        )
             if resp.status_code >= 400:
                 return resp.status_code, None, f"HTTP {resp.status_code}: {resp.text[:180]}"
             decoded = resp.json()

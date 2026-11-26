@@ -4416,6 +4416,36 @@
         "title": "ModelTier",
         "type": "string"
       },
+      "MonitoringAlertAckResponse": {
+        "additionalProperties": false,
+        "description": "Acknowledgement payload returned after translating a Pub/Sub ops/budget alert.",
+        "properties": {
+          "accepted": {
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "alert_kind": {
+            "title": "Alert Kind",
+            "type": "string"
+          },
+          "delivered_to_telegram": {
+            "title": "Delivered To Telegram",
+            "type": "boolean"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_kind",
+          "delivered_to_telegram",
+          "summary"
+        ],
+        "title": "MonitoringAlertAckResponse",
+        "type": "object"
+      },
       "MultimodalAttachment": {
         "additionalProperties": false,
         "description": "Image reference attached to Control Plane prompts or optional Data Plane runtime.",
@@ -5185,6 +5215,71 @@
           "circuit_open"
         ],
         "title": "ProviderHealthStatus",
+        "type": "object"
+      },
+      "PubSubPushEnvelope": {
+        "description": "Cloud Pub/Sub push HTTP request envelope.",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/PubSubPushMessage"
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscription"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "PubSubPushEnvelope",
+        "type": "object"
+      },
+      "PubSubPushMessage": {
+        "description": "Cloud Pub/Sub push message payload.",
+        "properties": {
+          "attributes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Attributes",
+            "type": "object"
+          },
+          "data": {
+            "default": "",
+            "title": "Data",
+            "type": "string"
+          },
+          "messageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Messageid"
+          },
+          "publishTime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publishtime"
+          }
+        },
+        "title": "PubSubPushMessage",
         "type": "object"
       },
       "QuotaPlaneSnapshot": {
@@ -7921,6 +8016,53 @@
           }
         ],
         "summary": "Generate GCS Signed URLs",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/ops/monitoring-alert": {
+      "post": {
+        "description": "Decode a Cloud Pub/Sub OIDC push notification and forward it to Telegram.",
+        "operationId": "receive_pubsub_monitoring_alert_api_v1_admin_ops_monitoring_alert_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PubSubPushEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitoringAlertAckResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Translate Pub/Sub Monitoring or Billing Alert Push to Telegram",
         "tags": [
           "Control Plane (Admin)"
         ]

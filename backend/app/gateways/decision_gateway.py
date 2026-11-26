@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import math
 import re
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -15,6 +17,7 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
+from app.core.retry import execute_with_retry
 from app.gateways.generative_gateway import (
     _format_httpx_error,
     _normalize_ollama_base_url,
@@ -35,6 +38,7 @@ from app.schemas.inference import (
 )
 
 logger = logging.getLogger(__name__)
+_DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
 if TYPE_CHECKING:
     from app.services.secret_vault_service import (
@@ -151,7 +155,39 @@ class DecisionGateway:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._vault_service = vault_service
+        self._genai_clients: OrderedDict[tuple[str, int], genai.Client] = OrderedDict()
+        self._genai_client_cache_maxsize = 16
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+
+    def _active_http_client(self) -> httpx.AsyncClient | None:
+        if self._http_client is not None:
+            return self._http_client
+        if httpx.AsyncClient is _DEFAULT_HTTPX_ASYNC_CLIENT:
+            return self._shared_http_client
+        return None
+
+    def _build_genai_client(self, *, api_key: str) -> genai.Client:
+        timeout_ms = max(1000, int(self._settings.request_timeout_seconds * 1000))
+        key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        cache_key = (key_digest, timeout_ms)
+        cached = self._genai_clients.get(cache_key)
+        if cached is not None:
+            self._genai_clients.move_to_end(cache_key)
+            return cached
+        client = genai.Client(
+            api_key=api_key,
+            http_options=genai_types.HttpOptions(api_version="v1beta", timeout=timeout_ms),
+        )
+        self._genai_clients[cache_key] = client
+        self._genai_clients.move_to_end(cache_key)
+        while len(self._genai_clients) > self._genai_client_cache_maxsize:
+            self._genai_clients.popitem(last=False)
+        return client
 
     def _secret(self, key: SecretProviderKey) -> str | None:
         if self._vault_service is not None:
@@ -244,10 +280,7 @@ class DecisionGateway:
                 details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
             )
 
-        client = genai.Client(
-            api_key=effective_key,
-            http_options={"api_version": "v1beta"},
-        )
+        client = self._build_genai_client(api_key=effective_key)
         questions_payload: dict[str, dict[str, Any]] = {}
         for q in request.questions:
             questions_payload[q.question_id] = self._to_gemini_question_param(q)
@@ -255,7 +288,7 @@ class DecisionGateway:
         resolved_images = (
             await resolve_image_attachments(
                 request.multimodal_refs,
-                http_client=self._http_client,
+                http_client=self._active_http_client(),
                 gcs_emulator_host=self._settings.gcs_emulator_host,
             )
             if request.multimodal_refs
@@ -279,6 +312,10 @@ class DecisionGateway:
             )
         except Exception as exc:
             if resolved_images:
+                logger.warning(
+                    "Gemini Decisions multimodal call failed (%s); retrying text-only input.",
+                    type(exc).__name__,
+                )
                 try:
                     response = await client.aio.decisions.create(
                         model=model_name,
@@ -595,7 +632,7 @@ class DecisionGateway:
         if request.multimodal_refs:
             resolved_images = await resolve_image_attachments(
                 request.multimodal_refs,
-                http_client=self._http_client,
+                http_client=self._active_http_client(),
                 gcs_emulator_host=self._settings.gcs_emulator_host,
             )
             if resolved_images:
@@ -608,6 +645,10 @@ class DecisionGateway:
             data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
             if "images" in payload and "400" in str(exc):
+                logger.warning(
+                    "Ollama System One model '%s' rejected 'images' with HTTP 400; retrying without images.",
+                    model_name,
+                )
                 payload.pop("images", None)
                 data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
             else:
@@ -667,6 +708,10 @@ class DecisionGateway:
                 and "400" in err_lower
                 and "does not support generate" not in combined_err
             ):
+                logger.warning(
+                    "Ollama decision model '%s' rejected 'think' with HTTP 400; retrying without think.",
+                    model_name,
+                )
                 payload.pop("think", None)
                 data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
             else:
@@ -911,23 +956,30 @@ class DecisionGateway:
         }
         client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.post(
-                    url,
-                    headers=req_headers,
-                    json=payload,
-                    timeout=self._settings.request_timeout_seconds,
+            active_client = self._active_http_client()
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.post(
+                        url,
+                        headers=req_headers,
+                        json=payload,
+                        timeout=self._settings.request_timeout_seconds,
+                    )
                 )
             else:
                 try:
                     async with httpx.AsyncClient(timeout=client_timeout) as client:
-                        resp = await client.post(url, headers=req_headers, json=payload)
+                        resp = await execute_with_retry(
+                            lambda: client.post(url, headers=req_headers, json=payload)
+                        )
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
                         timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.post(url, headers=req_headers, json=payload)
+                        resp = await execute_with_retry(
+                            lambda: client.post(url, headers=req_headers, json=payload)
+                        )
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:

@@ -50,6 +50,7 @@ async def verify_control_plane_oidc_token(
     verifier: GoogleOidcTokenVerifier | None = None,
     allow_scheduler: bool = False,
     allow_mcp_client: bool = False,
+    allow_pubsub_push: bool = False,
 ) -> str:
     """Verify Google OIDC ID tokens for Control Plane REST & FastMCP endpoints.
 
@@ -86,6 +87,13 @@ async def verify_control_plane_oidc_token(
         and settings.mcp_client_service_account_email.strip()
     ):
         allowed_emails.add(settings.mcp_client_service_account_email.strip().lower())
+    if allow_pubsub_push:
+        for sa_email in (
+            settings.pubsub_push_service_account_email,
+            settings.scheduler_service_account_email,
+        ):
+            if sa_email and sa_email.strip():
+                allowed_emails.add(sa_email.strip().lower())
 
     if not allowed_emails:
         raise UnauthorizedAdminError("No authorized Control Plane OIDC principals configured.")
@@ -152,6 +160,31 @@ async def verify_admin_or_scheduler_oidc_token(
         path=request.url.path,
         verifier=verifier,
         allow_scheduler=True,
+    )
+
+
+async def verify_admin_or_pubsub_oidc_token(
+    request: Request,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+) -> str:
+    """Validate Admin OIDC token or Cloud Pub/Sub Push OIDC ID token on ops alerts."""
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    verifier = getattr(request.app.state, "oidc_verifier", None)
+    auth_header = (
+        f"{credentials.scheme} {credentials.credentials}"
+        if credentials is not None
+        else request.headers.get("authorization")
+    )
+    return await verify_control_plane_oidc_token(
+        settings,
+        auth_header,
+        proto=request.headers.get("x-forwarded-proto") or request.url.scheme or "https",
+        host=request.headers.get("host") or request.url.netloc or "",
+        path=request.url.path,
+        verifier=verifier,
+        allow_pubsub_push=True,
     )
 
 

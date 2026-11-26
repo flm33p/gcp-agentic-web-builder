@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError
+from app.core.retry import execute_with_retry
 from app.schemas.api import (
     SignedUrlRequest,
     SignedUrlResponse,
@@ -73,6 +74,7 @@ class MediaService:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._token_provider = token_provider or GcpMetadataTokenProvider(
             settings, http_client=http_client
         )
@@ -86,6 +88,11 @@ class MediaService:
             self._private_key = loaded
         else:
             self._private_key = _default_local_rsa_key()
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+        self._token_provider.set_shared_http_client(client)
 
     @property
     def public_key_pem(self) -> str:
@@ -237,7 +244,7 @@ class MediaService:
             access_token=access_token,
             iam_credentials_base_url=self._settings.iam_credentials_base_url,
             timeout_seconds=self._settings.request_timeout_seconds,
-            http_client=self._http_client,
+            http_client=self._http_client or self._shared_http_client,
         )
         signature = signature_bytes.hex()
         signed_url = f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
@@ -343,7 +350,7 @@ class MediaService:
             access_token=access_token,
             iam_credentials_base_url=self._settings.iam_credentials_base_url,
             timeout_seconds=self._settings.request_timeout_seconds,
-            http_client=self._http_client,
+            http_client=self._http_client or self._shared_http_client,
         )
         signature = signature_bytes.hex()
         return f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
@@ -386,14 +393,19 @@ class MediaService:
         for prefix in prefixes:
             params = {"prefix": prefix, "maxResults": "1"}
             try:
-                if self._http_client is not None:
-                    resp = await self._http_client.get(list_url, params=params, headers=headers)
+                active_client = self._http_client or self._shared_http_client
+                if active_client is not None:
+                    resp = await execute_with_retry(
+                        lambda c=active_client, p=params: c.get(list_url, params=p, headers=headers)
+                    )
                 else:
                     async with httpx.AsyncClient(
                         timeout=self._settings.request_timeout_seconds,
                         trust_env=False,
                     ) as client:
-                        resp = await client.get(list_url, params=params, headers=headers)
+                        resp = await execute_with_retry(
+                            lambda p=params: client.get(list_url, params=p, headers=headers)
+                        )
                 if resp.status_code == 200:
                     payload = resp.json()
                     items = payload.get("items")

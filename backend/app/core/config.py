@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     iam_credentials_base_url: str = Field(default="https://iamcredentials.googleapis.com")
     scheduler_service_account_email: str | None = Field(default=None)
     scheduler_oidc_audience: str | None = Field(default=None)
+    pubsub_push_service_account_email: str | None = Field(default=None)
     admin_panel_service_account_email: str | None = Field(default=None)
     mcp_client_service_account_email: str | None = Field(default=None)
     web_engine_service_account_email: str | None = Field(default=None)
@@ -191,6 +192,7 @@ class Settings(BaseSettings):
             or (self.mcp_client_service_account_email or "").strip()
             or self.allowed_admin_emails_set
             or (self.scheduler_service_account_email or "").strip()
+            or (self.pubsub_push_service_account_email or "").strip()
         )
 
     @model_validator(mode="after")

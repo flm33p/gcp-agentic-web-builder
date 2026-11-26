@@ -59,6 +59,9 @@ def get_dual_gateway(request: Request) -> DualInferenceGateway:
             get_app_settings(request),
             vault_service=get_secret_vault_service(request),
         )
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            gateway.set_shared_http_client(shared_client)
         request.app.state.dual_gateway = gateway
     return gateway
 
@@ -80,6 +83,9 @@ def get_telegram_notifier(request: Request) -> TelegramNotifier:
             get_app_settings(request),
             vault_service=get_secret_vault_service(request),
         )
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            notifier.set_shared_http_client(shared_client)
         request.app.state.telegram_notifier = notifier
     return notifier
 
@@ -89,6 +95,9 @@ def get_firestore_repository(request: Request) -> FirestoreRepository:
     repo = getattr(request.app.state, "firestore_repository", None)
     if repo is None:
         repo = FirestoreRepository(get_app_settings(request))
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            repo.set_shared_http_client(shared_client)
         request.app.state.firestore_repository = repo
     return repo
 
@@ -114,6 +123,9 @@ def get_ingestion_service(request: Request) -> IngestionService:
             get_app_settings(request),
             vault_service=get_secret_vault_service(request),
         )
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            service.set_shared_http_client(shared_client)
         request.app.state.ingestion_service = service
     return service
 
@@ -203,6 +215,9 @@ def get_media_service(request: Request) -> MediaService:
     service = getattr(request.app.state, "media_service", None)
     if service is None:
         service = MediaService(get_app_settings(request))
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            service.set_shared_http_client(shared_client)
         request.app.state.media_service = service
     return service
 
@@ -215,6 +230,9 @@ def get_endpoint_catalog_service(request: Request) -> EndpointCatalogService:
             get_app_settings(request),
             vault_service=get_secret_vault_service(request),
         )
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            service.set_shared_http_client(shared_client)
         request.app.state.endpoint_catalog_service = service
     return service
 

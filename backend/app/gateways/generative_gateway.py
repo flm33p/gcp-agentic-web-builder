@@ -8,6 +8,7 @@ import hashlib
 import ipaddress
 import logging
 import math
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -17,6 +18,7 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
+from app.core.retry import execute_with_retry
 from app.schemas.common import (
     GenerativeProvider,
     InferencePlane,
@@ -32,6 +34,7 @@ from app.schemas.inference import (
 )
 
 logger = logging.getLogger(__name__)
+_DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
 _MAX_IMAGE_BYTES = 4 * 1024 * 1024
 _MAX_MULTIMODAL_IMAGES = 6
@@ -102,11 +105,16 @@ async def resolve_image_attachments(
             att.cdn_url, gcs_emulator_host=gcs_emulator_host
         ):
             try:
-                if http_client is not None:
-                    resp = await http_client.get(att.cdn_url, timeout=10.0)
+                active_client = http_client
+                if active_client is not None:
+                    resp = await execute_with_retry(
+                        lambda c=active_client, url=att.cdn_url: c.get(url, timeout=10.0)
+                    )
                 else:
                     async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
-                        resp = await client.get(att.cdn_url)
+                        resp = await execute_with_retry(
+                            lambda url=att.cdn_url: client.get(url)
+                        )
                 if resp.status_code < 400 and 0 < len(resp.content) <= _MAX_IMAGE_BYTES:
                     resp_mime = (
                         resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
@@ -214,7 +222,23 @@ class GenerativeGateway:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._vault_service = vault_service
+        self._genai_clients: OrderedDict[tuple[bool, str, str, str, int], genai.Client] = (
+            OrderedDict()
+        )
+        self._genai_client_cache_maxsize = 16
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+
+    def _active_http_client(self) -> httpx.AsyncClient | None:
+        if self._http_client is not None:
+            return self._http_client
+        if httpx.AsyncClient is _DEFAULT_HTTPX_ASYNC_CLIENT:
+            return self._shared_http_client
+        return None
 
     def _secret(self, key: SecretProviderKey) -> str | None:
         if self._vault_service is not None:
@@ -285,7 +309,7 @@ class GenerativeGateway:
         resolved_images = (
             await resolve_image_attachments(
                 request.multimodal_refs,
-                http_client=self._http_client,
+                http_client=self._active_http_client(),
                 gcs_emulator_host=self._settings.gcs_emulator_host,
             )
             if request.multimodal_refs
@@ -521,18 +545,44 @@ class GenerativeGateway:
         gcp_project_id: str | None = None,
         gcp_region: str | None = None,
     ) -> genai.Client:
+        timeout_ms = max(1000, int(self._settings.request_timeout_seconds * 1000))
         if use_vertex_ai:
-            return genai.Client(
+            project = gcp_project_id or self._settings.gcp_project_id
+            location = gcp_region or self._settings.gcp_region
+            cache_key = (True, "", project, location, timeout_ms)
+            cached = self._genai_clients.get(cache_key)
+            if cached is not None:
+                self._genai_clients.move_to_end(cache_key)
+                return cached
+            client = genai.Client(
                 vertexai=True,
-                project=(gcp_project_id or self._settings.gcp_project_id),
-                location=(gcp_region or self._settings.gcp_region),
+                project=project,
+                location=location,
+                http_options=genai_types.HttpOptions(timeout=timeout_ms),
             )
-        if not api_key:
-            raise ProviderExecutionError(
-                "GEMINI_API_KEY is not configured for Google AI Studio.",
-                details={"provider": GenerativeProvider.GEMINI_AI_STUDIO.value},
+        else:
+            if not api_key:
+                raise ProviderExecutionError(
+                    "GEMINI_API_KEY is not configured for Google AI Studio.",
+                    details={"provider": GenerativeProvider.GEMINI_AI_STUDIO.value},
+                )
+            key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+            cache_key = (False, key_digest, "", "", timeout_ms)
+            cached = self._genai_clients.get(cache_key)
+            if cached is not None:
+                self._genai_clients.move_to_end(cache_key)
+                return cached
+            client = genai.Client(
+                api_key=api_key,
+                vertexai=False,
+                http_options=genai_types.HttpOptions(timeout=timeout_ms),
             )
-        return genai.Client(api_key=api_key, vertexai=False)
+
+        self._genai_clients[cache_key] = client
+        self._genai_clients.move_to_end(cache_key)
+        while len(self._genai_clients) > self._genai_client_cache_maxsize:
+            self._genai_clients.popitem(last=False)
+        return client
 
     async def _synthesize_google_genai(
         self,
@@ -638,6 +688,11 @@ class GenerativeGateway:
             )
         except Exception as exc:
             if multimodal_images:
+                logger.warning(
+                    "google-genai multimodal call failed (%s); degrading to text-only prompt: %s",
+                    provider.value,
+                    type(exc).__name__,
+                )
                 try:
                     response = await client.aio.models.generate_content(
                         model=model_name,
@@ -748,9 +803,17 @@ class GenerativeGateway:
             data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
             if "images" in payload and "400" in str(exc):
+                logger.warning(
+                    "Ollama model '%s' rejected 'images' with HTTP 400; retrying without images.",
+                    model_name,
+                )
                 payload.pop("images", None)
                 data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
             elif "think" in payload and "400" in str(exc):
+                logger.warning(
+                    "Ollama model '%s' rejected 'think' with HTTP 400; retrying without think.",
+                    model_name,
+                )
                 payload.pop("think", None)
                 data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
             else:
@@ -960,6 +1023,10 @@ class GenerativeGateway:
             )
         except ProviderExecutionError as exc:
             if multimodal_images and "400" in str(exc):
+                logger.warning(
+                    "BYOK model '%s' rejected multimodal payload with HTTP 400; retrying text-only.",
+                    model_name,
+                )
                 text_only_msgs: list[dict[str, Any]] = []
                 if system_instruction:
                     text_only_msgs.append({"role": "system", "content": system_instruction})
@@ -972,6 +1039,10 @@ class GenerativeGateway:
                     GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
                 )
             elif "response_format" in payload and "400" in str(exc):
+                logger.warning(
+                    "BYOK model '%s' rejected 'response_format' with HTTP 400; retrying without response_format.",
+                    model_name,
+                )
                 payload.pop("response_format", None)
                 data = await self._post_json(
                     chat_url,
@@ -1009,23 +1080,30 @@ class GenerativeGateway:
         }
         client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.post(
-                    url,
-                    headers=req_headers,
-                    json=payload,
-                    timeout=self._settings.request_timeout_seconds,
+            active_client = self._active_http_client()
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.post(
+                        url,
+                        headers=req_headers,
+                        json=payload,
+                        timeout=self._settings.request_timeout_seconds,
+                    )
                 )
             else:
                 try:
                     async with httpx.AsyncClient(timeout=client_timeout) as client:
-                        resp = await client.post(url, headers=req_headers, json=payload)
+                        resp = await execute_with_retry(
+                            lambda: client.post(url, headers=req_headers, json=payload)
+                        )
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
                         timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.post(url, headers=req_headers, json=payload)
+                        resp = await execute_with_retry(
+                            lambda: client.post(url, headers=req_headers, json=payload)
+                        )
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:

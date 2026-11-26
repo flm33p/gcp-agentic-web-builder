@@ -26,6 +26,8 @@ from app.schemas.inference import (
 )
 
 if TYPE_CHECKING:
+    import httpx
+
     from app.services.secret_vault_service import (
         ResolvedConnectionCredentials,
         SecretVaultService,
@@ -146,6 +148,11 @@ class DualInferenceGateway:
             ttl_seconds=settings.gateway_cache_ttl_seconds,
         )
         self._circuits: dict[str, _CircuitState] = defaultdict(_CircuitState)
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self.decision_gateway.set_shared_http_client(client)
+        self.generative_gateway.set_shared_http_client(client)
 
     @staticmethod
     def _compute_cache_key(payload: dict) -> str:

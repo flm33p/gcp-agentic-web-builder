@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError, ResourceNotFoundError
+from app.core.retry import execute_with_retry
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     ApplyConfigNoAiRequest,
@@ -78,6 +79,7 @@ from app.schemas.common import (
     DeploymentTarget,
     DesignTokens,
     GenerativeProvider,
+    HarnessRunStatus,
     HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
@@ -304,7 +306,15 @@ class FirestoreRepository:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
-        self._token_provider = token_provider or GcpMetadataTokenProvider(settings)
+        self._shared_http_client: httpx.AsyncClient | None = None
+        self._token_provider = token_provider or GcpMetadataTokenProvider(
+            settings, http_client=http_client
+        )
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+        self._token_provider.set_shared_http_client(client)
 
     def _emulator_host(self) -> str | None:
         return self._settings.firestore_emulator_host or os.environ.get("FIRESTORE_EMULATOR_HOST")
@@ -407,38 +417,60 @@ class FirestoreRepository:
         url: str,
         *,
         headers: dict[str, str],
-        params: dict[str, Any] | None = None,
+        params: dict[str, Any] | list[tuple[str, Any]] | None = None,
         json_body: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        if self._http_client is not None:
-            return await self._http_client.request(
-                method,
-                url,
-                headers=headers,
-                params=params,
-                json=json_body,
+        active_client = self._http_client or self._shared_http_client
+        if active_client is not None:
+            return await execute_with_retry(
+                lambda: active_client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                )
             )
         async with httpx.AsyncClient(
             timeout=self._settings.request_timeout_seconds,
             trust_env=False,
         ) as client:
-            return await client.request(
-                method,
-                url,
-                headers=headers,
-                params=params,
-                json=json_body,
+            return await execute_with_retry(
+                lambda: client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                )
             )
 
-    async def upsert_document(self, doc_path: str, data: dict[str, Any]) -> bool:
+    async def upsert_document(
+        self,
+        doc_path: str,
+        data: dict[str, Any],
+        *,
+        update_mask: list[str] | None = None,
+    ) -> bool:
         """Create or replace a Firestore document via REST v1 PATCH."""
         if not self.is_remote_enabled():
             return False
         payload = {"fields": to_firestore_fields(data)}
+        params = (
+            [("updateMask.fieldPaths", field_name) for field_name in update_mask]
+            if update_mask
+            else None
+        )
         try:
             base_url, headers = await self._documents_base_url_and_headers()
             url = f"{base_url}/{doc_path.lstrip('/')}"
-            resp = await self._request("PATCH", url, headers=headers, json_body=payload)
+            resp = await self._request(
+                "PATCH",
+                url,
+                headers=headers,
+                params=params,
+                json_body=payload,
+            )
         except (httpx.HTTPError, DomainError) as exc:
             self._raise_persistence_error("upsert_document", doc_path, exc=exc)
         if resp.status_code >= 400:
@@ -5049,13 +5081,53 @@ class SiteService:
             version=next_version,
         )
 
-    async def save_run_record(self, run: HarnessRunRecord) -> HarnessRunRecord:
-        """Persist a HarnessRunRecord checkpoint in memory and Firestore."""
+    async def save_run_record(
+        self,
+        run: HarnessRunRecord,
+        *,
+        update_mask: list[str] | None = None,
+    ) -> HarnessRunRecord:
+        """Persist a HarnessRunRecord checkpoint in memory and Firestore with TTL & cancel guard."""
+        if run.status != HarnessRunStatus.CANCELLED:
+            existing_local = self.registry.runs.get(run.run_id)
+            if existing_local is not None and existing_local.status == HarnessRunStatus.CANCELLED:
+                return existing_local
+            if self.firestore.is_remote_enabled():
+                remote_doc = await self.firestore.get_document(
+                    f"{_ADMIN_RUNS_COLLECTION}/{run.run_id}"
+                )
+                if (
+                    isinstance(remote_doc, dict)
+                    and remote_doc.get("status") == HarnessRunStatus.CANCELLED.value
+                ):
+                    try:
+                        cancelled_run = HarnessRunRecord.model_validate(remote_doc)
+                    except ValidationError:
+                        cancelled_run = run.model_copy(
+                            update={
+                                "status": HarnessRunStatus.CANCELLED,
+                                "error_message": str(
+                                    remote_doc.get("error_message")
+                                    or "Ejecución cancelada por el usuario."
+                                ),
+                            }
+                        )
+                    self.registry.runs[run.run_id] = cancelled_run
+                    return cancelled_run
+
         self.registry.runs[run.run_id] = run
         if self.firestore.is_remote_enabled():
+            doc_payload: dict[str, Any] = {
+                **run.model_dump(mode="json"),
+                "expire_at": datetime.now(UTC) + timedelta(days=30),
+            }
+            effective_mask: list[str] | None = None
+            if update_mask:
+                effective_mask = list(dict.fromkeys([*update_mask, "expire_at"]))
             await self.firestore.upsert_document(
                 f"{_ADMIN_RUNS_COLLECTION}/{run.run_id}",
-                run.model_dump(mode="json"),
+                doc_payload,
+                update_mask=effective_mask,
             )
         return run
 

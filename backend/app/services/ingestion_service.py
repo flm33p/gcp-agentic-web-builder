@@ -19,6 +19,7 @@ import httpx
 from pydantic import Field
 
 from app.core.config import Settings
+from app.core.retry import execute_with_retry
 from app.schemas.blueprint import ContextSource
 from app.schemas.common import SecretProviderKey, SourceType, StrictBaseModel
 
@@ -414,7 +415,12 @@ class GitHubRepoExtractor:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._vault_service = vault_service
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
 
     @staticmethod
     def parse_owner_repo(uri_or_ref: str) -> tuple[str, str] | None:
@@ -469,7 +475,7 @@ class GitHubRepoExtractor:
         url: str,
         headers: dict[str, str],
     ) -> httpx.Response:
-        return await client.get(url, headers=headers)
+        return await execute_with_retry(lambda: client.get(url, headers=headers))
 
     async def extract(
         self,
@@ -490,9 +496,10 @@ class GitHubRepoExtractor:
         github_token = await self._resolve_github_token()
 
         try:
-            if self._http_client is not None:
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
                 return await self._extract_with_client(
-                    self._http_client,
+                    active_client,
                     source,
                     api_base,
                     owner,
@@ -711,6 +718,11 @@ class DocumentParser:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
 
     async def extract(
         self,
@@ -887,13 +899,18 @@ class DocumentParser:
         if stored_etag:
             headers["If-None-Match"] = stored_etag
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.get(url, headers=headers)
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.get(url, headers=headers)
+                )
             else:
                 async with httpx.AsyncClient(
                     timeout=self._settings.request_timeout_seconds
                 ) as client:
-                    resp = await client.get(url, headers=headers)
+                    resp = await execute_with_retry(
+                        lambda: client.get(url, headers=headers)
+                    )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("Remote document fetch failed for '%s': %s", url, exc)
             return None
@@ -941,6 +958,11 @@ class MarkdownUrlExtractor:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
 
     def build_markdown_new_url(self, target_url: str) -> str:
         """Resolve URL through configured markdown.new proxy unless already normalized."""
@@ -972,13 +994,18 @@ class MarkdownUrlExtractor:
             headers["If-Modified-Since"] = stored_last_modified
 
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.get(fetch_url, headers=headers)
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.get(fetch_url, headers=headers)
+                )
             else:
                 async with httpx.AsyncClient(
                     timeout=self._settings.request_timeout_seconds
                 ) as client:
-                    resp = await client.get(fetch_url, headers=headers)
+                    resp = await execute_with_retry(
+                        lambda: client.get(fetch_url, headers=headers)
+                    )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             logger.warning("markdown.new fetch failed for '%s': %s", fetch_url, exc)
             return self._offline_fallback(source)
@@ -1139,6 +1166,12 @@ class IngestionService:
         self.markdown_extractor = MarkdownUrlExtractor(
             settings, http_client=web_http_client
         )
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self.github_extractor.set_shared_http_client(client)
+        self.document_parser.set_shared_http_client(client)
+        self.markdown_extractor.set_shared_http_client(client)
 
     async def extract_source(
         self,

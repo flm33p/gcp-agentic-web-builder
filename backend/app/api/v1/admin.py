@@ -19,7 +19,11 @@ from app.api.v1.dependencies import (
     get_sync_service,
     get_telegram_notifier,
 )
-from app.core.security import verify_admin_oidc_token, verify_admin_or_scheduler_oidc_token
+from app.core.security import (
+    verify_admin_oidc_token,
+    verify_admin_or_pubsub_oidc_token,
+    verify_admin_or_scheduler_oidc_token,
+)
 from app.schemas.api import (
     AdminSettingsPayload,
     AdminSettingsResponse,
@@ -48,10 +52,12 @@ from app.schemas.api import (
     ListSitesResponse,
     ListSiteVersionsResponse,
     ListStylesResponse,
+    MonitoringAlertAckResponse,
     ParseDesignMdRequest,
     ParseDesignMdResponse,
     PlanSiteRequest,
     PlanSiteResponse,
+    PubSubPushEnvelope,
     RestoreVersionResponse,
     SaveDraftRequest,
     SignedUrlRequest,
@@ -91,6 +97,12 @@ sync_router = APIRouter(
     prefix="/admin",
     tags=["Control Plane (Admin)"],
     dependencies=[Depends(verify_admin_or_scheduler_oidc_token)],
+)
+
+ops_alerts_router = APIRouter(
+    prefix="/admin",
+    tags=["Control Plane (Admin)"],
+    dependencies=[Depends(verify_admin_or_pubsub_oidc_token)],
 )
 
 
@@ -764,4 +776,28 @@ async def trigger_chaos_500(
             "timestamp": datetime.now(UTC).isoformat(),
         },
     )
+
+
+@ops_alerts_router.post(
+    "/ops/monitoring-alert",
+    response_model=MonitoringAlertAckResponse,
+    summary="Translate Pub/Sub Monitoring or Billing Alert Push to Telegram",
+)
+async def receive_pubsub_monitoring_alert(
+    body: PubSubPushEnvelope,
+    telegram_notifier: Annotated[TelegramNotifier, Depends(get_telegram_notifier)],
+) -> MonitoringAlertAckResponse:
+    """Decode a Cloud Pub/Sub OIDC push notification and forward it to Telegram."""
+    alert_kind, delivered, summary = await telegram_notifier.notify_pubsub_ops_alert(
+        raw_data_b64=body.message.data,
+        attributes=body.message.attributes,
+        subscription=body.subscription,
+    )
+    return MonitoringAlertAckResponse(
+        accepted=True,
+        alert_kind=alert_kind,
+        delivered_to_telegram=delivered,
+        summary=summary,
+    )
+
 
