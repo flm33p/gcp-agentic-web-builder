@@ -18,6 +18,10 @@ output "scheduler_sa_email" {
   value = google_service_account.scheduler.email
 }
 
+output "mcp_client_sa_email" {
+  value = google_service_account.mcp_client.email
+}
+
 output "github_cd_sa_email" {
   value = google_service_account.github_cd.email
 }

@@ -109,6 +109,8 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert 'name  = "PUBLIC_BASE_DOMAIN"' in cloud_run_tf
     assert 'name  = "WEB_ENGINE_PUBLIC_URL"' in cloud_run_tf
     assert "tcp_socket" in cloud_run_tf
+    assert 'name  = "MCP_CLIENT_SERVICE_ACCOUNT_EMAIL"' in cloud_run_tf
+    assert 'resource "google_cloud_run_v2_service_iam_member" "mcp_client_invoker"' in cloud_run_tf
     backend_section = cloud_run_tf.split('resource "google_cloud_run_v2_service" "backend"')[1].split(
         'resource "google_cloud_run_v2_service" "web_engine"'
     )[0]
@@ -134,6 +136,8 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "roles/storage.objectAdmin" not in storage_tf
 
     iam_tf = (INFRA_DIR / "modules" / "gcp_iam_oidc" / "main.tf").read_text(encoding="utf-8")
+    assert 'resource "google_service_account" "mcp_client"' in iam_tf
+    assert 'resource "google_service_account_iam_member" "mcp_client_impersonators"' in iam_tf
     assert "google_iam_workload_identity_pool" in iam_tf
     assert "https://token.actions.githubusercontent.com" in iam_tf
     assert "roles/iam.serviceAccountTokenCreator" in iam_tf

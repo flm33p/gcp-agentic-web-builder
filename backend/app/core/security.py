@@ -48,6 +48,7 @@ async def verify_control_plane_oidc_token(
     path: str,
     verifier: GoogleOidcTokenVerifier | None = None,
     allow_scheduler: bool = False,
+    allow_mcp_client: bool = False,
 ) -> str:
     """Verify Google OIDC ID tokens for Control Plane REST & FastMCP endpoints.
 
@@ -78,6 +79,12 @@ async def verify_control_plane_oidc_token(
         and settings.scheduler_service_account_email.strip()
     ):
         allowed_emails.add(settings.scheduler_service_account_email.strip().lower())
+    if (
+        allow_mcp_client
+        and settings.mcp_client_service_account_email
+        and settings.mcp_client_service_account_email.strip()
+    ):
+        allowed_emails.add(settings.mcp_client_service_account_email.strip().lower())
 
     if not allowed_emails:
         raise UnauthorizedAdminError("No authorized Control Plane OIDC principals configured.")

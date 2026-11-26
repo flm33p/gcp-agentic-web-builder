@@ -73,6 +73,10 @@ variable "scheduler_sa_email" {
   type = string
 }
 
+variable "mcp_client_sa_email" {
+  type = string
+}
+
 variable "backend_image" {
   type = string
 }

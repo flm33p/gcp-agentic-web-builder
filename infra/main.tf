@@ -48,10 +48,11 @@ resource "google_project_service" "enabled" {
 module "gcp_iam_oidc" {
   source = "./modules/gcp_iam_oidc"
 
-  project_id        = var.project_id
-  project_prefix    = var.project_prefix
-  github_repository = var.github_repository
-  use_vertex_ai     = var.use_vertex_ai
+  project_id              = var.project_id
+  project_prefix          = var.project_prefix
+  github_repository       = var.github_repository
+  use_vertex_ai           = var.use_vertex_ai
+  mcp_impersonator_emails = var.cloudflare_admin_allowed_emails
 
   depends_on = [google_project_service.enabled]
 }
@@ -111,6 +112,7 @@ module "gcp_cloud_run" {
   admin_panel_sa_email        = module.gcp_iam_oidc.admin_panel_sa_email
   demo_panel_sa_email         = module.gcp_iam_oidc.demo_panel_sa_email
   scheduler_sa_email          = module.gcp_iam_oidc.scheduler_sa_email
+  mcp_client_sa_email         = module.gcp_iam_oidc.mcp_client_sa_email
   backend_image               = var.backend_image
   web_engine_image            = var.web_engine_image
   admin_panel_image           = var.admin_panel_image

@@ -145,6 +145,10 @@ resource "google_cloud_run_v2_service" "backend" {
         value = var.admin_panel_sa_email
       }
       env {
+        name  = "MCP_CLIENT_SERVICE_ACCOUNT_EMAIL"
+        value = var.mcp_client_sa_email
+      }
+      env {
         name  = "WEB_ENGINE_SERVICE_ACCOUNT_EMAIL"
         value = var.web_engine_sa_email
       }
@@ -487,6 +491,14 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
   name     = google_cloud_run_v2_service.backend.name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${var.scheduler_sa_email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "mcp_client_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${var.mcp_client_sa_email}"
 }
 
 resource "google_cloud_run_v2_service_iam_member" "mcp_admin_invokers" {

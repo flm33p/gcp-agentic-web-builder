@@ -33,6 +33,23 @@ resource "google_service_account" "scheduler" {
   description  = "Identity used by Cloud Scheduler daily cron to invoke /admin/sites/{id}/sync."
 }
 
+resource "google_service_account" "mcp_client" {
+  project      = var.project_id
+  account_id   = "${var.project_prefix}-mcp-client-sa"
+  display_name = "Dedicated Zero-Privilege MCP Client Service Account"
+  description  = "Least-privilege identity impersonated by admins for Zero-Bearer MCP /mcp/ access (0 project roles)."
+}
+
+resource "google_service_account_iam_member" "mcp_client_impersonators" {
+  for_each = toset([
+    for email in var.mcp_impersonator_emails : "user:${trimspace(email)}"
+    if trimspace(email) != ""
+  ])
+  service_account_id = google_service_account.mcp_client.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = each.value
+}
+
 resource "google_service_account" "github_cd" {
   project      = var.project_id
   account_id   = "${var.project_prefix}-github-cd-sa"

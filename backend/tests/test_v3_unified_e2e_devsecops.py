@@ -213,6 +213,40 @@ def test_zero_bearer_oidc_enforcement_admin_and_mcp() -> None:
         }
 
 
+def test_mcp_client_sa_scoped_exclusively_to_mcp_endpoint() -> None:
+    """Dedicated MCP client SA is accepted on /mcp/ but rejected (401) on /api/v1/admin/* REST."""
+    settings = Settings(
+        app_env="test",
+        require_oidc_auth=True,
+        admin_allowed_emails="admin@example.test",
+        mcp_client_service_account_email="awb-mcp-client-sa@test.iam.gserviceaccount.com",
+        gemini_api_key="test-gemini-key",
+        gcs_media_bucket="local-media-bucket",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+    )
+    app = create_app(settings)
+    headers = install_fake_oidc_admin(
+        app,
+        admin_email="awb-mcp-client-sa@test.iam.gserviceaccount.com",
+    )
+
+    with TestClient(app) as client:
+        # Must NOT grant access to Control Plane REST routes
+        assert client.get("/api/v1/admin/sites", headers=headers).status_code == 401
+
+        # Must grant access to FastMCP /mcp/ and return all 7 tools
+        tools_res = client.post(
+            "/mcp/",
+            headers=headers,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert tools_res.status_code == 200
+        names = {t["name"] for t in tools_res.json()["result"]["tools"]}
+        assert len(names) == 7
+
+
 def test_signed_get_v4_media_proxy_302_and_cache_headers() -> None:
     """Public media proxy resolves asset_id -> 302 Signed GET V4 Location + Cache-Control."""
     app = create_app(_make_settings())

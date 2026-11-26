@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     scheduler_service_account_email: str | None = Field(default=None)
     scheduler_oidc_audience: str | None = Field(default=None)
     admin_panel_service_account_email: str | None = Field(default=None)
+    mcp_client_service_account_email: str | None = Field(default=None)
     web_engine_service_account_email: str | None = Field(default=None)
     admin_allowed_emails: str = Field(default="")
     google_oauth_client_id: str | None = Field(default=None)
@@ -156,6 +157,7 @@ class Settings(BaseSettings):
             self.is_production_runtime
             or self.require_oidc_auth
             or (self.admin_panel_service_account_email or "").strip()
+            or (self.mcp_client_service_account_email or "").strip()
             or self.allowed_admin_emails_set
             or (self.scheduler_service_account_email or "").strip()
         )

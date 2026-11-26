@@ -361,6 +361,7 @@ class _OidcProtectedMCPASGIApp:
             path=path,
             verifier=verifier,
             allow_scheduler=False,
+            allow_mcp_client=True,
         )
 
     async def _handle_jsonrpc_post(self, scope: Scope, receive: Receive, send: Send) -> None:
