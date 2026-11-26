@@ -48,7 +48,14 @@ variable "monthly_budget_amount_usd" {
   type = number
 }
 
-variable "telegram_webhook_url" {
-  type      = string
-  sensitive = true
+variable "alert_5xx_threshold" {
+  description = "Number of backend HTTP 5xx errors in alignment window required to trigger alert."
+  type        = number
+  default     = 3
+}
+
+variable "alert_5xx_duration" {
+  description = "Sustained duration required before firing backend 5xx alert."
+  type        = string
+  default     = "300s"
 }

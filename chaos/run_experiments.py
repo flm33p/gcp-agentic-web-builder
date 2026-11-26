@@ -89,6 +89,8 @@ def run_experiment_1_inprocess(rate_limit_per_min: int = 5) -> dict[str, Any]:
     settings = Settings(
         environment="test",
         gemini_api_key="chaos-exp1-gemini-key",  # nosec B106
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         data_plane_rate_limit_per_min=rate_limit_per_min,
         gcp_use_metadata_auth=False,
     )

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import logging
 import math
 import re
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -14,6 +17,7 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
+from app.core.retry import execute_with_retry
 from app.gateways.generative_gateway import (
     _format_httpx_error,
     _normalize_ollama_base_url,
@@ -22,6 +26,7 @@ from app.gateways.generative_gateway import (
 from app.schemas.common import (
     DecisionProvider,
     DecisionQuestionType,
+    SecretProviderKey,
     SemaphoreLevel,
 )
 from app.schemas.inference import (
@@ -32,8 +37,14 @@ from app.schemas.inference import (
     GlobalDecisionScore,
 )
 
+logger = logging.getLogger(__name__)
+_DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+
 if TYPE_CHECKING:
-    from app.services.secret_vault_service import ResolvedConnectionCredentials
+    from app.services.secret_vault_service import (
+        ResolvedConnectionCredentials,
+        SecretVaultService,
+    )
 
 
 _NATIVE_OLLAMA_DECISION_BASES: frozenset[str] = frozenset(
@@ -140,21 +151,63 @@ class DecisionGateway:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
+        self._vault_service = vault_service
+        self._genai_clients: OrderedDict[tuple[str, int], genai.Client] = OrderedDict()
+        self._genai_client_cache_maxsize = 16
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+
+    def _active_http_client(self) -> httpx.AsyncClient | None:
+        if self._http_client is not None:
+            return self._http_client
+        if httpx.AsyncClient is _DEFAULT_HTTPX_ASYNC_CLIENT:
+            return self._shared_http_client
+        return None
+
+    def _build_genai_client(self, *, api_key: str) -> genai.Client:
+        timeout_ms = max(1000, int(self._settings.request_timeout_seconds * 1000))
+        key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        cache_key = (key_digest, timeout_ms)
+        cached = self._genai_clients.get(cache_key)
+        if cached is not None:
+            self._genai_clients.move_to_end(cache_key)
+            return cached
+        client = genai.Client(
+            api_key=api_key,
+            http_options=genai_types.HttpOptions(api_version="v1beta", timeout=timeout_ms),
+        )
+        self._genai_clients[cache_key] = client
+        self._genai_clients.move_to_end(cache_key)
+        while len(self._genai_clients) > self._genai_client_cache_maxsize:
+            self._genai_clients.popitem(last=False)
+        return client
+
+    def _secret(self, key: SecretProviderKey) -> str | None:
+        if self._vault_service is not None:
+            return self._vault_service.get_secret_value(key)
+        return getattr(self._settings, key.value, None)
 
     def is_configured(self, provider: DecisionProvider) -> bool:
         """Check whether credentials or local execution are available for a provider."""
         if provider == DecisionProvider.GEMINI_DECISIONS:
-            return bool(self._settings.gemini_api_key)
+            return bool(self._secret(SecretProviderKey.GEMINI_API_KEY))
         if provider == DecisionProvider.CLOUDFLARE_CLEF:
             return bool(
-                self._settings.cloudflare_account_id
-                and self._settings.cloudflare_api_token
+                self._secret(SecretProviderKey.CLOUDFLARE_ACCOUNT_ID)
+                and self._secret(SecretProviderKey.CLOUDFLARE_API_TOKEN)
             )
         if provider == DecisionProvider.JEV_API:
-            return bool(self._settings.jev_api_key and self._settings.jev_api_url)
+            return bool(
+                self._secret(SecretProviderKey.JEV_API_KEY)
+                and self._settings.jev_api_url
+            )
         if provider == DecisionProvider.OLLAMA_LOCAL:
             return bool(self._settings.ollama_base_url)
         return provider == DecisionProvider.CALIBRATED_FALLBACK
@@ -220,17 +273,14 @@ class DecisionGateway:
         *,
         api_key: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_key = api_key or self._settings.gemini_api_key
+        effective_key = api_key or self._secret(SecretProviderKey.GEMINI_API_KEY)
         if not effective_key:
             raise ProviderExecutionError(
                 "GEMINI_API_KEY is not configured for Gemini Decisions API.",
                 details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
             )
 
-        client = genai.Client(
-            api_key=effective_key,
-            http_options={"api_version": "v1beta"},
-        )
+        client = self._build_genai_client(api_key=effective_key)
         questions_payload: dict[str, dict[str, Any]] = {}
         for q in request.questions:
             questions_payload[q.question_id] = self._to_gemini_question_param(q)
@@ -238,7 +288,7 @@ class DecisionGateway:
         resolved_images = (
             await resolve_image_attachments(
                 request.multimodal_refs,
-                http_client=self._http_client,
+                http_client=self._active_http_client(),
                 gcs_emulator_host=self._settings.gcs_emulator_host,
             )
             if request.multimodal_refs
@@ -262,6 +312,10 @@ class DecisionGateway:
             )
         except Exception as exc:
             if resolved_images:
+                logger.warning(
+                    "Gemini Decisions multimodal call failed (%s); retrying text-only input.",
+                    type(exc).__name__,
+                )
                 try:
                     response = await client.aio.decisions.create(
                         model=model_name,
@@ -269,13 +323,18 @@ class DecisionGateway:
                         questions=questions_payload,
                     )
                 except Exception as text_exc:
+                    logger.warning(
+                        "Gemini Decisions API call failed on text fallback: %s",
+                        text_exc,
+                    )
                     raise ProviderExecutionError(
-                        f"Gemini Decisions API call failed: {text_exc}",
+                        f"Gemini Decisions API call failed ({type(text_exc).__name__}).",
                         details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
                     ) from text_exc
             else:
+                logger.warning("Gemini Decisions API call failed: %s", exc)
                 raise ProviderExecutionError(
-                    f"Gemini Decisions API call failed: {exc}",
+                    f"Gemini Decisions API call failed ({type(exc).__name__}).",
                     details={"provider": DecisionProvider.GEMINI_DECISIONS.value},
                 ) from exc
 
@@ -415,8 +474,12 @@ class DecisionGateway:
         account_id: str | None = None,
         api_token: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_account = account_id or self._settings.cloudflare_account_id
-        effective_token = api_token or self._settings.cloudflare_api_token
+        effective_account = account_id or self._secret(
+            SecretProviderKey.CLOUDFLARE_ACCOUNT_ID
+        )
+        effective_token = api_token or self._secret(
+            SecretProviderKey.CLOUDFLARE_API_TOKEN
+        )
         if not (effective_account and effective_token):
             raise ProviderExecutionError(
                 "Cloudflare Workers AI credentials are not configured for Clef.",
@@ -448,7 +511,7 @@ class DecisionGateway:
         api_key: str | None = None,
         jev_url: str | None = None,
     ) -> tuple[dict[str, DecisionAnswerResult], int]:
-        effective_key = api_key or self._settings.jev_api_key
+        effective_key = api_key or self._secret(SecretProviderKey.JEV_API_KEY)
         effective_url = jev_url or self._settings.jev_api_url
         if not effective_key:
             raise ProviderExecutionError(
@@ -492,8 +555,14 @@ class DecisionGateway:
                 )
             except ProviderExecutionError as exc:
                 err_lower = str(exc).lower()
+                cause_text = (
+                    exc.__cause__.response.text.lower()
+                    if isinstance(exc.__cause__, httpx.HTTPStatusError)
+                    else ""
+                )
+                combined_err = f"{err_lower} {cause_text}"
                 if not any(
-                    marker in err_lower
+                    marker in combined_err
                     for marker in ("404", "does not support", "not found")
                 ):
                     raise
@@ -503,7 +572,15 @@ class DecisionGateway:
                 request, model_name, effective_base
             )
         except ProviderExecutionError as exc:
-            if "does not support generate" in str(exc).lower():
+            cause_text = (
+                exc.__cause__.response.text.lower()
+                if isinstance(exc.__cause__, httpx.HTTPStatusError)
+                else ""
+            )
+            if (
+                "does not support generate" in str(exc).lower()
+                or "does not support generate" in cause_text
+            ):
                 return await self._evaluate_ollama_systemone(
                     request, model_name, effective_base
                 )
@@ -555,7 +632,7 @@ class DecisionGateway:
         if request.multimodal_refs:
             resolved_images = await resolve_image_attachments(
                 request.multimodal_refs,
-                http_client=self._http_client,
+                http_client=self._active_http_client(),
                 gcs_emulator_host=self._settings.gcs_emulator_host,
             )
             if resolved_images:
@@ -568,6 +645,10 @@ class DecisionGateway:
             data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
             if "images" in payload and "400" in str(exc):
+                logger.warning(
+                    "Ollama System One model '%s' rejected 'images' with HTTP 400; retrying without images.",
+                    model_name,
+                )
                 payload.pop("images", None)
                 data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
             else:
@@ -616,11 +697,21 @@ class DecisionGateway:
             data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
             err_lower = str(exc).lower()
+            cause_text = (
+                exc.__cause__.response.text.lower()
+                if isinstance(exc.__cause__, httpx.HTTPStatusError)
+                else ""
+            )
+            combined_err = f"{err_lower} {cause_text}"
             if (
                 "think" in payload
                 and "400" in err_lower
-                and "does not support generate" not in err_lower
+                and "does not support generate" not in combined_err
             ):
+                logger.warning(
+                    "Ollama decision model '%s' rejected 'think' with HTTP 400; retrying without think.",
+                    model_name,
+                )
                 payload.pop("think", None)
                 data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
             else:
@@ -865,23 +956,30 @@ class DecisionGateway:
         }
         client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.post(
-                    url,
-                    headers=req_headers,
-                    json=payload,
-                    timeout=self._settings.request_timeout_seconds,
+            active_client = self._active_http_client()
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.post(
+                        url,
+                        headers=req_headers,
+                        json=payload,
+                        timeout=self._settings.request_timeout_seconds,
+                    )
                 )
             else:
                 try:
                     async with httpx.AsyncClient(timeout=client_timeout) as client:
-                        resp = await client.post(url, headers=req_headers, json=payload)
+                        resp = await execute_with_retry(
+                            lambda: client.post(url, headers=req_headers, json=payload)
+                        )
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
                         timeout=client_timeout,
                         trust_env=False,
                     ) as client:
-                        resp = await client.post(url, headers=req_headers, json=payload)
+                        resp = await execute_with_retry(
+                            lambda: client.post(url, headers=req_headers, json=payload)
+                        )
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:

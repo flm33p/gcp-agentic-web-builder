@@ -133,6 +133,7 @@ export async function verifyGoogleIdToken(
     jwksCache,
     allowedEmails = [],
     expectedClientId = "",
+    requireClientId = false,
     nowMs = Date.now(),
   } = {},
 ) {
@@ -195,6 +196,9 @@ export async function verifyGoogleIdToken(
     throw new Error("Google ID token email is missing or unverified");
   }
 
+  if (requireClientId && !expectedClientId.trim()) {
+    throw new Error("GOOGLE_OAUTH_CLIENT_ID must be configured in production");
+  }
   if (expectedClientId.trim()) {
     const aud = String(claims?.aud ?? "").trim();
     if (aud !== expectedClientId.trim()) {
@@ -204,6 +208,108 @@ export async function verifyGoogleIdToken(
 
   if (allowedEmails.length > 0 && !constantTimeEmailMatch(email, allowedEmails)) {
     throw new Error("Email is not authorized for Control Plane access");
+  }
+
+  return claims;
+}
+
+function extractCloudflareAccessJwt(req) {
+  const headerToken = req.headers["cf-access-jwt-assertion"];
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (typeof cookieHeader === "string" && cookieHeader) {
+    for (const part of cookieHeader.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx === -1) continue;
+      const name = part.slice(0, idx).trim();
+      if (name === "CF_Authorization") {
+        const val = part.slice(idx + 1).trim();
+        if (val) return val;
+      }
+    }
+  }
+  return "";
+}
+
+export async function verifyCloudflareAccessJwt(
+  token,
+  {
+    jwksCache,
+    expectedAud = "",
+    teamDomain = "",
+    nowMs = Date.now(),
+  } = {},
+) {
+  const cleanAud = String(expectedAud ?? "").trim();
+  const cleanTeam = String(teamDomain ?? "")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  if (!cleanAud || !cleanTeam) {
+    throw new Error("Cloudflare Access audience/team domain is not configured");
+  }
+  if (!token || typeof token !== "string") {
+    throw new Error("Missing Cloudflare Access JWT");
+  }
+  const parts = token.trim().split(".");
+  if (parts.length !== 3) {
+    throw new Error("Malformed Cloudflare Access JWT");
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+
+  let header;
+  let claims;
+  let signature;
+  try {
+    header = JSON.parse(base64UrlDecode(headerB64).toString("utf8"));
+    claims = JSON.parse(base64UrlDecode(payloadB64).toString("utf8"));
+    signature = base64UrlDecode(sigB64);
+  } catch {
+    throw new Error("Unparseable Cloudflare Access JWT");
+  }
+
+  if (header?.alg !== "RS256" || typeof header?.kid !== "string" || !header.kid) {
+    throw new Error("Unsupported Cloudflare Access JWT algorithm");
+  }
+
+  const certsUrl = `https://${cleanTeam}/cdn-cgi/access/certs`;
+  const cache = jwksCache ?? new JwksCache(certsUrl);
+  let publicKey = await cache.getKey(header.kid, nowMs);
+  if (!publicKey) {
+    await cache.refresh(nowMs);
+    publicKey = await cache.getKey(header.kid, nowMs);
+  }
+  if (!publicKey) {
+    throw new Error("Unknown Cloudflare Access JWT key ID");
+  }
+
+  const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "ascii");
+  const validSig = cryptoVerify("RSA-SHA256", signingInput, publicKey, signature);
+  if (!validSig) {
+    throw new Error("Invalid Cloudflare Access JWT signature");
+  }
+
+  const nowSec = nowMs / 1000;
+  const expectedIssuer = `https://${cleanTeam}`;
+  const iss = String(claims?.iss ?? "").trim().replace(/\/+$/, "");
+  if (iss !== expectedIssuer) {
+    throw new Error("Invalid Cloudflare Access JWT issuer");
+  }
+  if (typeof claims?.exp !== "number" || claims.exp <= nowSec - 30) {
+    throw new Error("Expired Cloudflare Access JWT");
+  }
+  if (typeof claims?.iat === "number" && claims.iat > nowSec + 30) {
+    throw new Error("Cloudflare Access JWT issued in the future");
+  }
+
+  const rawAud = claims?.aud;
+  const audList = Array.isArray(rawAud)
+    ? rawAud.map((v) => String(v ?? "").trim())
+    : [String(rawAud ?? "").trim()];
+  if (!audList.includes(cleanAud)) {
+    throw new Error("Cloudflare Access JWT audience mismatch");
   }
 
   return claims;
@@ -313,6 +419,24 @@ export function createAdminServerHandler(options = {}) {
   const requireUserGoogleAuth =
     options.requireUserGoogleAuth ??
     (allowedEmails.length > 0 || Boolean(googleClientId) || Boolean(process.env.K_SERVICE));
+  const requireClientId =
+    options.requireClientId ??
+    (Boolean(process.env.K_SERVICE) ||
+      process.env.NODE_ENV === "production" ||
+      Boolean(googleClientId));
+  const cfAccessAud = (options.cfAccessAud ?? process.env.CF_ACCESS_AUD ?? "").trim();
+  const cfAccessTeamDomain = (
+    options.cfAccessTeamDomain ??
+    process.env.CF_ACCESS_TEAM_DOMAIN ??
+    ""
+  )
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "");
+  const cfAccessRequested =
+    options.enableCloudflareAccessCheck ??
+    (process.env.ENABLE_CLOUDFLARE_ACCESS_CHECK === "true" ||
+      Boolean(cfAccessAud && cfAccessTeamDomain));
   const fetchImpl = options.fetchImpl ?? fetch;
   const jwksCache =
     options.jwksCache ??
@@ -320,6 +444,11 @@ export function createAdminServerHandler(options = {}) {
       options.googleCertsUrl ?? process.env.GOOGLE_OIDC_CERTS_URL ?? DEFAULT_CERTS_URL,
       fetchImpl,
     );
+  const cfAccessJwksCache =
+    options.cfAccessJwksCache ??
+    (cfAccessTeamDomain
+      ? new JwksCache(`https://${cfAccessTeamDomain}/cdn-cgi/access/certs`, fetchImpl)
+      : null);
   const metadataProvider =
     options.metadataProvider ??
     new MetadataOidcTokenProvider(
@@ -341,6 +470,32 @@ export function createAdminServerHandler(options = {}) {
       });
       res.end("ok\n");
       return;
+    }
+
+    if (cfAccessRequested) {
+      if (!cfAccessAud || !cfAccessTeamDomain || !cfAccessJwksCache) {
+        sendJson(res, 503, {
+          error: "cloudflare_access_misconfigured",
+          message: "CF_ACCESS_AUD and CF_ACCESS_TEAM_DOMAIN must be configured.",
+        });
+        return;
+      }
+      try {
+        await verifyCloudflareAccessJwt(extractCloudflareAccessJwt(req), {
+          jwksCache: cfAccessJwksCache,
+          expectedAud: cfAccessAud,
+          teamDomain: cfAccessTeamDomain,
+        });
+      } catch (err) {
+        sendJson(res, 403, {
+          error: "cloudflare_access_required",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Valid Cloudflare Access assertion required",
+        });
+        return;
+      }
     }
 
     if (pathname === "/auth/config") {
@@ -380,7 +535,7 @@ export function createAdminServerHandler(options = {}) {
             ? rawAuth.slice(7).trim()
             : "";
 
-      if (pathname.startsWith("/api/") && requireUserGoogleAuth) {
+      if ((pathname.startsWith("/api/") || pathname === "/health") && requireUserGoogleAuth) {
         if (allowedEmails.length === 0) {
           sendJson(res, 403, {
             error: "admin_allowlist_empty",
@@ -393,6 +548,7 @@ export function createAdminServerHandler(options = {}) {
             jwksCache,
             allowedEmails,
             expectedClientId: googleClientId,
+            requireClientId,
           });
           verifiedEmail = String(claims.email ?? "");
         } catch (err) {
@@ -451,6 +607,19 @@ export function createAdminServerHandler(options = {}) {
       const body =
         method === "GET" || method === "HEAD" ? undefined : await readRequestBody(req);
 
+      const upstreamAbort = new AbortController();
+      const abortUpstream = () => {
+        if (!res.writableEnded && !upstreamAbort.signal.aborted) {
+          upstreamAbort.abort();
+        }
+      };
+      req.on("aborted", abortUpstream);
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          abortUpstream();
+        }
+      });
+
       try {
         const targetUrl = `${backendApiUrl}${pathname}${reqUrl.search}`;
         const upstreamResp = await fetchImpl(targetUrl, {
@@ -458,6 +627,7 @@ export function createAdminServerHandler(options = {}) {
           headers: upstreamHeaders,
           body,
           redirect: "manual",
+          signal: upstreamAbort.signal,
         });
 
         const respHeaders = { ...SECURITY_HEADERS };
@@ -477,13 +647,28 @@ export function createAdminServerHandler(options = {}) {
           respHeaders["X-Accel-Buffering"] = "no";
           res.writeHead(upstreamResp.status, respHeaders);
           res.flushHeaders?.();
-          Readable.fromWeb(upstreamResp.body).pipe(res);
+          const sseStream = Readable.fromWeb(upstreamResp.body);
+          res.on("close", () => {
+            if (!res.writableEnded) {
+              abortUpstream();
+              sseStream.destroy();
+            }
+          });
+          sseStream.on("error", () => {
+            if (!res.writableEnded) {
+              res.end();
+            }
+          });
+          sseStream.pipe(res);
           return;
         }
         const buf = Buffer.from(await upstreamResp.arrayBuffer());
         res.writeHead(upstreamResp.status, respHeaders);
         res.end(buf);
       } catch (err) {
+        if (upstreamAbort.signal.aborted || res.writableEnded || res.destroyed) {
+          return;
+        }
         sendJson(res, 502, {
           error: "upstream_unreachable",
           message: err instanceof Error ? err.message : "Upstream request failed",

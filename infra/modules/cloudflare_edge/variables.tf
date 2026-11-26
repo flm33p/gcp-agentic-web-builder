@@ -34,6 +34,8 @@ variable "admin_allowed_emails" {
   type = list(string)
 }
 
-variable "portfolio_gcp_weight" {
-  type = number
+variable "origin_verify_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
 }

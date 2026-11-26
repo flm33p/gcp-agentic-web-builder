@@ -39,10 +39,6 @@ class AuthService extends ChangeNotifier {
   static const String configuredBackendApiUrl =
       String.fromEnvironment('BACKEND_API_URL');
 
-  /// Compile-time `--dart-define=PANEL_MODE=private|demo_isolated` injected during builds.
-  static const String configuredPanelMode =
-      String.fromEnvironment('PANEL_MODE', defaultValue: 'private');
-
   /// Compile-time `--dart-define=GOOGLE_OAUTH_CLIENT_ID=...` optional fallback for local Web.
   static const String configuredGoogleClientId =
       String.fromEnvironment('GOOGLE_OAUTH_CLIENT_ID');
@@ -55,11 +51,8 @@ class AuthService extends ChangeNotifier {
         lower.contains('demo-admin-panel');
   }
 
-  /// Returns `true` when running as the isolated Demo Admin Panel build or host.
+  /// Returns `true` when the browser host belongs to an isolated Demo Admin Panel.
   static bool get isDemoIsolatedBuild {
-    if (configuredPanelMode.trim().toLowerCase() == 'demo_isolated') {
-      return true;
-    }
     if (kIsWeb) {
       try {
         if (isDemoHost(Uri.base.host)) {

@@ -38,6 +38,11 @@ output "github_cd_service_account_email" {
   value       = module.gcp_iam_oidc.github_cd_sa_email
 }
 
+output "mcp_client_service_account_email" {
+  description = "Dedicated zero-privilege Service Account email impersonated by admins for MCP /mcp/ access."
+  value       = module.gcp_iam_oidc.mcp_client_sa_email
+}
+
 output "budget_alerts_pubsub_topic" {
   description = "Pub/Sub topic receiving GCP billing budget and operational alerts."
   value       = module.gcp_ops.alerts_topic_id

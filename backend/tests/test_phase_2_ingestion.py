@@ -44,6 +44,27 @@ class _FakeFirestoreEmulator:
         self.documents: dict[str, dict[str, Any]] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/documents:commit"):
+            body = json.loads(request.content.decode("utf-8"))
+            marker = "/documents/"
+            for write in body.get("writes", []):
+                if not isinstance(write, dict):
+                    continue
+                if "update" in write and isinstance(write["update"], dict):
+                    name = str(write["update"].get("name") or "")
+                    if marker in name:
+                        rel = name.split(marker, 1)[1].strip("/")
+                        self.documents[rel] = {
+                            "name": f"projects/local/databases/(default)/documents/{rel}",
+                            "fields": write["update"].get("fields", {}),
+                        }
+                elif "delete" in write and isinstance(write["delete"], str):
+                    name = write["delete"]
+                    if marker in name:
+                        rel = name.split(marker, 1)[1].strip("/")
+                        self.documents.pop(rel, None)
+            return httpx.Response(200, json={"writeResults": []})
+
         marker = "/documents/"
         if marker not in request.url.path:
             return httpx.Response(404)
@@ -277,6 +298,8 @@ async def test_two_stage_etag_sha256_sync_and_selective_embedding_recompute() ->
         gcp_project_id="phase2-test",
         firestore_emulator_host="localhost:8085",
         gemini_api_key="phase2-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         telegram_bot_token="tg-token",
         telegram_chat_id="tg-chat",
     )
@@ -398,6 +421,8 @@ def test_markdown_new_url_builder_and_zip_export_endpoint() -> None:
         require_oidc_auth=True,
         admin_allowed_emails="admin@example.test",
         gemini_api_key="zip-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)

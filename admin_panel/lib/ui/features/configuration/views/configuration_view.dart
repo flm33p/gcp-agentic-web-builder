@@ -22,11 +22,12 @@ class ConfigurationView extends StatefulWidget {
 }
 
 class _ConfigurationViewState extends State<ConfigurationView> {
-  final TextEditingController _githubTokenController = TextEditingController();
+  final MaskedSecretController _githubTokenController =
+      MaskedSecretController();
   int? _githubExpiryDays;
 
-  final TextEditingController _telegramBotTokenController =
-      TextEditingController();
+  final MaskedSecretController _telegramBotTokenController =
+      MaskedSecretController();
   final TextEditingController _telegramChatIdController =
       TextEditingController();
   int? _telegramExpiryDays;
@@ -490,16 +491,13 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                TextField(
-                  key: const Key('github_token_input'),
+                AdminSecretTextField(
+                  fieldKey: const Key('github_token_input'),
                   controller: _githubTokenController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: vm.githubConfigured
-                        ? 'Nuevo GitHub PAT (reemplazar)'
-                        : 'GitHub Personal Access Token',
-                    hintText: 'ghp_... o github_pat_...',
-                  ),
+                  labelText: vm.githubConfigured
+                      ? 'Nuevo GitHub PAT (reemplazar)'
+                      : 'GitHub Personal Access Token',
+                  hintText: 'ghp_... o github_pat_...',
                 ),
                 const SizedBox(height: 10),
                 AdminLabeledDropdown<int?>(
@@ -613,21 +611,21 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                TextField(
-                  key: const Key('telegram_bot_token_input'),
+                AdminSecretTextField(
+                  fieldKey: const Key('telegram_bot_token_input'),
                   controller: _telegramBotTokenController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: vm.telegramBotConfigured
-                        ? 'Bot Token (dejar vacío para conservar)'
-                        : 'Telegram Bot Token',
-                    hintText: '123456:ABC-DEF...',
-                  ),
+                  labelText: vm.telegramBotConfigured
+                      ? 'Bot Token (dejar vacío para conservar)'
+                      : 'Telegram Bot Token',
+                  hintText: '123456:ABC-DEF...',
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   key: const Key('telegram_chat_id_input'),
                   controller: _telegramChatIdController,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofillHints: null,
                   decoration: InputDecoration(
                     labelText: vm.telegramChatConfigured
                         ? 'Chat ID (dejar vacío para conservar)'
@@ -725,8 +723,8 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
   late String _provider;
   late TextEditingController _nameController;
   late TextEditingController _endpointController;
-  late TextEditingController _apiKeyController;
-  late TextEditingController _cfAccountController;
+  late MaskedSecretController _apiKeyController;
+  late MaskedSecretController _cfAccountController;
   late TextEditingController _gcpProjectController;
   late TextEditingController _gcpRegionController;
   late TextEditingController _modelController;
@@ -748,8 +746,8 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     _nameController = TextEditingController(text: ex?.name ?? '');
     _endpointController =
         TextEditingController(text: ex?.endpointUrl ?? '');
-    _apiKeyController = TextEditingController();
-    _cfAccountController = TextEditingController();
+    _apiKeyController = MaskedSecretController();
+    _cfAccountController = MaskedSecretController();
     _gcpProjectController =
         TextEditingController(text: ex?.gcpProjectId ?? '');
     _gcpRegionController = TextEditingController(text: ex?.gcpRegion ?? '');
@@ -1011,34 +1009,28 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                 const SizedBox(height: 12),
               ],
               if (_needsCloudflareAccount) ...<Widget>[
-                TextField(
-                  key: const Key('connection_cf_account_input'),
+                AdminSecretTextField(
+                  fieldKey: const Key('connection_cf_account_input'),
                   controller: _cfAccountController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: widget.existing?.hasCloudflareAccountId ?? false
-                        ? 'Cloudflare Account ID (vacío = conservar)'
-                        : 'Cloudflare Account ID *',
-                    hintText: 'Solo requerido para Workers AI (Clef)',
-                  ),
+                  labelText: widget.existing?.hasCloudflareAccountId ?? false
+                      ? 'Cloudflare Account ID (vacío = conservar)'
+                      : 'Cloudflare Account ID *',
+                  hintText: 'Solo requerido para Workers AI (Clef)',
                 ),
                 const SizedBox(height: 12),
               ],
               if (_needsApiKey) ...<Widget>[
-                TextField(
-                  key: const Key('connection_api_key_input'),
+                AdminSecretTextField(
+                  fieldKey: const Key('connection_api_key_input'),
                   controller: _apiKeyController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: widget.existing?.hasApiKey ?? false
-                        ? 'API Key / Token (vacío = conservar secreto cifrado)'
-                        : (_needsCloudflareAccount
-                            ? 'Cloudflare API Token *'
-                            : 'API Key *'),
-                    hintText: _needsCloudflareAccount
-                        ? 'Token con permiso Workers AI'
-                        : 'Se cifrará con AES-256-GCM sin valor enmascarado',
-                  ),
+                  labelText: widget.existing?.hasApiKey ?? false
+                      ? 'API Key / Token (vacío = conservar secreto cifrado)'
+                      : (_needsCloudflareAccount
+                          ? 'Cloudflare API Token *'
+                          : 'API Key *'),
+                  hintText: _needsCloudflareAccount
+                      ? 'Token con permiso Workers AI'
+                      : 'Se cifrará con AES-256-GCM sin valor enmascarado',
                 ),
                 const SizedBox(height: 12),
               ],

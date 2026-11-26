@@ -427,7 +427,7 @@ class PlannerService:
             )
         else:
             creation_ok, creation_missing = check_generative_provider_ready(
-                self.settings, creation_provider
+                self.settings, creation_provider, vault_service=self.vault_service
             )
             if not creation_model.strip():
                 creation_ok = False
@@ -462,7 +462,7 @@ class PlannerService:
                 )
             else:
                 rag_ok, rag_missing = check_generative_provider_ready(
-                    self.settings, rag_provider
+                    self.settings, rag_provider, vault_service=self.vault_service
                 )
                 if not rag_model.strip():
                     rag_ok = False
@@ -487,7 +487,7 @@ class PlannerService:
                 )
             else:
                 dec_ok, dec_missing = check_decision_provider_ready(
-                    self.settings, decision_provider
+                    self.settings, decision_provider, vault_service=self.vault_service
                 )
                 if not decision_model.strip():
                     dec_ok = False

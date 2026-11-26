@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from app.api.v1.dependencies import get_dual_gateway
-from app.core.security import extract_client_ip
+from app.core.security import extract_client_ip, verify_admin_oidc_token
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.inference import (
     DecisionEvaluationRequest,
@@ -16,7 +16,11 @@ from app.schemas.inference import (
     GenerativeSynthesisResponse,
 )
 
-router = APIRouter(prefix="/gateways", tags=["Dual Inference Gateways"])
+router = APIRouter(
+    prefix="/gateways",
+    tags=["Dual Inference Gateways"],
+    dependencies=[Depends(verify_admin_oidc_token)],
+)
 
 
 @router.post(
@@ -30,10 +34,11 @@ async def evaluate_decision(
     gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
 ) -> DecisionEvaluationResponse:
     """Run closed-world noul/choice/score evaluation via gemini-decision-1, Clef, Jev, or fallback."""
-    effective_req = (
-        body
-        if body.client_ip
-        else body.model_copy(update={"client_ip": extract_client_ip(http_request)})
+    effective_req = body.model_copy(
+        update={
+            "client_ip": extract_client_ip(http_request),
+            "rate_limit_per_min_override": None,
+        }
     )
     return await gateway.evaluate_decision(effective_req)
 
@@ -49,10 +54,11 @@ async def run_generative_synthesis(
     gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
 ) -> GenerativeSynthesisResponse:
     """Run text generation or RAG synthesis via Gemini (AI Studio/Vertex), Ollama, or BYOK."""
-    effective_req = (
-        body
-        if body.client_ip
-        else body.model_copy(update={"client_ip": extract_client_ip(http_request)})
+    effective_req = body.model_copy(
+        update={
+            "client_ip": extract_client_ip(http_request),
+            "rate_limit_per_min_override": None,
+        }
     )
     return await gateway.synthesize(effective_req)
 
@@ -64,7 +70,11 @@ async def run_generative_synthesis(
 )
 async def create_embeddings(
     body: EmbeddingRequest,
+    http_request: Request,
     gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
 ) -> EmbeddingResponse:
     """Compute vector embeddings via Gemini, Ollama, or deterministic fallback."""
-    return await gateway.generate_embeddings(body)
+    effective_req = body.model_copy(
+        update={"client_ip": extract_client_ip(http_request)}
+    )
+    return await gateway.generate_embeddings(effective_req)

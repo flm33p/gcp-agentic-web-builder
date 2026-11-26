@@ -6,10 +6,14 @@ import json
 import sys
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.server.transport_security import TransportSecuritySettings
+from mcp.server.transport_security import (
+    TransportSecurityMiddleware,
+    TransportSecuritySettings,
+)
 from pydantic import ValidationError
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -338,11 +342,13 @@ class _OidcProtectedMCPASGIApp:
         sse_asgi_app: ASGIApp,
         settings: Settings,
         oidc_verifier: GoogleOidcTokenVerifier | None = None,
+        transport_security: TransportSecuritySettings | None = None,
     ) -> None:
         self._mcp_server = mcp_server
         self._sse_asgi_app = sse_asgi_app
         self._settings = settings
         self._oidc_verifier = oidc_verifier
+        self._transport_security = TransportSecurityMiddleware(transport_security)
 
     async def _authorize(self, scope: Scope) -> None:
         headers = Headers(scope=scope)
@@ -361,10 +367,15 @@ class _OidcProtectedMCPASGIApp:
             path=path,
             verifier=verifier,
             allow_scheduler=False,
+            allow_mcp_client=True,
         )
 
     async def _handle_jsonrpc_post(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
+        security_resp = await self._transport_security.validate_request(request, is_post=True)
+        if security_resp is not None:
+            await security_resp(scope, receive, send)
+            return
         try:
             payload = await request.json()
         except (ValueError, json.JSONDecodeError):
@@ -519,6 +530,74 @@ class _OidcProtectedMCPASGIApp:
         await self._sse_asgi_app(scope, receive, send)
 
 
+def _build_mcp_transport_security(settings: Settings) -> TransportSecuritySettings:
+    """Derive DNS-rebinding Host/Origin allowlists from configured backend audiences."""
+    allowed_hosts: list[str] = []
+    allowed_origins: list[str] = []
+    seen_hosts: set[str] = set()
+    seen_origins: set[str] = set()
+
+    def _add_host(value: str) -> None:
+        clean = value.strip()
+        if clean and clean not in seen_hosts:
+            seen_hosts.add(clean)
+            allowed_hosts.append(clean)
+
+    def _add_origin(value: str) -> None:
+        clean = value.strip().rstrip("/")
+        if clean and clean not in seen_origins:
+            seen_origins.add(clean)
+            allowed_origins.append(clean)
+
+    urls = list(settings.backend_oidc_audiences_set)
+    if settings.scheduler_oidc_audience and settings.scheduler_oidc_audience.strip():
+        urls.append(settings.scheduler_oidc_audience.strip())
+
+    for raw_url in urls:
+        parsed = urlparse(raw_url)
+        netloc = (parsed.netloc or "").strip()
+        hostname = (parsed.hostname or "").strip()
+        scheme = (parsed.scheme or "https").strip()
+        if netloc:
+            _add_host(netloc)
+            if ":" not in netloc:
+                _add_host(f"{netloc}:*")
+            _add_origin(f"{scheme}://{netloc}")
+            if ":" not in netloc:
+                _add_origin(f"{scheme}://{netloc}:*")
+        if hostname and hostname != netloc:
+            _add_host(hostname)
+            _add_host(f"{hostname}:*")
+            _add_origin(f"{scheme}://{hostname}")
+            _add_origin(f"{scheme}://{hostname}:*")
+
+    if not settings.is_production_runtime:
+        for dev_host in (
+            "localhost",
+            "localhost:*",
+            "127.0.0.1",
+            "127.0.0.1:*",
+            "testserver",
+            "testserver:*",
+        ):
+            _add_host(dev_host)
+        for dev_origin in (
+            "http://localhost",
+            "http://localhost:*",
+            "http://127.0.0.1",
+            "http://127.0.0.1:*",
+            "http://testserver",
+            "http://testserver:*",
+        ):
+            _add_origin(dev_origin)
+
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
 def create_mcp_asgi_app(
     mcp_server: FastMCP,
     settings: Settings,
@@ -526,14 +605,16 @@ def create_mcp_asgi_app(
     oidc_verifier: GoogleOidcTokenVerifier | None = None,
 ) -> ASGIApp:
     """Wrap FastMCP SSE app in Google OIDC / Cloud Run IAM auth and JSON-RPC POST support."""
+    transport_security = _build_mcp_transport_security(settings)
     sse_app = mcp_server.sse_app(
         sse_path="/sse",
         message_path="/messages/",
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        transport_security=transport_security,
     )
     return _OidcProtectedMCPASGIApp(
         mcp_server,
         sse_app,
         settings,
         oidc_verifier=oidc_verifier,
+        transport_security=transport_security,
     )

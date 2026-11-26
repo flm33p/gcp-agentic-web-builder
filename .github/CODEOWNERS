@@ -1,0 +1,9 @@
+# Code Owners for AI Web & Portfolio Engine
+* @flm33p
+
+# Security, Infrastructure & CI/CD critical paths
+/infra/ @flm33p
+/.github/ @flm33p
+/backend/app/core/security.py @flm33p
+/backend/app/services/gcp_auth.py @flm33p
+/admin_panel/proxy/ @flm33p

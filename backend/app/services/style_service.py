@@ -429,7 +429,9 @@ class StyleService:
 
         provider = self.settings.creation_default_provider
         model_name = self.settings.creation_default_model
-        ready, missing = check_generative_provider_ready(self.settings, provider)
+        ready, missing = check_generative_provider_ready(
+            self.settings, provider, vault_service=self.vault_service
+        )
         if not ready or not model_name.strip():
             raise DomainError(
                 f"Creation LLM ({provider.value}) not configured for style generation: {missing}.",

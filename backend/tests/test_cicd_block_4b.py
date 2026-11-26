@@ -146,9 +146,9 @@ def test_deploy_cloud_run_uses_keyless_oidc_and_updates_all_four_services() -> N
     deploy_blob = _job_commands_blob(deploy_job)
     assert "google-github-actions/auth@v2" in deploy_blob
     assert "workload_identity_provider=" in deploy_blob
-    assert "PANEL_MODE=private" in deploy_blob
-    assert "PANEL_MODE=demo_isolated" in deploy_blob
-    assert "--timeout 900" in deploy_blob
+    assert "PANEL_MODE=" not in deploy_blob
+    assert "--timeout 900" not in deploy_blob
+    assert (REPO_ROOT / ".github" / "CODEOWNERS").is_file()
 
     for service_suffix in ("backend", "web-engine", "admin-panel", "demo-admin-panel"):
         assert f"-{service_suffix}" in deploy_blob, (

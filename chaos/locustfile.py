@@ -213,7 +213,7 @@ class Experiment2LocalAiBlackoutUser(HttpUser):
             "use_cache": False,
         }
         headers = {
-            "Content-Type": "application/json",
+            **_admin_headers(),
             "X-Forwarded-For": "203.0.113.101",
         }
         with self.client.post(

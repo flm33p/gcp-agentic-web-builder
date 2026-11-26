@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from app.core.config import Settings
+from app.core.retry import execute_with_retry
 from app.schemas.api import SyncSiteResponse
+from app.schemas.common import SecretProviderKey
 from app.schemas.site_spec import SiteSpec
+
+if TYPE_CHECKING:
+    from app.services.secret_vault_service import SecretVaultService
 
 logger = logging.getLogger(__name__)
 
@@ -22,15 +30,42 @@ class TelegramNotifier:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        vault_service: SecretVaultService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
+        self._vault_service = vault_service
         self._max_audit_events = 500
         self.audit_log: list[dict[str, Any]] = []
 
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+
+    def _resolve_credentials_sync(self) -> tuple[str | None, str | None]:
+        if self._vault_service is not None:
+            token = self._vault_service.get_secret_value(
+                SecretProviderKey.TELEGRAM_BOT_TOKEN
+            )
+            chat_id = self._vault_service.get_secret_value(
+                SecretProviderKey.TELEGRAM_CHAT_ID
+            )
+            return (token, chat_id)
+        return (self._settings.telegram_bot_token, self._settings.telegram_chat_id)
+
+    async def _resolve_credentials(self) -> tuple[str | None, str | None]:
+        if (
+            self._vault_service is not None
+            and not self._vault_service.has_fresh_hydration()
+        ):
+            await self._vault_service.ensure_hydrated()
+        return self._resolve_credentials_sync()
+
     def is_configured(self) -> bool:
         """Return True when both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set."""
-        return bool(self._settings.telegram_bot_token and self._settings.telegram_chat_id)
+        token, chat_id = self._resolve_credentials_sync()
+        return bool((token or "").strip() and (chat_id or "").strip())
 
     def _append_audit(
         self,
@@ -59,12 +94,10 @@ class TelegramNotifier:
         metadata: dict[str, Any] | None = None,
     ) -> bool:
         """Send an operational alert to Telegram without interrupting caller flows."""
-        if not self.is_configured():
+        token, chat_id = await self._resolve_credentials()
+        if not ((token or "").strip() and (chat_id or "").strip()):
             self._append_audit(event_type, message, False, metadata)
             return False
-
-        token = self._settings.telegram_bot_token
-        chat_id = self._settings.telegram_chat_id
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         payload = {
             "chat_id": chat_id,
@@ -75,13 +108,18 @@ class TelegramNotifier:
 
         delivered = False
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.post(url, json=payload)
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.post(url, json=payload)
+                )
             else:
                 async with httpx.AsyncClient(
                     timeout=self._settings.request_timeout_seconds
                 ) as client:
-                    resp = await client.post(url, json=payload)
+                    resp = await execute_with_retry(
+                        lambda: client.post(url, json=payload)
+                    )
             delivered = resp.status_code < 400
             if not delivered:
                 logger.warning(
@@ -180,3 +218,99 @@ class TelegramNotifier:
                 "error_message": clean_err,
             },
         )
+
+    async def notify_pubsub_ops_alert(
+        self,
+        *,
+        raw_data_b64: str,
+        attributes: dict[str, str] | None = None,
+        subscription: str | None = None,
+    ) -> tuple[str, bool, str]:
+        """Decode a Cloud Monitoring or Billing Budget Pub/Sub push message and notify Telegram."""
+        decoded_text = ""
+        cleaned_b64 = (raw_data_b64 or "").strip()
+        if cleaned_b64:
+            padded = cleaned_b64 + "=" * (-len(cleaned_b64) % 4)
+            try:
+                decoded_text = base64.b64decode(padded, validate=True).decode(
+                    "utf-8", errors="replace"
+                )
+            except (binascii.Error, ValueError):
+                decoded_text = cleaned_b64
+
+        parsed: dict[str, Any] | None = None
+        if decoded_text.strip().startswith("{"):
+            try:
+                candidate = json.loads(decoded_text)
+                if isinstance(candidate, dict):
+                    parsed = candidate
+            except ValueError:
+                parsed = None
+
+        def _clean(val: Any, max_len: int = 240) -> str:
+            return str(val or "").replace("`", "'").strip()[:max_len]
+
+        if parsed and isinstance(parsed.get("incident"), dict):
+            inc = parsed["incident"]
+            alert_kind = "monitoring_incident"
+            policy = _clean(inc.get("policy_name") or "Cloud Monitoring Alert", 120)
+            state = _clean(inc.get("state") or "open", 32)
+            condition = _clean(inc.get("condition_name") or "", 120)
+            resource = _clean(
+                (inc.get("resource") or {}).get("labels", {}).get("service_name")
+                or inc.get("resource_name")
+                or "cloud-run",
+                120,
+            )
+            summary = _clean(inc.get("summary") or f"{policy} ({state})", 320)
+            url = _clean(inc.get("url") or "", 240)
+            lines = [
+                f"*GCP Monitoring Incident* (`{state}`)",
+                f"- Policy: `{policy}`",
+                f"- Resource: `{resource}`",
+            ]
+            if condition:
+                lines.append(f"- Condition: `{condition}`")
+            lines.append(f"- Summary: `{summary}`")
+            if url:
+                lines.append(f"- Console: {url}")
+            message = "\n".join(lines)
+        elif parsed and (
+            "budgetDisplayName" in parsed
+            or "costAmount" in parsed
+            or "budgetAmount" in parsed
+        ):
+            alert_kind = "billing_budget"
+            budget_name = _clean(parsed.get("budgetDisplayName") or "GCP Budget", 120)
+            cost = _clean(parsed.get("costAmount", 0), 32)
+            budget = _clean(parsed.get("budgetAmount", 0), 32)
+            currency = _clean(parsed.get("currencyCode") or "USD", 12)
+            threshold = parsed.get("alertThresholdExceeded")
+            threshold_pct = (
+                f"{float(threshold) * 100:.0f}%"
+                if isinstance(threshold, (int, float))
+                else "n/a"
+            )
+            summary = f"{budget_name}: {cost}/{budget} {currency} (threshold {threshold_pct})"
+            message = (
+                f"*GCP Billing Budget Alert*\n"
+                f"- Budget: `{budget_name}`\n"
+                f"- Spend: `{cost} / {budget} {currency}`\n"
+                f"- Threshold Exceeded: `{threshold_pct}`"
+            )
+        else:
+            alert_kind = "pubsub_ops_alert"
+            summary = _clean(decoded_text or json.dumps(attributes or {}), 320) or "empty_alert"
+            sub_label = _clean(subscription or "pubsub", 120)
+            message = (
+                f"*GCP Ops Pub/Sub Alert*\n"
+                f"- Subscription: `{sub_label}`\n"
+                f"- Payload: `{summary}`"
+            )
+
+        delivered = await self.send_alert(
+            message,
+            event_type=alert_kind,
+            metadata={"subscription": subscription or "", "summary": summary},
+        )
+        return alert_kind, delivered, summary

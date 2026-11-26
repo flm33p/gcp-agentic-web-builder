@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError, UnauthorizedAdminError
+from app.core.retry import execute_with_retry
 
 
 class GcpMetadataTokenProvider:
@@ -29,8 +30,13 @@ class GcpMetadataTokenProvider:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._cached_token: str | None = None
         self._expires_at: datetime = datetime.min.replace(tzinfo=UTC)
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
 
     def is_enabled(self) -> bool:
         """Return True when keyless Metadata Server auth is enabled or running on Cloud Run."""
@@ -52,14 +58,19 @@ class GcpMetadataTokenProvider:
         headers = {"Metadata-Flavor": "Google"}
 
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.get(url, headers=headers)
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.get(url, headers=headers)
+                )
             else:
                 async with httpx.AsyncClient(
                     timeout=self._settings.request_timeout_seconds,
                     trust_env=False,
                 ) as client:
-                    resp = await client.get(url, headers=headers)
+                    resp = await execute_with_retry(
+                        lambda: client.get(url, headers=headers)
+                    )
         except httpx.HTTPError as exc:
             raise DomainError(
                 f"Failed to query GCP Metadata Server for access token: {exc}",
@@ -112,13 +123,17 @@ async def sign_blob_via_iam_credentials(
 
     try:
         if http_client is not None:
-            resp = await http_client.post(url, json=body, headers=headers)
+            resp = await execute_with_retry(
+                lambda: http_client.post(url, json=body, headers=headers)
+            )
         else:
             async with httpx.AsyncClient(
                 timeout=timeout_seconds,
                 trust_env=False,
             ) as client:
-                resp = await client.post(url, json=body, headers=headers)
+                resp = await execute_with_retry(
+                    lambda: client.post(url, json=body, headers=headers)
+                )
     except httpx.HTTPError as exc:
         raise DomainError(
             f"IAM Credentials signBlob request failed: {exc}",
@@ -169,8 +184,13 @@ class GoogleOidcTokenVerifier:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._shared_http_client: httpx.AsyncClient | None = None
         self._jwks_cache: dict[str, rsa.RSAPublicKey] = {}
         self._jwks_expires_at: datetime = datetime.min.replace(tzinfo=UTC)
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
 
     async def _fetch_jwks(self, *, force_refresh: bool = False) -> dict[str, rsa.RSAPublicKey]:
         """Fetch and cache Google's RSA public keys (JWKS)."""
@@ -180,14 +200,15 @@ class GoogleOidcTokenVerifier:
 
         url = self._settings.google_oidc_certs_url
         try:
-            if self._http_client is not None:
-                resp = await self._http_client.get(url)
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(lambda: active_client.get(url))
             else:
                 async with httpx.AsyncClient(
                     timeout=self._settings.request_timeout_seconds,
                     trust_env=False,
                 ) as client:
-                    resp = await client.get(url)
+                    resp = await execute_with_retry(lambda: client.get(url))
         except httpx.HTTPError as exc:
             raise UnauthorizedAdminError(
                 f"Failed to fetch Google OIDC JWKS certificates: {exc}"
@@ -295,7 +316,7 @@ class GoogleOidcTokenVerifier:
 
         normalized_audiences = {a.strip().rstrip("/") for a in expected_audiences if a and a.strip()}
         token_aud = str(claims.get("aud") or "").strip().rstrip("/")
-        if not token_aud or (normalized_audiences and token_aud not in normalized_audiences):
+        if not normalized_audiences or not token_aud or token_aud not in normalized_audiences:
             raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         return claims

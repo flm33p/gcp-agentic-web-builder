@@ -232,6 +232,14 @@ export function SiteExperience({
       s.components.some((c) => c.component_kind === "MediaGalleryIsland"),
     );
 
+  const showThemes =
+    spec.show_theme_selector === true && selectableStyles.length > 0;
+  const effectiveLocales =
+    spec.supported_locales.length > 0
+      ? spec.supported_locales
+      : (["es", "en"] as LocaleCode[]);
+  const showLocales = effectiveLocales.length > 1;
+
   return (
     <div
       data-awb-theme={activeTokens.theme}
@@ -241,14 +249,27 @@ export function SiteExperience({
     >
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <header className="mb-8 space-y-4">
-          <div className="space-y-2">
-            <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
-              {pageTitle}
-            </h1>
-            {pageDesc && (
-              <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
-                {pageDesc}
-              </p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-2">
+              <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
+                {pageTitle}
+              </h1>
+              {pageDesc && (
+                <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
+                  {pageDesc}
+                </p>
+              )}
+            </div>
+            {!showThemes && showLocales && (
+              <ThemeLocaleToolbar
+                spec={spec}
+                styles={selectableStyles}
+                activeStyleId={activeStyleId}
+                locale={locale}
+                onStyleChange={setActiveStyleId}
+                onLocaleChange={setLocale}
+                compact
+              />
             )}
           </div>
 
@@ -275,14 +296,16 @@ export function SiteExperience({
           )}
         </header>
 
-        <ThemeLocaleToolbar
-          spec={spec}
-          styles={selectableStyles}
-          activeStyleId={activeStyleId}
-          locale={locale}
-          onStyleChange={setActiveStyleId}
-          onLocaleChange={setLocale}
-        />
+        {showThemes && (
+          <ThemeLocaleToolbar
+            spec={spec}
+            styles={selectableStyles}
+            activeStyleId={activeStyleId}
+            locale={locale}
+            onStyleChange={setActiveStyleId}
+            onLocaleChange={setLocale}
+          />
+        )}
 
         <main className="space-y-10">
           {blocks.length > 0

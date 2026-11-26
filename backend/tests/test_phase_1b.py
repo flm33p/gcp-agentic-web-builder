@@ -55,6 +55,27 @@ class _FakeFirestoreEmulator:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
+        if request.method == "POST" and request.url.path.endswith("/documents:commit"):
+            body = json.loads(request.content.decode("utf-8"))
+            marker = "/documents/"
+            for write in body.get("writes", []):
+                if not isinstance(write, dict):
+                    continue
+                if "update" in write and isinstance(write["update"], dict):
+                    name = str(write["update"].get("name") or "")
+                    if marker in name:
+                        rel = name.split(marker, 1)[1].strip("/")
+                        self.documents[rel] = {
+                            "name": f"projects/local/databases/(default)/documents/{rel}",
+                            "fields": write["update"].get("fields", {}),
+                        }
+                elif "delete" in write and isinstance(write["delete"], str):
+                    name = write["delete"]
+                    if marker in name:
+                        rel = name.split(marker, 1)[1].strip("/")
+                        self.documents.pop(rel, None)
+            return httpx.Response(200, json={"writeResults": []})
+
         marker = "/documents/"
         if marker not in request.url.path:
             return httpx.Response(404, json={"error": "invalid path"})
@@ -286,6 +307,8 @@ async def test_firestore_persistence_cold_hydration_rag_and_conditional_sync() -
         gcp_project_id="test-project",
         firestore_emulator_host="localhost:8085",
         gemini_api_key="phase1b-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         telegram_bot_token="tg-bot",
         telegram_chat_id="tg-chat",
     )
@@ -415,6 +438,8 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
         require_oidc_auth=True,
         admin_allowed_emails="admin@flm33p.com",
         gemini_api_key="phase1b-mcp-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
@@ -585,6 +610,8 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
         require_oidc_auth=True,
         admin_allowed_emails="admin@example.test",
         gemini_api_key="live-sse-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)

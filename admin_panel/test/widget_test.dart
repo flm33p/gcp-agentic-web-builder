@@ -6,6 +6,7 @@ import 'package:admin_panel/data/models/openapi_models.dart';
 import 'package:admin_panel/data/services/admin_api_client.dart';
 import 'package:admin_panel/data/services/auth_service.dart';
 import 'package:admin_panel/ui/core/utils/picked_local_file.dart';
+import 'package:admin_panel/ui/core/widgets/admin_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -235,5 +236,81 @@ void main() {
     expect(find.byKey(const Key('login_demo_button')), findsNothing);
     expect(find.byKey(const Key('login_bearer_token')), findsNothing);
     expect(find.text('Bearer Token'), findsNothing);
+  });
+
+  testWidgets(
+      'AdminSecretTextField masks secret display via MaskedSecretController without obscureText password input',
+      (WidgetTester tester) async {
+    final MaskedSecretController controller =
+        MaskedSecretController(text: '123456:SECRET');
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AdminSecretTextField(
+            fieldKey: const Key('test_secret_field'),
+            controller: controller,
+            labelText: 'Telegram Bot Token',
+          ),
+        ),
+      ),
+    );
+
+    final TextField tf = tester.widget<TextField>(
+      find.byKey(const Key('test_secret_field')),
+    );
+    expect(tf.obscureText, isFalse);
+    expect(tf.autofillHints, isNull);
+    expect(tf.autocorrect, isFalse);
+
+    final TextSpan maskedSpan = controller.buildTextSpan(
+      context: tester.element(find.byKey(const Key('test_secret_field'))),
+      withComposing: false,
+    );
+    expect(maskedSpan.toPlainText(), '\u2022' * '123456:SECRET'.length);
+
+    await tester.tap(find.byIcon(Icons.visibility_outlined));
+    await tester.pump();
+    expect(controller.isObscured, isFalse);
+    final TextSpan plainSpan = controller.buildTextSpan(
+      context: tester.element(find.byKey(const Key('test_secret_field'))),
+      withComposing: false,
+    );
+    expect(plainSpan.toPlainText(), '123456:SECRET');
+  });
+
+  testWidgets(
+      'Single admin-panel image switches to Demo mode at runtime via GET /auth/config panel_mode',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final MockClient mockHttp = MockClient((http.Request request) async {
+      if (request.url.path == '/auth/config') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'panel_mode': 'demo_isolated',
+            'google_oauth_client_id': '',
+            'same_origin_proxy': true,
+            'oidc_required': false,
+          }),
+          200,
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    await tester.pumpWidget(
+      AdminPanelApp(
+        apiClient: AdminApiClient(httpClient: mockHttp),
+        authService: AuthService(initialBaseUrl: 'https://builder.example.test'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('login_demo_button')), findsOneWidget);
+    expect(find.byKey(const Key('login_google_button')), findsNothing);
   });
 }

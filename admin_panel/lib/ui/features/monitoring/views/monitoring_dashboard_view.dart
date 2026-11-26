@@ -230,6 +230,9 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
             child: TextField(
               key: const Key('chaos_reason_field'),
               controller: _chaosReasonController,
+              autocorrect: false,
+              enableSuggestions: false,
+              autofillHints: null,
               decoration: const InputDecoration(labelText: 'Motivo de prueba'),
             ),
           ),

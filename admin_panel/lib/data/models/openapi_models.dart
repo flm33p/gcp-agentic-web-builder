@@ -3276,6 +3276,7 @@ class DuplicatePlanRequest {
 /// Input payload for generating vector embeddings.
 class EmbeddingRequest {
   const EmbeddingRequest({
+    this.clientIp = 'global',
     this.connectionId,
     this.modelName,
     this.plane = InferencePlane.controlPlane,
@@ -3285,6 +3286,7 @@ class EmbeddingRequest {
     this.useVertexAi,
   });
 
+  final String clientIp;
   final String? connectionId;
   final String? modelName;
   final InferencePlane plane;
@@ -3295,6 +3297,7 @@ class EmbeddingRequest {
 
   factory EmbeddingRequest.fromJson(Map<String, dynamic> json) {
     return EmbeddingRequest(
+      clientIp: json['client_ip'] as String? ?? 'global',
       connectionId: json['connection_id'] as String?,
       modelName: json['model_name'] as String?,
       plane: json['plane'] == null ? InferencePlane.controlPlane : InferencePlane.fromJson(json['plane'] as String),
@@ -3307,6 +3310,7 @@ class EmbeddingRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'client_ip': clientIp,
       if (connectionId case final v?) 'connection_id': v,
       if (modelName case final v?) 'model_name': v,
       'plane': plane.toJson(),
@@ -3318,6 +3322,7 @@ class EmbeddingRequest {
   }
 
   EmbeddingRequest copyWith({
+    String? clientIp,
     Object? connectionId = _unset,
     Object? modelName = _unset,
     InferencePlane? plane,
@@ -3327,6 +3332,7 @@ class EmbeddingRequest {
     Object? useVertexAi = _unset,
   }) {
     return EmbeddingRequest(
+      clientIp: clientIp ?? this.clientIp,
       connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       plane: plane ?? this.plane,
@@ -5425,6 +5431,53 @@ class MediaAssetRef {
   }
 }
 
+/// Acknowledgement payload returned after translating a Pub/Sub ops/budget alert.
+class MonitoringAlertAckResponse {
+  const MonitoringAlertAckResponse({
+    this.accepted = true,
+    required this.alertKind,
+    required this.deliveredToTelegram,
+    required this.summary,
+  });
+
+  final bool accepted;
+  final String alertKind;
+  final bool deliveredToTelegram;
+  final String summary;
+
+  factory MonitoringAlertAckResponse.fromJson(Map<String, dynamic> json) {
+    return MonitoringAlertAckResponse(
+      accepted: json['accepted'] as bool? ?? true,
+      alertKind: json['alert_kind'] as String,
+      deliveredToTelegram: json['delivered_to_telegram'] as bool,
+      summary: json['summary'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'accepted': accepted,
+      'alert_kind': alertKind,
+      'delivered_to_telegram': deliveredToTelegram,
+      'summary': summary,
+    };
+  }
+
+  MonitoringAlertAckResponse copyWith({
+    bool? accepted,
+    String? alertKind,
+    bool? deliveredToTelegram,
+    String? summary,
+  }) {
+    return MonitoringAlertAckResponse(
+      accepted: accepted ?? this.accepted,
+      alertKind: alertKind ?? this.alertKind,
+      deliveredToTelegram: deliveredToTelegram ?? this.deliveredToTelegram,
+      summary: summary ?? this.summary,
+    );
+  }
+}
+
 /// Image reference attached to Control Plane prompts or optional Data Plane runtime.
 class MultimodalAttachment {
   const MultimodalAttachment({
@@ -6155,6 +6208,88 @@ class ProviderHealthStatus {
       consecutiveFailures: consecutiveFailures ?? this.consecutiveFailures,
       providerId: providerId ?? this.providerId,
       systemTier: systemTier ?? this.systemTier,
+    );
+  }
+}
+
+/// Cloud Pub/Sub push HTTP request envelope.
+class PubSubPushEnvelope {
+  const PubSubPushEnvelope({
+    required this.message,
+    this.subscription,
+  });
+
+  final PubSubPushMessage message;
+  final String? subscription;
+
+  factory PubSubPushEnvelope.fromJson(Map<String, dynamic> json) {
+    return PubSubPushEnvelope(
+      message: PubSubPushMessage.fromJson(Map<String, dynamic>.from(json['message'] as Map<dynamic, dynamic>)),
+      subscription: json['subscription'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'message': message.toJson(),
+      if (subscription case final v?) 'subscription': v,
+    };
+  }
+
+  PubSubPushEnvelope copyWith({
+    PubSubPushMessage? message,
+    Object? subscription = _unset,
+  }) {
+    return PubSubPushEnvelope(
+      message: message ?? this.message,
+      subscription: identical(subscription, _unset) ? this.subscription : subscription as String?,
+    );
+  }
+}
+
+/// Cloud Pub/Sub push message payload.
+class PubSubPushMessage {
+  const PubSubPushMessage({
+    this.attributes = const <String, String>{},
+    this.data = '',
+    this.messageid,
+    this.publishtime,
+  });
+
+  final Map<String, String> attributes;
+  final String data;
+  final String? messageid;
+  final String? publishtime;
+
+  factory PubSubPushMessage.fromJson(Map<String, dynamic> json) {
+    return PubSubPushMessage(
+      attributes: json['attributes'] == null ? const <String, String>{} : (json['attributes'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      data: json['data'] as String? ?? '',
+      messageid: json['messageId'] as String?,
+      publishtime: json['publishTime'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'attributes': attributes,
+      'data': data,
+      if (messageid case final v?) 'messageId': v,
+      if (publishtime case final v?) 'publishTime': v,
+    };
+  }
+
+  PubSubPushMessage copyWith({
+    Map<String, String>? attributes,
+    String? data,
+    Object? messageid = _unset,
+    Object? publishtime = _unset,
+  }) {
+    return PubSubPushMessage(
+      attributes: attributes ?? this.attributes,
+      data: data ?? this.data,
+      messageid: identical(messageid, _unset) ? this.messageid : messageid as String?,
+      publishtime: identical(publishtime, _unset) ? this.publishtime : publishtime as String?,
     );
   }
 }
@@ -8298,7 +8433,6 @@ class VisitorAIActionRequest {
   const VisitorAIActionRequest({
     this.comparisonInputText,
     this.comparisonStructuredInputs = const <String, dynamic>{},
-    this.decisionQuestions,
     this.filters = const <String, String>{},
     required this.inputText,
     this.locale = LocaleCode.es,
@@ -8308,7 +8442,6 @@ class VisitorAIActionRequest {
 
   final String? comparisonInputText;
   final Map<String, dynamic> comparisonStructuredInputs;
-  final List<DecisionQuestionSpec>? decisionQuestions;
   final Map<String, String> filters;
   final String inputText;
   final LocaleCode locale;
@@ -8319,7 +8452,6 @@ class VisitorAIActionRequest {
     return VisitorAIActionRequest(
       comparisonInputText: json['comparison_input_text'] as String?,
       comparisonStructuredInputs: json['comparison_structured_inputs'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['comparison_structured_inputs'] as Map<dynamic, dynamic>),
-      decisionQuestions: json['decision_questions'] == null ? null : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       filters: json['filters'] == null ? const <String, String>{} : (json['filters'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       inputText: json['input_text'] as String,
       locale: json['locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['locale'] as String),
@@ -8332,7 +8464,6 @@ class VisitorAIActionRequest {
     return <String, dynamic>{
       if (comparisonInputText case final v?) 'comparison_input_text': v,
       'comparison_structured_inputs': comparisonStructuredInputs,
-      if (decisionQuestions case final v?) 'decision_questions': v.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'filters': filters,
       'input_text': inputText,
       'locale': locale.toJson(),
@@ -8344,7 +8475,6 @@ class VisitorAIActionRequest {
   VisitorAIActionRequest copyWith({
     Object? comparisonInputText = _unset,
     Map<String, dynamic>? comparisonStructuredInputs,
-    Object? decisionQuestions = _unset,
     Map<String, String>? filters,
     String? inputText,
     LocaleCode? locale,
@@ -8354,7 +8484,6 @@ class VisitorAIActionRequest {
     return VisitorAIActionRequest(
       comparisonInputText: identical(comparisonInputText, _unset) ? this.comparisonInputText : comparisonInputText as String?,
       comparisonStructuredInputs: comparisonStructuredInputs ?? this.comparisonStructuredInputs,
-      decisionQuestions: identical(decisionQuestions, _unset) ? this.decisionQuestions : decisionQuestions as List<DecisionQuestionSpec>?,
       filters: filters ?? this.filters,
       inputText: inputText ?? this.inputText,
       locale: locale ?? this.locale,

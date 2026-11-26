@@ -3,3 +3,10 @@ abd56622b03dbed945b99eba9e3f030d1e633824:backend/app/services/secret_vault_servi
 abd56622b03dbed945b99eba9e3f030d1e633824:backend/tests/test_secret_vault_and_ux_flow.py:generic-api-key:149
 abd56622b03dbed945b99eba9e3f030d1e633824:backend/tests/test_secret_vault_and_ux_flow.py:generic-api-key:186
 abd56622b03dbed945b99eba9e3f030d1e633824:backend/tests/test_secret_vault_and_ux_flow.py:generic-api-key:318
+
+# False-positive test fixtures (prod-secret-vault-key-1234567890) in commit c9a07d5
+c9a07d576d1a7bddd5f2c58c90fa2e7d19670e70:backend/tests/test_security_phase1_hardening.py:generic-api-key:166
+c9a07d576d1a7bddd5f2c58c90fa2e7d19670e70:backend/tests/test_security_phase1_hardening.py:generic-api-key:216
+c9a07d576d1a7bddd5f2c58c90fa2e7d19670e70:backend/tests/test_security_phase1_hardening.py:generic-api-key:401
+c9a07d576d1a7bddd5f2c58c90fa2e7d19670e70:backend/tests/test_security_phase1_hardening.py:generic-api-key:425
+c9a07d576d1a7bddd5f2c58c90fa2e7d19670e70:backend/tests/test_security_phase1_hardening.py:generic-api-key:467

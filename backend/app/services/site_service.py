@@ -15,13 +15,14 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import httpx
 from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError, ResourceNotFoundError
+from app.core.retry import execute_with_retry
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     ApplyConfigNoAiRequest,
@@ -42,6 +43,8 @@ from app.schemas.api import (
     PlanSummary,
     ResolveSiteResponse,
     RestoreVersionResponse,
+    SignedUrlRequest,
+    SignedUrlResponse,
     SiteSourcesResponse,
     SiteStateUpdateResponse,
     SiteSummary,
@@ -76,6 +79,7 @@ from app.schemas.common import (
     DeploymentTarget,
     DesignTokens,
     GenerativeProvider,
+    HarnessRunStatus,
     HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
@@ -117,6 +121,7 @@ from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_skills import SkillRegistry
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
+from app.services.media_service import infer_mime_type_from_path
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -191,6 +196,7 @@ class InMemorySiteRegistry:
     versions: dict[str, dict[int, SiteSpec]] = field(default_factory=dict)
     version_summaries: dict[str, dict[int, SiteVersionSummary]] = field(default_factory=dict)
     runs: dict[str, HarnessRunRecord] = field(default_factory=dict)
+    media_assets: dict[str, dict[str, MediaAssetRef]] = field(default_factory=dict)
 
     def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
         """Initialize empty lists for declared dynamic collections."""
@@ -205,6 +211,13 @@ class InMemorySiteRegistry:
         return now
 
 
+@dataclass(frozen=True)
+class FirestoreVector:
+    """Wrapper representing a native Firestore vector field for REST v1 encoding."""
+
+    values: list[float]
+
+
 def to_firestore_value(value: Any) -> dict[str, Any]:
     """Convert a Python value into a Firestore REST API v1 typed Value."""
     if value is None:
@@ -215,8 +228,24 @@ def to_firestore_value(value: Any) -> dict[str, Any]:
         return {"integerValue": str(value)}
     if isinstance(value, float):
         return {"doubleValue": value}
+    if isinstance(value, FirestoreVector):
+        return {
+            "mapValue": {
+                "fields": {
+                    "__type__": {"stringValue": "__vector__"},
+                    "value": {
+                        "arrayValue": {
+                            "values": [{"doubleValue": float(v)} for v in value.values]
+                        }
+                    },
+                }
+            }
+        }
     if isinstance(value, datetime):
-        return {"stringValue": value.isoformat()}
+        dt_utc = (
+            value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
+        )
+        return {"timestampValue": dt_utc.isoformat().replace("+00:00", "Z")}
     if isinstance(value, str):
         return {"stringValue": value}
     if isinstance(value, (list, tuple)):
@@ -243,7 +272,16 @@ def from_firestore_value(raw: dict[str, Any]) -> Any:
     if "arrayValue" in raw:
         return [from_firestore_value(item) for item in raw["arrayValue"].get("values", [])]
     if "mapValue" in raw:
-        return from_firestore_fields(raw["mapValue"].get("fields", {}))
+        fields = raw["mapValue"].get("fields", {})
+        type_marker = fields.get("__type__") if isinstance(fields, dict) else None
+        if (
+            isinstance(type_marker, dict)
+            and type_marker.get("stringValue") == "__vector__"
+            and isinstance(fields.get("value"), dict)
+        ):
+            raw_vals = fields["value"].get("arrayValue", {}).get("values", [])
+            return [float(from_firestore_value(v)) for v in raw_vals]
+        return from_firestore_fields(fields)
     return None
 
 
@@ -268,7 +306,15 @@ class FirestoreRepository:
     ) -> None:
         self._settings = settings
         self._http_client = http_client
-        self._token_provider = token_provider or GcpMetadataTokenProvider(settings)
+        self._shared_http_client: httpx.AsyncClient | None = None
+        self._token_provider = token_provider or GcpMetadataTokenProvider(
+            settings, http_client=http_client
+        )
+
+    def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
+        """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
+        self._shared_http_client = client
+        self._token_provider.set_shared_http_client(client)
 
     def _emulator_host(self) -> str | None:
         return self._settings.firestore_emulator_host or os.environ.get("FIRESTORE_EMULATOR_HOST")
@@ -280,6 +326,10 @@ class FirestoreRepository:
             or self._http_client is not None
             or self._token_provider.is_enabled()
         )
+
+    def is_production_gcp(self) -> bool:
+        """Return True when targeting managed GCP Firestore rather than a local emulator."""
+        return self.is_remote_enabled() and not bool((self._emulator_host() or "").strip())
 
     def _documents_base_url(self) -> tuple[str, dict[str, str]]:
         emulator_host = self._emulator_host()
@@ -297,6 +347,34 @@ class FirestoreRepository:
             headers,
         )
 
+    def document_resource_name(self, doc_path: str) -> str:
+        """Build full Firestore document resource name for atomic :commit writes."""
+        project_id = self._settings.gcp_project_id
+        database = self._settings.firestore_database or "(default)"
+        return f"projects/{project_id}/databases/{database}/documents/{doc_path.lstrip('/')}"
+
+    def build_update_write(
+        self,
+        doc_path: str,
+        data: dict[str, Any],
+        *,
+        update_mask: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Construct a Firestore REST v1 Write.update object."""
+        write: dict[str, Any] = {
+            "update": {
+                "name": self.document_resource_name(doc_path),
+                "fields": to_firestore_fields(data),
+            }
+        }
+        if update_mask:
+            write["updateMask"] = {"fieldPaths": list(update_mask)}
+        return write
+
+    def build_delete_write(self, doc_path: str) -> dict[str, Any]:
+        """Construct a Firestore REST v1 Write.delete object."""
+        return {"delete": self.document_resource_name(doc_path)}
+
     async def _documents_base_url_and_headers(self) -> tuple[str, dict[str, str]]:
         base_url, headers = self._documents_base_url()
         if not self._emulator_host() and self._token_provider.is_enabled():
@@ -304,33 +382,102 @@ class FirestoreRepository:
             headers = {**headers, "Authorization": f"Bearer {token}"}
         return base_url, headers
 
-    async def upsert_document(self, doc_path: str, data: dict[str, Any]) -> bool:
+    @staticmethod
+    def _raise_persistence_error(
+        operation: str,
+        target: str,
+        *,
+        status_code: int | None = None,
+        exc: Exception | None = None,
+    ) -> NoReturn:
+        if status_code is not None:
+            logger.warning(
+                "Firestore %s on '%s' returned status %s",
+                operation,
+                target,
+                status_code,
+            )
+        else:
+            logger.warning(
+                "Firestore %s failed on '%s': %s",
+                operation,
+                target,
+                exc,
+            )
+        raise DomainError(
+            f"Firestore persistence unavailable during {operation}.",
+            status_code=503,
+            error_code="persistence_unavailable",
+            details={"operation": operation},
+        ) from exc
+
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, Any] | list[tuple[str, Any]] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> httpx.Response:
+        active_client = self._http_client or self._shared_http_client
+        if active_client is not None:
+            return await execute_with_retry(
+                lambda: active_client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                )
+            )
+        async with httpx.AsyncClient(
+            timeout=self._settings.request_timeout_seconds,
+            trust_env=False,
+        ) as client:
+            return await execute_with_retry(
+                lambda: client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                )
+            )
+
+    async def upsert_document(
+        self,
+        doc_path: str,
+        data: dict[str, Any],
+        *,
+        update_mask: list[str] | None = None,
+    ) -> bool:
         """Create or replace a Firestore document via REST v1 PATCH."""
         if not self.is_remote_enabled():
             return False
         payload = {"fields": to_firestore_fields(data)}
+        params = (
+            [("updateMask.fieldPaths", field_name) for field_name in update_mask]
+            if update_mask
+            else None
+        )
         try:
             base_url, headers = await self._documents_base_url_and_headers()
             url = f"{base_url}/{doc_path.lstrip('/')}"
-            if self._http_client is not None:
-                resp = await self._http_client.patch(url, json=payload, headers=headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds,
-                    trust_env=False,
-                ) as client:
-                    resp = await client.patch(url, json=payload, headers=headers)
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Firestore PATCH %s returned status %s",
-                    doc_path,
-                    resp.status_code,
-                )
-                return False
-            return True
+            resp = await self._request(
+                "PATCH",
+                url,
+                headers=headers,
+                params=params,
+                json_body=payload,
+            )
         except (httpx.HTTPError, DomainError) as exc:
-            logger.warning("Firestore upsert failed for '%s': %s", doc_path, exc)
-            return False
+            self._raise_persistence_error("upsert_document", doc_path, exc=exc)
+        if resp.status_code >= 400:
+            self._raise_persistence_error(
+                "upsert_document", doc_path, status_code=resp.status_code
+            )
+        return True
 
     async def get_document(self, doc_path: str) -> dict[str, Any] | None:
         """Fetch a single Firestore document and decode its fields."""
@@ -339,64 +486,61 @@ class FirestoreRepository:
         try:
             base_url, headers = await self._documents_base_url_and_headers()
             url = f"{base_url}/{doc_path.lstrip('/')}"
-            if self._http_client is not None:
-                resp = await self._http_client.get(url, headers=headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds,
-                    trust_env=False,
-                ) as client:
-                    resp = await client.get(url, headers=headers)
-            if resp.status_code == 404:
-                return None
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Firestore GET %s returned status %s",
-                    doc_path,
-                    resp.status_code,
-                )
-                return None
-            payload = resp.json()
-            return from_firestore_fields(payload.get("fields", {}))
+            resp = await self._request("GET", url, headers=headers)
         except (httpx.HTTPError, DomainError) as exc:
-            logger.warning("Firestore get failed for '%s': %s", doc_path, exc)
+            self._raise_persistence_error("get_document", doc_path, exc=exc)
+        if resp.status_code == 404:
             return None
+        if resp.status_code >= 400:
+            self._raise_persistence_error(
+                "get_document", doc_path, status_code=resp.status_code
+            )
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            self._raise_persistence_error("get_document", doc_path, exc=exc)
+        return from_firestore_fields(payload.get("fields", {}))
 
     async def list_documents(
         self, collection_path: str, page_size: int = 100
     ) -> list[dict[str, Any]]:
-        """List documents in a Firestore collection path."""
+        """List all documents in a Firestore collection, following nextPageToken pagination."""
         if not self.is_remote_enabled():
             return []
+        documents: list[dict[str, Any]] = []
+        next_page_token: str | None = None
+        seen_tokens: set[str] = set()
         try:
             base_url, headers = await self._documents_base_url_and_headers()
             url = f"{base_url}/{collection_path.lstrip('/')}"
-            if self._http_client is not None:
-                resp = await self._http_client.get(
-                    url, params={"pageSize": page_size}, headers=headers
-                )
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds,
-                    trust_env=False,
-                ) as client:
-                    resp = await client.get(url, params={"pageSize": page_size}, headers=headers)
-            if resp.status_code == 404:
-                return []
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Firestore LIST %s returned status %s",
-                    collection_path,
-                    resp.status_code,
-                )
-                return []
-            payload = resp.json()
-            return [
-                from_firestore_fields(doc.get("fields", {})) for doc in payload.get("documents", [])
-            ]
-        except (httpx.HTTPError, DomainError) as exc:
-            logger.warning("Firestore list failed for '%s': %s", collection_path, exc)
-            return []
+            for _ in range(50):
+                params: dict[str, Any] = {"pageSize": page_size}
+                if next_page_token:
+                    params["pageToken"] = next_page_token
+                resp = await self._request("GET", url, headers=headers, params=params)
+                if resp.status_code == 404:
+                    return documents
+                if resp.status_code >= 400:
+                    self._raise_persistence_error(
+                        "list_documents", collection_path, status_code=resp.status_code
+                    )
+                try:
+                    payload = resp.json()
+                except ValueError as exc:
+                    self._raise_persistence_error("list_documents", collection_path, exc=exc)
+                for doc in payload.get("documents", []):
+                    if isinstance(doc, dict):
+                        documents.append(from_firestore_fields(doc.get("fields", {})))
+                token = payload.get("nextPageToken")
+                if not isinstance(token, str) or not token.strip() or token in seen_tokens:
+                    break
+                seen_tokens.add(token)
+                next_page_token = token
+        except DomainError:
+            raise
+        except httpx.HTTPError as exc:
+            self._raise_persistence_error("list_documents", collection_path, exc=exc)
+        return documents
 
     async def delete_document(self, doc_path: str) -> bool:
         """Delete a Firestore document via REST v1 DELETE (treating 404 as idempotent)."""
@@ -405,27 +549,130 @@ class FirestoreRepository:
         try:
             base_url, headers = await self._documents_base_url_and_headers()
             url = f"{base_url}/{doc_path.lstrip('/')}"
-            if self._http_client is not None:
-                resp = await self._http_client.delete(url, headers=headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds,
-                    trust_env=False,
-                ) as client:
-                    resp = await client.delete(url, headers=headers)
-            if resp.status_code == 404:
-                return True
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Firestore DELETE %s returned status %s",
-                    doc_path,
-                    resp.status_code,
-                )
-                return False
-            return True
+            resp = await self._request("DELETE", url, headers=headers)
         except (httpx.HTTPError, DomainError) as exc:
-            logger.warning("Firestore delete failed for '%s': %s", doc_path, exc)
+            self._raise_persistence_error("delete_document", doc_path, exc=exc)
+        if resp.status_code == 404:
+            return True
+        if resp.status_code >= 400:
+            self._raise_persistence_error(
+                "delete_document", doc_path, status_code=resp.status_code
+            )
+        return True
+
+    async def commit_writes(self, writes: list[dict[str, Any]]) -> bool:
+        """Atomically execute up to 450 Firestore REST v1 writes per :commit batch."""
+        if not self.is_remote_enabled() or not writes:
             return False
+        try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            commit_url = f"{base_url}:commit"
+            for idx in range(0, len(writes), 450):
+                batch = writes[idx : idx + 450]
+                resp = await self._request(
+                    "POST",
+                    commit_url,
+                    headers=headers,
+                    json_body={"writes": batch},
+                )
+                if resp.status_code >= 400:
+                    self._raise_persistence_error(
+                        "commit_writes",
+                        f"batch[{idx}:{idx + len(batch)}]",
+                        status_code=resp.status_code,
+                    )
+        except DomainError:
+            raise
+        except httpx.HTTPError as exc:
+            self._raise_persistence_error("commit_writes", "documents:commit", exc=exc)
+        return True
+
+    async def find_nearest_rag_chunks(
+        self,
+        site_id: str,
+        query_vector: list[float],
+        *,
+        top_k: int = 4,
+        section_id: str | None = None,
+        rag_index_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Execute server-side vector KNN search via Firestore :runQuery findNearest."""
+        if not self.is_remote_enabled() or not query_vector:
+            return []
+        bounded_k = max(1, min(top_k, 20))
+        fetch_limit = (
+            min(bounded_k * 3, 20)
+            if (not section_id and rag_index_id and rag_index_id != "rag_chunks")
+            else bounded_k
+        )
+        filters: list[dict[str, Any]] = [
+            {
+                "fieldFilter": {
+                    "field": {"fieldPath": "site_id"},
+                    "op": "EQUAL",
+                    "value": {"stringValue": site_id},
+                }
+            }
+        ]
+        if section_id:
+            filters.append(
+                {
+                    "fieldFilter": {
+                        "field": {"fieldPath": "section_id"},
+                        "op": "EQUAL",
+                        "value": {"stringValue": section_id},
+                    }
+                }
+            )
+        where_clause: dict[str, Any] = (
+            filters[0]
+            if len(filters) == 1
+            else {"compositeFilter": {"op": "AND", "filters": filters}}
+        )
+        structured_query: dict[str, Any] = {
+            "from": [{"collectionId": "rag_chunks", "allDescendants": True}],
+            "where": where_clause,
+            "findNearest": {
+                "vectorField": {"fieldPath": "embedding"},
+                "queryVector": to_firestore_value(FirestoreVector(query_vector)),
+                "distanceMeasure": "COSINE",
+                "limit": fetch_limit,
+            },
+        }
+        try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            run_query_url = f"{base_url}:runQuery"
+            resp = await self._request(
+                "POST",
+                run_query_url,
+                headers=headers,
+                json_body={"structuredQuery": structured_query},
+            )
+        except (httpx.HTTPError, DomainError) as exc:
+            self._raise_persistence_error("find_nearest_rag_chunks", site_id, exc=exc)
+        if resp.status_code >= 400:
+            self._raise_persistence_error(
+                "find_nearest_rag_chunks", site_id, status_code=resp.status_code
+            )
+        try:
+            rows = resp.json()
+        except ValueError as exc:
+            self._raise_persistence_error("find_nearest_rag_chunks", site_id, exc=exc)
+        docs: list[dict[str, Any]] = []
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                doc = row.get("document")
+                if isinstance(doc, dict):
+                    docs.append(from_firestore_fields(doc.get("fields", {})))
+        if not section_id and rag_index_id and rag_index_id != "rag_chunks":
+            scoped = [
+                d for d in docs if str(d.get("rag_index_id") or "") == rag_index_id
+            ]
+            if scoped:
+                return scoped[:bounded_k]
+        return docs[:bounded_k]
 
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
@@ -883,14 +1130,12 @@ class SiteService:
                 except ValidationError:
                     continue
 
-    async def _persist_site_state(self, site_id: str) -> bool:
-        if not self.firestore.is_remote_enabled():
-            return False
+    def _build_site_state_payload(self, site_id: str) -> dict[str, Any]:
         bp = self.registry.blueprints.get(site_id)
         spec = self.registry.specs.get(site_id)
         synced = self.registry.last_synced.get(site_id)
 
-        payload: dict[str, Any] = {
+        return {
             "site_id": site_id,
             "subdomain": (spec.subdomain if spec else (bp.subdomain if bp else site_id)),
             "site_title": bp.site_title if bp else (spec.subdomain if spec else site_id),
@@ -904,14 +1149,77 @@ class SiteService:
             "maintenance_mode": spec.maintenance_mode if spec else False,
             "published_version": spec.version if spec else None,
             "estimated_monthly_cost_usd": (bp.estimated_monthly_cost_usd if bp else 0.0),
-            "last_synced_at": synced.isoformat() if synced else None,
+            "last_synced_at": synced,
             "source_fingerprints": self.registry.source_fingerprints.get(site_id, {}),
             "source_last_modified": self.registry.source_last_modified.get(site_id, {}),
             "source_spec_signatures": self.registry.source_spec_signatures.get(site_id, {}),
             "blueprint": bp.model_dump(mode="json") if bp else None,
             "site_spec": spec.model_dump(mode="json") if spec else None,
         }
+
+    async def _persist_site_state(self, site_id: str) -> bool:
+        if not self.firestore.is_remote_enabled():
+            return False
+        payload = self._build_site_state_payload(site_id)
         return await self.firestore.upsert_document(f"sites/{site_id}", payload)
+
+    async def publish_site_atomically(
+        self,
+        spec: SiteSpec,
+        *,
+        change_summary: str = "",
+        blueprint: SiteBlueprint | None = None,
+        collection_schemas: list[Any] | None = None,
+    ) -> None:
+        """Atomically record a SiteSpec version and persist site state, specs, and schemas."""
+        stale_versions = self._record_in_memory_site_version(spec, change_summary=change_summary)
+        if not self.firestore.is_remote_enabled():
+            return
+        writes: list[dict[str, Any]] = []
+        if blueprint is not None:
+            writes.append(
+                self.firestore.build_update_write(
+                    f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}",
+                    blueprint.model_dump(mode="json"),
+                )
+            )
+        writes.append(
+            self.firestore.build_update_write(
+                f"sites/{spec.site_id}",
+                self._build_site_state_payload(spec.site_id),
+            )
+        )
+        writes.append(
+            self.firestore.build_update_write(
+                f"sites/{spec.site_id}/versions/v{spec.version}",
+                {
+                    "version": spec.version,
+                    "change_summary": change_summary[:500],
+                    "published_at": spec.published_at,
+                    "site_spec": spec.model_dump(mode="json"),
+                },
+            )
+        )
+        writes.append(
+            self.firestore.build_update_write(
+                f"sites/{spec.site_id}/specs/{spec.spec_id}",
+                spec.model_dump(mode="json"),
+            )
+        )
+        for col in collection_schemas or []:
+            writes.append(
+                self.firestore.build_update_write(
+                    f"sites/{spec.site_id}/collection_schemas/{col.collection_name}",
+                    col.model_dump(mode="json"),
+                )
+            )
+        for stale_ver in stale_versions:
+            writes.append(
+                self.firestore.build_delete_write(
+                    f"sites/{spec.site_id}/versions/v{stale_ver}"
+                )
+            )
+        await self.firestore.commit_writes(writes)
 
     def _build_site_summary(self, sid: str) -> SiteSummary | None:
         spec = self.registry.specs.get(sid)
@@ -1447,28 +1755,61 @@ class SiteService:
             )
         )
         indexed: list[dict[str, Any]] = []
+        writes: list[dict[str, Any]] = []
+        now = datetime.now(UTC)
+        remote = self.firestore.is_remote_enabled()
         for meta, vector in zip(chunks_meta, emb_resp.vectors, strict=True):
             doc = {
                 **meta,
+                "site_id": meta.get("site_id") or site_id,
                 "section_id": meta.get("section_id") or section_id or "",
                 "rag_index_id": meta.get("rag_index_id") or rag_index_id or "",
                 "embedding": vector,
-                "indexed_at": datetime.now(UTC).isoformat(),
+                "indexed_at": now.isoformat(),
             }
             indexed.append(doc)
-            if self.firestore.is_remote_enabled():
-                await self.firestore.upsert_document(
-                    f"sites/{site_id}/rag_chunks/{doc['chunk_id']}",
-                    doc,
+            if remote:
+                firestore_doc = {
+                    **doc,
+                    "embedding": FirestoreVector(list(vector)),
+                    "indexed_at": now,
+                }
+                writes.append(
+                    self.firestore.build_update_write(
+                        f"sites/{site_id}/rag_chunks/{doc['chunk_id']}",
+                        firestore_doc,
+                    )
                 )
+        if remote and writes:
+            await self.firestore.commit_writes(writes)
         return indexed
 
     @staticmethod
     def _extract_media_catalogue(bp: SiteBlueprint) -> list[MediaAssetRef]:
         """Convert uploaded MEDIA_ASSET ContextSources into SiteSpec MediaAssetRefs."""
-        assets: list[MediaAssetRef] = []
-        for src in bp.sources:
-            if src.source_type != SourceType.MEDIA_ASSET:
+        assets_by_id: dict[str, MediaAssetRef] = {}
+        candidate_sources: list[ContextSource] = [
+            *bp.general_reference_sources,
+            *bp.sources,
+        ]
+        for sec in bp.special_sections:
+            candidate_sources.extend(sec.reference_sources)
+            if sec.catalog_config is not None:
+                candidate_sources.extend(sec.catalog_config.media_sources)
+                for man in sec.catalog_config.manual_items:
+                    if man.media_ref is not None:
+                        candidate_sources.append(man.media_ref)
+
+        for src in candidate_sources:
+            mime_meta = str(src.metadata.get("mime_type") or "").lower()
+            is_media = (
+                src.source_type == SourceType.MEDIA_ASSET
+                or mime_meta.startswith(("image/", "video/"))
+                or src.uri_or_ref.lower().endswith(
+                    (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".webm", ".mov")
+                )
+            )
+            if not is_media or src.source_id in assets_by_id:
                 continue
             mime = src.metadata.get("mime_type") or (
                 "video/mp4"
@@ -1486,18 +1827,16 @@ class SiteService:
             )
             alt_es = src.metadata.get("alt_text_es") or src.title or src.source_id
             alt_en = src.metadata.get("alt_text_en") or src.title or src.source_id
-            assets.append(
-                MediaAssetRef(
-                    asset_id=src.source_id,
-                    gcs_object_path=gcs_path,
-                    cdn_url=f"/api/sites/{bp.site_id}/media/{src.source_id}",
-                    mime_type=mime,
-                    size_bytes=size_bytes,
-                    alt_text_es=alt_es,
-                    alt_text_en=alt_en,
-                )
+            assets_by_id[src.source_id] = MediaAssetRef(
+                asset_id=src.source_id,
+                gcs_object_path=gcs_path,
+                cdn_url=f"/api/sites/{bp.site_id}/media/{src.source_id}",
+                mime_type=mime,
+                size_bytes=size_bytes,
+                alt_text_es=alt_es,
+                alt_text_en=alt_en,
             )
-        return assets
+        return list(assets_by_id.values())
 
     @staticmethod
     def _sanitize_sandbox_html(raw_html: str) -> str:
@@ -1562,7 +1901,9 @@ class SiteService:
         else:
             provider = self.settings.creation_default_provider
             model_name = self.settings.creation_default_model
-            ready, _ = check_generative_provider_ready(self.settings, provider)
+            ready, _ = check_generative_provider_ready(
+                self.settings, provider, vault_service=self.vault_service
+            )
             if not ready or not model_name.strip():
                 return None
             effort = self.settings.creation_default_effort
@@ -2236,7 +2577,6 @@ class SiteService:
         self.registry.plans[updated_bp.blueprint_id] = updated_bp
         self.registry.blueprints[updated_bp.site_id] = updated_bp
         self.registry.specs[updated_bp.site_id] = spec
-        await self.record_site_version(spec, change_summary="Publicación vía /build")
 
         indexed_chunks = await self._index_site_rag_chunks(
             bp.site_id,
@@ -2245,21 +2585,12 @@ class SiteService:
         )
         self.registry.rag_chunks[bp.site_id] = indexed_chunks
 
-        if self.firestore.is_remote_enabled():
-            await self.firestore.upsert_document(
-                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
-                updated_bp.model_dump(mode="json"),
-            )
-            await self._persist_site_state(bp.site_id)
-            await self.firestore.upsert_document(
-                f"sites/{bp.site_id}/specs/{spec.spec_id}",
-                spec.model_dump(mode="json"),
-            )
-            for col in bp.collections:
-                await self.firestore.upsert_document(
-                    f"sites/{bp.site_id}/collection_schemas/{col.collection_name}",
-                    col.model_dump(mode="json"),
-                )
+        await self.publish_site_atomically(
+            spec,
+            change_summary="Publicación vía /build",
+            blueprint=updated_bp,
+            collection_schemas=bp.collections,
+        )
 
         telegram_notified = await self.telegram.notify_site_built(spec)
         return BuildSiteResponse(
@@ -2333,17 +2664,153 @@ class SiteService:
             tokens_consumed=0,
         )
 
+    async def register_uploaded_media_targets(
+        self, body: SignedUrlRequest, response: SignedUrlResponse
+    ) -> list[MediaAssetRef]:
+        """Register signed-URL media targets in registry, Firestore, and live SiteSpec."""
+        refs: list[MediaAssetRef] = []
+        site_media = self.registry.media_assets.setdefault(body.site_id, {})
+        for idx, target in enumerate(response.targets):
+            file_item = body.files[idx] if idx < len(body.files) else None
+            mime = (
+                file_item.content_type
+                if file_item is not None and file_item.content_type
+                else infer_mime_type_from_path(target.gcs_object_path)
+            )
+            size_bytes = file_item.size_bytes if file_item is not None else 0
+            ref = MediaAssetRef(
+                asset_id=target.asset_id,
+                gcs_object_path=target.gcs_object_path,
+                cdn_url=f"/api/sites/{body.site_id}/media/{target.asset_id}",
+                mime_type=mime,
+                size_bytes=size_bytes,
+                alt_text_es=target.filename[:240],
+                alt_text_en=target.filename[:240],
+            )
+            site_media[ref.asset_id] = ref
+            refs.append(ref)
+            if self.firestore.is_remote_enabled():
+                await self.firestore.upsert_document(
+                    f"sites/{body.site_id}/media_assets/{ref.asset_id}",
+                    ref.model_dump(mode="json"),
+                )
+
+        if not body.is_draft and refs:
+            if body.site_id not in self.registry.specs and self.firestore.is_remote_enabled():
+                await self._hydrate_site_from_firestore(body.site_id)
+            spec = self.registry.specs.get(body.site_id)
+            if spec is not None:
+                existing_ids = {a.asset_id for a in spec.media_catalogue}
+                additions = [r for r in refs if r.asset_id not in existing_ids]
+                if additions:
+                    updated_spec = spec.model_copy(
+                        update={"media_catalogue": [*spec.media_catalogue, *additions]}
+                    )
+                    self.registry.specs[body.site_id] = updated_spec
+                    await self._persist_site_state(body.site_id)
+        return refs
+
+    async def _resolve_media_asset_ref(
+        self,
+        site_id: str,
+        asset_id: str,
+        *,
+        spec: SiteSpec | None = None,
+    ) -> MediaAssetRef | None:
+        """Resolve a MediaAssetRef from SiteSpec, registry, Blueprint, Firestore, or GCS prefix."""
+        effective_spec = spec or self.registry.specs.get(site_id)
+        if effective_spec is not None:
+            asset = next(
+                (a for a in effective_spec.media_catalogue if a.asset_id == asset_id),
+                None,
+            )
+            if asset is not None:
+                return asset
+
+        cached = self.registry.media_assets.get(site_id, {}).get(asset_id)
+        if cached is not None:
+            return cached
+
+        bp = self.registry.blueprints.get(site_id)
+        if bp is not None:
+            asset = next(
+                (a for a in self._extract_media_catalogue(bp) if a.asset_id == asset_id),
+                None,
+            )
+            if asset is not None:
+                self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
+                return asset
+
+        if self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(
+                f"sites/{site_id}/media_assets/{asset_id}"
+            )
+            if isinstance(doc, dict) and doc.get("gcs_object_path"):
+                with contextlib.suppress(ValidationError):
+                    asset = MediaAssetRef.model_validate(doc)
+                    self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
+                    return asset
+
+        if self.media_service is not None:
+            bp_id = (
+                effective_spec.blueprint_id
+                if effective_spec is not None
+                else (bp.blueprint_id if bp is not None else None)
+            )
+            found_path = await self.media_service.find_object_path_by_asset_id_async(
+                site_id,
+                asset_id,
+                blueprint_id=bp_id,
+            )
+            if found_path:
+                asset = MediaAssetRef(
+                    asset_id=asset_id,
+                    gcs_object_path=found_path,
+                    cdn_url=f"/api/sites/{site_id}/media/{asset_id}",
+                    mime_type=infer_mime_type_from_path(found_path),
+                    size_bytes=0,
+                    alt_text_es=asset_id,
+                    alt_text_en=asset_id,
+                )
+                self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
+                if self.firestore.is_remote_enabled():
+                    await self.firestore.upsert_document(
+                        f"sites/{site_id}/media_assets/{asset_id}",
+                        asset.model_dump(mode="json"),
+                    )
+                return asset
+        return None
+
+    async def _sync_media_assets_into_spec(
+        self, site_id: str, asset_ids: list[str]
+    ) -> None:
+        """Ensure any referenced catalog media_asset_ids are present on SiteSpec.media_catalogue."""
+        if not asset_ids:
+            return
+        spec = self.registry.specs.get(site_id)
+        if spec is None:
+            return
+        existing_ids = {a.asset_id for a in spec.media_catalogue}
+        additions: list[MediaAssetRef] = []
+        for raw_id in asset_ids:
+            aid = raw_id.strip()
+            if not aid or aid in existing_ids:
+                continue
+            resolved = await self._resolve_media_asset_ref(site_id, aid, spec=spec)
+            if resolved is not None:
+                additions.append(resolved)
+                existing_ids.add(aid)
+        if additions:
+            updated_spec = spec.model_copy(
+                update={"media_catalogue": [*spec.media_catalogue, *additions]}
+            )
+            self.registry.specs[site_id] = updated_spec
+            await self._persist_site_state(site_id)
+
     async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
         """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
         spec = await self.get_published_spec(site_id)
-        asset = next((a for a in spec.media_catalogue if a.asset_id == asset_id), None)
-        if asset is None:
-            bp = self.registry.blueprints.get(site_id)
-            if bp is not None:
-                asset = next(
-                    (a for a in self._extract_media_catalogue(bp) if a.asset_id == asset_id),
-                    None,
-                )
+        asset = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
         if asset is None:
             raise ResourceNotFoundError(
                 f"Media asset '{asset_id}' not found for site '{site_id}'."
@@ -2556,6 +3023,7 @@ class SiteService:
                 rec,
             )
         await self._sync_catalog_item_into_blueprint(site_id, item)
+        await self._sync_media_assets_into_spec(site_id, item.media_asset_ids)
         return item
 
     async def update_catalog_item(
@@ -2600,6 +3068,7 @@ class SiteService:
                 rec,
             )
         await self._sync_catalog_item_into_blueprint(site_id, item)
+        await self._sync_media_assets_into_spec(site_id, item.media_asset_ids)
         return item
 
     async def delete_catalog_item(
@@ -2858,6 +3327,10 @@ class SiteService:
             for asset_id in item.media_asset_ids:
                 ref = media_by_id.get(asset_id)
                 if ref is None:
+                    ref = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
+                    if ref is not None:
+                        media_by_id[asset_id] = ref
+                if ref is None:
                     continue
                 item_media_info.append(
                     {
@@ -2940,6 +3413,13 @@ class SiteService:
                 resolved_model = self.settings.creation_default_model
                 effort = self.settings.creation_default_effort
                 conn_id_final = None
+            if not (resolved_model or "").strip():
+                raise DomainError(
+                    "No generative model configured for catalog batch generation.",
+                    status_code=422,
+                    error_code="missing_prerequisites",
+                    details={"missing": ["MODEL_NAME"]},
+                )
             allowed_efforts = supported_efforts_for_model(
                 resolved_model, ModelTier.LOW, provider=provider.value
             )
@@ -2980,6 +3460,8 @@ class SiteService:
         updated_items: list[CatalogItem] = []
         fields_filled = 0
 
+        remote = self.firestore.is_remote_enabled()
+        catalog_writes: list[dict[str, Any]] = []
         for item, cols_for_item in items_needing_work:
             col_set = set(cols_for_item)
             updates: dict[str, Any] = {}
@@ -3032,12 +3514,17 @@ class SiteService:
             updated_items.append(updated)
             rec = self._catalog_item_to_record(updated)
             self._upsert_in_memory_collection_record(site_id, listing.collection_name, rec)
-            if self.firestore.is_remote_enabled():
-                await self.firestore.upsert_document(
-                    f"sites/{site_id}/collections/{listing.collection_name}/{updated.item_id}",
-                    rec,
+            if remote:
+                catalog_writes.append(
+                    self.firestore.build_update_write(
+                        f"sites/{site_id}/collections/{listing.collection_name}/{updated.item_id}",
+                        rec,
+                    )
                 )
             await self._sync_catalog_item_into_blueprint(site_id, updated)
+
+        if remote and catalog_writes:
+            await self.firestore.commit_writes(catalog_writes)
 
         return CatalogBatchGenerateResponse(
             site_id=site_id,
@@ -3157,14 +3644,45 @@ class SiteService:
         connection_id: str | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
+        plane: InferencePlane = InferencePlane.CONTROL_PLANE,
+        client_ip: str = "global",
     ) -> list[str]:
-        """Execute vector similarity search (find_nearest) over site RAG chunks."""
+        """Execute strict Firestore :runQuery findNearest in GCP or local cosine in emulator/memory."""
         if site_id not in self.registry.blueprints and site_id not in self.registry.specs:
             hydrated = await self._hydrate_site_from_firestore(site_id)
             if not hydrated:
                 raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
 
         bounded_k = max(1, min(top_k, 20))
+        spec = self.registry.specs.get(site_id)
+        bp = self.registry.blueprints.get(site_id)
+        effective_conn_id = (
+            connection_id
+            or (spec.web_connection_id if spec else None)
+            or (bp.web_connection_id if bp else None)
+        )
+
+        # Strict managed GCP Firestore path: server-side :runQuery findNearest without full scan
+        if self.firestore.is_production_gcp():
+            emb_resp = await self.gateway.generate_embeddings(
+                EmbeddingRequest(
+                    site_id=site_id,
+                    plane=plane,
+                    client_ip=client_ip,
+                    connection_id=effective_conn_id,
+                    texts=[query],
+                )
+            )
+            query_vector = emb_resp.vectors[0] if emb_resp.vectors else []
+            nearest = await self.firestore.find_nearest_rag_chunks(
+                site_id,
+                query_vector,
+                top_k=bounded_k,
+                section_id=section_id,
+                rag_index_id=rag_index_id,
+            )
+            return [str(chunk.get("text", "")) for chunk in nearest]
+
         chunks = self.registry.rag_chunks.get(site_id)
         if not chunks and self.firestore.is_remote_enabled():
             chunks = await self.firestore.list_documents(f"sites/{site_id}/rag_chunks")
@@ -3192,17 +3710,11 @@ class SiteService:
         if not chunks:
             return []
 
-        spec = self.registry.specs.get(site_id)
-        bp = self.registry.blueprints.get(site_id)
-        effective_conn_id = (
-            connection_id
-            or (spec.web_connection_id if spec else None)
-            or (bp.web_connection_id if bp else None)
-        )
         emb_resp = await self.gateway.generate_embeddings(
             EmbeddingRequest(
                 site_id=site_id,
-                plane=InferencePlane.CONTROL_PLANE,
+                plane=plane,
+                client_ip=client_ip,
                 connection_id=effective_conn_id,
                 texts=[query],
             )
@@ -3247,15 +3759,21 @@ class SiteService:
             if key:
                 by_key[key] = item
 
+        remote = self.firestore.is_remote_enabled()
+        writes: list[dict[str, Any]] = []
         for idx, new_item in enumerate(extracted.structured_items):
             item_id = str(new_item.get("id") or f"{source.source_id}-{idx}")
             by_key[item_id] = new_item
-            if self.firestore.is_remote_enabled():
-                await self.firestore.upsert_document(
-                    f"sites/{site_id}/collections/{target_col}/{item_id}",
-                    new_item,
+            if remote:
+                writes.append(
+                    self.firestore.build_update_write(
+                        f"sites/{site_id}/collections/{target_col}/{item_id}",
+                        new_item,
+                    )
                 )
 
+        if remote and writes:
+            await self.firestore.commit_writes(writes)
         site_cols[target_col] = list(by_key.values())
 
     async def sync_site(
@@ -4194,13 +4712,12 @@ class SiteService:
         )
         return await self.save_blueprint(normalized)
 
-    async def record_site_version(
+    def _record_in_memory_site_version(
         self,
         spec: SiteSpec,
         *,
         change_summary: str = "",
-    ) -> None:
-        """Store a SiteSpec snapshot keeping at most the latest 10 versions per site."""
+    ) -> list[int]:
         site_versions = self.registry.versions.setdefault(spec.site_id, {})
         site_summaries = self.registry.version_summaries.setdefault(spec.site_id, {})
         site_versions[spec.version] = spec
@@ -4217,23 +4734,41 @@ class SiteService:
                 site_summaries[ver_num] = summ.model_copy(update={"is_active": False})
 
         ordered_versions = sorted(site_versions.keys(), reverse=True)
+        stale_versions: list[int] = []
         for stale_ver in ordered_versions[_MAX_SITE_VERSION_SNAPSHOTS:]:
             site_versions.pop(stale_ver, None)
             site_summaries.pop(stale_ver, None)
-            if self.firestore.is_remote_enabled():
-                await self.firestore.delete_document(
-                    f"sites/{spec.site_id}/versions/v{stale_ver}"
-                )
+            stale_versions.append(stale_ver)
+        return stale_versions
 
-        if self.firestore.is_remote_enabled():
-            await self.firestore.upsert_document(
+    async def record_site_version(
+        self,
+        spec: SiteSpec,
+        *,
+        change_summary: str = "",
+    ) -> None:
+        """Store a SiteSpec snapshot keeping at most the latest 10 versions per site."""
+        stale_versions = self._record_in_memory_site_version(spec, change_summary=change_summary)
+        if not self.firestore.is_remote_enabled():
+            return
+        writes: list[dict[str, Any]] = [
+            self.firestore.build_update_write(
                 f"sites/{spec.site_id}/versions/v{spec.version}",
                 {
                     "version": spec.version,
                     "change_summary": change_summary[:500],
+                    "published_at": spec.published_at,
                     "site_spec": spec.model_dump(mode="json"),
                 },
             )
+        ]
+        for stale_ver in stale_versions:
+            writes.append(
+                self.firestore.build_delete_write(
+                    f"sites/{spec.site_id}/versions/v{stale_ver}"
+                )
+            )
+        await self.firestore.commit_writes(writes)
 
     async def list_site_versions(self, site_id: str) -> ListSiteVersionsResponse:
         """List stored SiteSpec snapshots for rollback in Mis Sitios Web."""
@@ -4306,13 +4841,10 @@ class SiteService:
             )
         )
         self.registry.specs[site_id] = restored
-        await self.record_site_version(restored, change_summary=f"Restaurada desde v{version}")
-        if self.firestore.is_remote_enabled():
-            await self._persist_site_state(site_id)
-            await self.firestore.upsert_document(
-                f"sites/{site_id}/specs/{restored.spec_id}",
-                restored.model_dump(mode="json"),
-            )
+        await self.publish_site_atomically(
+            restored,
+            change_summary=f"Restaurada desde v{version}",
+        )
         return RestoreVersionResponse(
             site_id=site_id,
             restored_from_version=version,
@@ -4536,19 +5068,11 @@ class SiteService:
         self.registry.plans[updated_bp.blueprint_id] = updated_bp
         self.registry.blueprints[updated_bp.site_id] = updated_bp
         self.registry.specs[updated_bp.site_id] = updated_spec
-        await self.record_site_version(
-            updated_spec, change_summary="Actualización de configuración sin IA (0 tokens)"
+        await self.publish_site_atomically(
+            updated_spec,
+            change_summary="Actualización de configuración sin IA (0 tokens)",
+            blueprint=updated_bp,
         )
-        if self.firestore.is_remote_enabled():
-            await self.firestore.upsert_document(
-                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
-                updated_bp.model_dump(mode="json"),
-            )
-            await self._persist_site_state(updated_bp.site_id)
-            await self.firestore.upsert_document(
-                f"sites/{updated_bp.site_id}/specs/{updated_spec.spec_id}",
-                updated_spec.model_dump(mode="json"),
-            )
 
         return ApplyConfigNoAiResponse(
             blueprint=updated_bp,
@@ -4557,13 +5081,53 @@ class SiteService:
             version=next_version,
         )
 
-    async def save_run_record(self, run: HarnessRunRecord) -> HarnessRunRecord:
-        """Persist a HarnessRunRecord checkpoint in memory and Firestore."""
+    async def save_run_record(
+        self,
+        run: HarnessRunRecord,
+        *,
+        update_mask: list[str] | None = None,
+    ) -> HarnessRunRecord:
+        """Persist a HarnessRunRecord checkpoint in memory and Firestore with TTL & cancel guard."""
+        if run.status != HarnessRunStatus.CANCELLED:
+            existing_local = self.registry.runs.get(run.run_id)
+            if existing_local is not None and existing_local.status == HarnessRunStatus.CANCELLED:
+                return existing_local
+            if self.firestore.is_remote_enabled():
+                remote_doc = await self.firestore.get_document(
+                    f"{_ADMIN_RUNS_COLLECTION}/{run.run_id}"
+                )
+                if (
+                    isinstance(remote_doc, dict)
+                    and remote_doc.get("status") == HarnessRunStatus.CANCELLED.value
+                ):
+                    try:
+                        cancelled_run = HarnessRunRecord.model_validate(remote_doc)
+                    except ValidationError:
+                        cancelled_run = run.model_copy(
+                            update={
+                                "status": HarnessRunStatus.CANCELLED,
+                                "error_message": str(
+                                    remote_doc.get("error_message")
+                                    or "Ejecución cancelada por el usuario."
+                                ),
+                            }
+                        )
+                    self.registry.runs[run.run_id] = cancelled_run
+                    return cancelled_run
+
         self.registry.runs[run.run_id] = run
         if self.firestore.is_remote_enabled():
+            doc_payload: dict[str, Any] = {
+                **run.model_dump(mode="json"),
+                "expire_at": datetime.now(UTC) + timedelta(days=30),
+            }
+            effective_mask: list[str] | None = None
+            if update_mask:
+                effective_mask = list(dict.fromkeys([*update_mask, "expire_at"]))
             await self.firestore.upsert_document(
                 f"{_ADMIN_RUNS_COLLECTION}/{run.run_id}",
-                run.model_dump(mode="json"),
+                doc_payload,
+                update_mask=effective_mask,
             )
         return run
 
@@ -4620,6 +5184,8 @@ class RAGService:
         connection_id: str | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
+        plane: InferencePlane = InferencePlane.CONTROL_PLANE,
+        client_ip: str = "global",
     ) -> list[str]:
         """Run similarity search over indexed site context chunks."""
         return await self._site_service.query_site_rag(
@@ -4629,6 +5195,8 @@ class RAGService:
             connection_id=connection_id,
             section_id=section_id,
             rag_index_id=rag_index_id,
+            plane=plane,
+            client_ip=client_ip,
         )
 
 

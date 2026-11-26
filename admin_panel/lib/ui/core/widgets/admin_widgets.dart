@@ -766,3 +766,96 @@ class AdminDangerIconButton extends StatelessWidget {
     );
   }
 }
+
+/// Controller for secret inputs that renders bullets (`\u2022`) in a normal
+/// `<input type="text">` instead of `obscureText: true` (`<input type="password">`)
+/// so browsers never prompt to save API keys or bot tokens as login passwords.
+class MaskedSecretController extends TextEditingController {
+  MaskedSecretController({super.text});
+
+  bool _obscured = true;
+
+  bool get isObscured => _obscured;
+
+  void toggleObscured() {
+    _obscured = !_obscured;
+    notifyListeners();
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    if (!_obscured || value.text.isEmpty) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    return TextSpan(
+      style: style,
+      text: '\u2022' * value.text.length,
+    );
+  }
+}
+
+/// Secret input field using [MaskedSecretController] with `obscureText: false`
+/// and `autofillHints: null` to avoid browser password-manager popups on Web.
+class AdminSecretTextField extends StatelessWidget {
+  const AdminSecretTextField({
+    super.key,
+    this.fieldKey,
+    required this.controller,
+    required this.labelText,
+    this.hintText,
+    this.helperText,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final Key? fieldKey;
+  final MaskedSecretController controller;
+  final String labelText;
+  final String? hintText;
+  final String? helperText;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (BuildContext context, _) {
+        final bool obscured = controller.isObscured;
+        return TextField(
+          key: fieldKey,
+          controller: controller,
+          obscureText: false,
+          autocorrect: false,
+          enableSuggestions: false,
+          autofillHints: null,
+          onChanged: onChanged,
+          onSubmitted: onSubmitted,
+          decoration: InputDecoration(
+            labelText: labelText,
+            hintText: hintText,
+            helperText: helperText,
+            suffixIcon: IconButton(
+              tooltip: obscured ? 'Mostrar secreto' : 'Ocultar secreto',
+              onPressed: controller.toggleObscured,
+              icon: Icon(
+                obscured
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                size: 18,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

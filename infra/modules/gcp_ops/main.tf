@@ -1,7 +1,52 @@
+data "google_project" "current" {
+  project_id = var.project_id
+}
+
 resource "google_pubsub_topic" "alerts" {
   project = var.project_id
   name    = "${var.project_prefix}-budget-and-ops-alerts"
   labels  = var.labels
+}
+
+resource "google_pubsub_topic_iam_member" "monitoring_publisher" {
+  project    = var.project_id
+  topic      = google_pubsub_topic.alerts.name
+  role       = "roles/pubsub.publisher"
+  member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+  depends_on = [google_monitoring_notification_channel.pubsub_alerts]
+}
+
+resource "google_service_account_iam_member" "pubsub_push_oidc_token_creator" {
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${var.scheduler_sa_email}"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+  depends_on         = [google_pubsub_topic.alerts]
+}
+
+resource "google_pubsub_subscription" "alerts_to_backend_telegram" {
+  project = var.project_id
+  name    = "${var.project_prefix}-alerts-to-telegram-push"
+  topic   = google_pubsub_topic.alerts.id
+  labels  = var.labels
+
+  ack_deadline_seconds       = 30
+  message_retention_duration = "604800s"
+
+  push_config {
+    push_endpoint = "${var.backend_url}/api/v1/admin/ops/monitoring-alert"
+
+    oidc_token {
+      service_account_email = var.scheduler_sa_email
+      audience              = var.backend_url
+    }
+  }
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
+  depends_on = [google_service_account_iam_member.pubsub_push_oidc_token_creator]
 }
 
 resource "google_cloud_scheduler_job" "sync_dispatcher" {
@@ -40,14 +85,13 @@ resource "google_logging_metric" "backend_http_500" {
   }
 }
 
-resource "google_monitoring_notification_channel" "telegram_webhook" {
-  count        = var.telegram_webhook_url != "" ? 1 : 0
+resource "google_monitoring_notification_channel" "pubsub_alerts" {
   project      = var.project_id
-  display_name = "Telegram Ops & Chaos Webhook"
-  type         = "webhook_tokenauth"
+  display_name = "Pub/Sub Ops & Billing Alerts -> Telegram"
+  type         = "pubsub"
 
   labels = {
-    url = var.telegram_webhook_url
+    topic = google_pubsub_topic.alerts.id
   }
 }
 
@@ -61,9 +105,9 @@ resource "google_monitoring_alert_policy" "backend_500_alert" {
     display_name = "Cloud Run Backend 5xx spike"
     condition_threshold {
       filter          = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.backend_http_500.name}\" AND resource.type=\"cloud_run_revision\""
-      duration        = "0s"
+      duration        = var.alert_5xx_duration
       comparison      = "COMPARISON_GT"
-      threshold_value = 0
+      threshold_value = var.alert_5xx_threshold
 
       aggregations {
         alignment_period   = "60s"
@@ -72,7 +116,7 @@ resource "google_monitoring_alert_policy" "backend_500_alert" {
     }
   }
 
-  notification_channels = var.telegram_webhook_url != "" ? [google_monitoring_notification_channel.telegram_webhook[0].id] : []
+  notification_channels = [google_monitoring_notification_channel.pubsub_alerts.id]
 
   alert_strategy {
     auto_close = "1800s"

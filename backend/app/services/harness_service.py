@@ -104,10 +104,7 @@ from app.services.secret_vault_service import (
     ResolvedConnectionCredentials,
     SecretVaultService,
 )
-from app.services.site_service import (
-    _ADMIN_PLANS_COLLECTION,
-    SiteService,
-)
+from app.services.site_service import SiteService
 from app.services.telegram_service import TelegramNotifier
 
 logger = logging.getLogger(__name__)
@@ -154,12 +151,12 @@ class _HarnessRunContext:
 
     # Resolved connections & providers
     creation_provider: GenerativeProvider = GenerativeProvider.GEMINI_AI_STUDIO
-    creation_model: str = "gemini-2.5-pro"
+    creation_model: str = ""
     creation_effort: ReasoningEffort | None = ReasoningEffort.HIGH
     creation_conn: ResolvedConnectionCredentials | None = None
 
     web_provider: GenerativeProvider = GenerativeProvider.GEMINI_AI_STUDIO
-    web_model: str = "gemini-2.5-flash"
+    web_model: str = ""
     web_effort: ReasoningEffort | None = ReasoningEffort.MEDIUM
     web_conn: ResolvedConnectionCredentials | None = None
 
@@ -407,7 +404,10 @@ class HarnessService:
                     "finished_at": datetime.now(UTC),
                 }
             )
-            await self.site_service.save_run_record(updated)
+            await self.site_service.save_run_record(
+                updated,
+                update_mask=["status", "error_message", "updated_at", "finished_at", "expire_at"],
+            )
             bp = self.site_service.registry.plans.get(record.blueprint_id)
             if bp is not None:
                 await self.site_service.save_draft(
@@ -479,11 +479,24 @@ class HarnessService:
             await ctx.queue.put(event)
             return event
 
+    async def _is_remotely_cancelled(self, run_id: str) -> bool:
+        if not self.site_service.firestore.is_remote_enabled():
+            return False
+        try:
+            doc = await self.site_service.firestore.get_document(f"_admin_runs/{run_id}")
+        except DomainError:
+            return False
+        return isinstance(doc, dict) and doc.get("status") == HarnessRunStatus.CANCELLED.value
+
     async def _check_control_signals(self, ctx: _HarnessRunContext) -> None:
         if ctx.run.run_id in self._cancelled_runs:
             raise _HarnessCancelled("Ejecución cancelada por el usuario.")
         stored = self.site_service.registry.runs.get(ctx.run.run_id)
         if stored is not None and stored.status == HarnessRunStatus.CANCELLED:
+            self._cancelled_runs.add(ctx.run.run_id)
+            raise _HarnessCancelled("Ejecución cancelada por el usuario.")
+        if await self._is_remotely_cancelled(ctx.run.run_id):
+            self._cancelled_runs.add(ctx.run.run_id)
             raise _HarnessCancelled("Ejecución cancelada por el usuario.")
         if ctx.is_disconnected is not None and await ctx.is_disconnected():
             raise _HarnessInterrupted("Cliente SSE desconectado durante la ejecución.")
@@ -676,11 +689,13 @@ class HarnessService:
                     )
                 except TimeoutError:
                     if is_disconnected is not None and await is_disconnected():
-                        self._cancelled_runs.add(run_id)
-                        await self._mark_interrupted(ctx)
                         worker_task.cancel()
                         break
-                    if run_id in self._cancelled_runs:
+                    if (
+                        run_id in self._cancelled_runs
+                        or await self._is_remotely_cancelled(run_id)
+                    ):
+                        self._cancelled_runs.add(run_id)
                         worker_task.cancel()
                         break
                     async with ctx.emit_lock:
@@ -698,12 +713,11 @@ class HarnessService:
                 if item is None:
                     break
                 yield self._format_sse(item)
-
+        finally:
             if not worker_task.done():
                 worker_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await worker_task
-        finally:
             self._cancelled_runs.discard(run_id)
 
     async def _mark_interrupted(self, ctx: _HarnessRunContext) -> None:
@@ -813,7 +827,32 @@ class HarnessService:
         except _HarnessInterrupted:
             await self._mark_interrupted(ctx)
         except asyncio.CancelledError:
-            await self._mark_interrupted(ctx)
+            if (
+                ctx.run.run_id in self._cancelled_runs
+                or await self._is_remotely_cancelled(ctx.run.run_id)
+            ):
+                ctx.run = ctx.run.model_copy(
+                    update={
+                        "status": HarnessRunStatus.CANCELLED,
+                        "error_message": "Ejecución cancelada por el usuario.",
+                        "resumable_from_step": max(1, ctx.run.last_completed_step + 1),
+                        "updated_at": datetime.now(UTC),
+                        "finished_at": datetime.now(UTC),
+                    }
+                )
+                await self.site_service.save_run_record(
+                    ctx.run,
+                    update_mask=[
+                        "status",
+                        "error_message",
+                        "resumable_from_step",
+                        "updated_at",
+                        "finished_at",
+                        "expire_at",
+                    ],
+                )
+            else:
+                await self._mark_interrupted(ctx)
         except Exception as exc:
             logger.exception(
                 "Harness run %s failed at step %s: %s",
@@ -1018,8 +1057,12 @@ class HarnessService:
             )
             ctx.creation_effort = self.settings.creation_default_effort
             creation_ok, creation_miss = check_generative_provider_ready(
-                self.settings, ctx.creation_provider
+                self.settings, ctx.creation_provider, vault_service=self.vault_service
             )
+            if not ctx.creation_model.strip():
+                creation_ok = False
+                if "MODEL_NAME" not in creation_miss:
+                    creation_miss.append("MODEL_NAME")
         allowed_c = supported_efforts_for_model(
             ctx.creation_model, ModelTier.HIGH, provider=ctx.creation_provider.value
         )
@@ -1052,7 +1095,13 @@ class HarnessService:
                 )
             )
             ctx.web_effort = self.settings.rag_default_effort
-            web_ok, web_miss = check_generative_provider_ready(self.settings, ctx.web_provider)
+            web_ok, web_miss = check_generative_provider_ready(
+                self.settings, ctx.web_provider, vault_service=self.vault_service
+            )
+            if not ctx.web_model.strip():
+                web_ok = False
+                if "MODEL_NAME" not in web_miss:
+                    web_miss.append("MODEL_NAME")
 
         dec_conn = self._resolve_optional_connection(
             bp.decision_connection_id, ConnectionRole.DECISION
@@ -1077,7 +1126,7 @@ class HarnessService:
                 or self.gateway.decision_gateway.default_model_for(ctx.decision_provider)
             )
             dec_ok, dec_miss = check_decision_provider_ready(
-                self.settings, ctx.decision_provider
+                self.settings, ctx.decision_provider, vault_service=self.vault_service
             )
 
         return creation_ok, creation_miss, web_ok, web_miss, dec_ok, dec_miss
@@ -1662,11 +1711,13 @@ class HarnessService:
                 for idx, man in enumerate(cfg.manual_items):
                     media_url = ""
                     media_type = ""
+                    media_asset_ids: list[str] = []
                     if man.media_ref is not None:
                         ref = _source_to_media_ref(man.media_ref, site_id=bp.site_id)
                         media_seen[ref.asset_id] = ref
                         media_url = ref.cdn_url
                         media_type = ref.mime_type
+                        media_asset_ids = [ref.asset_id]
                     items.append(
                         {
                             "id": _slugify_id(man.item_id, f"manual-{idx + 1}"),
@@ -1674,6 +1725,7 @@ class HarnessService:
                             "title": man.title,
                             "summary": man.description,
                             "tags": list(man.tags),
+                            "media_asset_ids": media_asset_ids,
                             "media_url": media_url,
                             "media_type": media_type,
                             "link_url": man.link_url or "",
@@ -1736,6 +1788,17 @@ class HarnessService:
                             if isinstance(tags_raw, list)
                             else []
                         )
+                        raw_media_url = str(entry.get("media_url") or "").strip()
+                        matched_asset_ids: list[str] = []
+                        if raw_media_url:
+                            for aid, mref in media_seen.items():
+                                if (
+                                    raw_media_url == aid
+                                    or raw_media_url == mref.cdn_url
+                                    or raw_media_url.endswith(f"/media/{aid}")
+                                ):
+                                    matched_asset_ids.append(aid)
+                                    break
                         items.append(
                             {
                                 "id": _slugify_id(str(entry.get("id") or f"item-{idx + 1}"), f"item-{idx + 1}"),
@@ -1743,7 +1806,8 @@ class HarnessService:
                                 "title": title[:200],
                                 "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
                                 "tags": tags,
-                                "media_url": str(entry.get("media_url") or ""),
+                                "media_asset_ids": matched_asset_ids,
+                                "media_url": raw_media_url,
                                 "media_type": str(entry.get("media_type") or ""),
                                 "link_url": str(entry.get("link_url") or ""),
                             }
@@ -1758,6 +1822,7 @@ class HarnessService:
                                 "title": ref.alt_text_es or ref.asset_id,
                                 "summary": sec.instructions or bp.site_title,
                                 "tags": ["media"],
+                                "media_asset_ids": [ref.asset_id],
                                 "media_url": ref.cdn_url,
                                 "media_type": ref.mime_type,
                                 "link_url": "",
@@ -2431,26 +2496,12 @@ class HarnessService:
         self.site_service.registry.plans[updated_bp.blueprint_id] = updated_bp
         self.site_service.registry.blueprints[updated_bp.site_id] = updated_bp
         self.site_service.registry.specs[updated_bp.site_id] = spec
-        await self.site_service.record_site_version(
+        await self.site_service.publish_site_atomically(
             spec,
             change_summary="Generación y publicación con Harness Agéntico v3",
+            blueprint=updated_bp,
+            collection_schemas=ctx.collections,
         )
-
-        if self.site_service.firestore.is_remote_enabled():
-            await self.site_service.firestore.upsert_document(
-                f"{_ADMIN_PLANS_COLLECTION}/{updated_bp.blueprint_id}",
-                updated_bp.model_dump(mode="json"),
-            )
-            await self.site_service._persist_site_state(bp.site_id)
-            await self.site_service.firestore.upsert_document(
-                f"sites/{bp.site_id}/specs/{spec.spec_id}",
-                spec.model_dump(mode="json"),
-            )
-            for col in ctx.collections:
-                await self.site_service.firestore.upsert_document(
-                    f"sites/{bp.site_id}/collection_schemas/{col.collection_name}",
-                    col.model_dump(mode="json"),
-                )
 
         if self.telegram is not None:
             await self.telegram.notify_site_built(spec)

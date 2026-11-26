@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.blueprint import (
     CatalogItem,
@@ -36,7 +36,6 @@ from app.schemas.common import (
 )
 from app.schemas.inference import (
     DecisionAnswerResult,
-    DecisionQuestionSpec,
     GlobalDecisionScore,
     validate_model_and_effort,
 )
@@ -641,7 +640,6 @@ class VisitorAIActionRequest(StrictBaseModel):
     comparison_input_text: str | None = Field(default=None, max_length=100000)
     structured_inputs: dict[str, Any] = Field(default_factory=dict)
     comparison_structured_inputs: dict[str, Any] = Field(default_factory=dict)
-    decision_questions: list[DecisionQuestionSpec] | None = Field(default=None)
     filters: dict[str, str] = Field(default_factory=dict)
 
 
@@ -901,4 +899,34 @@ class HarnessSkillDescriptor(StrictBaseModel):
     title: str
     version: str
     description: str
+
+
+class PubSubPushMessage(BaseModel):
+    """Cloud Pub/Sub push message payload."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    data: str = ""
+    messageId: str | None = None
+    publishTime: str | None = None
+    attributes: dict[str, str] = Field(default_factory=dict)
+
+
+class PubSubPushEnvelope(BaseModel):
+    """Cloud Pub/Sub push HTTP request envelope."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    message: PubSubPushMessage
+    subscription: str | None = None
+
+
+class MonitoringAlertAckResponse(StrictBaseModel):
+    """Acknowledgement payload returned after translating a Pub/Sub ops/budget alert."""
+
+    accepted: bool = True
+    alert_kind: str
+    delivered_to_telegram: bool
+    summary: str
+
 

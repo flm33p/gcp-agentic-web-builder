@@ -104,6 +104,8 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
         require_oidc_auth=True,
         admin_allowed_emails=admin_email,
         gemini_api_key="scheduler-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
         scheduler_service_account_email=scheduler_email,
         scheduler_oidc_audience=backend_url,
         google_oidc_certs_url="https://jwks.test/certs",
@@ -225,7 +227,11 @@ def test_scheduler_google_oidc_token_allowed_only_on_sync() -> None:
 @pytest.mark.asyncio
 async def test_site_service_build_and_state_succeed_without_cloudflare_credentials() -> None:
     """build_site and update_site_state work for hybrid_load_balanced without Cloudflare credentials."""
-    settings = Settings(gemini_api_key="hybrid-gemini-key")
+    settings = Settings(
+        gemini_api_key="hybrid-gemini-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
+    )
     registry = InMemorySiteRegistry()
     gateway = DualInferenceGateway(settings)
     install_fake_creation_llm(gateway)
@@ -296,6 +302,9 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
                 "fields": body.get("fields", {}),
             }
             return httpx.Response(200, json=docs[rel_path])
+        if request.method == "DELETE":
+            docs.pop(rel_path, None)
+            return httpx.Response(200, json={})
         if request.method == "GET":
             if rel_path in docs:
                 return httpx.Response(200, json=docs[rel_path])
@@ -363,9 +372,14 @@ async def test_secret_vault_hydrates_secrets_and_skips_deleted_or_expired() -> N
         assert cold_settings.cloudflare_api_token is None
 
         hydrated_resp = await vault2.get_admin_settings()
-        assert cold_settings.cloudflare_api_token == "cf-live-secret-9999"
-        assert cold_settings.github_token is None
-        assert cold_settings.jev_api_key is None
+        assert cold_settings.cloudflare_api_token is None
+        assert (
+            vault2.get_secret_value(SecretProviderKey.CLOUDFLARE_API_TOKEN)
+            == "cf-live-secret-9999"
+        )
+        assert vault2.get_secret_value(SecretProviderKey.GITHUB_TOKEN) is None
+        assert vault2.get_secret_value(SecretProviderKey.JEV_API_KEY) is None
+        assert "_admin_vault/github_token" not in docs
         assert hydrated_resp.settings.data_plane_rate_limit_per_min == 75
         assert hydrated_resp.settings.demo_panel_isolated_network is True
         assert from_firestore_fields(docs["_admin_vault/cloudflare_api_token"]["fields"])[

@@ -1,5 +1,9 @@
 """FastAPI application entrypoint with shared services and FastMCP SSE server."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -9,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.mcp.server import create_mcp_asgi_app, create_mcp_server
+from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.gcp_auth import GoogleOidcTokenVerifier
 from app.services.harness_service import HarnessService
 from app.services.ingestion_service import IngestionService
@@ -25,10 +30,49 @@ from app.services.site_service import (
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 
+_DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application with OpenAPI 3.1.0 and FastMCP SSE."""
     resolved_settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        shared_client = _DEFAULT_HTTPX_ASYNC_CLIENT(
+            limits=httpx.Limits(
+                max_connections=100,
+                max_keepalive_connections=20,
+                keepalive_expiry=30.0,
+            ),
+            timeout=httpx.Timeout(
+                resolved_settings.request_timeout_seconds,
+                connect=15.0,
+            ),
+            trust_env=False,
+        )
+        application.state.shared_http_client = shared_client
+        application.state.firestore_repository.set_shared_http_client(shared_client)
+        application.state.media_service.set_shared_http_client(shared_client)
+        application.state.telegram_notifier.set_shared_http_client(shared_client)
+        application.state.dual_gateway.set_shared_http_client(shared_client)
+        application.state.ingestion_service.set_shared_http_client(shared_client)
+        application.state.endpoint_catalog_service.set_shared_http_client(shared_client)
+        if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
+            application.state.oidc_verifier.set_shared_http_client(shared_client)
+        try:
+            yield
+        finally:
+            application.state.firestore_repository.set_shared_http_client(None)
+            application.state.media_service.set_shared_http_client(None)
+            application.state.telegram_notifier.set_shared_http_client(None)
+            application.state.dual_gateway.set_shared_http_client(None)
+            application.state.ingestion_service.set_shared_http_client(None)
+            application.state.endpoint_catalog_service.set_shared_http_client(None)
+            if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
+                application.state.oidc_verifier.set_shared_http_client(None)
+            application.state.shared_http_client = None
+            await shared_client.aclose()
 
     application = FastAPI(
         title="AI Web & Portfolio Engine API",
@@ -39,16 +83,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Gemini / Vertex AI / Ollama / BYOK) for AI Web & Portfolio Engine."
         ),
         license_info={"name": "MIT"},
+        lifespan=lifespan,
     )
     application.openapi_version = "3.1.0"
 
     site_registry = InMemorySiteRegistry()
-    telegram_notifier = TelegramNotifier(resolved_settings)
     firestore_repository = FirestoreRepository(resolved_settings)
     media_service = MediaService(resolved_settings)
     secret_vault_service = SecretVaultService(
         settings=resolved_settings,
         firestore=firestore_repository,
+    )
+    telegram_notifier = TelegramNotifier(
+        resolved_settings,
+        vault_service=secret_vault_service,
     )
     dual_gateway = DualInferenceGateway(
         resolved_settings,
@@ -61,7 +109,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         vault_service=secret_vault_service,
     )
     secret_vault_service.style_service = style_service
-    ingestion_service = IngestionService(resolved_settings)
+    ingestion_service = IngestionService(
+        resolved_settings,
+        vault_service=secret_vault_service,
+    )
+    endpoint_catalog_service = EndpointCatalogService(
+        resolved_settings,
+        vault_service=secret_vault_service,
+    )
     site_service = SiteService(
         settings=resolved_settings,
         registry=site_registry,
@@ -99,12 +154,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     application.state.settings = resolved_settings
+    application.state.shared_http_client = None
     application.state.dual_gateway = dual_gateway
     application.state.site_registry = site_registry
     application.state.telegram_notifier = telegram_notifier
     application.state.firestore_repository = firestore_repository
     application.state.secret_vault_service = secret_vault_service
     application.state.ingestion_service = ingestion_service
+    application.state.endpoint_catalog_service = endpoint_catalog_service
     application.state.style_service = style_service
     application.state.site_service = site_service
     application.state.rag_service = rag_service
@@ -117,7 +174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=resolved_settings.allowed_cors_origins_list,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

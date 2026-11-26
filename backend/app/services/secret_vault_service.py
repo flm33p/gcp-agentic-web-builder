@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -66,14 +68,6 @@ SECRET_LABELS: dict[SecretProviderKey, str] = {
     SecretProviderKey.TELEGRAM_BOT_TOKEN: "Telegram Bot Token (Auditoría & Alertas)",
     SecretProviderKey.TELEGRAM_CHAT_ID: "Telegram Chat ID",
 }
-
-
-def secret_fingerprint(raw: str | None) -> str:
-    """Return a 12-hex-char SHA-256 fingerprint for audit verification without plaintext exposure."""
-    if not raw or not raw.strip():
-        return ""
-    digest = hashlib.sha256(raw.strip().encode("utf-8")).hexdigest()
-    return f"sha256:{digest[:12]}"
 
 
 @dataclass
@@ -143,7 +137,9 @@ class SecretVaultService:
         self._aes_key = self._derive_aes256_key(settings)
         self._entries: dict[SecretProviderKey, _EncryptedSecretEntry] = {}
         self._connections: dict[str, _EncryptedConnectionEntry] = {}
-        self._hydrated_from_firestore: bool = False
+        self._revoked_runtime_keys: set[SecretProviderKey] = set()
+        self._hydration_ttl_seconds: float = 60.0
+        self._last_hydrated_mono: float | None = None
         self._admin_payload = AdminSettingsPayload(
             default_secret_storage=SecretStorageTarget.FIRESTORE_AES256_GCM,
             use_vertex_ai=settings.use_vertex_ai,
@@ -151,6 +147,17 @@ class SecretVaultService:
         )
         self._updated_at = datetime.now(UTC)
         self._seed_from_initial_settings()
+
+    def _fingerprint(self, raw: str | None) -> str:
+        """Compute keyed HMAC-SHA256 fingerprint so leaked digests resist offline brute-force."""
+        if not raw or not raw.strip():
+            return ""
+        digest = hmac.new(
+            self._aes_key,
+            raw.strip().encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return f"hmac-sha256:{digest[:12]}"
 
     @staticmethod
     def _derive_aes256_key(settings: Settings) -> bytes:
@@ -199,17 +206,11 @@ class SecretVaultService:
                     secret_key=key,
                     ciphertext_b64=ct_b64,
                     nonce_b64=nonce_b64,
-                    fingerprint_sha256=secret_fingerprint(cleaned),
+                    fingerprint_sha256=self._fingerprint(cleaned),
                     storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                     updated_at=now,
                     expires_at=None,
                 )
-
-    def _apply_secret_to_runtime_settings(
-        self, secret_key: SecretProviderKey, value: str | None
-    ) -> None:
-        """Update in-memory Settings singleton so Services pick up live integration changes."""
-        setattr(self.settings, secret_key.value, value)
 
     def _apply_payload_to_runtime_settings(self, payload: AdminSettingsPayload) -> None:
         """Sync non-secret technical presets into the live Settings instance when explicitly set."""
@@ -261,6 +262,8 @@ class SecretVaultService:
 
     @staticmethod
     def _parse_utc_iso(raw_val: Any) -> datetime | None:
+        if isinstance(raw_val, datetime):
+            return raw_val if raw_val.tzinfo is not None else raw_val.replace(tzinfo=UTC)
         if not isinstance(raw_val, str) or not raw_val.strip():
             return None
         try:
@@ -269,13 +272,25 @@ class SecretVaultService:
         except ValueError:
             return None
 
+    def has_fresh_hydration(self) -> bool:
+        """Return True when remote hydration is unnecessary or within the 60s TTL window."""
+        if not self.firestore.is_remote_enabled():
+            return True
+        if self._last_hydrated_mono is None:
+            return False
+        return (time.monotonic() - self._last_hydrated_mono) < self._hydration_ttl_seconds
+
     async def ensure_hydrated(self, *, force: bool = False) -> None:
-        """Hydrate admin settings, vault secrets, and encrypted connections from Firestore."""
+        """Hydrate admin settings, vault secrets, and encrypted connections with a 60s TTL."""
         if not self.firestore.is_remote_enabled():
             return
-        if self._hydrated_from_firestore and not force:
+        now_mono = time.monotonic()
+        if (
+            not force
+            and self._last_hydrated_mono is not None
+            and (now_mono - self._last_hydrated_mono) < self._hydration_ttl_seconds
+        ):
             return
-        self._hydrated_from_firestore = True
 
         cfg_doc = await self.firestore.get_document(_FIRESTORE_CONFIG_DOC)
         if isinstance(cfg_doc, dict) and isinstance(cfg_doc.get("settings"), dict):
@@ -300,11 +315,13 @@ class SecretVaultService:
 
             if doc.get("deleted"):
                 self._entries.pop(key, None)
-                self._apply_secret_to_runtime_settings(key, None)
+                self._revoked_runtime_keys.add(key)
                 continue
 
-            expires_at = self._parse_utc_iso(doc.get("expires_at"))
+            expires_at = self._parse_utc_iso(doc.get("expires_at") or doc.get("expire_at"))
             if expires_at is not None and expires_at <= now:
+                self._entries.pop(key, None)
+                self._revoked_runtime_keys.add(key)
                 continue
 
             ciphertext_b64 = str(doc.get("ciphertext_b64") or "").strip()
@@ -318,18 +335,18 @@ class SecretVaultService:
                 continue
 
             updated_at = self._parse_utc_iso(doc.get("updated_at")) or now
+            self._revoked_runtime_keys.discard(key)
             self._entries[key] = _EncryptedSecretEntry(
                 secret_key=key,
                 ciphertext_b64=ciphertext_b64,
                 nonce_b64=nonce_b64,
                 fingerprint_sha256=str(
-                    doc.get("fingerprint_sha256") or secret_fingerprint(plaintext)
+                    doc.get("fingerprint_sha256") or self._fingerprint(plaintext)
                 ),
                 storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
                 updated_at=updated_at,
                 expires_at=expires_at,
             )
-            self._apply_secret_to_runtime_settings(key, plaintext)
 
         conn_docs = await self.firestore.list_documents(_FIRESTORE_CONNECTIONS_COLLECTION)
         for doc in conn_docs:
@@ -341,8 +358,9 @@ class SecretVaultService:
             if doc.get("deleted"):
                 self._connections.pop(cid, None)
                 continue
-            expires_at = self._parse_utc_iso(doc.get("expires_at"))
+            expires_at = self._parse_utc_iso(doc.get("expires_at") or doc.get("expire_at"))
             if expires_at is not None and expires_at <= now:
+                self._connections.pop(cid, None)
                 continue
             try:
                 role = ConnectionRole(str(doc.get("role") or "").strip())
@@ -401,11 +419,22 @@ class SecretVaultService:
                 expires_at=expires_at,
             )
 
+        self._last_hydrated_mono = time.monotonic()
+
+    async def _delete_secret_record(self, secret_key: SecretProviderKey) -> None:
+        self._entries.pop(secret_key, None)
+        self._revoked_runtime_keys.add(secret_key)
+        self._updated_at = datetime.now(UTC)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.delete_document(
+                f"{_FIRESTORE_VAULT_COLLECTION}/{secret_key.value}"
+            )
+
     async def purge_expired_secrets(
         self, *, now: datetime | None = None
     ) -> list[SecretProviderKey]:
         """Automatically purge any API key or connection whose `expires_at` timestamp has passed."""
-        await self.ensure_hydrated(force=True)
+        await self.ensure_hydrated()
         current = now or datetime.now(UTC)
         purged: list[SecretProviderKey] = []
         for key, entry in list(self._entries.items()):
@@ -417,7 +446,7 @@ class SecretVaultService:
                 )
                 if exp <= current:
                     purged.append(key)
-                    await self.delete_secret(key)
+                    await self._delete_secret_record(key)
                     logger.info(
                         "Purged expired secret '%s' (expired at %s)",
                         key.value,
@@ -444,119 +473,118 @@ class SecretVaultService:
         self._connections.pop(connection_id, None)
         self._updated_at = datetime.now(UTC)
         if self.firestore.is_remote_enabled():
-            await self.firestore.upsert_document(
-                f"{_FIRESTORE_CONNECTIONS_COLLECTION}/{connection_id}",
-                {
-                    "connection_id": connection_id,
-                    "deleted": True,
-                    "updated_at": self._updated_at.isoformat(),
-                },
+            await self.firestore.delete_document(
+                f"{_FIRESTORE_CONNECTIONS_COLLECTION}/{connection_id}"
             )
 
-    async def upsert_secret(
-        self, body: UpsertSecretRequest
-    ) -> AdminSettingsResponse:
-        """Encrypt and store an API key in Firestore AES-256-GCM with optional expiration."""
-        await self.purge_expired_secrets()
+    async def _store_secret_entry(
+        self,
+        body: UpsertSecretRequest,
+        *,
+        now: datetime,
+    ) -> bool:
+        """Persist one encrypted secret entry; returns False when already expired and deleted."""
         cleaned = body.secret_value.strip()
-        now = datetime.now(UTC)
         expires_at = body.expires_at
         if expires_at is not None and expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=UTC)
 
         if expires_at is not None and expires_at <= now:
-            await self.delete_secret(body.secret_key)
-            return await self.get_admin_settings(already_purged=[body.secret_key])
+            await self._delete_secret_record(body.secret_key)
+            return False
 
         ct_b64, nonce_b64 = self._encrypt(cleaned, body.secret_key.value)
         entry = _EncryptedSecretEntry(
             secret_key=body.secret_key,
             ciphertext_b64=ct_b64,
             nonce_b64=nonce_b64,
-            fingerprint_sha256=secret_fingerprint(cleaned),
+            fingerprint_sha256=self._fingerprint(cleaned),
             storage_target=SecretStorageTarget.FIRESTORE_AES256_GCM,
             updated_at=now,
             expires_at=expires_at,
         )
         self._entries[body.secret_key] = entry
-        self._apply_secret_to_runtime_settings(body.secret_key, cleaned)
+        self._revoked_runtime_keys.discard(body.secret_key)
         self._updated_at = now
 
-        encrypted_record = {
-            "secret_key": entry.secret_key.value,
-            "ciphertext_b64": entry.ciphertext_b64,
-            "nonce_b64": entry.nonce_b64,
-            "fingerprint_sha256": entry.fingerprint_sha256,
-            "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
-            "updated_at": entry.updated_at.isoformat(),
-            "expires_at": entry.expires_at.isoformat() if entry.expires_at else None,
-        }
-
         if self.firestore.is_remote_enabled():
+            encrypted_record = {
+                "secret_key": entry.secret_key.value,
+                "ciphertext_b64": entry.ciphertext_b64,
+                "nonce_b64": entry.nonce_b64,
+                "fingerprint_sha256": entry.fingerprint_sha256,
+                "storage_target": SecretStorageTarget.FIRESTORE_AES256_GCM.value,
+                "updated_at": entry.updated_at,
+                "expires_at": entry.expires_at,
+                "expire_at": entry.expires_at,
+            }
             await self.firestore.upsert_document(
                 f"{_FIRESTORE_VAULT_COLLECTION}/{body.secret_key.value}",
                 encrypted_record,
             )
+        return True
 
-        return await self.get_admin_settings()
+    async def upsert_secret(
+        self, body: UpsertSecretRequest
+    ) -> AdminSettingsResponse:
+        """Encrypt and store an API key in Firestore AES-256-GCM with optional expiration."""
+        purged = await self.purge_expired_secrets()
+        now = datetime.now(UTC)
+        stored = await self._store_secret_entry(body, now=now)
+        if not stored and body.secret_key not in purged:
+            purged.append(body.secret_key)
+        return await self._build_admin_settings_response(already_purged=purged)
 
     async def delete_secret(self, secret_key: SecretProviderKey) -> AdminSettingsResponse:
-        """Delete an API key from runtime memory and GCP Firestore vault."""
-        await self.ensure_hydrated()
-        self._entries.pop(secret_key, None)
-        self._apply_secret_to_runtime_settings(secret_key, None)
-        self._updated_at = datetime.now(UTC)
-
-        if self.firestore.is_remote_enabled():
-            await self.firestore.upsert_document(
-                f"{_FIRESTORE_VAULT_COLLECTION}/{secret_key.value}",
-                {
-                    "secret_key": secret_key.value,
-                    "deleted": True,
-                    "updated_at": self._updated_at.isoformat(),
-                },
-            )
-        return await self.get_admin_settings()
+        """Physically delete an API key from runtime memory and GCP Firestore vault."""
+        purged = await self.purge_expired_secrets()
+        await self._delete_secret_record(secret_key)
+        return await self._build_admin_settings_response(already_purged=purged)
 
     async def upsert_telegram(self, body: UpsertTelegramRequest) -> AdminSettingsResponse:
         """Encrypt and persist Telegram Bot Token and Chat ID together in one operation."""
-        await self.purge_expired_secrets()
+        purged = await self.purge_expired_secrets()
         bot_token = (body.bot_token or "").strip()
         chat_id = (body.chat_id or "").strip()
-        has_existing_token = SecretProviderKey.TELEGRAM_BOT_TOKEN in self._entries or bool(
-            (self.settings.telegram_bot_token or "").strip()
-        )
-        has_existing_chat = SecretProviderKey.TELEGRAM_CHAT_ID in self._entries or bool(
-            (self.settings.telegram_chat_id or "").strip()
-        )
+        has_existing_token = bool((self.get_secret_value(SecretProviderKey.TELEGRAM_BOT_TOKEN) or "").strip())
+        has_existing_chat = bool((self.get_secret_value(SecretProviderKey.TELEGRAM_CHAT_ID) or "").strip())
         if not bot_token and not chat_id and not (has_existing_token or has_existing_chat):
             raise DomainError(
                 "Introduce al menos Telegram Bot Token o Chat ID.",
                 status_code=422,
                 error_code="telegram_credentials_required",
             )
+        now = datetime.now(UTC)
         if bot_token:
-            await self.upsert_secret(
+            stored_tok = await self._store_secret_entry(
                 UpsertSecretRequest(
                     secret_key=SecretProviderKey.TELEGRAM_BOT_TOKEN,
                     secret_value=bot_token,
                     expires_at=body.expires_at,
-                )
+                ),
+                now=now,
             )
+            if not stored_tok and SecretProviderKey.TELEGRAM_BOT_TOKEN not in purged:
+                purged.append(SecretProviderKey.TELEGRAM_BOT_TOKEN)
         if chat_id:
-            await self.upsert_secret(
+            stored_chat = await self._store_secret_entry(
                 UpsertSecretRequest(
                     secret_key=SecretProviderKey.TELEGRAM_CHAT_ID,
                     secret_value=chat_id,
                     expires_at=body.expires_at,
-                )
+                ),
+                now=now,
             )
-        return await self.get_admin_settings()
+            if not stored_chat and SecretProviderKey.TELEGRAM_CHAT_ID not in purged:
+                purged.append(SecretProviderKey.TELEGRAM_CHAT_ID)
+        return await self._build_admin_settings_response(already_purged=purged)
 
     async def delete_telegram(self) -> AdminSettingsResponse:
-        """Delete both Telegram Bot Token and Chat ID atomically."""
-        await self.delete_secret(SecretProviderKey.TELEGRAM_BOT_TOKEN)
-        return await self.delete_secret(SecretProviderKey.TELEGRAM_CHAT_ID)
+        """Physically delete both Telegram Bot Token and Chat ID."""
+        purged = await self.purge_expired_secrets()
+        await self._delete_secret_record(SecretProviderKey.TELEGRAM_BOT_TOKEN)
+        await self._delete_secret_record(SecretProviderKey.TELEGRAM_CHAT_ID)
+        return await self._build_admin_settings_response(already_purged=purged)
 
     async def upsert_connection(
         self,
@@ -565,7 +593,7 @@ class SecretVaultService:
         connection_id: str | None = None,
     ) -> AdminSettingsResponse:
         """Create or update an independent named connection encrypted at rest."""
-        await self.purge_expired_secrets()
+        purged = await self.purge_expired_secrets()
         clean_name = body.name.strip()
         existing: _EncryptedConnectionEntry | None = None
         if connection_id is not None:
@@ -594,7 +622,7 @@ class SecretVaultService:
         if expires_at is not None and expires_at <= now:
             if existing is not None:
                 await self._remove_connection_record(target_id)
-            return await self.get_admin_settings()
+            return await self._build_admin_settings_response(already_purged=purged)
 
         raw_api_key = (body.api_key or "").strip()
         if raw_api_key:
@@ -657,24 +685,24 @@ class SecretVaultService:
                 "cf_account_nonce_b64": entry.cf_account_nonce_b64,
                 "gcp_project_id": entry.gcp_project_id,
                 "gcp_region": entry.gcp_region,
-                "updated_at": entry.updated_at.isoformat(),
-                "expires_at": entry.expires_at.isoformat() if entry.expires_at else None,
-                "deleted": False,
+                "updated_at": entry.updated_at,
+                "expires_at": entry.expires_at,
+                "expire_at": entry.expires_at,
             }
             await self.firestore.upsert_document(
                 f"{_FIRESTORE_CONNECTIONS_COLLECTION}/{target_id}",
                 record,
             )
 
-        return await self.get_admin_settings()
+        return await self._build_admin_settings_response(already_purged=purged)
 
     async def delete_connection(self, connection_id: str) -> AdminSettingsResponse:
         """Delete an independent named connection permanently."""
-        await self.ensure_hydrated()
+        purged = await self.purge_expired_secrets()
         if connection_id not in self._connections:
             raise ResourceNotFoundError(f"Connection '{connection_id}' was not found.")
         await self._remove_connection_record(connection_id)
-        return await self.get_admin_settings()
+        return await self._build_admin_settings_response(already_purged=purged)
 
     def resolve_connection(self, connection_id: str) -> ResolvedConnectionCredentials | None:
         """Internal-only decryption returning credentials for a saved connection ID."""
@@ -802,7 +830,7 @@ class SecretVaultService:
         self, payload: AdminSettingsPayload
     ) -> AdminSettingsResponse:
         """Update global Control Plane technical presets."""
-        await self.purge_expired_secrets()
+        purged = await self.purge_expired_secrets()
         enforced_payload = payload.model_copy(
             update={
                 "demo_panel_isolated_network": True,
@@ -818,15 +846,17 @@ class SecretVaultService:
                 _FIRESTORE_CONFIG_DOC,
                 {
                     "settings": enforced_payload.model_dump(mode="json"),
-                    "updated_at": self._updated_at.isoformat(),
+                    "updated_at": self._updated_at,
                 },
             )
-        return await self.get_admin_settings()
+        return await self._build_admin_settings_response(already_purged=purged)
 
-    def resolve_decrypted_secret(self, secret_key: SecretProviderKey) -> str | None:
-        """Internal-only decryption for backend runtime services after expiration check."""
+    def get_secret_value(self, secret_key: SecretProviderKey) -> str | None:
+        """Resolve an internal decrypted secret or bootstrap setting without mutating Settings."""
         entry = self._entries.get(secret_key)
         if entry is None:
+            if secret_key in self._revoked_runtime_keys:
+                return None
             return getattr(self.settings, secret_key.value, None)
         if entry.expires_at is not None:
             now = datetime.now(UTC)
@@ -837,13 +867,22 @@ class SecretVaultService:
             )
             if exp <= now:
                 self._entries.pop(secret_key, None)
-                self._apply_secret_to_runtime_settings(secret_key, None)
+                self._revoked_runtime_keys.add(secret_key)
                 return None
         return self._decrypt(
             entry.ciphertext_b64,
             entry.nonce_b64,
             secret_key.value,
         )
+
+    async def get_secret_value_async(self, secret_key: SecretProviderKey) -> str | None:
+        """Ensure Firestore hydration (60s TTL) and resolve an internal decrypted secret."""
+        await self.ensure_hydrated()
+        return self.get_secret_value(secret_key)
+
+    def resolve_decrypted_secret(self, secret_key: SecretProviderKey) -> str | None:
+        """Backwards-compatible alias for `get_secret_value`."""
+        return self.get_secret_value(secret_key)
 
     def get_encrypted_entry_metadata(
         self, secret_key: SecretProviderKey
@@ -861,7 +900,7 @@ class SecretVaultService:
 
     def _has_legacy_generative_env(self) -> bool:
         return bool(
-            (self.settings.gemini_api_key or "").strip()
+            (self.get_secret_value(SecretProviderKey.GEMINI_API_KEY) or "").strip()
             or (
                 self.settings.use_vertex_ai
                 and (self.settings.gcp_project_id or "").strip()
@@ -871,12 +910,12 @@ class SecretVaultService:
 
     def _has_legacy_decision_env(self) -> bool:
         return bool(
-            (self.settings.gemini_api_key or "").strip()
+            (self.get_secret_value(SecretProviderKey.GEMINI_API_KEY) or "").strip()
             or (
-                (self.settings.cloudflare_account_id or "").strip()
-                and (self.settings.cloudflare_api_token or "").strip()
+                (self.get_secret_value(SecretProviderKey.CLOUDFLARE_ACCOUNT_ID) or "").strip()
+                and (self.get_secret_value(SecretProviderKey.CLOUDFLARE_API_TOKEN) or "").strip()
             )
-            or (self.settings.jev_api_key or "").strip()
+            or (self.get_secret_value(SecretProviderKey.JEV_API_KEY) or "").strip()
         )
 
     def compute_readiness(self) -> CapabilityReadiness:
@@ -972,10 +1011,12 @@ class SecretVaultService:
             decision_model = ""
             decision_missing = ["CONNECTION_DECISION"]
 
-        github_ready = bool((self.settings.github_token or "").strip())
+        github_ready = bool(
+            (self.get_secret_value(SecretProviderKey.GITHUB_TOKEN) or "").strip()
+        )
         telegram_ready = bool(
-            (self.settings.telegram_bot_token or "").strip()
-            and (self.settings.telegram_chat_id or "").strip()
+            (self.get_secret_value(SecretProviderKey.TELEGRAM_BOT_TOKEN) or "").strip()
+            and (self.get_secret_value(SecretProviderKey.TELEGRAM_CHAT_ID) or "").strip()
         )
         return CapabilityReadiness(
             creation_ready=creation_ready,
@@ -1000,17 +1041,10 @@ class SecretVaultService:
             web_engine_public_url=(self.settings.web_engine_public_url or "").strip() or None,
         )
 
-    async def get_admin_settings(
+    async def _build_admin_settings_response(
         self, *, already_purged: list[SecretProviderKey] | None = None
     ) -> AdminSettingsResponse:
-        """Return technical settings, named connections, readiness, and non-plaintext vault status."""
-        await self.ensure_hydrated()
         purged = list(already_purged or [])
-        newly_purged = await self.purge_expired_secrets()
-        for key in newly_purged:
-            if key not in purged:
-                purged.append(key)
-
         statuses: list[SecretStatusItem] = []
         for key in SecretProviderKey:
             entry = self._entries.get(key)
@@ -1055,3 +1089,14 @@ class SecretVaultService:
             purged_expired_keys=purged,
             updated_at=self._updated_at,
         )
+
+    async def get_admin_settings(
+        self, *, already_purged: list[SecretProviderKey] | None = None
+    ) -> AdminSettingsResponse:
+        """Return technical settings, named connections, readiness, and non-plaintext vault status."""
+        newly_purged = await self.purge_expired_secrets()
+        purged = list(already_purged or [])
+        for key in newly_purged:
+            if key not in purged:
+                purged.append(key)
+        return await self._build_admin_settings_response(already_purged=purged)

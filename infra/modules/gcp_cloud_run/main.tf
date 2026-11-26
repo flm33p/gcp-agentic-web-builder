@@ -6,6 +6,11 @@ data "google_project" "current" {
 }
 
 locals {
+  backend_deterministic_url = "https://${var.project_prefix}-backend-${data.google_project.current.number}.${var.region}.run.app"
+  backend_oidc_audience_effective = join(",", compact([
+    local.backend_deterministic_url,
+    trimspace(var.backend_oidc_audience),
+  ]))
   web_engine_public_url_effective = (
     trimspace(var.web_engine_public_url) != ""
     ? trimspace(var.web_engine_public_url)
@@ -63,7 +68,7 @@ resource "google_cloud_run_v2_service" "backend" {
   name                = "${var.project_prefix}-backend"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = var.labels
 
   template {
@@ -133,16 +138,32 @@ resource "google_cloud_run_v2_service" "backend" {
         value = var.scheduler_sa_email
       }
       env {
+        name  = "PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL"
+        value = var.scheduler_sa_email
+      }
+      env {
         name  = "REQUIRE_OIDC_AUTH"
         value = "true"
       }
       env {
         name  = "BACKEND_OIDC_AUDIENCE"
+        value = local.backend_oidc_audience_effective
+      }
+      env {
+        name  = "ALLOWED_CORS_ORIGINS"
         value = ""
+      }
+      env {
+        name  = "ORIGIN_VERIFY_SECRET"
+        value = var.origin_verify_secret
       }
       env {
         name  = "ADMIN_PANEL_SERVICE_ACCOUNT_EMAIL"
         value = var.admin_panel_sa_email
+      }
+      env {
+        name  = "MCP_CLIENT_SERVICE_ACCOUNT_EMAIL"
+        value = var.mcp_client_sa_email
       }
       env {
         name  = "WEB_ENGINE_SERVICE_ACCOUNT_EMAIL"
@@ -155,10 +176,6 @@ resource "google_cloud_run_v2_service" "backend" {
       env {
         name  = "GOOGLE_OAUTH_CLIENT_ID"
         value = var.google_oauth_client_id
-      }
-      env {
-        name  = "CLOUDFLARE_PAGES_PROJECT"
-        value = "${var.project_prefix}-portfolio-edge"
       }
       env {
         name  = "PUBLIC_BASE_DOMAIN"
@@ -223,7 +240,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
   name                = "${var.project_prefix}-web-engine"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = var.labels
 
   template {
@@ -276,6 +293,10 @@ resource "google_cloud_run_v2_service" "web_engine" {
         name  = "PUBLIC_BASE_DOMAIN"
         value = var.public_base_domain
       }
+      env {
+        name  = "ORIGIN_VERIFY_SECRET"
+        value = var.origin_verify_secret
+      }
 
       startup_probe {
         tcp_socket {
@@ -307,7 +328,7 @@ resource "google_cloud_run_v2_service" "admin_panel" {
   name                = "${var.project_prefix}-admin-panel"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = merge(var.labels, { panel_mode = "private" })
 
   template {
@@ -355,6 +376,14 @@ resource "google_cloud_run_v2_service" "admin_panel" {
         name  = "GOOGLE_OAUTH_CLIENT_ID"
         value = var.google_oauth_client_id
       }
+      env {
+        name  = "CF_ACCESS_AUD"
+        value = var.cf_access_aud
+      }
+      env {
+        name  = "CF_ACCESS_TEAM_DOMAIN"
+        value = var.cf_access_team_domain
+      }
 
       startup_probe {
         http_get {
@@ -386,7 +415,7 @@ resource "google_cloud_run_v2_service" "demo_admin_panel" {
   name                = "${var.project_prefix}-demo-admin-panel"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = true
   labels              = merge(var.labels, { panel_mode = "demo_isolated" })
 
   template {
@@ -487,6 +516,14 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invoker" {
   name     = google_cloud_run_v2_service.backend.name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${var.scheduler_sa_email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "mcp_client_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${var.mcp_client_sa_email}"
 }
 
 resource "google_cloud_run_v2_service_iam_member" "mcp_admin_invokers" {

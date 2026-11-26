@@ -183,7 +183,14 @@ async def test_model_tier_and_per_model_thinking_effort_mapping(
 
     monkeypatch.setattr("app.gateways.generative_gateway.genai.Client", _FakeGenAIClient)
 
-    dual = DualInferenceGateway(Settings(gemini_api_key="test-key"))
+    dual = DualInferenceGateway(
+        Settings(
+            gemini_api_key="test-key",
+            gemini_model_low="gemini-4-hydrogen",
+            gemini_model_mid="gemini-4-argon",
+            gemini_model_high="gemini-4-carbon",
+        )
+    )
 
     r_hydrogen_xhigh = await dual.synthesize(
         GenerativeSynthesisRequest(
@@ -272,7 +279,9 @@ async def test_gemini_decisions_api_connector_with_mocked_sdk(
         )
     )
 
-    assert captured["client_kwargs"]["http_options"] == {"api_version": "v1beta"}
+    http_opts = captured["client_kwargs"]["http_options"]
+    assert http_opts.api_version == "v1beta"
+    assert http_opts.timeout == 50000
     assert captured["model"] == "gemini-decision-1"
     assert resp.provider_used == DecisionProvider.GEMINI_DECISIONS
     assert resp.input_tokens == 42
@@ -376,7 +385,11 @@ async def test_sha256_cache_and_circuit_breaker_failover() -> None:
 
     transport = httpx.MockTransport(_handler)
     async with httpx.AsyncClient(transport=transport) as client:
-        settings = Settings(decision_circuit_breaker_threshold=2)
+        settings = Settings(
+            decision_circuit_breaker_threshold=2,
+            ollama_default_model="gemma3:4b",
+            byok_openai_model="gpt-6-luna",
+        )
         gen_gw = GenerativeGateway(settings, http_client=client)
         dual = DualInferenceGateway(settings, generative_gateway=gen_gw)
 
@@ -518,7 +531,12 @@ async def test_generative_vertex_switch_and_embeddings(
 
     monkeypatch.setattr("app.gateways.generative_gateway.genai.Client", _FakeGenAIClient)
 
-    settings = Settings(gemini_api_key="ai-studio-key", use_vertex_ai=False)
+    settings = Settings(
+        gemini_api_key="ai-studio-key",
+        use_vertex_ai=False,
+        gemini_model_low="gemini-4-hydrogen",
+        byok_openai_model="gpt-6-luna",
+    )
     dual = DualInferenceGateway(settings)
 
     # Default (AI Studio)
@@ -558,6 +576,11 @@ def test_end_to_end_fastapi_plan_build_and_public_ai_action() -> None:
         require_oidc_auth=True,
         admin_allowed_emails="admin@example.test",
         gemini_api_key="test-gemini-key",
+        gemini_model_low="gemini-4-hydrogen",
+        gemini_model_mid="gemini-4-argon",
+        gemini_model_high="gemini-4-carbon",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
     )
     app = create_app(settings)
     install_fake_creation_llm(app.state.dual_gateway)
