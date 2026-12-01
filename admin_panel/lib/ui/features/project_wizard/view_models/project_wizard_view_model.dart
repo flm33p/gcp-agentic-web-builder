@@ -1528,7 +1528,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     final InferenceConnectionItem? conn = selectedCreationConnection;
     if (conn == null) {
       _setFeedback(
-        WizardFeedbackBlock.block3Connections,
+        WizardFeedbackBlock.block1Identity,
         'Selecciona primero una conexión de Creación.',
         FeedbackSeverity.error,
       );
@@ -1536,7 +1536,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
       return null;
     }
     _isProbingPlanner = true;
-    _clearFeedback(WizardFeedbackBlock.block3Connections);
+    _clearFeedback(WizardFeedbackBlock.block1Identity);
     notifyListeners();
     try {
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
@@ -1550,7 +1550,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
         ),
       );
       _setFeedback(
-        WizardFeedbackBlock.block3Connections,
+        WizardFeedbackBlock.block1Identity,
         resp.reachable
             ? 'Conexión "${conn.name}" verificada (${resp.latencyMs.toStringAsFixed(0)} ms).'
             : 'No se pudo alcanzar "${conn.name}": ${resp.message}',
@@ -1559,7 +1559,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
       return resp;
     } catch (e) {
       _setFeedback(
-        WizardFeedbackBlock.block3Connections,
+        WizardFeedbackBlock.block1Identity,
         e.toString(),
         FeedbackSeverity.error,
       );

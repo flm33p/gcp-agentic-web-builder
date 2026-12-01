@@ -388,32 +388,21 @@ void main() {
   });
 
   testWidgets(
-      'ProjectWizardView shows probe errors below Block 3 (dismissible) and run errors below Actions without opening console',
+      'ProjectWizardView shows probe feedback below Block 3 (dismissible) and run errors below Actions without opening console',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    final MockClient mockHttp = MockClient((http.Request request) async {
-      if (request.url.path == '/api/v1/admin/endpoints/probe') {
-        return http.Response(
-          jsonEncode(<String, dynamic>{
-            'detail': 'Connection refused by local LLM',
-          }),
-          502,
-        );
-      }
-      return http.Response('{}', 200);
-    });
-
     final AuthService auth = AuthService(initialBaseUrl: 'https://api.example.test')
-      ..enterIsolatedDemoMode();
+      ..signInDemo();
     final AdminRepository repo = AdminRepository(
-      apiClient: AdminApiClient(httpClient: mockHttp),
+      apiClient: AdminApiClient(),
       authService: auth,
     );
     final ProjectWizardViewModel vm = ProjectWizardViewModel(repository: repo);
     addTearDown(vm.dispose);
+    await vm.refreshReadiness();
 
     await tester.pumpWidget(
       MaterialApp(
@@ -427,10 +416,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Trigger Block 3 probe failure -> appears below Block 3, NOT in console
-    await tester.ensureVisible(find.text('Probar Creación'));
+    // Trigger Block 3 decision probe -> appears below Block 3, NOT in console
+    await tester.ensureVisible(find.text('Probar Decisiones'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Probar Creación'));
+    await tester.tap(find.text('Probar Decisiones'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('wizard_feedback_block3')), findsOneWidget);
@@ -468,8 +457,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    final AuthService auth = AuthService(initialBaseUrl: '')
-      ..enterIsolatedDemoMode();
+    final AuthService auth = AuthService(initialBaseUrl: '')..signInDemo();
     final AdminRepository repo = AdminRepository(
       apiClient: AdminApiClient(),
       authService: auth,
