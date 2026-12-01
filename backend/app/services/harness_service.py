@@ -1747,7 +1747,7 @@ class HarnessService:
             system_instruction=system_instruction,
             prompt=design_prompt,
             multimodal_refs=combined_refs,
-            max_output_tokens=32768,
+            max_output_tokens=16384,
         )
 
         blocks, missing_slots = self._normalize_and_sanitize_blocks(

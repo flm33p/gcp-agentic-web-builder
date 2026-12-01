@@ -850,6 +850,14 @@ List<ReasoningEffort> allowedEffortsForModel({
     return const <ReasoningEffort>[];
   }
   if (providerLower.isEmpty || providerLower == 'byok_openai_compatible') {
+    if (lower.contains('qwen3') || lower.contains('thinking')) {
+      return const <ReasoningEffort>[
+        ReasoningEffort.minimal,
+        ReasoningEffort.low,
+        ReasoningEffort.medium,
+        ReasoningEffort.high,
+      ];
+    }
     if (lower.contains('o1') ||
         lower.contains('o3') ||
         lower.contains('o4') ||

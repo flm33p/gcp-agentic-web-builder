@@ -22,6 +22,7 @@ from app.schemas.common import (
     HarnessEventKind,
     HarnessRunStatus,
     InferencePlane,
+    ReasoningEffort,
     StyleTheme,
 )
 from app.schemas.inference import GenerativeSynthesisRequest
@@ -395,7 +396,7 @@ async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -
     run_record = registry.runs[run_id]
     assert run_record.status == HarnessRunStatus.COMPLETED
     assert all(ev.kind != HarnessEventKind.HEARTBEAT for ev in run_record.events)
-    assert 32768 in streaming_client.max_tokens_seen
+    assert 16384 in streaming_client.max_tokens_seen
 
 
 @pytest.mark.asyncio
@@ -403,7 +404,7 @@ async def test_byok_openai_stream_empty_output_reports_thinking_length_diagnosti
     """When reasoning exhausts max_tokens with finish_reason=length and 0 visible content, error reports exact diagnostics."""
     sse_lines = [
         'data: {"choices":[{"delta":{"reasoning_content":"Pensando en detalle sobre el layout... "}}]}',
-        'data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":3085,"completion_tokens":32768,"completion_tokens_details":{"reasoning_tokens":32768}}}',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":3085,"completion_tokens":16384,"completion_tokens_details":{"reasoning_tokens":16384}}}',
         "data: [DONE]",
     ]
 
@@ -426,7 +427,7 @@ async def test_byok_openai_stream_empty_output_reports_thinking_length_diagnosti
                 provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
                 model_name="qwen3.8-flash-next-iq3_xxs",
                 byok_api_key="test-key",
-                max_output_tokens=32768,
+                max_output_tokens=16384,
                 fallback_providers=[],
                 use_cache=False,
             ),
@@ -435,6 +436,116 @@ async def test_byok_openai_stream_empty_output_reports_thinking_length_diagnosti
 
     msg = str(exc_info.value)
     assert "finish_reason=length" in msg
-    assert "max_tokens=32768" in msg
-    assert "32768 tok thinking" in msg
+    assert "max_tokens=16384" in msg
+    assert "16384 tok thinking" in msg
     assert "0 tok salida visible" in msg
+
+
+@pytest.mark.asyncio
+async def test_byok_thinking_model_skips_response_format_supports_minimal_and_delta_thinking() -> None:
+    """BYOK qwen3 skips response_format, uses chat_template_kwargs on MINIMAL (with 400 fallback), and reads delta.thinking."""
+    seen_payloads: list[dict[str, Any]] = []
+    attempt = 0
+
+    class _Client:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            nonlocal attempt
+            attempt += 1
+            payload = dict(kwargs.get("json") or {})
+            seen_payloads.append(payload)
+            if attempt == 1:
+                return _MockStreamResponse(
+                    status_code=400,
+                    headers={"content-type": "application/json"},
+                    body_bytes=b'{"error":"chat_template_kwargs unsupported"}',
+                )
+            return _MockStreamResponse(
+                lines=[
+                    'data: {"choices":[{"delta":{"thinking":"razonando con delta.thinking..."}}]}',
+                    'data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"}}]}',
+                    "data: [DONE]",
+                ]
+            )
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _Client()  # type: ignore[assignment]
+
+    updates: list[StreamProgressUpdate] = []
+
+    async def _on_progress(u: StreamProgressUpdate) -> None:
+        updates.append(u)
+
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="qwen3.8-flash-next-iq3_xxs",
+            byok_api_key="test-key",
+            reasoning_effort=ReasoningEffort.MINIMAL,
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        ),
+        on_stream_progress=_on_progress,
+    )
+
+    assert resp.output_text == '{"ok":true}'
+    assert "response_format" not in seen_payloads[0]
+    assert seen_payloads[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "chat_template_kwargs" not in seen_payloads[1]
+    assert any(u.phase == "thinking" for u in updates)
+
+
+@pytest.mark.asyncio
+async def test_byok_stream_propagates_sse_error_and_reports_sse_chunks_count() -> None:
+    """BYOK SSE stream propagates chunk.error explicitly and reports sse_chunks on empty stream."""
+
+    class _ErrorStreamClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(
+                lines=['data: {"error":{"message":"context overflow on local engine"}}']
+            )
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _ErrorStreamClient()  # type: ignore[assignment]
+
+    async def _noop(_u: StreamProgressUpdate) -> None:
+        return None
+
+    with pytest.raises(ProviderExecutionError) as err_exc:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="hello",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name="qwen3.8-flash-next-iq3_xxs",
+                byok_api_key="test-key",
+                fallback_providers=[],
+                use_cache=False,
+            ),
+            on_stream_progress=_noop,
+        )
+    assert "context overflow on local engine" in str(err_exc.value)
+
+    class _EmptyStreamClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(lines=[])
+
+    gw.generative_gateway._http_client = _EmptyStreamClient()  # type: ignore[assignment]
+    with pytest.raises(ProviderExecutionError) as empty_exc:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="hello",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name="qwen3.8-flash-next-iq3_xxs",
+                byok_api_key="test-key",
+                fallback_providers=[],
+                use_cache=False,
+            ),
+            on_stream_progress=_noop,
+        )
+    assert "sse_chunks=0" in str(empty_exc.value)

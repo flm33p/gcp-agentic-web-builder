@@ -79,6 +79,13 @@ def supported_efforts_for_model(
         return []
 
     if provider_lower in {"", "byok_openai_compatible"}:
+        if any(kw in lower for kw in ("qwen3", "thinking")):
+            return [
+                ReasoningEffort.MINIMAL,
+                ReasoningEffort.LOW,
+                ReasoningEffort.MEDIUM,
+                ReasoningEffort.HIGH,
+            ]
         if any(kw in lower for kw in ("o1", "o3", "o4", "deepseek-r1", "qwq")):
             return [
                 ReasoningEffort.LOW,

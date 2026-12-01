@@ -148,6 +148,15 @@ def _strip_inline_think_blocks(raw_text: str) -> str:
     return stripped if stripped else raw_text.strip()
 
 
+def _is_byok_thinking_model(model_name: str) -> bool:
+    """Return True for BYOK reasoning/thinking models where response_format can conflict with <think>."""
+    lower = (model_name or "").strip().lower()
+    return any(
+        kw in lower
+        for kw in ("qwen3", "deepseek-r1", "qwq", "thinking", "o1", "o3", "o4")
+    )
+
+
 def _build_empty_output_error(
     *,
     provider: GenerativeProvider,
@@ -158,11 +167,13 @@ def _build_empty_output_error(
     max_output_tokens: int,
     streaming: bool,
     thinking_preview: str = "",
+    sse_chunks: int | None = None,
+    delta_keys: list[str] | None = None,
 ) -> ProviderExecutionError:
     """Log server-side reasoning diagnostics and return an actionable ProviderExecutionError."""
     reason_label = finish_reason or "unknown"
     logger.warning(
-        "Empty visible output from %s (%s) streaming=%s finish_reason=%s thinking_tok=%s completion_tok=%s max_tokens=%s preview=%r",
+        "Empty visible output from %s (%s) streaming=%s finish_reason=%s thinking_tok=%s completion_tok=%s max_tokens=%s sse_chunks=%s delta_keys=%s preview=%r",
         provider.value,
         model_name,
         streaming,
@@ -170,6 +181,8 @@ def _build_empty_output_error(
         thinking_tokens,
         completion_tokens,
         max_output_tokens,
+        sse_chunks,
+        delta_keys,
         thinking_preview[:200],
     )
     prefix = (
@@ -185,10 +198,16 @@ def _build_empty_output_error(
         )
     else:
         mode_tag = " en streaming" if streaming else ""
+        extra_parts: list[str] = []
+        if sse_chunks is not None:
+            extra_parts.append(f"sse_chunks={sse_chunks}")
+        if delta_keys:
+            extra_parts.append(f"delta_keys={','.join(delta_keys)}")
+        extra_str = f", {', '.join(extra_parts)}" if extra_parts else ""
         msg = (
             f"{prefix} ({model_name}) devolvió salida visible vacía{mode_tag} "
             f"(finish_reason={reason_label}, thinking_tok~={thinking_tokens}, "
-            f"completion_tok={completion_tokens}, max_tokens={max_output_tokens})."
+            f"completion_tok={completion_tokens}, max_tokens={max_output_tokens}{extra_str})."
         )
     return ProviderExecutionError(
         msg,
@@ -199,6 +218,8 @@ def _build_empty_output_error(
             "thinking_tokens": thinking_tokens,
             "completion_tokens": completion_tokens,
             "max_output_tokens": max_output_tokens,
+            **({"sse_chunks": sse_chunks} if sse_chunks is not None else {}),
+            **({"delta_keys": delta_keys} if delta_keys else {}),
         },
     )
 
@@ -1534,7 +1555,9 @@ class GenerativeGateway:
             "temperature": temperature,
             "max_tokens": max_output_tokens,
         }
-        if response_mime_type == "application/json":
+        if response_mime_type == "application/json" and not _is_byok_thinking_model(
+            model_name
+        ):
             payload["response_format"] = {"type": "json_object"}
         allowed_efforts = supported_efforts_for_model(
             model_name, provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value
@@ -1544,7 +1567,13 @@ class GenerativeGateway:
             and allowed_efforts
             and reasoning_effort in allowed_efforts
         ):
-            payload["reasoning_effort"] = reasoning_effort.value
+            if (
+                reasoning_effort == ReasoningEffort.MINIMAL
+                and "qwen3" in model_name.lower()
+            ):
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+            else:
+                payload["reasoning_effort"] = reasoning_effort.value
 
         headers = {"Authorization": f"Bearer {effective_key}"}
         if on_stream_progress is not None:
@@ -1559,43 +1588,52 @@ class GenerativeGateway:
                 on_stream_progress=on_stream_progress,
             )
 
-        try:
-            data = await self._post_json(
-                chat_url,
-                headers,
-                payload,
-                GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
-            )
-        except ProviderExecutionError as exc:
-            if multimodal_images and "400" in str(exc):
-                logger.warning(
-                    "BYOK model '%s' rejected multimodal payload with HTTP 400; retrying text-only.",
-                    model_name,
-                )
-                text_only_msgs: list[dict[str, Any]] = []
-                if system_instruction:
-                    text_only_msgs.append({"role": "system", "content": system_instruction})
-                text_only_msgs.append({"role": "user", "content": prompt})
-                payload["messages"] = text_only_msgs
+        has_images_non_stream = bool(multimodal_images)
+        while True:
+            try:
                 data = await self._post_json(
                     chat_url,
                     headers,
                     payload,
                     GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
                 )
-            elif "response_format" in payload and "400" in str(exc):
-                logger.warning(
-                    "BYOK model '%s' rejected 'response_format' with HTTP 400; retrying without response_format.",
-                    model_name,
-                )
-                payload.pop("response_format", None)
-                data = await self._post_json(
-                    chat_url,
-                    headers,
-                    payload,
-                    GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
-                )
-            else:
+                break
+            except ProviderExecutionError as exc:
+                if "400" not in str(exc):
+                    raise
+                if has_images_non_stream:
+                    logger.warning(
+                        "BYOK model '%s' rejected multimodal payload with HTTP 400; retrying text-only.",
+                        model_name,
+                    )
+                    text_only_msgs: list[dict[str, Any]] = []
+                    if system_instruction:
+                        text_only_msgs.append({"role": "system", "content": system_instruction})
+                    text_only_msgs.append({"role": "user", "content": prompt})
+                    payload["messages"] = text_only_msgs
+                    has_images_non_stream = False
+                    continue
+                if "chat_template_kwargs" in payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP 400; retrying without it.",
+                        model_name,
+                    )
+                    payload.pop("chat_template_kwargs", None)
+                    continue
+                if "reasoning_effort" in payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP 400; retrying without it.",
+                        model_name,
+                    )
+                    payload.pop("reasoning_effort", None)
+                    continue
+                if "response_format" in payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'response_format' with HTTP 400; retrying without response_format.",
+                        model_name,
+                    )
+                    payload.pop("response_format", None)
+                    continue
                 raise
         choices = data.get("choices") or []
         if not choices:
@@ -1680,6 +1718,8 @@ class GenerativeGateway:
             finish_reason: str | None = None
             thinking_preview_parts: list[str] = []
             thinking_preview_len = 0
+            sse_chunks = 0
+            seen_delta_keys: set[str] = set()
             async for raw_line in resp.aiter_lines():
                 line = raw_line.strip()
                 if not line or line.startswith(":"):
@@ -1697,6 +1737,18 @@ class GenerativeGateway:
                     continue
                 if not isinstance(chunk, dict):
                     continue
+                sse_chunks += 1
+                if "error" in chunk and chunk["error"] is not None:
+                    err_obj = chunk["error"]
+                    err_msg = (
+                        err_obj.get("message")
+                        if isinstance(err_obj, dict)
+                        else str(err_obj)
+                    )
+                    raise ProviderExecutionError(
+                        f"BYOK ({model_name}) error en stream SSE: {str(err_msg)[:240]}",
+                        details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                    )
                 usage = chunk.get("usage")
                 if isinstance(usage, dict):
                     p_tok = int(usage.get("prompt_tokens", 0) or 0)
@@ -1720,8 +1772,14 @@ class GenerativeGateway:
                 if not isinstance(delta, dict):
                     msg = choices[0].get("message")
                     delta = msg if isinstance(msg, dict) else {}
+                for k in delta:
+                    seen_delta_keys.add(str(k))
                 reasoning_chunk = str(
-                    delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    delta.get("reasoning_content")
+                    or delta.get("reasoning")
+                    or delta.get("thinking")
+                    or delta.get("thought")
+                    or ""
                 )
                 if reasoning_chunk:
                     if thinking_preview_len < 200:
@@ -1751,6 +1809,8 @@ class GenerativeGateway:
                     max_output_tokens=int(payload.get("max_tokens", 0) or 0),
                     streaming=True,
                     thinking_preview="".join(thinking_preview_parts),
+                    sse_chunks=sse_chunks,
+                    delta_keys=sorted(seen_delta_keys),
                 )
             if not output_tokens:
                 output_tokens = tracker._estimate_tokens(
@@ -1803,14 +1863,44 @@ class GenerativeGateway:
                     int(usage.get("completion_tokens", 0) or 0),
                 )
             except ProviderExecutionError as exc:
-                if "400" not in str(exc):
+                err_str = str(exc)
+                if "400" not in err_str:
                     raise
+                err_lower = err_str.lower()
+                if "chat_template_kwargs" in stream_payload and "chat_template_kwargs" in err_lower:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP 400; retrying without it.",
+                        model_name,
+                    )
+                    stream_payload.pop("chat_template_kwargs", None)
+                    continue
+                if "reasoning_effort" in stream_payload and "reasoning_effort" in err_lower:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP 400; retrying without it.",
+                        model_name,
+                    )
+                    stream_payload.pop("reasoning_effort", None)
+                    continue
                 if "stream_options" in stream_payload:
                     logger.warning(
                         "BYOK model '%s' rejected 'stream_options' with HTTP 400; retrying without stream_options.",
                         model_name,
                     )
                     stream_payload.pop("stream_options", None)
+                    continue
+                if "chat_template_kwargs" in stream_payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP 400; retrying without it.",
+                        model_name,
+                    )
+                    stream_payload.pop("chat_template_kwargs", None)
+                    continue
+                if "reasoning_effort" in stream_payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP 400; retrying without it.",
+                        model_name,
+                    )
+                    stream_payload.pop("reasoning_effort", None)
                     continue
                 if has_images:
                     logger.warning(
