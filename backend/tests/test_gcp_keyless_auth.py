@@ -226,7 +226,7 @@ async def test_firestore_repository_uses_metadata_bearer_token_in_production() -
 
         ok = await repo.upsert_document("sites/portfolio", {"site_id": "portfolio"})
         doc = await repo.get_document("sites/portfolio")
-        items = await repo.list_documents("sites/portfolio/collections/projects")
+        items = await repo.list_documents("sites/portfolio/collections/projects/items")
 
     assert ok is True
     assert doc == {"site_id": "portfolio"}

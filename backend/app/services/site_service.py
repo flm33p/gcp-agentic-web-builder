@@ -149,6 +149,26 @@ _ADMIN_PLANS_COLLECTION = "_admin_plans"
 _ADMIN_RUNS_COLLECTION = "_admin_runs"
 _MAX_SITE_VERSION_SNAPSHOTS = 10
 
+
+def _safe_firestore_segment(value: str, fallback: str) -> str:
+    cleaned = value.strip().replace("/", "_")
+    return cleaned or fallback
+
+
+def firestore_collection_items_path(site_id: str, collection_name: str) -> str:
+    """Return a valid 5-segment (odd) Firestore collection path for catalog items."""
+    safe_site = _safe_firestore_segment(site_id, "site")
+    safe_col = _safe_firestore_segment(collection_name, "catalog")
+    return f"sites/{safe_site}/collections/{safe_col}/items"
+
+
+def firestore_collection_item_doc_path(
+    site_id: str, collection_name: str, item_id: str
+) -> str:
+    """Return a valid 6-segment (even) Firestore document path for a catalog item."""
+    safe_item = _safe_firestore_segment(item_id, "item")
+    return f"{firestore_collection_items_path(site_id, collection_name)}/{safe_item}"
+
 _EXTERNAL_SCRIPT_SRC_RE = re.compile(
     r"<script\b[^>]*\bsrc\s*=[^>]*>.*?</script>|<script\b[^>]*\bsrc\s*=[^>]*/?>",
     re.IGNORECASE | re.DOTALL,
@@ -389,20 +409,38 @@ class FirestoreRepository:
         return base_url, headers
 
     @staticmethod
+    def _response_excerpt(resp: Any) -> str | None:
+        raw = getattr(resp, "text", None)
+        if not isinstance(raw, str):
+            return None
+        collapsed = " ".join(raw.split())
+        return collapsed[:300] if collapsed else None
+
+    @staticmethod
     def _raise_persistence_error(
         operation: str,
         target: str,
         *,
         status_code: int | None = None,
+        response_excerpt: str | None = None,
         exc: Exception | None = None,
     ) -> NoReturn:
         if status_code is not None:
-            logger.warning(
-                "Firestore %s on '%s' returned status %s",
-                operation,
-                target,
-                status_code,
-            )
+            if response_excerpt:
+                logger.warning(
+                    "Firestore %s on '%s' returned status %s: %s",
+                    operation,
+                    target,
+                    status_code,
+                    response_excerpt,
+                )
+            else:
+                logger.warning(
+                    "Firestore %s on '%s' returned status %s",
+                    operation,
+                    target,
+                    status_code,
+                )
         else:
             logger.warning(
                 "Firestore %s failed on '%s': %s",
@@ -481,7 +519,10 @@ class FirestoreRepository:
             self._raise_persistence_error("upsert_document", doc_path, exc=exc)
         if resp.status_code >= 400:
             self._raise_persistence_error(
-                "upsert_document", doc_path, status_code=resp.status_code
+                "upsert_document",
+                doc_path,
+                status_code=resp.status_code,
+                response_excerpt=self._response_excerpt(resp),
             )
         return True
 
@@ -499,7 +540,10 @@ class FirestoreRepository:
             return None
         if resp.status_code >= 400:
             self._raise_persistence_error(
-                "get_document", doc_path, status_code=resp.status_code
+                "get_document",
+                doc_path,
+                status_code=resp.status_code,
+                response_excerpt=self._response_excerpt(resp),
             )
         try:
             payload = resp.json()
@@ -528,7 +572,10 @@ class FirestoreRepository:
                     return documents
                 if resp.status_code >= 400:
                     self._raise_persistence_error(
-                        "list_documents", collection_path, status_code=resp.status_code
+                        "list_documents",
+                        collection_path,
+                        status_code=resp.status_code,
+                        response_excerpt=self._response_excerpt(resp),
                     )
                 try:
                     payload = resp.json()
@@ -562,7 +609,10 @@ class FirestoreRepository:
             return True
         if resp.status_code >= 400:
             self._raise_persistence_error(
-                "delete_document", doc_path, status_code=resp.status_code
+                "delete_document",
+                doc_path,
+                status_code=resp.status_code,
+                response_excerpt=self._response_excerpt(resp),
             )
         return True
 
@@ -586,6 +636,7 @@ class FirestoreRepository:
                         "commit_writes",
                         f"batch[{idx}:{idx + len(batch)}]",
                         status_code=resp.status_code,
+                        response_excerpt=self._response_excerpt(resp),
                     )
         except DomainError:
             raise
@@ -658,7 +709,10 @@ class FirestoreRepository:
             self._raise_persistence_error("find_nearest_rag_chunks", site_id, exc=exc)
         if resp.status_code >= 400:
             self._raise_persistence_error(
-                "find_nearest_rag_chunks", site_id, status_code=resp.status_code
+                "find_nearest_rag_chunks",
+                site_id,
+                status_code=resp.status_code,
+                response_excerpt=self._response_excerpt(resp),
             )
         try:
             rows = resp.json()
@@ -1420,7 +1474,9 @@ class SiteService:
         new_collections = [
             col.model_copy(
                 update={
-                    "firestore_path_template": f"sites/{new_site_id}/collections/{col.collection_name}"
+                    "firestore_path_template": firestore_collection_items_path(
+                        new_site_id, col.collection_name
+                    )
                 }
             )
             for col in src.collections
@@ -2449,7 +2505,11 @@ class SiteService:
                     by_id[item_id] = item
                     if self.firestore.is_remote_enabled():
                         await self.firestore.upsert_document(
-                            f"sites/{bp.site_id}/collections/{target_col_schema.collection_name}/{item_id}",
+                            firestore_collection_item_doc_path(
+                                bp.site_id,
+                                target_col_schema.collection_name,
+                                item_id,
+                            ),
                             item,
                         )
                 site_cols[target_col_schema.collection_name] = list(by_id.values())
@@ -2817,7 +2877,9 @@ class SiteService:
                 site_cols = self.registry.collections.get(site_id)
 
             if not (site_cols and site_cols.get(name)):
-                docs = await self.firestore.list_documents(f"sites/{site_id}/collections/{name}")
+                docs = await self.firestore.list_documents(
+                    firestore_collection_items_path(site_id, name)
+                )
                 if docs:
                     self.registry.collections.setdefault(site_id, {})[name] = docs
                 elif site_cols is None or name not in site_cols:
@@ -3188,7 +3250,9 @@ class SiteService:
         site_cols = self.registry.collections.setdefault(site_id, {})
         raw_docs = list(site_cols.get(col) or [])
         if not raw_docs and self.firestore.is_remote_enabled():
-            docs = await self.firestore.list_documents(f"sites/{site_id}/collections/{col}")
+            docs = await self.firestore.list_documents(
+                firestore_collection_items_path(site_id, col)
+            )
             if docs:
                 site_cols[col] = docs
                 raw_docs = list(docs)
@@ -3244,7 +3308,7 @@ class SiteService:
         self._upsert_in_memory_collection_record(site_id, col, rec)
         if self.firestore.is_remote_enabled():
             await self.firestore.upsert_document(
-                f"sites/{site_id}/collections/{col}/{item.item_id}",
+                firestore_collection_item_doc_path(site_id, col, item.item_id),
                 rec,
             )
         await self._sync_catalog_item_into_blueprint(site_id, item)
@@ -3290,7 +3354,7 @@ class SiteService:
         self._upsert_in_memory_collection_record(site_id, col, rec)
         if self.firestore.is_remote_enabled():
             await self.firestore.upsert_document(
-                f"sites/{site_id}/collections/{col}/{item_id}",
+                firestore_collection_item_doc_path(site_id, col, item_id),
                 rec,
             )
         await self._sync_catalog_item_into_blueprint(site_id, item)
@@ -3329,7 +3393,7 @@ class SiteService:
         ]
         if self.firestore.is_remote_enabled():
             await self.firestore.delete_document(
-                f"sites/{site_id}/collections/{col}/{item_id}"
+                firestore_collection_item_doc_path(site_id, col, item_id)
             )
         bp = self.registry.blueprints.get(site_id)
         if bp is not None:
@@ -3919,7 +3983,9 @@ class SiteService:
                 if remote:
                     catalog_writes.append(
                         self.firestore.build_update_write(
-                            f"sites/{site_id}/collections/{listing.collection_name}/{updated.item_id}",
+                            firestore_collection_item_doc_path(
+                                site_id, listing.collection_name, updated.item_id
+                            ),
                             rec,
                         )
                     )
@@ -4172,7 +4238,7 @@ class SiteService:
             if remote:
                 writes.append(
                     self.firestore.build_update_write(
-                        f"sites/{site_id}/collections/{target_col}/{item_id}",
+                        firestore_collection_item_doc_path(site_id, target_col, item_id),
                         new_item,
                     )
                 )
@@ -5519,7 +5585,9 @@ class SiteService:
                 by_col.setdefault(cat_item.collection_name, []).append(rec)
                 if self.firestore.is_remote_enabled():
                     await self.firestore.upsert_document(
-                        f"sites/{bp.site_id}/collections/{cat_item.collection_name}/{cat_item.item_id}",
+                        firestore_collection_item_doc_path(
+                            bp.site_id, cat_item.collection_name, cat_item.item_id
+                        ),
                         rec,
                     )
             for col_name, col_records in by_col.items():
@@ -5553,7 +5621,9 @@ class SiteService:
                     col_items.append(record)
                     if self.firestore.is_remote_enabled():
                         await self.firestore.upsert_document(
-                            f"sites/{bp.site_id}/collections/{col_name}/{record['id']}",
+                            firestore_collection_item_doc_path(
+                                bp.site_id, col_name, str(record["id"])
+                            ),
                             record,
                         )
                 site_cols[col_name] = col_items

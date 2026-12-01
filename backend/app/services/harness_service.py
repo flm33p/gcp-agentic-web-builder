@@ -106,7 +106,11 @@ from app.services.secret_vault_service import (
     ResolvedConnectionCredentials,
     SecretVaultService,
 )
-from app.services.site_service import SiteService
+from app.services.site_service import (
+    SiteService,
+    firestore_collection_item_doc_path,
+    firestore_collection_items_path,
+)
 from app.services.telegram_service import TelegramNotifier
 
 logger = logging.getLogger(__name__)
@@ -1908,7 +1912,7 @@ class HarnessService:
             ]
             col_schema = FirestoreCollectionSchema(
                 collection_name=col_name,
-                firestore_path_template=f"sites/{bp.site_id}/collections/{col_name}/{{doc_id}}",
+                firestore_path_template=f"{firestore_collection_items_path(bp.site_id, col_name)}/{{doc_id}}",
                 purpose=sec.instructions or sec.title,
                 fields=[
                     CollectionFieldSpec(
@@ -2411,7 +2415,9 @@ class HarnessService:
             if self.site_service.firestore.is_remote_enabled():
                 for item in items:
                     await self.site_service.firestore.upsert_document(
-                        f"sites/{bp.site_id}/collections/{col_name}/{item['id']}",
+                        firestore_collection_item_doc_path(
+                            bp.site_id, col_name, str(item["id"])
+                        ),
                         item,
                     )
 

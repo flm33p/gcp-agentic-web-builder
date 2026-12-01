@@ -365,7 +365,7 @@ async def test_firestore_persistence_cold_hydration_rag_and_conditional_sync() -
 
         # Seed a collection item directly into Firestore emulator
         await fs_repo.upsert_document(
-            "sites/portfolio-dev/collections/projects/proj-1",
+            "sites/portfolio-dev/collections/projects/items/proj-1",
             {
                 "title": "Serverless Web Builder",
                 "tags": ["fastapi", "gcp"],
