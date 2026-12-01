@@ -528,7 +528,7 @@ class _SitesViewState extends State<SitesView> {
                                             final SiteSpec? spec =
                                                 await vm.loadSpecForContentEdit(
                                                     site.siteId);
-                                            if (spec == null || !context.mounted) {
+                                            if (spec == null || !mounted) {
                                               return;
                                             }
                                             await showSiteContentEditorDialog(

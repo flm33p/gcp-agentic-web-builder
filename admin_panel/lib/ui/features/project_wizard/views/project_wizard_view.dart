@@ -1295,7 +1295,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   : () async {
                       final SiteSpec? spec =
                           await vm.fetchCurrentPublishedSpec();
-                      if (spec == null || !context.mounted) return;
+                      if (spec == null || !mounted) return;
                       await showSiteContentEditorDialog(
                         context,
                         spec: spec,
