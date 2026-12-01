@@ -462,20 +462,63 @@ class SitesViewModel extends ChangeNotifier {
     try {
       final CatalogBatchGenerateResponse resp =
           await _repository.batchGenerateSiteCatalog(siteId, request);
-      final Map<String, CatalogItem> updatedById = <String, CatalogItem>{
-        for (final CatalogItem it in resp.updatedItems) it.itemId: it,
-      };
-      _catalogItems = _catalogItems
-          .map((CatalogItem it) => updatedById[it.itemId] ?? it)
-          .toList();
-      _statusMessage =
-          'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
+      if (!request.dryRun) {
+        final Map<String, CatalogItem> updatedById = <String, CatalogItem>{
+          for (final CatalogItem it in resp.updatedItems) it.itemId: it,
+        };
+        _catalogItems = _catalogItems
+            .map((CatalogItem it) => updatedById[it.itemId] ?? it)
+            .toList();
+      }
+      _statusMessage = request.dryRun
+          ? 'Vista previa Batch IA (${resp.modelUsed}): ${resp.changes.length} cambios propuestos.'
+          : 'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
       return resp;
     } catch (err) {
       _errorMessage = err.toString();
       return null;
     } finally {
       _isBatchGeneratingCatalog = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SiteSpec?> loadSpecForContentEdit(String siteId) async {
+    _busySiteIds.add(siteId);
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteSpec spec = await _repository.getPublishedSiteSpec(siteId);
+      _inspectedSpec = spec;
+      return spec;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return null;
+    } finally {
+      _busySiteIds.remove(siteId);
+      notifyListeners();
+    }
+  }
+
+  Future<UpdateSiteContentResponse> updateSiteContent(
+    String siteId,
+    UpdateSiteContentRequest request,
+  ) async {
+    _busySiteIds.add(siteId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      final UpdateSiteContentResponse resp =
+          await _repository.updateSiteContent(siteId, request);
+      _inspectedSpec = resp.siteSpec;
+      final ListSitesResponse listResp = await _repository.listSites();
+      _sites = listResp.sites;
+      _statusMessage =
+          'Contenido de "$siteId" actualizado a v${resp.version} (0 tokens IA).';
+      return resp;
+    } finally {
+      _busySiteIds.remove(siteId);
       notifyListeners();
     }
   }

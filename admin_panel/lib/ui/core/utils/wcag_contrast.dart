@@ -29,6 +29,12 @@ double wcagRelativeLuminance(Color color) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/// Returns true if a `#RRGGBB` hex color has W3C relative luminance >= 0.5.
+bool isLightHexColor(String raw) {
+  final Color parsed = parseHexColor(raw) ?? const Color(0xFF0B0F19);
+  return wcagRelativeLuminance(parsed) >= 0.5;
+}
+
 /// Computes WCAG 2.1 contrast ratio in `[1.0, 21.0]`.
 double wcagContrastRatio(Color a, Color b) {
   final double lumA = wcagRelativeLuminance(a);
@@ -119,5 +125,54 @@ List<String> wcagViolationsForStyle(CustomStyleTheme style) {
     mutedTextColor: style.mutedTextColor,
     activeBgColor: style.activeBgColor,
     activeTextColor: style.activeTextColor,
+  );
+}
+
+/// Automatically adjusts foreground text, muted text, and active text colors to meet WCAG AA contrast.
+({String textColor, String mutedTextColor, String activeTextColor})
+    autoFixPaletteForWcagAa({
+  required String backgroundColor,
+  required String surfaceColor,
+  required String activeBgColor,
+  required String textColor,
+  required String mutedTextColor,
+  required String activeTextColor,
+}) {
+  final Color bg = parseHexColor(backgroundColor) ?? const Color(0xFF0B0F19);
+  final Color surface = parseHexColor(surfaceColor) ?? const Color(0xFF111827);
+  final Color activeBg = parseHexColor(activeBgColor) ?? const Color(0xFF2563EB);
+  final bool lightSurface =
+      (wcagRelativeLuminance(bg) + wcagRelativeLuminance(surface)) / 2 >= 0.45;
+
+  String nextText = textColor;
+  final Color parsedText = parseHexColor(textColor) ?? const Color(0xFFF8FAFC);
+  if (wcagContrastRatio(parsedText, bg) < 4.5 ||
+      wcagContrastRatio(parsedText, surface) < 4.5) {
+    nextText = lightSurface ? '#0F172A' : '#F8FAFC';
+  }
+
+  String nextMuted = mutedTextColor;
+  final Color parsedMuted =
+      parseHexColor(mutedTextColor) ?? const Color(0xFF94A3B8);
+  if (wcagContrastRatio(parsedMuted, bg) < 3.0 ||
+      wcagContrastRatio(parsedMuted, surface) < 3.0) {
+    nextMuted = lightSurface ? '#475569' : '#CBD5E1';
+  }
+
+  String nextActiveText = activeTextColor;
+  final Color parsedActiveText = parseHexColor(activeTextColor) ?? Colors.white;
+  if (wcagContrastRatio(parsedActiveText, activeBg) < 4.5) {
+    final Color white = const Color(0xFFFFFFFF);
+    final Color dark = const Color(0xFF09090B);
+    nextActiveText =
+        wcagContrastRatio(white, activeBg) >= wcagContrastRatio(dark, activeBg)
+            ? '#FFFFFF'
+            : '#09090B';
+  }
+
+  return (
+    textColor: nextText,
+    mutedTextColor: nextMuted,
+    activeTextColor: nextActiveText,
   );
 }

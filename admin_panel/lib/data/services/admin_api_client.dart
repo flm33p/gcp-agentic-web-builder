@@ -322,6 +322,26 @@ class AdminApiClient {
     return SiteStateUpdateResponse.fromJson(_decodeObject(response));
   }
 
+  /// PUT /api/v1/admin/sites/{site_id}/content — Manually update published text/HTML/CSS at 0 tokens.
+  Future<UpdateSiteContentResponse> updateSiteContent({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required UpdateSiteContentRequest request,
+  }) async {
+    final http.Response response = await _httpClient.put(
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/content',
+      ),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return UpdateSiteContentResponse.fromJson(_decodeObject(response));
+  }
+
   /// DELETE /api/v1/admin/sites/{site_id} — Delete a managed website.
   Future<DeleteResourceResponse> deleteSite({
     required String baseUrl,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import quote_plus
 
 from app.schemas.common import ColorSchemeMode, DesignTokens, StyleTheme
 
@@ -301,3 +302,51 @@ def parse_design_md_tokens(
         }
     )
     return tokens, len(custom_vars) + len(updates), warnings
+
+
+_SYSTEM_FONT_FAMILIES: frozenset[str] = frozenset(
+    {
+        "system-ui",
+        "-apple-system",
+        "blinkmacsystemfont",
+        "segoe ui",
+        "sans-serif",
+        "serif",
+        "monospace",
+        "ui-sans-serif",
+        "ui-serif",
+        "ui-monospace",
+        "arial",
+        "helvetica",
+        "georgia",
+        "times new roman",
+        "courier new",
+        "verdana",
+        "inherit",
+        "initial",
+        "unset",
+    }
+)
+
+
+def build_google_fonts_stylesheet_url(
+    font_heading: str | None, font_body: str | None
+) -> str | None:
+    """Build a Google Fonts CSS2 stylesheet URL for non-system heading/body families."""
+    families: list[str] = []
+    seen: set[str] = set()
+    for raw in (font_heading, font_body):
+        if not raw or not raw.strip():
+            continue
+        primary = raw.split(",", 1)[0].strip().strip("\"'")
+        lowered = primary.lower()
+        if not primary or lowered in _SYSTEM_FONT_FAMILIES or lowered in seen:
+            continue
+        seen.add(lowered)
+        families.append(primary)
+    if not families:
+        return None
+    params = "&".join(
+        f"family={quote_plus(family)}:wght@400;500;600;700;800" for family in families
+    )
+    return f"https://fonts.googleapis.com/css2?{params}&display=swap"

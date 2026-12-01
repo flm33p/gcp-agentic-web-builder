@@ -203,6 +203,7 @@ class AdminRepository {
 
   static bool hasCatalogItemContent({
     String? title,
+    String? category,
     String? summary,
     String? description,
     String? url,
@@ -211,6 +212,7 @@ class AdminRepository {
     Map<String, dynamic> attributes = const <String, dynamic>{},
   }) {
     final bool hasText = (title?.trim().isNotEmpty ?? false) ||
+        (category?.trim().isNotEmpty ?? false) ||
         (summary?.trim().isNotEmpty ?? false) ||
         (description?.trim().isNotEmpty ?? false) ||
         (url?.trim().isNotEmpty ?? false);
@@ -1660,10 +1662,23 @@ class AdminRepository {
 
       final SiteSpec baseSpec =
           _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
+      final List<String> nextSelectableIds = request.selectableStyleIds ??
+          baseSpec.selectableStyleIds;
+      final List<CustomStyleTheme> allStyles = <CustomStyleTheme>[
+        ...builtinStylePresets,
+        ..._demoCustomStyles,
+      ];
+      final List<CustomStyleTheme> filteredStyles = _filterStylesForSelector(
+        allStyles,
+        nextSelectableIds,
+        baseSpec.designTokens.styleId ?? baseSpec.designTokens.theme.value,
+      );
       final SiteSpec updatedSpec = baseSpec.copyWith(
         isRootPortfolio: nextRoot,
         maintenanceMode: nextMaintenance,
         showThemeSelector: request.showThemeSelector ?? baseSpec.showThemeSelector,
+        selectableStyleIds: nextSelectableIds,
+        availableStyles: filteredStyles,
         deploymentTarget: nextTarget,
         liveUrls: updatedUrls,
         exportConfig: baseSpec.exportConfig.copyWith(deploymentTarget: nextTarget),
@@ -1679,6 +1694,101 @@ class AdminRepository {
     }
 
     final SiteStateUpdateResponse resp = await _apiClient.updateSiteState(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      request: request,
+    );
+    _cachedSpecs[siteId] = resp.siteSpec;
+    return resp;
+  }
+
+  List<CustomStyleTheme> _filterStylesForSelector(
+    List<CustomStyleTheme> allStyles,
+    List<String> selectableStyleIds,
+    String? activeStyleId,
+  ) {
+    final List<String> clean = selectableStyleIds
+        .map((String s) => s.trim())
+        .where((String s) => s.isNotEmpty)
+        .toList();
+    if (clean.isEmpty) {
+      return allStyles;
+    }
+    final Set<String> allowed = clean.toSet();
+    if (activeStyleId != null && activeStyleId.trim().isNotEmpty) {
+      allowed.add(activeStyleId.trim());
+    }
+    final List<CustomStyleTheme> filtered = allStyles
+        .where((CustomStyleTheme s) => allowed.contains(s.styleId))
+        .toList();
+    return filtered.isEmpty ? allStyles : filtered;
+  }
+
+  Future<UpdateSiteContentResponse> updateSiteContent(
+    String siteId,
+    UpdateSiteContentRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteSpec baseSpec =
+          _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
+      final List<PageBlockSpec> normalizedBlocks = <PageBlockSpec>[
+        for (int i = 0; i < request.blocks.length; i++)
+          request.blocks[i].copyWith(order: i),
+      ];
+      final PageSpec basePage = baseSpec.pages.isNotEmpty
+          ? baseSpec.pages.first
+          : PageSpec(
+              pageId: 'home',
+              slug: '/',
+              titleI18n: <String, String>{'es': siteId, 'en': siteId},
+              metaDescriptionI18n: <String, String>{'es': '', 'en': ''},
+            );
+      final PageSpec updatedPage = basePage.copyWith(
+        titleI18n: request.titleI18n ?? basePage.titleI18n,
+        metaDescriptionI18n:
+            request.metaDescriptionI18n ?? basePage.metaDescriptionI18n,
+        blocks: normalizedBlocks,
+      );
+      final List<SiteSpec> existingVersions =
+          _demoVersions[siteId] ?? <SiteSpec>[baseSpec];
+      final int nextVer = existingVersions.isEmpty
+          ? baseSpec.version + 1
+          : existingVersions.last.version + 1;
+      final SiteSpec updatedSpec = baseSpec.copyWith(
+        specId: 'spec-$siteId-v$nextVer',
+        version: nextVer,
+        pages: <PageSpec>[
+          updatedPage,
+          if (baseSpec.pages.length > 1) ...baseSpec.pages.sublist(1),
+        ],
+        publishedAt: DateTime.now().toUtc(),
+      );
+      _cachedSpecs[siteId] = updatedSpec;
+      _demoVersions[siteId] = <SiteSpec>[
+        ...existingVersions,
+        updatedSpec,
+      ].take(10).toList();
+      _upsertDemoSummary(
+        siteId: siteId,
+        blueprintId: updatedSpec.blueprintId,
+        subdomain: updatedSpec.subdomain,
+        siteTitle: updatedPage.titleI18n[updatedSpec.defaultLocale.value] ??
+            updatedSpec.subdomain,
+        status: updatedSpec.status,
+        theme: updatedSpec.designTokens.theme,
+        deploymentTarget: updatedSpec.deploymentTarget,
+        publishedVersion: nextVer,
+      );
+      return UpdateSiteContentResponse(
+        siteSpec: updatedSpec,
+        version: nextVer,
+        warnings: const <String>[],
+      );
+    }
+
+    final UpdateSiteContentResponse resp = await _apiClient.updateSiteContent(
       baseUrl: session.backendBaseUrl,
       googleIdToken: session.googleIdToken,
       siteId: siteId,
@@ -2731,6 +2841,15 @@ class AdminRepository {
       final SiteSpec baseSpec = existingVersions.isNotEmpty
           ? existingVersions.last
           : _buildDemoSiteSpecFromId(nextBp.siteId);
+      final List<CustomStyleTheme> allStyles = <CustomStyleTheme>[
+        ...builtinStylePresets,
+        ..._demoCustomStyles,
+      ];
+      final List<CustomStyleTheme> filteredStyles = _filterStylesForSelector(
+        allStyles,
+        nextBp.selectableStyleIds,
+        nextBp.designTokens.styleId ?? nextBp.recommendedTheme.value,
+      );
       final SiteSpec updatedSpec = baseSpec.copyWith(
         specId: 'spec-${nextBp.siteId}-v$nextVer',
         version: nextVer,
@@ -2739,6 +2858,9 @@ class AdminRepository {
         supportedLocales: nextBp.supportedLocales,
         defaultLocale: nextBp.defaultLocale,
         designTokens: nextBp.designTokens.copyWith(theme: nextBp.recommendedTheme),
+        showThemeSelector: nextBp.showThemeSelector,
+        selectableStyleIds: List<String>.from(nextBp.selectableStyleIds),
+        availableStyles: filteredStyles,
         visitorRateLimitPerMin: nextBp.visitorRateLimitPerMin,
         publishedAt: DateTime.now().toUtc(),
       );
@@ -2896,6 +3018,15 @@ class AdminRepository {
       final List<SiteSpec> existing =
           _demoVersions[bp.siteId] ?? <SiteSpec>[];
       final int ver = existing.isEmpty ? 1 : existing.last.version + 1;
+      final List<CustomStyleTheme> allStyles = <CustomStyleTheme>[
+        ...builtinStylePresets,
+        ..._demoCustomStyles,
+      ];
+      final List<CustomStyleTheme> filteredStyles = _filterStylesForSelector(
+        allStyles,
+        bp.selectableStyleIds,
+        bp.designTokens.styleId ?? bp.recommendedTheme.value,
+      );
       final SiteSpec published = _buildDemoSiteSpecFromId(bp.siteId).copyWith(
         specId: 'spec-${bp.siteId}-v$ver',
         blueprintId: bp.blueprintId,
@@ -2906,9 +3037,13 @@ class AdminRepository {
         supportedLocales: bp.supportedLocales,
         defaultLocale: bp.defaultLocale,
         designTokens: bp.designTokens.copyWith(theme: bp.recommendedTheme),
+        showThemeSelector: bp.showThemeSelector,
+        selectableStyleIds: List<String>.from(bp.selectableStyleIds),
+        availableStyles: filteredStyles,
         visitorRateLimitPerMin: bp.visitorRateLimitPerMin,
         publishedAt: DateTime.now().toUtc(),
       );
+      _cachedSpecs[bp.siteId] = published;
       _demoVersions[bp.siteId] = <SiteSpec>[...existing, published];
       final SiteBlueprint finalizedBp = bp.copyWith(
         status: SiteStatus.published,
@@ -3225,6 +3360,8 @@ class AdminRepository {
           errorCode: 'wcag_contrast_error',
         );
       }
+      final ColorSchemeMode scheme =
+          isLightHexColor(bgHex) ? ColorSchemeMode.light : ColorSchemeMode.dark;
       final CustomStyleTheme created = CustomStyleTheme(
         styleId: effectiveId,
         name: cleanName,
@@ -3242,6 +3379,9 @@ class AdminRepository {
         fontHeading: request.fontHeading.trim(),
         fontBody: request.fontBody.trim(),
         borderRadiusPx: request.borderRadiusPx,
+        colorScheme: scheme,
+        customDesignMd: request.customDesignMd,
+        customCssVars: Map<String, String>.from(request.customCssVars),
         createdAt: now,
         updatedAt: now,
       );
@@ -3417,6 +3557,7 @@ class AdminRepository {
   ) async {
     if (!hasCatalogItemContent(
       title: request.title,
+      category: request.category,
       summary: request.summary,
       description: request.description,
       url: request.url,
@@ -3438,6 +3579,7 @@ class AdminRepository {
         itemId: 'item-${DateTime.now().microsecondsSinceEpoch}',
         collectionName: col,
         title: request.title,
+        category: request.category,
         summary: request.summary,
         description: request.description,
         url: request.url,
@@ -3471,6 +3613,7 @@ class AdminRepository {
   ) async {
     if (!hasCatalogItemContent(
       title: request.title,
+      category: request.category,
       summary: request.summary,
       description: request.description,
       url: request.url,
@@ -3506,6 +3649,7 @@ class AdminRepository {
         itemId: itemId,
         collectionName: col,
         title: request.title,
+        category: request.category,
         summary: request.summary,
         description: request.description,
         url: request.url,
@@ -3573,7 +3717,9 @@ class AdminRepository {
     int fieldsFilled = 0;
     int processed = 0;
     final List<CatalogItem> updatedItems = <CatalogItem>[];
+    final List<CatalogBatchFieldDiff> changes = <CatalogBatchFieldDiff>[];
     final bool hasClosedTags = request.allowedTags.isNotEmpty;
+    final bool hasClosedCategories = request.allowedCategories.isNotEmpty;
 
     for (int i = 0; i < list.length; i++) {
       final CatalogItem item = list[i];
@@ -3582,53 +3728,148 @@ class AdminRepository {
       }
       processed += 1;
       String? nextTitle = item.title;
+      String? nextCategory = item.category;
       String? nextSummary = item.summary;
       String? nextDescription = item.description;
       String? nextUrl = item.url;
       List<String> nextTags = List<String>.from(item.tags);
       final Map<String, dynamic> nextAttrs = Map<String, dynamic>.from(item.attributes);
+      final String itemLabel = (item.title?.trim().isNotEmpty ?? false)
+          ? item.title!.trim()
+          : item.itemId;
 
       for (final CatalogGeneratableField field in request.targetColumns) {
         switch (field) {
           case CatalogGeneratableField.title:
             if (!request.onlyEmptyFields || nextTitle == null || nextTitle.trim().isEmpty) {
-              nextTitle = item.mediaAssetIds.isNotEmpty
+              final String proposal = item.mediaAssetIds.isNotEmpty
                   ? 'Recurso Visual ${item.mediaAssetIds.first}'
                   : 'Elemento #${i + 1} (${item.itemId})';
-              fieldsFilled += 1;
+              if (proposal != (nextTitle ?? '')) {
+                changes.add(
+                  CatalogBatchFieldDiff(
+                    itemId: item.itemId,
+                    itemLabel: itemLabel,
+                    field: field,
+                    beforeValue: nextTitle ?? '',
+                    afterValue: proposal,
+                  ),
+                );
+                nextTitle = proposal;
+                fieldsFilled += 1;
+              }
+            }
+          case CatalogGeneratableField.category:
+            if (!request.onlyEmptyFields ||
+                nextCategory == null ||
+                nextCategory.trim().isEmpty) {
+              final String proposal = hasClosedCategories
+                  ? request.allowedCategories[i % request.allowedCategories.length]
+                  : 'En desarrollo';
+              if (proposal != (nextCategory ?? '')) {
+                changes.add(
+                  CatalogBatchFieldDiff(
+                    itemId: item.itemId,
+                    itemLabel: itemLabel,
+                    field: field,
+                    beforeValue: nextCategory ?? '',
+                    afterValue: proposal,
+                  ),
+                );
+                nextCategory = proposal;
+                fieldsFilled += 1;
+              }
             }
           case CatalogGeneratableField.summary:
             if (!request.onlyEmptyFields || nextSummary == null || nextSummary.trim().isEmpty) {
               final String baseTitle =
                   (nextTitle ?? '').trim().isNotEmpty ? nextTitle!.trim() : item.itemId;
-              nextSummary = request.instructions.trim().isNotEmpty
+              final String proposal = request.instructions.trim().isNotEmpty
                   ? 'Resumen IA ($baseTitle): ${request.instructions.trim()}'
                   : 'Descripción breve generada automáticamente para $baseTitle.';
-              fieldsFilled += 1;
+              if (proposal != (nextSummary ?? '')) {
+                changes.add(
+                  CatalogBatchFieldDiff(
+                    itemId: item.itemId,
+                    itemLabel: itemLabel,
+                    field: field,
+                    beforeValue: nextSummary ?? '',
+                    afterValue: proposal,
+                  ),
+                );
+                nextSummary = proposal;
+                fieldsFilled += 1;
+              }
             }
           case CatalogGeneratableField.description:
             if (!request.onlyEmptyFields ||
                 nextDescription == null ||
                 nextDescription.trim().isEmpty) {
-              nextDescription =
+              final String proposal =
                   'Detalle ampliado generado por el Worker Multimodal para ${(nextTitle ?? item.itemId).trim()}.';
-              fieldsFilled += 1;
+              if (proposal != (nextDescription ?? '')) {
+                changes.add(
+                  CatalogBatchFieldDiff(
+                    itemId: item.itemId,
+                    itemLabel: itemLabel,
+                    field: field,
+                    beforeValue: nextDescription ?? '',
+                    afterValue: proposal,
+                  ),
+                );
+                nextDescription = proposal;
+                fieldsFilled += 1;
+              }
             }
           case CatalogGeneratableField.tags:
             if (!request.onlyEmptyFields || nextTags.isEmpty) {
-              nextTags = hasClosedTags
+              final List<String> proposal = hasClosedTags
                   ? request.allowedTags.take(2).toList()
-                  : const <String>['Destacado', 'IA'];
-              fieldsFilled += 1;
+                  : <String>['Destacado', 'IA'];
+              if (proposal.join(', ') != nextTags.join(', ')) {
+                changes.add(
+                  CatalogBatchFieldDiff(
+                    itemId: item.itemId,
+                    itemLabel: itemLabel,
+                    field: field,
+                    beforeValue: nextTags.join(', '),
+                    afterValue: proposal.join(', '),
+                  ),
+                );
+                nextTags = proposal;
+                fieldsFilled += 1;
+              }
             }
           case CatalogGeneratableField.url:
             if (!request.onlyEmptyFields || nextUrl == null || nextUrl.trim().isEmpty) {
-              nextUrl = 'https://example.com/${item.itemId}';
-              fieldsFilled += 1;
+              final String proposal = 'https://example.com/${item.itemId}';
+              if (proposal != (nextUrl ?? '')) {
+                changes.add(
+                  CatalogBatchFieldDiff(
+                    itemId: item.itemId,
+                    itemLabel: itemLabel,
+                    field: field,
+                    beforeValue: nextUrl ?? '',
+                    afterValue: proposal,
+                  ),
+                );
+                nextUrl = proposal;
+                fieldsFilled += 1;
+              }
             }
           case CatalogGeneratableField.attributes:
             if (!request.onlyEmptyFields || nextAttrs.isEmpty) {
-              nextAttrs['category'] = 'destacado';
+              final String before = nextAttrs.isEmpty ? '' : jsonEncode(nextAttrs);
+              nextAttrs['estado'] = 'destacado';
+              changes.add(
+                CatalogBatchFieldDiff(
+                  itemId: item.itemId,
+                  itemLabel: itemLabel,
+                  field: field,
+                  beforeValue: before,
+                  afterValue: jsonEncode(nextAttrs),
+                ),
+              );
               fieldsFilled += 1;
             }
         }
@@ -3638,6 +3879,7 @@ class AdminRepository {
         itemId: item.itemId,
         collectionName: item.collectionName,
         title: nextTitle,
+        category: nextCategory,
         summary: nextSummary,
         description: nextDescription,
         url: nextUrl,
@@ -3647,19 +3889,27 @@ class AdminRepository {
         manuallyEdited: item.manuallyEdited,
         updatedAt: DateTime.now().toUtc(),
       );
-      list[i] = nextItem;
+      if (!request.dryRun) {
+        list[i] = nextItem;
+      }
       updatedItems.add(nextItem);
     }
 
-    _syncDemoCatalogIntoBlueprint(siteId, list);
+    if (!request.dryRun) {
+      _syncDemoCatalogIntoBlueprint(siteId, list);
+    }
     return CatalogBatchGenerateResponse(
       siteId: siteId,
       collectionName: col,
+      dryRun: request.dryRun,
       updatedItems: updatedItems,
+      changes: changes,
       itemsProcessed: processed,
       fieldsFilled: fieldsFilled,
       usedDecisionModelForTags:
           hasClosedTags && request.targetColumns.contains(CatalogGeneratableField.tags),
+      usedDecisionModelForCategory: hasClosedCategories &&
+          request.targetColumns.contains(CatalogGeneratableField.category),
       providerUsed: 'gemini_ai_studio',
       modelUsed: 'gemini-4-hydrogen',
     );

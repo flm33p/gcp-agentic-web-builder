@@ -14,16 +14,21 @@ _ALLOWED_TAGS: set[str] = {
     "b",
     "blockquote",
     "br",
+    "button",
     "caption",
     "circle",
+    "clipPath",
+    "clippath",
     "code",
     "col",
     "colgroup",
     "dd",
+    "defs",
     "details",
     "div",
     "dl",
     "dt",
+    "ellipse",
     "em",
     "figcaption",
     "figure",
@@ -41,19 +46,27 @@ _ALLOWED_TAGS: set[str] = {
     "img",
     "li",
     "line",
+    "linearGradient",
+    "lineargradient",
     "main",
     "mark",
+    "mask",
     "nav",
     "ol",
     "p",
     "path",
+    "picture",
     "polygon",
     "polyline",
     "pre",
+    "radialGradient",
+    "radialgradient",
     "rect",
     "section",
     "small",
+    "source",
     "span",
+    "stop",
     "strong",
     "sub",
     "summary",
@@ -62,12 +75,15 @@ _ALLOWED_TAGS: set[str] = {
     "table",
     "tbody",
     "td",
+    "text",
     "th",
     "thead",
     "time",
     "tr",
+    "tspan",
     "u",
     "ul",
+    "video",
 }
 
 _COMMON_ATTRS: set[str] = {"class", "id", "title", "role", "tabindex"}
@@ -76,10 +92,14 @@ _SVG_GEOMETRY_ATTRS: set[str] = {
     "viewBox",
     "xmlns",
     "fill",
+    "fill-opacity",
     "stroke",
     "stroke-width",
     "stroke-linecap",
     "stroke-linejoin",
+    "stroke-opacity",
+    "stroke-dasharray",
+    "opacity",
     "width",
     "height",
     "x",
@@ -87,6 +107,8 @@ _SVG_GEOMETRY_ATTRS: set[str] = {
     "cx",
     "cy",
     "r",
+    "rx",
+    "ry",
     "x1",
     "y1",
     "x2",
@@ -94,16 +116,51 @@ _SVG_GEOMETRY_ATTRS: set[str] = {
     "d",
     "points",
     "transform",
+    "offset",
+    "stop-color",
+    "stop-opacity",
+    "gradientunits",
+    "gradientUnits",
+    "text-anchor",
+    "font-size",
+    "font-weight",
+    "clip-path",
 }
 
 _ALLOWED_ATTRIBUTES: dict[str, set[str]] = {
     tag: set(_COMMON_ATTRS) for tag in _ALLOWED_TAGS
 }
-_ALLOWED_ATTRIBUTES["a"].update({"href", "target"})
+_ALLOWED_ATTRIBUTES["a"].update({"href", "target", "download"})
 _ALLOWED_ATTRIBUTES["img"].update({"src", "alt", "loading", "width", "height"})
+_ALLOWED_ATTRIBUTES["video"].update(
+    {"src", "controls", "preload", "playsinline", "muted", "loop", "poster", "width", "height"}
+)
+_ALLOWED_ATTRIBUTES["source"].update({"src", "type", "media", "srcset"})
+_ALLOWED_ATTRIBUTES["button"].update({"type", "disabled"})
 _ALLOWED_ATTRIBUTES["time"].add("datetime")
 _ALLOWED_ATTRIBUTES["details"].add("open")
-for _svg_tag in ("svg", "g", "path", "circle", "rect", "line", "polyline", "polygon"):
+for _svg_tag in (
+    "svg",
+    "g",
+    "path",
+    "circle",
+    "rect",
+    "line",
+    "polyline",
+    "polygon",
+    "ellipse",
+    "text",
+    "tspan",
+    "defs",
+    "linearGradient",
+    "lineargradient",
+    "radialGradient",
+    "radialgradient",
+    "stop",
+    "clipPath",
+    "clippath",
+    "mask",
+):
     _ALLOWED_ATTRIBUTES[_svg_tag].update(_SVG_GEOMETRY_ATTRS)
 
 _CLEAN_CONTENT_TAGS: set[str] = {
@@ -164,7 +221,12 @@ def _scope_selector_list(selector_text: str, scope_prefix: str) -> str:
 def _strip_unsafe_urls_in_css(css_text: str) -> str:
     def _replace_url(match: re.Match[str]) -> str:
         target = match.group(2).strip()
-        if target.lower().startswith("https://"):
+        lowered = target.lower()
+        if (
+            lowered.startswith("https://")
+            or target.startswith("/api/sites/")
+            or target.startswith("/api/v1/sites/")
+        ):
             return f'url("{target}")'
         return "none"
 
@@ -196,7 +258,11 @@ def _scope_css_rules(css_body: str, scope_prefix: str) -> str:
         if not prelude or not block_inner:
             continue
         prelude_lower = prelude.lower()
-        if prelude_lower.startswith("@media"):
+        if (
+            prelude_lower.startswith("@media")
+            or prelude_lower.startswith("@supports")
+            or prelude_lower.startswith("@container")
+        ):
             inner_scoped = _scope_css_rules(block_inner, scope_prefix)
             if inner_scoped:
                 out.append(f"{prelude} {{\n{inner_scoped}\n}}")

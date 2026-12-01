@@ -56,19 +56,35 @@ class CatalogEditorPanel extends StatefulWidget {
 }
 
 class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
+  static const List<CatalogGeneratableField> _batchUiColumns =
+      <CatalogGeneratableField>[
+    CatalogGeneratableField.title,
+    CatalogGeneratableField.category,
+    CatalogGeneratableField.summary,
+    CatalogGeneratableField.description,
+    CatalogGeneratableField.tags,
+    CatalogGeneratableField.url,
+  ];
+
   final Set<CatalogGeneratableField> _selectedColumns = <CatalogGeneratableField>{
+    CatalogGeneratableField.category,
     CatalogGeneratableField.summary,
     CatalogGeneratableField.tags,
   };
   bool _onlyEmptyFields = true;
+  bool _applyingPreview = false;
+  final TextEditingController _allowedCategoriesController =
+      TextEditingController();
   final TextEditingController _allowedTagsController = TextEditingController();
   final TextEditingController _batchInstructionsController =
       TextEditingController();
   CatalogBatchGenerateResponse? _lastBatchResult;
   String? _localError;
+  String? _localInfo;
 
   @override
   void dispose() {
+    _allowedCategoriesController.dispose();
     _allowedTagsController.dispose();
     _batchInstructionsController.dispose();
     super.dispose();
@@ -77,12 +93,47 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
   String _columnLabel(CatalogGeneratableField field) {
     return switch (field) {
       CatalogGeneratableField.title => 'Título',
+      CatalogGeneratableField.category => 'Categoría',
       CatalogGeneratableField.summary => 'Resumen',
       CatalogGeneratableField.description => 'Descripción',
-      CatalogGeneratableField.tags => 'Etiquetas (Tags)',
+      CatalogGeneratableField.tags => 'Etiquetas',
       CatalogGeneratableField.url => 'URL',
       CatalogGeneratableField.attributes => 'Atributos',
     };
+  }
+
+  bool _isFieldEmpty(CatalogItem item, CatalogGeneratableField field) {
+    return switch (field) {
+      CatalogGeneratableField.title =>
+        item.title == null || item.title!.trim().isEmpty,
+      CatalogGeneratableField.category =>
+        item.category == null || item.category!.trim().isEmpty,
+      CatalogGeneratableField.summary =>
+        item.summary == null || item.summary!.trim().isEmpty,
+      CatalogGeneratableField.description =>
+        item.description == null || item.description!.trim().isEmpty,
+      CatalogGeneratableField.url =>
+        item.url == null || item.url!.trim().isEmpty,
+      CatalogGeneratableField.tags =>
+        !item.tags.any((String t) => t.trim().isNotEmpty),
+      CatalogGeneratableField.attributes => item.attributes.isEmpty,
+    };
+  }
+
+  int _eligibleItemCount() {
+    if (_selectedColumns.isEmpty) {
+      return 0;
+    }
+    if (!_onlyEmptyFields) {
+      return widget.items.length;
+    }
+    return widget.items
+        .where(
+          (CatalogItem item) => _selectedColumns.any(
+            (CatalogGeneratableField col) => _isFieldEmpty(item, col),
+          ),
+        )
+        .length;
   }
 
   Future<void> _openItemDialog({CatalogItem? existing}) async {
@@ -107,38 +158,118 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
     if (_selectedColumns.isEmpty) {
       setState(() {
         _localError = 'Marca al menos una columna para generar en lote.';
+        _localInfo = null;
       });
       return;
     }
     if (widget.items.isEmpty) {
       setState(() {
         _localError = 'Añade al menos una ficha antes de ejecutar el lote IA.';
+        _localInfo = null;
       });
       return;
     }
-    setState(() => _localError = null);
+    setState(() {
+      _localError = null;
+      _localInfo = null;
+    });
 
+    final List<String> allowedCategories = _allowedCategoriesController.text
+        .split(',')
+        .map((String s) => s.trim())
+        .where((String s) => s.isNotEmpty)
+        .toList();
     final List<String> allowedTags = _allowedTagsController.text
         .split(',')
         .map((String s) => s.trim())
         .where((String s) => s.isNotEmpty)
         .toList();
-    final CatalogBatchGenerateResponse? resp = await widget.onBatchGenerate(
+    final CatalogBatchGenerateResponse? previewResp =
+        await widget.onBatchGenerate(
       CatalogBatchGenerateRequest(
         collectionName: widget.collectionName,
         targetColumns: _selectedColumns.toList(),
         onlyEmptyFields: _onlyEmptyFields,
+        allowedCategories: allowedCategories,
         allowedTags: allowedTags,
         instructions: _batchInstructionsController.text.trim(),
+        dryRun: true,
       ),
     );
-    if (resp != null && mounted) {
-      setState(() => _lastBatchResult = resp);
+    if (previewResp == null || !mounted) {
+      return;
+    }
+    if (previewResp.changes.isEmpty) {
+      setState(() {
+        _lastBatchResult = previewResp;
+        _localInfo =
+            'No hay cambios pendientes para los campos seleccionados (revisa "Solo rellenar campos vacíos" si quieres regenerar existentes).';
+      });
+      return;
+    }
+
+    final Set<String>? confirmedItemIds = await showDialog<Set<String>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext _) {
+        return _CatalogBatchPreviewDialog(
+          response: previewResp,
+          columnLabel: _columnLabel,
+        );
+      },
+    );
+    if (confirmedItemIds == null || confirmedItemIds.isEmpty || !mounted) {
+      return;
+    }
+
+    setState(() => _applyingPreview = true);
+    int appliedCount = 0;
+    try {
+      for (final CatalogItem updated in previewResp.updatedItems) {
+        if (!confirmedItemIds.contains(updated.itemId)) {
+          continue;
+        }
+        final bool ok = await widget.onSaveItem(
+          UpsertCatalogItemRequest(
+            collectionName: widget.collectionName,
+            title: updated.title,
+            category: updated.category,
+            summary: updated.summary,
+            description: updated.description,
+            url: updated.url,
+            tags: List<String>.from(updated.tags),
+            mediaAssetIds: List<String>.from(updated.mediaAssetIds),
+            attributes: Map<String, dynamic>.from(updated.attributes),
+            manuallyEdited: false,
+          ),
+          existingItemId: updated.itemId,
+        );
+        if (ok) {
+          appliedCount += 1;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _lastBatchResult = previewResp;
+          _localInfo =
+              'Se aplicaron cambios a $appliedCount de ${previewResp.updatedItems.length} fichas.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _applyingPreview = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final int eligibleCount = _eligibleItemCount();
+    final String columnsSummary = _selectedColumns.isEmpty
+        ? 'ninguna'
+        : _selectedColumns.map(_columnLabel).join(', ');
+    final bool busy = widget.isBatchGenerating || _applyingPreview;
+
     return AdminSectionCard(
       key: widget.panelKey,
       title: widget.title,
@@ -154,7 +285,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
             key: Key('${widget.keyPrefix}catalog_add_item_button'),
             onPressed: widget.isLoading ? null : () => _openItemDialog(),
             icon: const Icon(Icons.add, size: 16),
-            label: const Text('+ Nueva Ficha'),
+            label: const Text('Nueva Ficha'),
           ),
           if (widget.headerTrailing != null) widget.headerTrailing!,
         ],
@@ -162,145 +293,6 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AdminColors.surfaceElevated,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AdminColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    Icon(Icons.auto_awesome, size: 17, color: AdminColors.primarySoft),
-                    Text(
-                      'Generación IA en Lote por Columna',
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                    ),
-                    AdminTagChip(
-                      label: 'Multimodal + System 1 Tags',
-                      color: AdminColors.accent,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Activa los toggles de las columnas que quieres rellenar con IA (analizando fotos/vídeos adjuntos y metadatos). Si defines etiquetas cerradas, se clasifican con el Decision Model.',
-                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: CatalogGeneratableField.values
-                      .map((CatalogGeneratableField field) {
-                    final bool selected = _selectedColumns.contains(field);
-                    return FilterChip(
-                      key: Key('${widget.keyPrefix}catalog_batch_col_${field.value}'),
-                      label: Text(_columnLabel(field)),
-                      selected: selected,
-                      onSelected: (bool val) {
-                        setState(() {
-                          if (val) {
-                            _selectedColumns.add(field);
-                          } else {
-                            _selectedColumns.remove(field);
-                          }
-                        });
-                      },
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: SwitchListTile(
-                          key: Key('${widget.keyPrefix}catalog_batch_only_empty'),
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          title: const Text(
-                            'Solo rellenar campos vacíos (proteger texto manual)',
-                            style: TextStyle(fontSize: 12.5),
-                          ),
-                          value: _onlyEmptyFields,
-                          onChanged: (bool val) =>
-                              setState(() => _onlyEmptyFields = val),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        key: Key('${widget.keyPrefix}catalog_batch_allowed_tags'),
-                        controller: _allowedTagsController,
-                        decoration: const InputDecoration(
-                          labelText: 'Etiquetas cerradas opcionales (coma)',
-                          hintText: 'Cloud, IA, Open Source',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                AdminExpandableTextField(
-                  fieldKey: Key('${widget.keyPrefix}catalog_batch_instructions'),
-                  controller: _batchInstructionsController,
-                  labelText: 'Instrucciones para el lote IA (opcional)',
-                  hintText:
-                      'ej. Redacta resúmenes concisos orientados a producto, extrae stack técnico de las capturas...',
-                  minLines: 3,
-                  maxLines: 6,
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    FilledButton.tonalIcon(
-                      key: Key('${widget.keyPrefix}catalog_batch_generate_button'),
-                      onPressed: widget.isBatchGenerating ? null : _runBatchAi,
-                      icon: widget.isBatchGenerating
-                          ? const SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.auto_fix_high_outlined, size: 17),
-                      label: Text(
-                        widget.isBatchGenerating
-                            ? 'Generando columnas...'
-                            : 'Generar columnas con IA',
-                      ),
-                    ),
-                    if (_lastBatchResult != null)
-                      AdminTagChip(
-                        label:
-                            '${_lastBatchResult!.itemsProcessed} fichas · ${_lastBatchResult!.fieldsFilled} campos rellenos${_lastBatchResult!.usedDecisionModelForTags ? " · Tags System 1" : ""}',
-                        color: AdminColors.accent,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          if (_localError != null) ...<Widget>[
-            const SizedBox(height: 10),
-            AdminStatusBanner(
-              message: _localError!,
-              color: AdminColors.danger,
-              icon: Icons.error_outline,
-            ),
-          ],
-          const SizedBox(height: 14),
           if (widget.isLoading && widget.items.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 20),
@@ -315,7 +307,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                 border: Border.all(color: AdminColors.borderSubtle),
               ),
               child: const Text(
-                'Aún no hay fichas en este catálogo. Pulsa "+ Nueva Ficha" y rellena al menos 1 campo (p. ej. solo una foto/vídeo o solo un título) para que la IA complete el resto.',
+                'Aún no hay fichas en este catálogo. Pulsa "Nueva Ficha" para añadir tus proyectos o elementos con título, categoría, etiquetas y multimedia.',
                 style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
               ),
             )
@@ -355,10 +347,17 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                                   fontSize: 13.5,
                                 ),
                               ),
+                              if (item.category != null &&
+                                  item.category!.trim().isNotEmpty)
+                                AdminTagChip(
+                                  label: item.category!.trim(),
+                                  color: AdminColors.primarySoft,
+                                  icon: Icons.folder_outlined,
+                                ),
                               if (item.manuallyEdited)
                                 const AdminTagChip(
                                   label: 'Editado manual',
-                                  color: AdminColors.primarySoft,
+                                  color: AdminColors.textSecondary,
                                 ),
                               if (item.mediaAssetIds.isNotEmpty)
                                 AdminTagChip(
@@ -423,6 +422,170 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                 ),
               );
             }),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AdminColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AdminColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Icon(Icons.auto_awesome, size: 17, color: AdminColors.primarySoft),
+                    Text(
+                      'Generación IA en Lote por Columna',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    AdminTagChip(
+                      label: 'Previsualización Antes → Después',
+                      color: AdminColors.accent,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Selecciona las columnas que quieres completar con IA y previsualiza exactamente qué fichas y campos cambiarán antes de guardarlos.',
+                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _batchUiColumns.map((CatalogGeneratableField field) {
+                    final bool selected = _selectedColumns.contains(field);
+                    return FilterChip(
+                      key: Key('${widget.keyPrefix}catalog_batch_col_${field.value}'),
+                      label: Text(_columnLabel(field)),
+                      selected: selected,
+                      onSelected: (bool val) {
+                        setState(() {
+                          if (val) {
+                            _selectedColumns.add(field);
+                          } else {
+                            _selectedColumns.remove(field);
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  key: Key('${widget.keyPrefix}catalog_batch_only_empty'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text(
+                    'Solo rellenar campos vacíos (proteger texto manual)',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  value: _onlyEmptyFields,
+                  onChanged: (bool val) => setState(() => _onlyEmptyFields = val),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        key: Key(
+                            '${widget.keyPrefix}catalog_batch_allowed_categories'),
+                        controller: _allowedCategoriesController,
+                        decoration: const InputDecoration(
+                          labelText: 'Categorías permitidas (opcional, coma)',
+                          hintText: 'En desarrollo, Completado, Investigación',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        key: Key('${widget.keyPrefix}catalog_batch_allowed_tags'),
+                        controller: _allowedTagsController,
+                        decoration: const InputDecoration(
+                          labelText: 'Etiquetas cerradas System 1 (opcional, coma)',
+                          hintText: 'Flutter, Python, IA',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                AdminExpandableTextField(
+                  fieldKey: Key('${widget.keyPrefix}catalog_batch_instructions'),
+                  controller: _batchInstructionsController,
+                  labelText: 'Instrucciones para el lote IA (opcional)',
+                  hintText:
+                      'ej. Redacta resúmenes concisos orientados a producto, extrae stack técnico de las capturas...',
+                  minLines: 2,
+                  maxLines: 5,
+                ),
+                const SizedBox(height: 10),
+                AdminStatusBanner(
+                  key: Key('${widget.keyPrefix}catalog_batch_summary_banner'),
+                  message: widget.items.isEmpty
+                      ? 'Añade al menos 1 ficha para calcular la generación en lote.'
+                      : 'Vista previa de alcance: se procesarán $eligibleCount de ${widget.items.length} fichas · '
+                          'Columnas: $columnsSummary (${_onlyEmptyFields ? "solo campos vacíos" : "sobrescribir seleccionadas"}).',
+                  color: eligibleCount > 0
+                      ? AdminColors.primarySoft
+                      : AdminColors.textMuted,
+                  icon: Icons.info_outline,
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    FilledButton.tonalIcon(
+                      key: Key('${widget.keyPrefix}catalog_batch_generate_button'),
+                      onPressed: busy ? null : _runBatchAi,
+                      icon: busy
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.preview_outlined, size: 17),
+                      label: Text(
+                        busy
+                            ? 'Procesando vista previa...'
+                            : 'Previsualizar cambios con IA',
+                      ),
+                    ),
+                    if (_lastBatchResult != null)
+                      AdminTagChip(
+                        label:
+                            '${_lastBatchResult!.itemsProcessed} analizadas · ${_lastBatchResult!.changes.length} cambios',
+                        color: AdminColors.accent,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (_localError != null) ...<Widget>[
+            const SizedBox(height: 10),
+            AdminStatusBanner(
+              message: _localError!,
+              color: AdminColors.danger,
+              icon: Icons.error_outline,
+            ),
+          ],
+          if (_localInfo != null) ...<Widget>[
+            const SizedBox(height: 10),
+            AdminStatusBanner(
+              message: _localInfo!,
+              color: AdminColors.accent,
+              icon: Icons.check_circle_outline,
+            ),
+          ],
         ],
       ),
     );
@@ -453,12 +616,11 @@ class _CatalogItemEditorDialog extends StatefulWidget {
 
 class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
   late final TextEditingController _titleController;
+  late final TextEditingController _categoryController;
   late final TextEditingController _summaryController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _urlController;
   final TextEditingController _tagInputController = TextEditingController();
-  final TextEditingController _attrKeyController = TextEditingController();
-  final TextEditingController _attrValueController = TextEditingController();
 
   late final List<String> _tags;
   late final List<String> _mediaAssetIds;
@@ -473,6 +635,7 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
     super.initState();
     final CatalogItem? ex = widget.existing;
     _titleController = TextEditingController(text: ex?.title ?? '');
+    _categoryController = TextEditingController(text: ex?.category ?? '');
     _summaryController = TextEditingController(text: ex?.summary ?? '');
     _descriptionController = TextEditingController(text: ex?.description ?? '');
     _urlController = TextEditingController(text: ex?.url ?? '');
@@ -486,17 +649,17 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
   @override
   void dispose() {
     _titleController.dispose();
+    _categoryController.dispose();
     _summaryController.dispose();
     _descriptionController.dispose();
     _urlController.dispose();
     _tagInputController.dispose();
-    _attrKeyController.dispose();
-    _attrValueController.dispose();
     super.dispose();
   }
 
   bool get _hasAtLeastOneField => AdminRepository.hasCatalogItemContent(
         title: _titleController.text,
+        category: _categoryController.text,
         summary: _summaryController.text,
         description: _descriptionController.text,
         url: _urlController.text,
@@ -560,24 +723,11 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
     }
   }
 
-  void _addAttribute() {
-    final String k = _attrKeyController.text.trim();
-    final String v = _attrValueController.text.trim();
-    if (k.isNotEmpty && v.isNotEmpty) {
-      setState(() {
-        _attributes[k] = v;
-        _attrKeyController.clear();
-        _attrValueController.clear();
-        _errorMessage = null;
-      });
-    }
-  }
-
   Future<void> _submit() async {
     if (!_hasAtLeastOneField) {
       setState(() {
         _errorMessage =
-            'Todos los campos son opcionales, pero debes rellenar al menos 1 campo (foto/vídeo, título, resumen, descripción, tag, URL o atributo).';
+            'Todos los campos son opcionales, pero debes rellenar al menos 1 campo (foto/vídeo, título, categoría, resumen, descripción, tag o URL).';
       });
       return;
     }
@@ -589,6 +739,9 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
       final String? cleanTitle = _titleController.text.trim().isEmpty
           ? null
           : _titleController.text.trim();
+      final String? cleanCategory = _categoryController.text.trim().isEmpty
+          ? null
+          : _categoryController.text.trim();
       final String? cleanSummary = _summaryController.text.trim().isEmpty
           ? null
           : _summaryController.text.trim();
@@ -603,6 +756,7 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
         UpsertCatalogItemRequest(
           collectionName: widget.collectionName,
           title: cleanTitle,
+          category: cleanCategory,
           summary: cleanSummary,
           description: cleanDesc,
           url: cleanUrl,
@@ -795,35 +949,13 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
                 ),
               ],
               const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      key: const Key('catalog_item_attr_key_input'),
-                      controller: _attrKeyController,
-                      decoration: const InputDecoration(
-                        labelText: 'Atributo clave (opcional)',
-                        hintText: 'ej. gpu',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('catalog_item_attr_value_input'),
-                      controller: _attrValueController,
-                      decoration: const InputDecoration(
-                        labelText: 'Valor',
-                        hintText: 'ej. RTX 4070',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonal(
-                    onPressed: _addAttribute,
-                    child: const Text('Añadir'),
-                  ),
-                ],
+              TextField(
+                key: const Key('catalog_item_category_input'),
+                controller: _categoryController,
+                decoration: const InputDecoration(
+                  labelText: 'Categoría (opcional)',
+                  hintText: 'ej. En desarrollo, Completado, Investigación',
+                ),
               ),
               if (_attributes.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 8),
@@ -861,6 +993,135 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
                 )
               : const Icon(Icons.save_outlined, size: 17),
           label: const Text('Guardar Ficha'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CatalogBatchPreviewDialog extends StatefulWidget {
+  const _CatalogBatchPreviewDialog({
+    required this.response,
+    required this.columnLabel,
+  });
+
+  final CatalogBatchGenerateResponse response;
+  final String Function(CatalogGeneratableField field) columnLabel;
+
+  @override
+  State<_CatalogBatchPreviewDialog> createState() =>
+      _CatalogBatchPreviewDialogState();
+}
+
+class _CatalogBatchPreviewDialogState
+    extends State<_CatalogBatchPreviewDialog> {
+  late final Set<String> _selectedIds;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedIds = widget.response.changes
+        .map((CatalogBatchFieldDiff d) => d.itemId)
+        .toSet();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Map<String, List<CatalogBatchFieldDiff>> grouped =
+        <String, List<CatalogBatchFieldDiff>>{};
+    for (final CatalogBatchFieldDiff diff in widget.response.changes) {
+      grouped.putIfAbsent(diff.itemId, () => <CatalogBatchFieldDiff>[]).add(diff);
+    }
+
+    return AlertDialog(
+      key: const Key('catalog_batch_preview_dialog'),
+      title: Text(
+        'Cambios propuestos por IA (${grouped.length} fichas · ${widget.response.changes.length} campos)',
+      ),
+      content: SizedBox(
+        width: 760,
+        height: 460,
+        child: ListView(
+          children: grouped.entries.map((
+            MapEntry<String, List<CatalogBatchFieldDiff>> entry,
+          ) {
+            final String itemId = entry.key;
+            final List<CatalogBatchFieldDiff> diffs = entry.value;
+            final String label = diffs.first.itemLabel;
+            final bool checked = _selectedIds.contains(itemId);
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: CheckboxListTile(
+                value: checked,
+                controlAffinity: ListTileControlAffinity.leading,
+                onChanged: (bool? val) {
+                  setState(() {
+                    if (val == true) {
+                      _selectedIds.add(itemId);
+                    } else {
+                      _selectedIds.remove(itemId);
+                    }
+                  });
+                },
+                title: Text(
+                  label,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: diffs.map((CatalogBatchFieldDiff diff) {
+                    final String before = diff.beforeValue.trim().isEmpty
+                        ? '(vacío)'
+                        : diff.beforeValue.trim();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            widget.columnLabel(diff.field),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AdminColors.primarySoft,
+                            ),
+                          ),
+                          Text(
+                            'Antes: $before',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AdminColors.textMuted,
+                            ),
+                          ),
+                          Text(
+                            'Después: ${diff.afterValue}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AdminColors.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Descartar'),
+        ),
+        FilledButton.icon(
+          key: const Key('catalog_batch_apply_changes_button'),
+          onPressed: _selectedIds.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(_selectedIds),
+          icon: const Icon(Icons.check, size: 17),
+          label: Text('Aplicar a ${_selectedIds.length} fichas'),
         ),
       ],
     );

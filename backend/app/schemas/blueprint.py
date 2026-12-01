@@ -52,6 +52,7 @@ class CatalogItem(StrictBaseModel):
         pattern=r"^[a-z][a-z0-9_]*$",
     )
     title: str | None = Field(default=None, max_length=256)
+    category: str | None = Field(default=None, max_length=120)
     summary: str | None = Field(default=None, max_length=4000)
     description: str | None = Field(default=None, max_length=10000)
     url: str | None = Field(default=None, max_length=2048)
@@ -63,10 +64,10 @@ class CatalogItem(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_at_least_one_field(self) -> "CatalogItem":
-        """Ensure at least one descriptive, tag, media, URL, or attribute field is populated."""
+        """Ensure at least one descriptive, category, tag, media, URL, or attribute field is populated."""
         has_scalar = any(
             isinstance(val, str) and bool(val.strip())
-            for val in (self.title, self.summary, self.description, self.url)
+            for val in (self.title, self.category, self.summary, self.description, self.url)
         )
         has_tags = any(isinstance(tag, str) and bool(tag.strip()) for tag in self.tags)
         has_media = any(
@@ -349,10 +350,12 @@ class SiteBlueprint(StrictBaseModel):
     status: SiteStatus = Field(default=SiteStatus.DRAFT)
     site_id_locked: bool = Field(default=False)
     general_instructions: str = Field(default="", max_length=8000)
+    iteration_instructions: str = Field(default="", max_length=8000)
     general_reference_sources: list[ContextSource] = Field(default_factory=list)
     recommended_theme: StyleTheme = Field(default=StyleTheme.BENTO)
     style_id: str | None = Field(default=None, max_length=128)
     show_theme_selector: bool = Field(default=True)
+    selectable_style_ids: list[str] = Field(default_factory=list)
     design_tokens: DesignTokens = Field(default_factory=DesignTokens)
     custom_design_md: str | None = Field(default=None, max_length=32000)
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)

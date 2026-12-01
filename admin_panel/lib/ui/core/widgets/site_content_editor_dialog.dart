@@ -1,0 +1,701 @@
+import 'package:flutter/material.dart';
+
+import '../../../data/models/openapi_models.dart';
+import '../utils/html_text_editor.dart';
+
+/// Opens the 0-token dual Text/Code editor modal for a published [SiteSpec].
+Future<UpdateSiteContentResponse?> showSiteContentEditorDialog(
+  BuildContext context, {
+  required SiteSpec spec,
+  required Future<UpdateSiteContentResponse> Function(
+    UpdateSiteContentRequest request,
+  ) onSave,
+}) {
+  return showDialog<UpdateSiteContentResponse>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext ctx) {
+      return SiteContentEditorDialog(spec: spec, onSave: onSave);
+    },
+  );
+}
+
+class SiteContentEditorDialog extends StatefulWidget {
+  const SiteContentEditorDialog({
+    super.key,
+    required this.spec,
+    required this.onSave,
+  });
+
+  final SiteSpec spec;
+  final Future<UpdateSiteContentResponse> Function(
+    UpdateSiteContentRequest request,
+  ) onSave;
+
+  @override
+  State<SiteContentEditorDialog> createState() =>
+      _SiteContentEditorDialogState();
+}
+
+class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
+    with SingleTickerProviderStateMixin {
+  late final TabController _modeTabController;
+  late List<PageBlockSpec> _blocks;
+  late Map<String, String> _titleI18n;
+  late Map<String, String> _metaDescI18n;
+  late List<String> _locales;
+  late String _activeLocale;
+  int _selectedBlockIndex = 0;
+
+  final TextEditingController _pageTitleCtrl = TextEditingController();
+  final TextEditingController _pageDescCtrl = TextEditingController();
+  final TextEditingController _htmlCodeCtrl = TextEditingController();
+  final TextEditingController _cssCodeCtrl = TextEditingController();
+  final TextEditingController _changeSummaryCtrl = TextEditingController(
+    text: 'Edición manual de contenido y código',
+  );
+
+  List<EditableHtmlTextSegment> _textSegments =
+      <EditableHtmlTextSegment>[];
+  final Map<int, TextEditingController> _segmentCtrls =
+      <int, TextEditingController>{};
+
+  bool _saving = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _modeTabController = TabController(length: 2, vsync: this);
+    _modeTabController.addListener(() {
+      if (!_modeTabController.indexIsChanging && _modeTabController.index == 0) {
+        _refreshSegmentsFromActiveBlock();
+      }
+    });
+
+    _locales = widget.spec.supportedLocales
+        .map((LocaleCode l) => l.value)
+        .toList();
+    if (_locales.isEmpty) {
+      _locales = <String>['es'];
+    }
+    _activeLocale = widget.spec.defaultLocale.value;
+    if (!_locales.contains(_activeLocale)) {
+      _activeLocale = _locales.first;
+    }
+
+    final PageSpec? page =
+        widget.spec.pages.isNotEmpty ? widget.spec.pages.first : null;
+    _titleI18n = Map<String, String>.from(
+      page?.titleI18n ?? <String, String>{_activeLocale: widget.spec.subdomain},
+    );
+    _metaDescI18n = Map<String, String>.from(
+      page?.metaDescriptionI18n ?? <String, String>{_activeLocale: ''},
+    );
+    final List<PageBlockSpec> sortedBlocks =
+        List<PageBlockSpec>.from(page?.blocks ?? const <PageBlockSpec>[])
+          ..sort((PageBlockSpec a, PageBlockSpec b) => a.order.compareTo(b.order));
+    _blocks = sortedBlocks;
+
+    _syncLocaleHeaderControllers();
+    _loadSelectedBlockControllers();
+  }
+
+  @override
+  void dispose() {
+    _modeTabController.dispose();
+    _pageTitleCtrl.dispose();
+    _pageDescCtrl.dispose();
+    _htmlCodeCtrl.dispose();
+    _cssCodeCtrl.dispose();
+    _changeSummaryCtrl.dispose();
+    _disposeSegmentControllers();
+    super.dispose();
+  }
+
+  void _disposeSegmentControllers() {
+    for (final TextEditingController c in _segmentCtrls.values) {
+      c.dispose();
+    }
+    _segmentCtrls.clear();
+  }
+
+  void _syncLocaleHeaderControllers() {
+    _pageTitleCtrl.text = _titleI18n[_activeLocale] ?? '';
+    _pageDescCtrl.text = _metaDescI18n[_activeLocale] ?? '';
+  }
+
+  void _commitHeaderControllers() {
+    _titleI18n[_activeLocale] = _pageTitleCtrl.text;
+    _metaDescI18n[_activeLocale] = _pageDescCtrl.text;
+  }
+
+  void _loadSelectedBlockControllers() {
+    if (_blocks.isEmpty) {
+      _selectedBlockIndex = 0;
+      _htmlCodeCtrl.text = '';
+      _cssCodeCtrl.text = '';
+      _disposeSegmentControllers();
+      _textSegments = <EditableHtmlTextSegment>[];
+      return;
+    }
+    _selectedBlockIndex = _selectedBlockIndex.clamp(0, _blocks.length - 1);
+    final PageBlockSpec blk = _blocks[_selectedBlockIndex];
+    if (blk.kind == PageBlockKind.sandboxIframe) {
+      _htmlCodeCtrl.text = blk.sandboxIframe?.htmlContent ?? '';
+      _cssCodeCtrl.text = '';
+    } else {
+      _htmlCodeCtrl.text = blk.htmlI18n[_activeLocale] ??
+          blk.htmlI18n[widget.spec.defaultLocale.value] ??
+          '';
+      _cssCodeCtrl.text = blk.scopedCss;
+    }
+    _refreshSegmentsFromActiveBlock();
+  }
+
+  void _refreshSegmentsFromActiveBlock() {
+    _disposeSegmentControllers();
+    if (_blocks.isEmpty) {
+      _textSegments = <EditableHtmlTextSegment>[];
+      return;
+    }
+    final PageBlockSpec blk = _blocks[_selectedBlockIndex];
+    if (blk.kind != PageBlockKind.freeHtml) {
+      _textSegments = <EditableHtmlTextSegment>[];
+      return;
+    }
+    final List<EditableHtmlTextSegment> parsed =
+        extractEditableHtmlTextSegments(_htmlCodeCtrl.text);
+    _textSegments = parsed;
+    for (final EditableHtmlTextSegment seg in parsed) {
+      _segmentCtrls[seg.index] = TextEditingController(text: seg.text);
+    }
+  }
+
+  void _commitCurrentBlockToState() {
+    _commitHeaderControllers();
+    if (_blocks.isEmpty || _selectedBlockIndex >= _blocks.length) {
+      return;
+    }
+    final PageBlockSpec blk = _blocks[_selectedBlockIndex];
+    if (blk.kind == PageBlockKind.specialSlot) {
+      return;
+    }
+    if (blk.kind == PageBlockKind.sandboxIframe) {
+      final SandboxIframeConfig baseSb = blk.sandboxIframe ??
+          const SandboxIframeConfig(enabled: true, htmlContent: '');
+      _blocks[_selectedBlockIndex] = blk.copyWith(
+        sandboxIframe: baseSb.copyWith(htmlContent: _htmlCodeCtrl.text),
+      );
+      return;
+    }
+    final Map<String, String> nextHtmlI18n = Map<String, String>.from(blk.htmlI18n);
+    nextHtmlI18n[_activeLocale] = _htmlCodeCtrl.text;
+    _blocks[_selectedBlockIndex] = blk.copyWith(
+      htmlI18n: nextHtmlI18n,
+      scopedCss: _cssCodeCtrl.text,
+    );
+  }
+
+  void _applySegmentEdit(int index, String value) {
+    final Map<int, String> updates = <int, String>{
+      for (final MapEntry<int, TextEditingController> entry
+          in _segmentCtrls.entries)
+        entry.key: entry.key == index ? value : entry.value.text,
+    };
+    final String rewritten = applyEditableHtmlTextSegments(
+      _htmlCodeCtrl.text,
+      updates,
+    );
+    _htmlCodeCtrl.text = rewritten;
+    final PageBlockSpec blk = _blocks[_selectedBlockIndex];
+    final Map<String, String> nextHtml = Map<String, String>.from(blk.htmlI18n);
+    nextHtml[_activeLocale] = rewritten;
+    _blocks[_selectedBlockIndex] = blk.copyWith(htmlI18n: nextHtml);
+  }
+
+  void _switchLocale(String nextLoc) {
+    if (nextLoc == _activeLocale) {
+      return;
+    }
+    _commitCurrentBlockToState();
+    setState(() {
+      _activeLocale = nextLoc;
+      _syncLocaleHeaderControllers();
+      _loadSelectedBlockControllers();
+    });
+  }
+
+  void _selectBlock(int idx) {
+    if (idx == _selectedBlockIndex) {
+      return;
+    }
+    _commitCurrentBlockToState();
+    setState(() {
+      _selectedBlockIndex = idx;
+      _loadSelectedBlockControllers();
+    });
+  }
+
+  void _moveBlock(int delta) {
+    final int target = _selectedBlockIndex + delta;
+    if (target < 0 || target >= _blocks.length) {
+      return;
+    }
+    _commitCurrentBlockToState();
+    setState(() {
+      final PageBlockSpec item = _blocks.removeAt(_selectedBlockIndex);
+      _blocks.insert(target, item);
+      _selectedBlockIndex = target;
+      for (int i = 0; i < _blocks.length; i++) {
+        _blocks[i] = _blocks[i].copyWith(order: i);
+      }
+      _loadSelectedBlockControllers();
+    });
+  }
+
+  void _addNewFreeHtmlBlock() {
+    _commitCurrentBlockToState();
+    final int suffix = _blocks.length + 1;
+    final String newId = 'custom-block-$suffix';
+    final Map<String, String> htmlMap = <String, String>{
+      for (final String loc in _locales)
+        loc: loc == 'en'
+            ? '<section class="awb-section"><h2>New Section</h2><p>Edit this content from Text Mode or Code Mode.</p></section>'
+            : '<section class="awb-section"><h2>Nueva sección</h2><p>Edita este contenido desde el modo texto o código.</p></section>',
+    };
+    final PageBlockSpec created = PageBlockSpec(
+      blockId: newId,
+      kind: PageBlockKind.freeHtml,
+      order: _blocks.length,
+      htmlI18n: htmlMap,
+    );
+    setState(() {
+      _blocks.add(created);
+      _selectedBlockIndex = _blocks.length - 1;
+      _loadSelectedBlockControllers();
+    });
+  }
+
+  void _deleteSelectedBlock() {
+    if (_blocks.isEmpty) {
+      return;
+    }
+    final PageBlockSpec blk = _blocks[_selectedBlockIndex];
+    if (blk.kind == PageBlockKind.specialSlot) {
+      return;
+    }
+    setState(() {
+      _blocks.removeAt(_selectedBlockIndex);
+      if (_selectedBlockIndex >= _blocks.length && _blocks.isNotEmpty) {
+        _selectedBlockIndex = _blocks.length - 1;
+      }
+      for (int i = 0; i < _blocks.length; i++) {
+        _blocks[i] = _blocks[i].copyWith(order: i);
+      }
+      _loadSelectedBlockControllers();
+    });
+  }
+
+  Future<void> _save() async {
+    _commitCurrentBlockToState();
+    setState(() {
+      _saving = true;
+      _errorMessage = null;
+    });
+    try {
+      final List<PageBlockSpec> normalized = <PageBlockSpec>[
+        for (int i = 0; i < _blocks.length; i++)
+          _blocks[i].copyWith(order: i),
+      ];
+      final String summary = _changeSummaryCtrl.text.trim().isEmpty
+          ? 'Edición manual de contenido y código'
+          : _changeSummaryCtrl.text.trim();
+      final UpdateSiteContentResponse resp = await widget.onSave(
+        UpdateSiteContentRequest(
+          titleI18n: _titleI18n,
+          metaDescriptionI18n: _metaDescI18n,
+          blocks: normalized,
+          changeSummary: summary,
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(resp);
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = err.toString();
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PageBlockSpec? activeBlock =
+        _blocks.isNotEmpty && _selectedBlockIndex < _blocks.length
+            ? _blocks[_selectedBlockIndex]
+            : null;
+    final bool isSpecialSlot = activeBlock?.kind == PageBlockKind.specialSlot;
+
+    return AlertDialog(
+      title: Row(
+        children: <Widget>[
+          const Icon(Icons.edit_note),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Editar Contenido / Código · ${widget.spec.subdomain} (v${widget.spec.version})',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          ..._locales.map(
+            (String loc) => Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: ChoiceChip(
+                label: Text(loc.toUpperCase()),
+                selected: _activeLocale == loc,
+                onSelected: _saving ? null : (_) => _switchLocale(loc),
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 960,
+        height: 620,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: _pageTitleCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Título de página (${_activeLocale.toUpperCase()})',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => _commitHeaderControllers(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _pageDescCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Meta descripción (${_activeLocale.toUpperCase()})',
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => _commitHeaderControllers(),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SizedBox(
+                    width: 240,
+                    child: Card(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 8, 6, 4),
+                            child: Row(
+                              children: <Widget>[
+                                const Expanded(
+                                  child: Text(
+                                    'Bloques',
+                                    style: TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Añadir bloque HTML',
+                                  icon: const Icon(Icons.add_box_outlined, size: 20),
+                                  onPressed: _saving ? null : _addNewFreeHtmlBlock,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          Expanded(
+                            child: _blocks.isEmpty
+                                ? const Center(
+                                    child: Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Text('Sin bloques aún.'),
+                                    ),
+                                  )
+                                : ListView.builder(
+                                    itemCount: _blocks.length,
+                                    itemBuilder: (BuildContext ctx, int idx) {
+                                      final PageBlockSpec b = _blocks[idx];
+                                      final bool selected =
+                                          idx == _selectedBlockIndex;
+                                      return ListTile(
+                                        dense: true,
+                                        selected: selected,
+                                        leading: Icon(
+                                          b.kind == PageBlockKind.specialSlot
+                                              ? Icons.widgets_outlined
+                                              : b.kind ==
+                                                      PageBlockKind.sandboxIframe
+                                                  ? Icons.web_asset_outlined
+                                                  : Icons.code,
+                                          size: 18,
+                                        ),
+                                        title: Text(
+                                          b.blockId,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: Text(
+                                          b.kind == PageBlockKind.specialSlot
+                                              ? 'Slot: ${b.slotSectionId ?? b.component?.componentKind ?? ''}'
+                                              : b.kind.value,
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                        onTap: () => _selectBlock(idx),
+                                      );
+                                    },
+                                  ),
+                          ),
+                          if (activeBlock != null)
+                            Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: <Widget>[
+                                  IconButton(
+                                    tooltip: 'Subir',
+                                    icon: const Icon(Icons.arrow_upward, size: 18),
+                                    onPressed: _selectedBlockIndex > 0 && !_saving
+                                        ? () => _moveBlock(-1)
+                                        : null,
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Bajar',
+                                    icon: const Icon(Icons.arrow_downward, size: 18),
+                                    onPressed: _selectedBlockIndex <
+                                                _blocks.length - 1 &&
+                                            !_saving
+                                        ? () => _moveBlock(1)
+                                        : null,
+                                  ),
+                                  IconButton(
+                                    tooltip: isSpecialSlot
+                                        ? 'Los slots especiales se gestionan en el Estudio'
+                                        : 'Eliminar bloque',
+                                    icon: Icon(
+                                      Icons.delete_outline,
+                                      size: 18,
+                                      color: isSpecialSlot
+                                          ? Colors.grey
+                                          : Colors.redAccent,
+                                    ),
+                                    onPressed: !isSpecialSlot && !_saving
+                                        ? _deleteSelectedBlock
+                                        : null,
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Card(
+                      child: activeBlock == null
+                          ? const Center(
+                              child: Text('Añade o selecciona un bloque para editar.'),
+                            )
+                          : isSpecialSlot
+                              ? Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        'Slot especial protegido: ${activeBlock.blockId}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Componente: ${activeBlock.component?.componentKind ?? '-'} · '
+                                        'Sección: ${activeBlock.slotSectionId ?? '-'}\n'
+                                        'Puedes reordenarlo en la lista izquierda. Para editar sus fichas, criterios o RAG usa el Estudio.',
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Column(
+                                  children: <Widget>[
+                                    TabBar(
+                                      controller: _modeTabController,
+                                      tabs: const <Widget>[
+                                        Tab(
+                                          icon: Icon(Icons.text_fields),
+                                          text: 'Modo Texto',
+                                        ),
+                                        Tab(
+                                          icon: Icon(Icons.code),
+                                          text: 'Modo Código',
+                                        ),
+                                      ],
+                                    ),
+                                    Expanded(
+                                      child: TabBarView(
+                                        controller: _modeTabController,
+                                        children: <Widget>[
+                                          _buildTextModeTab(activeBlock),
+                                          _buildCodeModeTab(activeBlock),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _changeSummaryCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Resumen de la versión (para historial y rollback)',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_errorMessage != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                _errorMessage!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton.icon(
+          onPressed: _saving ? null : _save,
+          icon: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.save_outlined),
+          label: const Text('Guardar versión (0 tokens)'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTextModeTab(PageBlockSpec blk) {
+    if (blk.kind == PageBlockKind.sandboxIframe) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text(
+          'Este bloque es un iframe Sandbox aislado. Edita su contenido directamente en Modo Código.',
+        ),
+      );
+    }
+    if (_textSegments.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text(
+          'No se detectaron textos simples aislados en este bloque HTML (puede contener etiquetas anidadas). Usa Modo Código.',
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: _textSegments.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (BuildContext ctx, int idx) {
+        final EditableHtmlTextSegment seg = _textSegments[idx];
+        final TextEditingController? ctrl = _segmentCtrls[seg.index];
+        return TextField(
+          controller: ctrl,
+          maxLines: seg.tagName == 'p' || seg.tagName == 'blockquote' ? 3 : 1,
+          decoration: InputDecoration(
+            labelText: '${seg.displayLabel} #${idx + 1}',
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (String val) => _applySegmentEdit(seg.index, val),
+        );
+      },
+    );
+  }
+
+  Widget _buildCodeModeTab(PageBlockSpec blk) {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        children: <Widget>[
+          Expanded(
+            flex: 3,
+            child: TextField(
+              controller: _htmlCodeCtrl,
+              maxLines: null,
+              expands: true,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+              textAlignVertical: TextAlignVertical.top,
+              decoration: InputDecoration(
+                labelText: blk.kind == PageBlockKind.sandboxIframe
+                    ? 'HTML Sandbox'
+                    : 'HTML del bloque (${_activeLocale.toUpperCase()}) — saneado con nh3',
+                border: const OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+              onChanged: (_) => _commitCurrentBlockToState(),
+            ),
+          ),
+          if (blk.kind != PageBlockKind.sandboxIframe) ...<Widget>[
+            const SizedBox(height: 10),
+            Expanded(
+              flex: 2,
+              child: TextField(
+                controller: _cssCodeCtrl,
+                maxLines: null,
+                expands: true,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+                textAlignVertical: TextAlignVertical.top,
+                decoration: InputDecoration(
+                  labelText: 'CSS con ámbito ([data-awb-block="${blk.blockId}"])',
+                  border: const OutlineInputBorder(),
+                  alignLabelWithHint: true,
+                ),
+                onChanged: (_) => _commitCurrentBlockToState(),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

@@ -4,7 +4,9 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
   es: {
     theme_label: "Estilo",
     locale_label: "Idioma",
-    search_placeholder: "Buscar por título, resumen o etiqueta...",
+    search_placeholder: "Buscar por título, resumen, categoría o etiqueta...",
+    all_categories: "Todas las categorías",
+    category_label: "Categoría",
     all_tags: "Todas",
     filter_all: "Todas",
     no_items: "No hay elementos que coincidan con el filtro.",
@@ -45,7 +47,9 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
   en: {
     theme_label: "Style",
     locale_label: "Locale",
-    search_placeholder: "Search by title, summary, or tag...",
+    search_placeholder: "Search by title, summary, category, or tag...",
+    all_categories: "All categories",
+    category_label: "Category",
     all_tags: "All",
     filter_all: "All",
     no_items: "No items match the current filter.",

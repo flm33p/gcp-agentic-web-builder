@@ -66,6 +66,8 @@ from app.schemas.api import (
     SiteStateUpdateResponse,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteContentRequest,
+    UpdateSiteContentResponse,
     UpdateSiteSourcesRequest,
     UpdateSiteStateRequest,
     UpsertCatalogItemRequest,
@@ -221,6 +223,22 @@ async def update_site_state(
     """Toggle maintenance mode or atomically assign the single root portfolio tick."""
     await vault_service.purge_expired_secrets()
     return await site_service.update_site_state(site_id, body)
+
+
+@router.put(
+    "/sites/{site_id}/content",
+    response_model=UpdateSiteContentResponse,
+    summary="Update Published Site Text & Code Content (0 Tokens)",
+)
+async def update_site_content(
+    site_id: str,
+    body: UpdateSiteContentRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> UpdateSiteContentResponse:
+    """Manually update text, HTML5 blocks, and scoped CSS of a published site at 0 tokens."""
+    await vault_service.purge_expired_secrets()
+    return await site_service.update_site_content(site_id, body)
 
 
 @router.delete(

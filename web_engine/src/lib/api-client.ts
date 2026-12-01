@@ -49,6 +49,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    selectable_style_ids: [],
     design_tokens: {
       theme: "bento",
       style_id: "bento",
@@ -267,6 +268,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    selectable_style_ids: [],
     design_tokens: {
       theme: "terminal",
       style_id: "terminal",
@@ -485,6 +487,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    selectable_style_ids: [],
     design_tokens: {
       theme: "brutalist",
       style_id: "brutalist",
@@ -629,6 +632,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    selectable_style_ids: [],
     design_tokens: {
       theme: "minimal",
       style_id: "minimal",
@@ -1046,9 +1050,15 @@ export class DataPlaneClient {
   async fetchSiteCollection(
     siteId: string,
     collectionName: string,
-    options?: { tag?: string; limit?: number; throwOnError?: boolean },
+    options?: {
+      category?: string;
+      tag?: string;
+      limit?: number;
+      throwOnError?: boolean;
+    },
   ): Promise<CollectionQueryResponse> {
     const params = new URLSearchParams();
+    if (options?.category) params.set("category", options.category);
     if (options?.tag) params.set("tag", options.tag);
     if (options?.limit) params.set("limit", String(options.limit));
     const qs = params.toString();
@@ -1091,6 +1101,22 @@ export class DataPlaneClient {
     }
 
     let items = [...(FALLBACK_COLLECTIONS[siteId]?.[collectionName] ?? [])];
+    if (options?.category) {
+      const catTarget = options.category.trim().toLowerCase();
+      items = items.filter(
+        (item) =>
+          String(
+            item.category ??
+              (item.attributes &&
+              typeof item.attributes === "object"
+                ? (item.attributes as Record<string, unknown>).category
+                : "") ??
+              "",
+          )
+            .trim()
+            .toLowerCase() === catTarget,
+      );
+    }
     if (options?.tag) {
       const target = options.tag.toLowerCase();
       items = items.filter((item) => {

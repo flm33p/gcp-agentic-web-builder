@@ -1,4 +1,4 @@
-import { type CSSProperties, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import type {
   ComponentSpec,
   LocaleCode,
@@ -7,6 +7,7 @@ import type {
 } from "../../types/openapi.ts";
 import { pickLocalizedText } from "../../lib/i18n.ts";
 import {
+  buildGoogleFontsHref,
   designTokensToCssVars,
   getSelectableStyles,
   resolveStyleById,
@@ -49,6 +50,31 @@ export function SiteExperience({
     () => designTokensToCssVars(activeTokens),
     [activeTokens],
   );
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const href = buildGoogleFontsHref(
+      activeTokens.font_heading,
+      activeTokens.font_body,
+    );
+    const existing = document.getElementById(
+      "awb-google-fonts",
+    ) as HTMLLinkElement | null;
+    if (!href) {
+      return;
+    }
+    if (existing) {
+      if (existing.getAttribute("href") !== href) {
+        existing.setAttribute("href", href);
+      }
+      return;
+    }
+    const link = document.createElement("link");
+    link.id = "awb-google-fonts";
+    link.rel = "stylesheet";
+    link.href = href;
+    document.head.appendChild(link);
+  }, [activeTokens.font_heading, activeTokens.font_body]);
 
   const activePage = spec.pages[0];
   const pageTitle = activePage
@@ -226,12 +252,6 @@ export function SiteExperience({
     (a, b) => a.order - b.order,
   );
 
-  const hasDedicatedMediaBlock =
-    blocks.some((b) => b.component?.component_kind === "MediaGalleryIsland") ||
-    legacySections.some((s) =>
-      s.components.some((c) => c.component_kind === "MediaGalleryIsland"),
-    );
-
   const showThemes =
     spec.show_theme_selector === true && selectableStyles.length > 0;
   const effectiveLocales =
@@ -248,19 +268,58 @@ export function SiteExperience({
       className="min-h-screen bg-awb-bg text-awb-text transition-colors duration-200"
     >
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        <header className="mb-8 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0 flex-1 space-y-2">
-              <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
-                {pageTitle}
-              </h1>
-              {pageDesc && (
-                <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
-                  {pageDesc}
-                </p>
+        {blocks.length === 0 ? (
+          <header className="mb-8 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-2">
+                <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
+                  {pageTitle}
+                </h1>
+                {pageDesc && (
+                  <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
+                    {pageDesc}
+                  </p>
+                )}
+              </div>
+              {!showThemes && showLocales && (
+                <ThemeLocaleToolbar
+                  spec={spec}
+                  styles={selectableStyles}
+                  activeStyleId={activeStyleId}
+                  locale={locale}
+                  onStyleChange={setActiveStyleId}
+                  onLocaleChange={setLocale}
+                  compact
+                />
               )}
             </div>
-            {!showThemes && showLocales && (
+
+            {legacySections.length > 1 && (
+              <nav
+                aria-label="Sections"
+                className="flex flex-wrap items-center gap-2 pt-1"
+              >
+                {legacySections.map((section) => (
+                  <a
+                    key={section.section_id}
+                    href={`#${section.section_id}`}
+                    className="border border-awb-border px-3 py-1 text-xs font-medium text-awb-text transition hover:opacity-80"
+                    style={{ borderRadius: "var(--awb-radius)" }}
+                  >
+                    {pickLocalizedText(
+                      section.title_i18n,
+                      locale,
+                      section.section_id,
+                    )}
+                  </a>
+                ))}
+              </nav>
+            )}
+          </header>
+        ) : (
+          !showThemes &&
+          showLocales && (
+            <div className="mb-4 flex justify-end">
               <ThemeLocaleToolbar
                 spec={spec}
                 styles={selectableStyles}
@@ -270,31 +329,9 @@ export function SiteExperience({
                 onLocaleChange={setLocale}
                 compact
               />
-            )}
-          </div>
-
-          {blocks.length === 0 && legacySections.length > 1 && (
-            <nav
-              aria-label="Sections"
-              className="flex flex-wrap items-center gap-2 pt-1"
-            >
-              {legacySections.map((section) => (
-                <a
-                  key={section.section_id}
-                  href={`#${section.section_id}`}
-                  className="border border-awb-border px-3 py-1 text-xs font-medium text-awb-text transition hover:opacity-80"
-                  style={{ borderRadius: "var(--awb-radius)" }}
-                >
-                  {pickLocalizedText(
-                    section.title_i18n,
-                    locale,
-                    section.section_id,
-                  )}
-                </a>
-              ))}
-            </nav>
-          )}
-        </header>
+            </div>
+          )
+        )}
 
         {showThemes && (
           <ThemeLocaleToolbar
@@ -333,16 +370,6 @@ export function SiteExperience({
                   </section>
                 );
               })}
-
-          {!hasDedicatedMediaBlock && spec.media_catalogue.length > 0 && (
-            <section id="sec-media" className="space-y-4">
-              <MediaGalleryIsland
-                spec={spec}
-                assets={spec.media_catalogue}
-                locale={locale}
-              />
-            </section>
-          )}
         </main>
       </div>
     </div>

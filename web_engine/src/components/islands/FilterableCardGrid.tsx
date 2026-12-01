@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { LocaleCode, SiteSpec } from "../../types/openapi.ts";
 import { DataPlaneClient } from "../../lib/api-client.ts";
 import {
+  collectAvailableCategories,
   collectAvailableTags,
   filterCatalogItems,
   normalizeCatalogCard,
@@ -28,6 +29,7 @@ export function FilterableCardGrid({
   const [cachedAllItems, setCachedAllItems] =
     useState<Record<string, unknown>[]>(initialItems);
   const [items, setItems] = useState<Record<string, unknown>[]>(initialItems);
+  const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [selectedTag, setSelectedTag] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [activeMediaByCard, setActiveMediaByCard] = useState<
@@ -39,25 +41,34 @@ export function FilterableCardGrid({
     setItems(initialItems);
   }, [initialItems]);
 
+  const availableCategories = useMemo(
+    () => collectAvailableCategories(cachedAllItems),
+    [cachedAllItems],
+  );
   const availableTags = useMemo(
     () => collectAvailableTags(cachedAllItems),
     [cachedAllItems],
   );
 
-  const handleTagFilter = async (tag: string) => {
-    setSelectedTag(tag);
-    const localFiltered = filterCatalogItems(cachedAllItems, { tag });
+  const applyCombinedFilter = async (nextCategory: string, nextTag: string) => {
+    setSelectedCategory(nextCategory);
+    setSelectedTag(nextTag);
+    const localFiltered = filterCatalogItems(cachedAllItems, {
+      category: nextCategory,
+      tag: nextTag,
+    });
     setItems(localFiltered);
 
     try {
       const client = new DataPlaneClient({ baseUrl: "", allowFallback: false });
       const res = await client.fetchSiteCollection(siteId, collectionName, {
-        tag: tag || undefined,
+        category: nextCategory || undefined,
+        tag: nextTag || undefined,
         limit: 50,
         throwOnError: true,
       });
       if (Array.isArray(res.items)) {
-        if (!tag) {
+        if (!nextCategory && !nextTag) {
           setCachedAllItems(res.items);
           setItems(res.items);
         } else if (res.items.length > 0 || localFiltered.length === 0) {
@@ -70,8 +81,13 @@ export function FilterableCardGrid({
   };
 
   const visibleItems = useMemo(
-    () => filterCatalogItems(items, { searchTerm }),
-    [items, searchTerm],
+    () =>
+      filterCatalogItems(items, {
+        category: selectedCategory,
+        tag: selectedTag,
+        searchTerm,
+      }),
+    [items, selectedCategory, selectedTag, searchTerm],
   );
 
   const cards = useMemo(
@@ -98,12 +114,70 @@ export function FilterableCardGrid({
         />
       </div>
 
+      {availableCategories.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-awb-muted">
+            {t(spec, locale, "category_label")}:
+          </span>
+          <button
+            type="button"
+            aria-pressed={selectedCategory === ""}
+            onClick={() => void applyCombinedFilter("", selectedTag)}
+            className={`border px-2.5 py-1 text-xs font-medium transition ${
+              selectedCategory === ""
+                ? "awb-pill-active font-semibold"
+                : "border-awb-border text-awb-text/80 hover:text-awb-text"
+            }`}
+            style={
+              selectedCategory === ""
+                ? {
+                    backgroundColor: "var(--awb-active-bg)",
+                    color: "var(--awb-active-text)",
+                    borderColor: "var(--awb-active-bg)",
+                    borderRadius: "var(--awb-radius)",
+                  }
+                : { borderRadius: "var(--awb-radius)" }
+            }
+          >
+            {t(spec, locale, "all_categories")}
+          </button>
+          {availableCategories.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={active}
+                onClick={() => void applyCombinedFilter(cat, selectedTag)}
+                className={`border px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? "awb-pill-active font-semibold"
+                    : "border-awb-border text-awb-text/80 hover:text-awb-text"
+                }`}
+                style={
+                  active
+                    ? {
+                        backgroundColor: "var(--awb-active-bg)",
+                        color: "var(--awb-active-text)",
+                        borderColor: "var(--awb-active-bg)",
+                        borderRadius: "var(--awb-radius)",
+                      }
+                    : { borderRadius: "var(--awb-radius)" }
+                }
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {availableTags.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             aria-pressed={selectedTag === ""}
-            onClick={() => void handleTagFilter("")}
+            onClick={() => void applyCombinedFilter(selectedCategory, "")}
             className={`border px-2.5 py-1 text-xs font-medium transition ${
               selectedTag === ""
                 ? "awb-pill-active font-semibold"
@@ -129,7 +203,7 @@ export function FilterableCardGrid({
                 key={tag}
                 type="button"
                 aria-pressed={active}
-                onClick={() => void handleTagFilter(tag)}
+                onClick={() => void applyCombinedFilter(selectedCategory, tag)}
                 className={`border px-2.5 py-1 text-xs font-medium transition ${
                   active
                     ? "awb-pill-active font-semibold"
@@ -219,6 +293,14 @@ export function FilterableCardGrid({
                           ))}
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {card.category && (
+                    <div>
+                      <span className="inline-block rounded-full border border-awb-border bg-awb-bg/70 px-2.5 py-0.5 text-[11px] font-semibold text-awb-primary">
+                        {card.category}
+                      </span>
                     </div>
                   )}
 

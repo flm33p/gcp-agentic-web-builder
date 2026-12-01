@@ -39,12 +39,14 @@ import {
 import {
   ALL_STYLE_THEMES,
   buildDesignTokensStylesheet,
+  buildGoogleFontsHref,
   designTokensToCssVars,
   getSelectableStyles,
   resolveDesignTokens,
   resolveStyleById,
 } from "../src/lib/design-tokens.ts";
 import {
+  collectAvailableCategories,
   collectAvailableTags,
   filterCatalogItems,
   normalizeCatalogCard,
@@ -857,4 +859,59 @@ Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-wid
   );
   assert.ok(expSrc.includes("!showThemes && showLocales"));
   assert.ok(expSrc.includes("compact"));
+});
+
+Deno.test("buildGoogleFontsHref builds stylesheet for custom fonts and ignores system stacks", () => {
+  const url = buildGoogleFontsHref("Space Grotesk", "Inter, sans-serif");
+  assert.ok(url !== null && url.includes("Space+Grotesk:wght@") && url.includes("Inter:wght@"));
+
+  const deduped = buildGoogleFontsHref("JetBrains Mono", "JetBrains Mono");
+  assert.ok(deduped !== null && deduped.split("JetBrains+Mono").length === 2);
+
+  assert.equal(buildGoogleFontsHref("system-ui", "Arial"), null);
+});
+
+Deno.test("getSelectableStyles respects selectable_style_ids and keeps active style", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS.portfolio,
+    design_tokens: {
+      ...FALLBACK_SITE_SPECS.portfolio.design_tokens,
+      style_id: "bento",
+    },
+    selectable_style_ids: ["obsidian"],
+  };
+  const styles = getSelectableStyles(spec);
+  const ids = styles.map((s) => s.style_id).sort();
+  assert.deepEqual(ids, ["bento", "obsidian"]);
+});
+
+Deno.test("Catalog category + tag + search filtering combines filters cleanly", () => {
+  const rawItems: Record<string, unknown>[] = [
+    {
+      item_id: "p1",
+      title: "Proyecto A",
+      category: "En desarrollo",
+      tags: ["Flutter", "Python"],
+    },
+    {
+      item_id: "p2",
+      title: "Proyecto B",
+      category: "Completado",
+      tags: ["Python"],
+    },
+  ];
+  assert.deepEqual(collectAvailableCategories(rawItems), [
+    "Completado",
+    "En desarrollo",
+  ]);
+  const combined = filterCatalogItems(rawItems, {
+    category: "En desarrollo",
+    tag: "Python",
+  });
+  assert.equal(combined.length, 1);
+  assert.equal(combined[0].item_id, "p1");
+
+  const card = normalizeCatalogCard(rawItems[0], FALLBACK_SITE_SPECS.portfolio, "portfolio", "es");
+  assert.equal(card.category, "En desarrollo");
+  assert.equal(card.attributes.some((a) => a.key === "category"), false);
 });

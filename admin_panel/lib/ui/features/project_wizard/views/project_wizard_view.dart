@@ -7,6 +7,7 @@ import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_file_picker.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../../../core/widgets/catalog_editor_panel.dart';
+import '../../../core/widgets/site_content_editor_dialog.dart';
 import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/project_wizard_view_model.dart';
 import '../widgets/harness_live_console.dart';
@@ -37,6 +38,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   final TextEditingController _siteIdController = TextEditingController();
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _instructionsController = TextEditingController();
+  final TextEditingController _iterationInstructionsController =
+      TextEditingController();
   final TextEditingController _generalSourceController = TextEditingController();
   final Map<String, TextEditingController> _syncUrlCtrls =
       <String, TextEditingController>{};
@@ -71,6 +74,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     if (_instructionsController.text != vm.generalInstructions) {
       _instructionsController.text = vm.generalInstructions;
     }
+    if (_iterationInstructionsController.text != vm.iterationInstructions) {
+      _iterationInstructionsController.text = vm.iterationInstructions;
+    }
   }
 
   @override
@@ -79,6 +85,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     _siteIdController.dispose();
     _titleController.dispose();
     _instructionsController.dispose();
+    _iterationInstructionsController.dispose();
     _generalSourceController.dispose();
     for (final TextEditingController c in _syncUrlCtrls.values) {
       c.dispose();
@@ -94,6 +101,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return pickLocalFiles(
       accept:
           '.pdf,.md,.txt,.csv,.json,.png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mov',
+      multiple: true,
+    );
+  }
+
+  Future<List<PickedLocalFile>> _pickReferenceImages() {
+    final Future<List<PickedLocalFile>> Function()? ov = widget.pickFilesOverride;
+    if (ov != null) {
+      return ov();
+    }
+    return pickLocalFiles(
+      accept: '.png,.jpg,.jpeg,.webp,.gif,image/*',
       multiple: true,
     );
   }
@@ -259,7 +277,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
 
   Widget _buildBlock1IdentityAndInstructions(ProjectWizardViewModel vm) {
     return AdminSectionCard(
-      title: 'Bloque 1 · Identidad (Subdominio), Topología e Instrucciones Generales',
+      title: 'Bloque 1 · Identidad, Instrucciones, Medios y Conexión de Creación',
       icon: Icons.badge_outlined,
       iconColor: AdminColors.primary,
       headerTrailing: Chip(
@@ -348,26 +366,55 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             onChanged: (String v) =>
                 vm.updateProjectMetadata(generalInstructions: v),
           ),
+          if (vm.hasPublishedSite) ...<Widget>[
+            const SizedBox(height: 12),
+            AdminExpandableTextField(
+              fieldKey: const Key('wizard_iteration_instructions'),
+              controller: _iterationInstructionsController,
+              labelText: 'Instrucciones de iteración / cambios sobre la web actual',
+              hintText:
+                  'Ej. Actualiza el hero con el nuevo enlace de mi CV PDF y haz la sección de experiencia más visual manteniendo el catálogo.',
+              minLines: 3,
+              maxLines: 6,
+              onChanged: vm.setIterationInstructions,
+            ),
+          ],
           const SizedBox(height: 12),
           Wrap(
             spacing: 10,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
+              OutlinedButton.icon(
+                key: const Key('pick_reference_images_button'),
+                onPressed: vm.isRunningHarness
+                    ? null
+                    : () async {
+                        final List<PickedLocalFile> files =
+                            await _pickReferenceImages();
+                        vm.addEphemeralReferenceImages(files);
+                      },
+                icon: const Icon(Icons.style_outlined, size: 17),
+                label: Text(
+                  vm.ephemeralReferenceImages.isEmpty
+                      ? 'Imágenes de Referencia (no se guardan)'
+                      : 'Imágenes de Referencia (${vm.ephemeralReferenceImages.length})',
+                ),
+              ),
               FilledButton.tonalIcon(
                 key: const Key('pick_files_button'),
                 onPressed: vm.isUploadingMedia || vm.isRunningHarness
                     ? null
                     : () => vm.pickAndUploadGeneralFiles(_pickAnyFiles),
-                icon: const Icon(Icons.attach_file_outlined, size: 17),
+                icon: const Icon(Icons.upload_file_outlined, size: 17),
                 label: Text(
                   vm.isUploadingMedia
                       ? 'Subiendo a GCS...'
-                      : 'Adjuntar Docs / Imágenes de Referencia',
+                      : 'Medios y Documentos para la Web',
                 ),
               ),
               SizedBox(
-                width: 320,
+                width: 300,
                 child: TextField(
                   key: const Key('wizard_source_input'),
                   controller: _generalSourceController,
@@ -392,6 +439,29 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               ),
             ],
           ),
+          if (vm.ephemeralReferenceImages.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                const AdminTagChip(
+                  label: 'Solo inspiración visual · no se suben ni persisten',
+                  color: AdminColors.warning,
+                ),
+                ...vm.ephemeralReferenceImages.map(
+                  (MultimodalAttachment att) => InputChip(
+                    avatar: const Icon(Icons.style_outlined, size: 15),
+                    label: Text(att.altText.isEmpty ? att.sourceId : att.altText),
+                    onDeleted: vm.isRunningHarness
+                        ? null
+                        : () => vm.removeEphemeralReferenceImage(att.sourceId),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (vm.sources.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
             Wrap(
@@ -402,7 +472,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   avatar: Icon(
                     src.sourceType == SourceType.mediaAsset
                         ? Icons.image_outlined
-                        : Icons.description_outlined,
+                        : src.sourceType == SourceType.pdfDocument
+                            ? Icons.picture_as_pdf_outlined
+                            : Icons.description_outlined,
                     size: 16,
                   ),
                   label: Text('${src.title ?? src.uriOrRef} (${src.sourceType.value})'),
@@ -413,6 +485,106 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               }).toList(),
             ),
           ],
+          const SizedBox(height: 14),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              SizedBox(
+                width: 290,
+                child: DropdownButtonFormField<String?>(
+                  key: const Key('wizard_creation_connection_dropdown'),
+                  isExpanded: true,
+                  value: vm.creationConnectionId,
+                  decoration:
+                      const InputDecoration(labelText: 'Conexión Creación'),
+                  items: vm.creationConnections
+                      .map((InferenceConnectionItem c) =>
+                          DropdownMenuItem<String?>(
+                            value: c.connectionId,
+                            child: Text(
+                              '${c.name} (${c.modelName})',
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: vm.setCreationConnection,
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: vm.isProbingPlanner
+                    ? null
+                    : () => vm.probePlannerEndpoint(runSmokeTest: true),
+                icon: const Icon(Icons.wifi_tethering, size: 16),
+                label: Text(
+                    vm.isProbingPlanner ? 'Probando...' : 'Probar Creación'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              'Presupuesto Creación (max ${vm.harnessLimits.maxTotalTokens} tokens · ${vm.harnessLimits.maxRepairAttempts} reparaciones)',
+              style:
+                  const TextStyle(fontSize: 12, color: AdminColors.textMuted),
+            ),
+            children: <Widget>[
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: <Widget>[
+                  SizedBox(
+                    width: 180,
+                    child: DropdownButtonFormField<int>(
+                      isExpanded: true,
+                      value: vm.harnessLimits.maxTotalTokens,
+                      decoration: const InputDecoration(
+                          isDense: true, labelText: 'Máx. Tokens'),
+                      items: const <int>[40000, 120000, 180000, 300000]
+                          .map((int v) => DropdownMenuItem<int>(
+                                value: v,
+                                child: Text(
+                                  '$v',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: (int? v) =>
+                          vm.updateHarnessLimits(maxTotalTokens: v),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 160,
+                    child: DropdownButtonFormField<int>(
+                      isExpanded: true,
+                      value: vm.harnessLimits.maxRepairAttempts,
+                      decoration: const InputDecoration(
+                          isDense: true, labelText: 'Reparaciones'),
+                      items: const <int>[0, 1, 2, 3, 5]
+                          .map((int v) => DropdownMenuItem<int>(
+                                value: v,
+                                child: Text(
+                                  '$v',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: (int? v) =>
+                          vm.updateHarnessLimits(maxRepairAttempts: v),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ],
       ),
     );
@@ -432,10 +604,13 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             selectedStyleId: vm.selectedStyleId,
             availableStyles: vm.availableStyles,
             showThemeSelector: vm.showThemeSelector,
+            selectableStyleIds: vm.selectableStyleIds,
             onStyleSelected: vm.selectCustomStyle,
             onShowThemeSelectorChanged: vm.setShowThemeSelector,
+            onSelectableStyleIdsChanged: vm.setSelectableStyleIds,
             onCreateCustomStyle: vm.createCustomStyle,
             onGenerateCustomStyleWithAi: vm.generateCustomStyleWithAi,
+            onParseDesignMd: vm.parseDesignMd,
             onDeleteCustomStyle: vm.deleteCustomStyle,
             creationConnections: vm.creationConnections,
             customTokens: vm.designTokens,
@@ -508,7 +683,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
 
   Widget _buildBlock3ConnectionsAndBudgets(ProjectWizardViewModel vm) {
     return AdminSectionCard(
-      title: 'Bloque 3 · Conexiones IA, Rate Limit y Presupuesto Agéntico',
+      title: 'Bloque 3 · Conexiones de la Web Pública (Visitantes)',
       icon: Icons.hub_outlined,
       iconColor: AdminColors.primarySoft,
       child: Column(
@@ -518,26 +693,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             spacing: 12,
             runSpacing: 12,
             children: <Widget>[
-              SizedBox(
-                width: 280,
-                child: DropdownButtonFormField<String?>(
-                  key: const Key('wizard_creation_connection_dropdown'),
-                  isExpanded: true,
-                  value: vm.creationConnectionId,
-                  decoration: const InputDecoration(labelText: 'Conexión Creación'),
-                  items: vm.creationConnections
-                      .map((InferenceConnectionItem c) => DropdownMenuItem<String?>(
-                            value: c.connectionId,
-                            child: Text(
-                              '${c.name} (${c.modelName})',
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
-                            ),
-                          ))
-                      .toList(),
-                  onChanged: vm.setCreationConnection,
-                ),
-              ),
               SizedBox(
                 width: 280,
                 child: DropdownButtonFormField<String?>(
@@ -603,95 +758,12 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 ),
               ),
               OutlinedButton.icon(
-                onPressed: vm.isProbingPlanner
-                    ? null
-                    : () => vm.probePlannerEndpoint(runSmokeTest: true),
-                icon: const Icon(Icons.wifi_tethering, size: 16),
-                label: Text(vm.isProbingPlanner ? 'Probando...' : 'Probar Creación'),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
                 onPressed: vm.isProbingDecision
                     ? null
                     : () => vm.probeDecisionEndpoint(runSmokeTest: true),
                 icon: const Icon(Icons.radar, size: 16),
                 label: Text(vm.isProbingDecision ? 'Probando...' : 'Probar Decisiones'),
               ),
-            ],
-          ),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: Text(
-              'Presupuesto Harness (max ${vm.harnessLimits.maxSteps} pasos · ${vm.harnessLimits.maxTotalTokens} tokens · ${vm.harnessLimits.maxDurationSeconds}s · ${vm.harnessLimits.maxRepairAttempts} reparaciones)',
-              style: const TextStyle(fontSize: 12, color: AdminColors.textMuted),
-            ),
-            children: <Widget>[
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: <Widget>[
-                  SizedBox(
-                    width: 150,
-                    child: DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      value: vm.harnessLimits.maxSteps,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Máx. Pasos'),
-                      items: const <int>[7, 10, 12, 16, 20]
-                          .map((int v) => DropdownMenuItem<int>(
-                                value: v,
-                                child: Text(
-                                  '$v',
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                ),
-                              ))
-                          .toList(),
-                      onChanged: (int? v) => vm.updateHarnessLimits(maxSteps: v),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 180,
-                    child: DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      value: vm.harnessLimits.maxTotalTokens,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Máx. Tokens'),
-                      items: const <int>[40000, 120000, 180000, 300000]
-                          .map((int v) => DropdownMenuItem<int>(
-                                value: v,
-                                child: Text(
-                                  '$v',
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                ),
-                              ))
-                          .toList(),
-                      onChanged: (int? v) =>
-                          vm.updateHarnessLimits(maxTotalTokens: v),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 160,
-                    child: DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      value: vm.harnessLimits.maxRepairAttempts,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Reparaciones'),
-                      items: const <int>[0, 1, 2, 3, 5]
-                          .map((int v) => DropdownMenuItem<int>(
-                                value: v,
-                                child: Text(
-                                  '$v',
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                ),
-                              ))
-                          .toList(),
-                      onChanged: (int? v) =>
-                          vm.updateHarnessLimits(maxRepairAttempts: v),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
             ],
           ),
         ],
@@ -808,17 +880,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          TextFormField(
-            initialValue: sec.instructions,
-            minLines: 2,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'Instrucciones para el LLM sobre esta sección',
+          if (sec.kind != SpecialSectionKind.catalog) ...<Widget>[
+            const SizedBox(height: 10),
+            TextFormField(
+              initialValue: sec.instructions,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                labelText: 'Instrucciones para el LLM sobre esta sección',
+              ),
+              onChanged: (String val) =>
+                  vm.updateSpecialSection(sec.copyWith(instructions: val)),
             ),
-            onChanged: (String val) =>
-                vm.updateSpecialSection(sec.copyWith(instructions: val)),
-          ),
+          ],
           const SizedBox(height: 10),
           if (sec.kind == SpecialSectionKind.catalog)
             _buildCatalogConfigEditor(vm, sec),
@@ -828,30 +902,32 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             _buildRagConfigEditor(vm, sec),
           if (sec.kind == SpecialSectionKind.syncSources)
             _buildSyncSourcesConfigEditor(vm, sec),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: <Widget>[
-              OutlinedButton.icon(
-                onPressed: () => vm.uploadFilesForSection(sec.sectionId, _pickAnyFiles),
-                icon: const Icon(Icons.upload_file_outlined, size: 16),
-                label: Text('Subir Refs/Docs (${sec.referenceSources.length})'),
-              ),
-              ...sec.referenceSources.map(
-                (ContextSource r) => InputChip(
-                  label: Text(r.title ?? r.uriOrRef),
-                  onDeleted: () => vm.updateSpecialSection(
-                    sec.copyWith(
-                      referenceSources: sec.referenceSources
-                          .where((ContextSource s) => s.sourceId != r.sourceId)
-                          .toList(),
+          if (sec.kind != SpecialSectionKind.catalog) ...<Widget>[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: <Widget>[
+                OutlinedButton.icon(
+                  onPressed: () => vm.uploadFilesForSection(sec.sectionId, _pickAnyFiles),
+                  icon: const Icon(Icons.upload_file_outlined, size: 16),
+                  label: Text('Subir Refs/Docs (${sec.referenceSources.length})'),
+                ),
+                ...sec.referenceSources.map(
+                  (ContextSource r) => InputChip(
+                    label: Text(r.title ?? r.uriOrRef),
+                    onDeleted: () => vm.updateSpecialSection(
+                      sec.copyWith(
+                        referenceSources: sec.referenceSources
+                            .where((ContextSource s) => s.sourceId != r.sourceId)
+                            .toList(),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -861,136 +937,28 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       ProjectWizardViewModel vm, SpecialSectionSpec sec) {
     final CatalogSectionConfig cfg =
         sec.catalogConfig ?? const CatalogSectionConfig(mode: CatalogMode.aiAuto);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            ChoiceChip(
-              label: const Text('Modo IA Auto'),
-              selected: cfg.mode == CatalogMode.aiAuto,
-              onSelected: (_) => vm.updateSpecialSection(
-                sec.copyWith(
-                  catalogConfig: cfg.copyWith(mode: CatalogMode.aiAuto),
-                ),
-              ),
-            ),
-            ChoiceChip(
-              label: const Text('Modo Manual (1 a 1 · 0 tokens)'),
-              selected: cfg.mode == CatalogMode.manual,
-              onSelected: (_) => vm.updateSpecialSection(
-                sec.copyWith(
-                  catalogConfig: cfg.copyWith(mode: CatalogMode.manual),
-                ),
-              ),
-            ),
-            if (cfg.mode == CatalogMode.aiAuto)
-              OutlinedButton.icon(
-                onPressed: () => vm.uploadFilesForSection(
-                  sec.sectionId,
-                  _pickAnyFiles,
-                  asCatalogMedia: true,
-                ),
-                icon: const Icon(Icons.perm_media_outlined, size: 16),
-                label: Text('Subir Fotos/Vídeos GCS (${cfg.mediaSources.length})'),
-              ),
-            if (cfg.mode == CatalogMode.manual)
-              OutlinedButton.icon(
-                onPressed: () => vm.updateSpecialSection(
-                  sec.copyWith(
-                    catalogConfig: cfg.copyWith(
-                      manualItems: <CatalogManualItem>[
-                        ...cfg.manualItems,
-                        CatalogManualItem(
-                          itemId:
-                              'item-${cfg.manualItems.length + 1}-${DateTime.now().millisecondsSinceEpoch % 1000}',
-                          title: 'Nuevo ítem ${cfg.manualItems.length + 1}',
-                          description: 'Descripción editable sin coste de tokens',
-                          tags: const <String>['destacado'],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.add_box_outlined, size: 16),
-                label: const Text('+ Ítem Manual'),
-              ),
-          ],
-        ),
-        if (cfg.mode == CatalogMode.manual && cfg.manualItems.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 8),
-          for (int i = 0; i < cfg.manualItems.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    flex: 2,
-                    child: TextFormField(
-                      initialValue: cfg.manualItems[i].title,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Título'),
-                      onChanged: (String v) {
-                        final List<CatalogManualItem> next =
-                            List<CatalogManualItem>.from(cfg.manualItems);
-                        next[i] = next[i].copyWith(title: v);
-                        vm.updateSpecialSection(
-                            sec.copyWith(catalogConfig: cfg.copyWith(manualItems: next)));
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      initialValue: cfg.manualItems[i].description,
-                      decoration: const InputDecoration(isDense: true, labelText: 'Descripción'),
-                      onChanged: (String v) {
-                        final List<CatalogManualItem> next =
-                            List<CatalogManualItem>.from(cfg.manualItems);
-                        next[i] = next[i].copyWith(description: v);
-                        vm.updateSpecialSection(
-                            sec.copyWith(catalogConfig: cfg.copyWith(manualItems: next)));
-                      },
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 16, color: AdminColors.danger),
-                    onPressed: () {
-                      final List<CatalogManualItem> next =
-                          List<CatalogManualItem>.from(cfg.manualItems)..removeAt(i);
-                      vm.updateSpecialSection(
-                          sec.copyWith(catalogConfig: cfg.copyWith(manualItems: next)));
-                    },
-                  ),
-                ],
-              ),
-            ),
-        ],
-        const SizedBox(height: 12),
-        CatalogEditorPanel(
-          panelKey: Key('wizard_catalog_panel_${sec.sectionId}'),
-          keyPrefix: 'wizard_catalog_${sec.sectionId}_',
-          title:
-              'Fichas de Catálogo (${cfg.collectionName.isEmpty ? sec.sectionId : cfg.collectionName})',
-          subtitle:
-              'Edita fichas 1 a 1 o genera columnas vacías con IA en lote sin perder manually_edited.',
-          collectionName: cfg.collectionName.isEmpty
-              ? sec.sectionId.replaceAll('-', '_')
-              : cfg.collectionName,
-          items: vm.catalogItems,
-          availableMedia: vm.availableMediaRefs,
-          isLoading: false,
-          isBatchGenerating: vm.isGeneratingCatalogBatch,
-          onSaveItem: vm.saveCatalogItem,
-          onDeleteItem: vm.deleteCatalogItem,
-          onBatchGenerate: vm.batchGenerateCatalog,
-          onUploadMediaFile: vm.uploadCatalogMediaFile,
-          pickFilesOverride: widget.pickFilesOverride,
-        ),
-      ],
+    final String colName = cfg.collectionName.trim().isNotEmpty
+        ? cfg.collectionName.trim()
+        : sec.sectionId.replaceAll('-', '_');
+    final List<CatalogItem> sectionItems = vm.catalogItems
+        .where((CatalogItem it) => it.collectionName == colName)
+        .toList();
+    return CatalogEditorPanel(
+      panelKey: Key('wizard_catalog_panel_${sec.sectionId}'),
+      keyPrefix: 'wizard_catalog_${sec.sectionId}_',
+      title: 'Fichas de Catálogo ($colName)',
+      subtitle:
+          'Añade tus fichas con título, categoría y etiquetas; usa la generación IA en lote debajo para rellenar campos con vista previa.',
+      collectionName: colName,
+      items: sectionItems,
+      availableMedia: vm.availableMediaRefs,
+      isLoading: false,
+      isBatchGenerating: vm.isGeneratingCatalogBatch,
+      onSaveItem: vm.saveCatalogItem,
+      onDeleteItem: vm.deleteCatalogItem,
+      onBatchGenerate: vm.batchGenerateCatalog,
+      onUploadMediaFile: vm.uploadCatalogMediaFile,
+      pickFilesOverride: widget.pickFilesOverride,
     );
   }
 
@@ -1299,7 +1267,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 : const Icon(Icons.save_outlined, size: 18),
             label: const Text('Guardar Borrador (0 tokens)'),
           ),
-          if (vm.hasPublishedSite)
+          if (vm.hasPublishedSite) ...<Widget>[
             FilledButton.tonalIcon(
               key: const Key('apply_config_no_ai_button'),
               onPressed: vm.isRunningHarness || vm.isApplyingConfigNoAi
@@ -1320,6 +1288,58 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   : const Icon(Icons.tune_outlined, size: 18),
               label: const Text('Aplicar Config sin IA (0 tokens)'),
             ),
+            OutlinedButton.icon(
+              key: const Key('edit_site_content_button'),
+              onPressed: vm.isRunningHarness
+                  ? null
+                  : () async {
+                      final SiteSpec? spec =
+                          await vm.fetchCurrentPublishedSpec();
+                      if (spec == null || !context.mounted) return;
+                      await showSiteContentEditorDialog(
+                        context,
+                        spec: spec,
+                        onSave: vm.updatePublishedSiteContent,
+                      );
+                    },
+              icon: const Icon(Icons.edit_note, size: 18),
+              label: const Text('Editar Contenido / Código'),
+            ),
+            OutlinedButton.icon(
+              key: const Key('regenerate_from_scratch_button'),
+              onPressed: vm.isBlockedByConfig || vm.isRunningHarness
+                  ? null
+                  : () async {
+                      final bool? confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (BuildContext ctx) => AlertDialog(
+                          title: const Text('Regenerar web desde cero'),
+                          content: const Text(
+                            'Se volverá a diseñar toda la página desde las instrucciones generales (manteniendo los ítems del catálogo e historial de versiones para rollback). ¿Continuar?',
+                          ),
+                          actions: <Widget>[
+                            TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(false),
+                              child: const Text('Cancelar'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.of(ctx).pop(true),
+                              child: const Text('Regenerar desde Cero'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        await vm.runHarness(
+                          iterationModeOverride: HarnessRunMode.regenerate,
+                          onSitePublished: widget.onSitePublished,
+                        );
+                      }
+                    },
+              icon: const Icon(Icons.restart_alt, size: 18),
+              label: const Text('Regenerar desde Cero'),
+            ),
+          ],
           FilledButton.icon(
             key: const Key('run_harness_button'),
             onPressed: vm.isBlockedByConfig || vm.isRunningHarness
@@ -1334,11 +1354,18 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     child: CircularProgressIndicator(
                         strokeWidth: 2, color: Colors.white),
                   )
-                : const Icon(Icons.rocket_launch_outlined, size: 18),
+                : Icon(
+                    vm.hasPublishedSite
+                        ? Icons.auto_fix_high
+                        : Icons.rocket_launch_outlined,
+                    size: 18,
+                  ),
             label: Text(
               vm.isRunningHarness
                   ? 'Ejecutando Harness...'
-                  : 'Generar y Publicar con IA',
+                  : (vm.hasPublishedSite
+                      ? 'Iterar sobre Web Actual'
+                      : 'Generar y Publicar con IA'),
             ),
           ),
         ],
