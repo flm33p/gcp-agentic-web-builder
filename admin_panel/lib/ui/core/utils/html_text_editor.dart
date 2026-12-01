@@ -83,7 +83,7 @@ List<EditableHtmlTextSegment> extractEditableHtmlTextSegments(String html) {
     // Capture inner group (group 2) exact offsets so attributes and tags stay untouched.
     final int fullStart = match.start;
     final int innerStart = html.indexOf('>', fullStart) + 1;
-    final int innerEnd = html.lastIndexOf('<', match.end);
+    final int innerEnd = html.lastIndexOf('<', match.end - 1);
     if (innerStart <= 0 || innerEnd <= innerStart) {
       continue;
     }
