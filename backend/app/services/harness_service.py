@@ -1449,7 +1449,7 @@ class HarnessService:
             ),
             prompt=prompt,
             multimodal_refs=combined_refs,
-            max_output_tokens=2048,
+            max_output_tokens=4096,
         )
         ctx.analysis_summary = parsed
         ctx.site_description = (
@@ -1747,7 +1747,7 @@ class HarnessService:
             system_instruction=system_instruction,
             prompt=design_prompt,
             multimodal_refs=combined_refs,
-            max_output_tokens=10240,
+            max_output_tokens=32768,
         )
 
         blocks, missing_slots = self._normalize_and_sanitize_blocks(
@@ -1802,7 +1802,7 @@ class HarnessService:
                     widget_id="harness-repair-layout",
                     system_instruction=system_instruction,
                     prompt=repair_prompt,
-                    max_output_tokens=3072,
+                    max_output_tokens=8192,
                     temperature=0.1,
                 )
                 blocks, missing_slots = self._normalize_and_sanitize_blocks(
@@ -2012,7 +2012,7 @@ class HarnessService:
                     ),
                     prompt=prompt,
                     multimodal_refs=cat_images[:4],
-                    max_output_tokens=3072,
+                    max_output_tokens=6144,
                 )
                 raw_items = data.get("items") if isinstance(data, dict) else []
                 if isinstance(raw_items, list):
@@ -2177,7 +2177,7 @@ class HarnessService:
                 ),
                 prompt=prompt,
                 multimodal_refs=eval_images[:3],
-                max_output_tokens=2048,
+                max_output_tokens=4096,
             )
             compiled: list[DecisionQuestionSpec] = []
             seen_qids: set[str] = set()
