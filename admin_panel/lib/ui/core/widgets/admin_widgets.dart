@@ -223,6 +223,25 @@ class AdminLabeledDropdown<T> extends StatelessWidget {
   }
 }
 
+/// Severity levels for contextual block feedback banners.
+enum FeedbackSeverity {
+  info,
+  success,
+  warning,
+  error,
+}
+
+/// Immutable feedback message scoped to a specific UI block or action area.
+class BlockFeedback {
+  const BlockFeedback({
+    required this.message,
+    required this.severity,
+  });
+
+  final String message;
+  final FeedbackSeverity severity;
+}
+
 /// Reusable alert banner for success, warning, or error states.
 class AdminStatusBanner extends StatelessWidget {
   const AdminStatusBanner({
@@ -231,12 +250,14 @@ class AdminStatusBanner extends StatelessWidget {
     this.color = AdminColors.accent,
     this.icon = Icons.info_outline,
     this.trailing,
+    this.onDismiss,
   });
 
   final String message;
   final Color color;
   final IconData icon;
   final Widget? trailing;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -266,8 +287,50 @@ class AdminStatusBanner extends StatelessWidget {
             const SizedBox(width: 12),
             trailing!,
           ],
+          if (onDismiss != null) ...<Widget>[
+            const SizedBox(width: 6),
+            IconButton(
+              icon: Icon(Icons.close, size: 16, color: color),
+              tooltip: 'Cerrar',
+              onPressed: onDismiss,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+/// Renders a [BlockFeedback] message directly below the block that produced it.
+class ContextualFeedbackBanner extends StatelessWidget {
+  const ContextualFeedbackBanner({
+    super.key,
+    required this.feedback,
+    this.onDismiss,
+    this.trailing,
+  });
+
+  final BlockFeedback feedback;
+  final VoidCallback? onDismiss;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color color, IconData icon) = switch (feedback.severity) {
+      FeedbackSeverity.success => (AdminColors.accent, Icons.check_circle_outline),
+      FeedbackSeverity.warning => (AdminColors.warning, Icons.warning_amber_rounded),
+      FeedbackSeverity.error => (AdminColors.danger, Icons.error_outline),
+      FeedbackSeverity.info => (AdminColors.primarySoft, Icons.info_outline),
+    };
+    return AdminStatusBanner(
+      message: feedback.message,
+      color: color,
+      icon: icon,
+      trailing: trailing,
+      onDismiss: onDismiss,
     );
   }
 }

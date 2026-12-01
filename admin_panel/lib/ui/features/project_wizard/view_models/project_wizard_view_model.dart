@@ -8,12 +8,23 @@ import '../../../../data/repositories/admin_repository.dart';
 import '../../../../data/services/admin_api_client.dart';
 import '../../../../domain/use_cases/plan_and_build_use_case.dart';
 import '../../../core/utils/picked_local_file.dart';
+import '../../../core/widgets/admin_widgets.dart';
 
 /// Language configuration modes for the unified 1-step site editor.
 enum StudioLanguageMode {
   spanishOnly,
   englishOnly,
   bilingual,
+}
+
+/// Target UI block for contextual feedback banners inside ProjectWizardView.
+enum WizardFeedbackBlock {
+  header,
+  block1Identity,
+  block2Design,
+  block3Connections,
+  block4SpecialSections,
+  actions,
 }
 
 /// ViewModel for the unified 1-step Studio (`Crear Proyecto`):
@@ -93,16 +104,101 @@ class ProjectWizardViewModel extends ChangeNotifier {
   final List<HarnessTraceEvent> _traceEvents = <HarnessTraceEvent>[];
   StreamSubscription<HarnessTraceEvent>? _runSub;
 
+  Timer? _elapsedTimer;
+  DateTime? _runStartedAt;
+  int _elapsedSeconds = 0;
+  String? _liveStreamPhase;
+  String? _liveStreamWidgetId;
+  String? _liveStreamModel;
+  int _liveStreamOutputTokens = 0;
+  int _liveStreamThinkingTokens = 0;
+  double _liveStreamTokPerSec = 0.0;
+  bool _heartbeatHealthy = false;
+
+  final Map<WizardFeedbackBlock, BlockFeedback> _blockFeedback =
+      <WizardFeedbackBlock, BlockFeedback>{};
   String? _statusMessage;
   String? _errorMessage;
+  String? _runErrorMessage;
   SiteSpec? _lastPublishedSpec;
 
   @override
   void dispose() {
+    _stopElapsedTimer();
     _runSub?.cancel();
     _repository.settingsVersion.removeListener(_onRepositorySettingsChanged);
     _repository.stylesVersion.removeListener(_onRepositoryStylesChanged);
     super.dispose();
+  }
+
+  void _startElapsedTimer() {
+    _stopElapsedTimer();
+    _runStartedAt = DateTime.now();
+    _elapsedSeconds = 0;
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final DateTime? started = _runStartedAt;
+      if (started == null || !_isRunningHarness) {
+        return;
+      }
+      final int secs = DateTime.now().difference(started).inSeconds;
+      if (secs != _elapsedSeconds) {
+        _elapsedSeconds = secs;
+        notifyListeners();
+      }
+    });
+  }
+
+  void _stopElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+  }
+
+  void _resetLiveTelemetry() {
+    _liveStreamPhase = null;
+    _liveStreamWidgetId = null;
+    _liveStreamModel = null;
+    _liveStreamOutputTokens = 0;
+    _liveStreamThinkingTokens = 0;
+    _liveStreamTokPerSec = 0.0;
+    _heartbeatHealthy = false;
+  }
+
+  BlockFeedback? feedbackFor(WizardFeedbackBlock block) => _blockFeedback[block];
+
+  void clearBlockFeedback(WizardFeedbackBlock block) {
+    final BlockFeedback? removed = _blockFeedback.remove(block);
+    if (removed != null) {
+      if (removed.severity == FeedbackSeverity.error &&
+          _errorMessage == removed.message) {
+        _errorMessage = null;
+      } else if (removed.severity != FeedbackSeverity.error &&
+          _statusMessage == removed.message) {
+        _statusMessage = null;
+      }
+      notifyListeners();
+    }
+  }
+
+  void _setFeedback(
+    WizardFeedbackBlock block,
+    String message,
+    FeedbackSeverity severity,
+  ) {
+    _blockFeedback[block] = BlockFeedback(
+      message: message,
+      severity: severity,
+    );
+    if (severity == FeedbackSeverity.error) {
+      _errorMessage = message;
+    } else {
+      _statusMessage = message;
+      _errorMessage = null;
+    }
+  }
+
+  void _clearFeedback(WizardFeedbackBlock block) {
+    _blockFeedback.remove(block);
+    _errorMessage = null;
   }
 
   void _onRepositorySettingsChanged() {
@@ -243,8 +339,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
   List<HarnessTraceEvent> get traceEvents =>
       List<HarnessTraceEvent>.unmodifiable(_traceEvents);
 
+  int get elapsedSeconds => _elapsedSeconds;
+  String? get liveStreamPhase => _liveStreamPhase;
+  String? get liveStreamWidgetId => _liveStreamWidgetId;
+  String? get liveStreamModel => _liveStreamModel;
+  int get liveStreamOutputTokens => _liveStreamOutputTokens;
+  int get liveStreamThinkingTokens => _liveStreamThinkingTokens;
+  double get liveStreamTokPerSec => _liveStreamTokPerSec;
+  bool get heartbeatHealthy => _heartbeatHealthy;
+
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
+  String? get runErrorMessage => _runErrorMessage;
   SiteSpec? get lastPublishedSpec => _lastPublishedSpec;
 
   InferenceConnectionItem? get selectedCreationConnection =>
@@ -332,8 +438,12 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }
 
   void clearConsole() {
+    _stopElapsedTimer();
+    _resetLiveTelemetry();
+    _elapsedSeconds = 0;
     _traceEvents.clear();
     _runStatus = null;
+    _runErrorMessage = null;
     _currentStep = 0;
     _inputTokens = 0;
     _outputTokens = 0;
@@ -343,7 +453,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void resetForNewProject() {
     applyTemplate(PlanAndBuildUseCase.prdTemplates.first);
-    _statusMessage = 'Nuevo proyecto en blanco listo.';
+    _setFeedback(
+      WizardFeedbackBlock.header,
+      'Nuevo proyecto en blanco listo.',
+      FeedbackSeverity.info,
+    );
     notifyListeners();
   }
 
@@ -401,15 +515,25 @@ class ProjectWizardViewModel extends ChangeNotifier {
     if (req.visitorRateLimitPerMin != null) {
       _visitorRateLimitPerMin = req.visitorRateLimitPerMin!;
     }
+    _stopElapsedTimer();
+    _resetLiveTelemetry();
+    _elapsedSeconds = 0;
     _traceEvents.clear();
     _runStatus = null;
     _lastPublishedSpec = null;
     _requiresAiRegenerationPrompt = false;
     _reconcileSelectedConnections();
+    _blockFeedback.clear();
     _errorMessage = null;
-    _statusMessage = template.id == 'empty'
-        ? null
-        : 'Plantilla "${template.label}" cargada en el editor.';
+    _runErrorMessage = null;
+    _statusMessage = null;
+    if (template.id != 'empty') {
+      _setFeedback(
+        WizardFeedbackBlock.header,
+        'Plantilla "${template.label}" cargada en el editor.',
+        FeedbackSeverity.success,
+      );
+    }
     notifyListeners();
   }
 
@@ -516,13 +640,29 @@ class ProjectWizardViewModel extends ChangeNotifier {
       }
     }
 
+    _stopElapsedTimer();
+    _resetLiveTelemetry();
+    _elapsedSeconds = 0;
     _activeRunId = resumeRunId ?? bp.lastRunId;
     _runStatus = bp.lastRunStatus;
     _errorMessage = bp.lastRunError;
+    _runErrorMessage = bp.lastRunError;
     _resumableFromStep = resumeStep;
     _traceEvents.clear();
+    _blockFeedback.clear();
     _reconcileSelectedConnections();
-    _statusMessage = 'Proyecto "${bp.siteTitle}" (${bp.blueprintId}) abierto en el estudio.';
+    if (bp.lastRunError != null && bp.lastRunError!.isNotEmpty) {
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        bp.lastRunError!,
+        FeedbackSeverity.error,
+      );
+    }
+    _setFeedback(
+      WizardFeedbackBlock.header,
+      'Proyecto "${bp.siteTitle}" (${bp.blueprintId}) abierto en el estudio.',
+      FeedbackSeverity.info,
+    );
     notifyListeners();
 
     if (_activeRunId != null && _activeRunId!.isNotEmpty) {
@@ -609,8 +749,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
       added += 1;
     }
     if (added > 0) {
-      _statusMessage =
-          '$added imagen(es) de referencia añadidas en memoria (no se suben a GCS ni se guardan).';
+      _setFeedback(
+        WizardFeedbackBlock.block1Identity,
+        '$added imagen(es) de referencia añadidas en memoria (no se suben a GCS ni se guardan).',
+        FeedbackSeverity.success,
+      );
       notifyListeners();
     }
   }
@@ -712,7 +855,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
   Future<CustomStyleTheme?> createCustomStyle(CreateStyleRequest request) async {
     final CustomStyleTheme created = await _repository.createStyle(request);
     selectCustomStyle(created);
-    _statusMessage = 'Estilo "${created.name}" guardado con contraste WCAG AA.';
+    _setFeedback(
+      WizardFeedbackBlock.block2Design,
+      'Estilo "${created.name}" guardado con contraste WCAG AA.',
+      FeedbackSeverity.success,
+    );
     notifyListeners();
     return created;
   }
@@ -737,7 +884,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
         notifyListeners();
       }
     } catch (err) {
-      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.block2Design,
+        err.toString(),
+        FeedbackSeverity.error,
+      );
       notifyListeners();
     }
   }
@@ -756,7 +907,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
       mediaAssetIds: request.mediaAssetIds,
       attributes: request.attributes,
     )) {
-      _errorMessage = 'La ficha debe tener al menos un campo relleno.';
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        'La ficha debe tener al menos un campo relleno.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return false;
     }
@@ -783,8 +938,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
     } else {
       _catalogItems.add(next);
     }
-    _statusMessage =
-        'Ficha "$itemId" guardada en el borrador (0 tokens IA).';
+    _setFeedback(
+      WizardFeedbackBlock.block4SpecialSections,
+      'Ficha "$itemId" guardada en el borrador (0 tokens IA).',
+      FeedbackSeverity.success,
+    );
     notifyListeners();
     return true;
   }
@@ -799,7 +957,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     CatalogBatchGenerateRequest request,
   ) async {
     _isGeneratingCatalogBatch = true;
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.block4SpecialSections);
     notifyListeners();
     try {
       final SiteBlueprint draft = buildCurrentBlueprintDraft();
@@ -815,12 +973,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
             .map((CatalogItem it) => byId[it.itemId] ?? it)
             .toList();
       }
-      _statusMessage = request.dryRun
-          ? 'Vista previa Batch IA (${resp.modelUsed}): ${resp.changes.length} cambios propuestos.'
-          : 'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        request.dryRun
+            ? 'Vista previa Batch IA (${resp.modelUsed}): ${resp.changes.length} cambios propuestos.'
+            : 'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.',
+        FeedbackSeverity.success,
+      );
       return resp;
     } catch (err) {
-      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        err.toString(),
+        FeedbackSeverity.error,
+      );
       return null;
     } finally {
       _isGeneratingCatalogBatch = false;
@@ -847,7 +1013,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
       notifyListeners();
       return rec.asset;
     } catch (err) {
-      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        err.toString(),
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
@@ -857,12 +1027,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _customDesignMd = rawMarkdown;
     if (rawMarkdown.trim().isEmpty) {
       _designTokens = DesignTokens(theme: _preferredTheme);
-      _statusMessage = 'Tokens personalizados limpiados; preset ${_preferredTheme.value} activo.';
+      _setFeedback(
+        WizardFeedbackBlock.block2Design,
+        'Tokens personalizados limpiados; preset ${_preferredTheme.value} activo.',
+        FeedbackSeverity.info,
+      );
       notifyListeners();
       return;
     }
     _isImportingDesignMd = true;
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.block2Design);
     notifyListeners();
     try {
       final ParseDesignMdResponse resp = await _repository.parseDesignMd(
@@ -870,10 +1044,17 @@ class ProjectWizardViewModel extends ChangeNotifier {
         baseTheme: _preferredTheme,
       );
       _designTokens = resp.designTokens;
-      _statusMessage =
-          'DESIGN.md aplicado (0 tokens IA · ${resp.extractedVarsCount} tokens extraídos).';
+      _setFeedback(
+        WizardFeedbackBlock.block2Design,
+        'DESIGN.md aplicado (0 tokens IA · ${resp.extractedVarsCount} tokens extraídos).',
+        FeedbackSeverity.success,
+      );
     } catch (err) {
-      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.block2Design,
+        err.toString(),
+        FeedbackSeverity.error,
+      );
     } finally {
       _isImportingDesignMd = false;
       notifyListeners();
@@ -898,8 +1079,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
     final UpdateSiteContentResponse resp =
         await _repository.updateSiteContent(targetSite, request);
     _lastPublishedSpec = resp.siteSpec;
-    _statusMessage =
-        'Contenido actualizado manualmente → v${resp.version} (0 tokens IA).';
+    _setFeedback(
+      WizardFeedbackBlock.actions,
+      'Contenido actualizado manualmente → v${resp.version} (0 tokens IA).',
+      FeedbackSeverity.success,
+    );
     notifyListeners();
     return resp;
   }
@@ -1009,16 +1193,31 @@ class ProjectWizardViewModel extends ChangeNotifier {
     if (files.isEmpty) {
       return;
     }
+    int added = 0;
     for (final PickedLocalFile file in files) {
-      final ContextSource? src = await _uploadOrInlineFile(file);
+      final ContextSource? src = await _uploadOrInlineFile(
+        file,
+        feedbackBlock: WizardFeedbackBlock.block1Identity,
+      );
       if (src != null) {
         _sources.add(src);
+        added += 1;
       }
+    }
+    if (added > 0) {
+      _setFeedback(
+        WizardFeedbackBlock.block1Identity,
+        '$added archivo(s) adjuntado(s) al proyecto.',
+        FeedbackSeverity.success,
+      );
     }
     notifyListeners();
   }
 
-  Future<ContextSource?> _uploadOrInlineFile(PickedLocalFile file) async {
+  Future<ContextSource?> _uploadOrInlineFile(
+    PickedLocalFile file, {
+    WizardFeedbackBlock feedbackBlock = WizardFeedbackBlock.block1Identity,
+  }) async {
     final String filename = file.name.trim();
     final String lower = filename.toLowerCase();
     final String mime = file.mimeType.trim().isNotEmpty
@@ -1066,7 +1265,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
           },
         );
       } catch (err) {
-        _errorMessage = err.toString();
+        _setFeedback(feedbackBlock, err.toString(), FeedbackSeverity.error);
         return null;
       } finally {
         _isUploadingMedia = false;
@@ -1238,7 +1437,10 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
     final List<ContextSource> uploaded = <ContextSource>[];
     for (final PickedLocalFile f in files) {
-      final ContextSource? src = await _uploadOrInlineFile(f);
+      final ContextSource? src = await _uploadOrInlineFile(
+        f,
+        feedbackBlock: WizardFeedbackBlock.block4SpecialSections,
+      );
       if (src != null) {
         uploaded.add(src);
       }
@@ -1325,12 +1527,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }) async {
     final InferenceConnectionItem? conn = selectedCreationConnection;
     if (conn == null) {
-      _errorMessage = 'Selecciona primero una conexión de Creación.';
+      _setFeedback(
+        WizardFeedbackBlock.block1Identity,
+        'Selecciona primero una conexión de Creación.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
     _isProbingPlanner = true;
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.block1Identity);
     notifyListeners();
     try {
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
@@ -1343,12 +1549,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
           testPrompt: runSmokeTest ? 'Responde OK en una palabra.' : null,
         ),
       );
-      _statusMessage = resp.reachable
-          ? 'Conexión "${conn.name}" verificada (${resp.latencyMs.toStringAsFixed(0)} ms).'
-          : 'No se pudo alcanzar "${conn.name}": ${resp.message}';
+      _setFeedback(
+        WizardFeedbackBlock.block1Identity,
+        resp.reachable
+            ? 'Conexión "${conn.name}" verificada (${resp.latencyMs.toStringAsFixed(0)} ms).'
+            : 'No se pudo alcanzar "${conn.name}": ${resp.message}',
+        resp.reachable ? FeedbackSeverity.success : FeedbackSeverity.warning,
+      );
       return resp;
     } catch (e) {
-      _errorMessage = e.toString();
+      _setFeedback(
+        WizardFeedbackBlock.block1Identity,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
       return null;
     } finally {
       _isProbingPlanner = false;
@@ -1361,12 +1575,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }) async {
     final InferenceConnectionItem? conn = selectedDecisionConnection;
     if (conn == null) {
-      _errorMessage = 'Selecciona primero una conexión de Decisión.';
+      _setFeedback(
+        WizardFeedbackBlock.block3Connections,
+        'Selecciona primero una conexión de Decisión.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
     _isProbingDecision = true;
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.block3Connections);
     notifyListeners();
     try {
       final EndpointProbeResponse resp = await _repository.probeEndpoint(
@@ -1378,12 +1596,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
           testPrompt: runSmokeTest ? 'Ping Decision Model.' : null,
         ),
       );
-      _statusMessage = resp.reachable
-          ? 'Motor System 1 "${conn.name}" verificado (${resp.latencyMs.toStringAsFixed(0)} ms).'
-          : 'No se pudo alcanzar "${conn.name}": ${resp.message}';
+      _setFeedback(
+        WizardFeedbackBlock.block3Connections,
+        resp.reachable
+            ? 'Motor System 1 "${conn.name}" verificado (${resp.latencyMs.toStringAsFixed(0)} ms).'
+            : 'No se pudo alcanzar "${conn.name}": ${resp.message}',
+        resp.reachable ? FeedbackSeverity.success : FeedbackSeverity.warning,
+      );
       return resp;
     } catch (e) {
-      _errorMessage = e.toString();
+      _setFeedback(
+        WizardFeedbackBlock.block3Connections,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
       return null;
     } finally {
       _isProbingDecision = false;
@@ -1445,13 +1671,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   Future<SiteBlueprint?> saveDraft() async {
     if (!isValidDnsSiteId) {
-      _errorMessage =
-          'El Sitio ID (subdominio) debe tener solo minúsculas, dígitos y guiones.';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'El Sitio ID (subdominio) debe tener solo minúsculas, dígitos y guiones.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
     _isSavingDraft = true;
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.actions);
     _requiresAiRegenerationPrompt = false;
     notifyListeners();
     try {
@@ -1459,11 +1688,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
         buildCurrentBlueprintDraft(),
       );
       _blueprintId = saved.blueprintId;
-      _statusMessage =
-          'Borrador "${saved.blueprintId}" guardado en Firestore (0 tokens IA).';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Borrador "${saved.blueprintId}" guardado en Firestore (0 tokens IA).',
+        FeedbackSeverity.success,
+      );
       return saved;
     } catch (err) {
-      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        err.toString(),
+        FeedbackSeverity.error,
+      );
       return null;
     } finally {
       _isSavingDraft = false;
@@ -1473,12 +1709,16 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   Future<ApplyConfigNoAiResponse?> applyConfigNoAi() async {
     if (!isValidDnsSiteId) {
-      _errorMessage = 'Indica un Sitio ID válido.';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Indica un Sitio ID válido.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
     _isApplyingConfigNoAi = true;
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.actions);
     _requiresAiRegenerationPrompt = false;
     notifyListeners();
     try {
@@ -1488,17 +1728,27 @@ class ProjectWizardViewModel extends ChangeNotifier {
       _lastPublishedSpec = resp.siteSpec;
       _siteIdLocked = true;
       _hasPublishedSite = true;
-      _statusMessage =
-          'Configuración aplicada sin IA → versión v${resp.version} (0 tokens).';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Configuración aplicada sin IA → versión v${resp.version} (0 tokens).',
+        FeedbackSeverity.success,
+      );
       return resp;
     } catch (err) {
       if (err is AdminApiException &&
           err.errorCode == 'requires_ai_regeneration') {
         _requiresAiRegenerationPrompt = true;
-        _errorMessage =
-            'Has cambiado instrucciones, idiomas o secciones que requieren "Generar y Publicar con IA".';
+        _setFeedback(
+          WizardFeedbackBlock.actions,
+          'Has cambiado instrucciones, idiomas o secciones que requieren "Generar y Publicar con IA".',
+          FeedbackSeverity.warning,
+        );
       } else {
-        _errorMessage = err.toString();
+        _setFeedback(
+          WizardFeedbackBlock.actions,
+          err.toString(),
+          FeedbackSeverity.error,
+        );
       }
       return null;
     } finally {
@@ -1514,10 +1764,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
     try {
       await _repository.cancelHarnessRun(runId);
-      _statusMessage = 'Cancelación solicitada para ejecución $runId...';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Cancelación solicitada para ejecución $runId...',
+        FeedbackSeverity.warning,
+      );
       notifyListeners();
     } catch (err) {
-      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        err.toString(),
+        FeedbackSeverity.error,
+      );
       notifyListeners();
     }
   }
@@ -1528,17 +1786,24 @@ class ProjectWizardViewModel extends ChangeNotifier {
     HarnessRunMode? iterationModeOverride,
     VoidCallback? onSitePublished,
   }) async {
-    _errorMessage = null;
+    _clearFeedback(WizardFeedbackBlock.actions);
     _requiresAiRegenerationPrompt = false;
 
     if (isBlockedByConfig) {
-      _errorMessage =
-          'Configura primero tus conexiones: ${missingConfigPrerequisites.join(' · ')}.';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Configura primero tus conexiones: ${missingConfigPrerequisites.join(' · ')}.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
     if (!isValidDnsSiteId || _siteTitle.trim().isEmpty) {
-      _errorMessage = 'Completa Sitio ID (subdominio válido) y Título del Sitio.';
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Completa Sitio ID (subdominio válido) y Título del Sitio.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return null;
     }
@@ -1546,8 +1811,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
     await _runSub?.cancel();
     _isRunningHarness = true;
     _runStatus = HarnessRunStatus.running;
+    _runErrorMessage = null;
     _currentStep = resumeFromStep ?? 1;
     _totalSteps = _harnessLimits.maxSteps.clamp(1, 7);
+    _resetLiveTelemetry();
+    _startElapsedTimer();
     if (resumeFromRunId == null) {
       _traceEvents.clear();
       _inputTokens = 0;
@@ -1576,25 +1844,94 @@ class ProjectWizardViewModel extends ChangeNotifier {
         _currentStep = event.stepIndex > 0 ? event.stepIndex : _currentStep;
         _inputTokens += event.inputTokens;
         _outputTokens += event.outputTokens;
+
+        if (event.kind == HarnessEventKind.heartbeat) {
+          _heartbeatHealthy = true;
+          if (event.details['live_stream'] == true) {
+            final String? phase = event.details['phase']?.toString();
+            if (phase != null && phase.isNotEmpty) {
+              _liveStreamPhase = phase;
+            }
+            final String? widgetId = event.details['widget_id']?.toString();
+            if (widgetId != null && widgetId.isNotEmpty) {
+              _liveStreamWidgetId = widgetId;
+            }
+            if (event.modelName != null && event.modelName!.isNotEmpty) {
+              _liveStreamModel = event.modelName;
+            }
+            final Object? outTok = event.details['stream_output_tokens'];
+            if (outTok is num) {
+              _liveStreamOutputTokens = outTok.toInt();
+            }
+            final Object? thinkTok = event.details['stream_thinking_tokens'];
+            if (thinkTok is num) {
+              _liveStreamThinkingTokens = thinkTok.toInt();
+            }
+            final Object? tokSec = event.details['tokens_per_sec'];
+            if (tokSec is num) {
+              _liveStreamTokPerSec = tokSec.toDouble();
+            }
+          }
+          notifyListeners();
+          return;
+        }
+
         _traceEvents.add(event);
 
+        if (event.kind == HarnessEventKind.toolCall) {
+          _liveStreamPhase = 'waiting';
+          _liveStreamWidgetId = event.details['widget_id']?.toString();
+          _liveStreamModel = event.modelName;
+          _liveStreamOutputTokens = 0;
+          _liveStreamThinkingTokens = 0;
+          _liveStreamTokPerSec = 0.0;
+        } else if (event.kind == HarnessEventKind.toolResult ||
+            event.kind == HarnessEventKind.stepStarted ||
+            event.kind == HarnessEventKind.checkpointSaved) {
+          _liveStreamPhase = null;
+          _liveStreamOutputTokens = 0;
+          _liveStreamThinkingTokens = 0;
+          _liveStreamTokPerSec = 0.0;
+        }
+
         if (event.kind == HarnessEventKind.error) {
+          _liveStreamPhase = null;
+          _stopElapsedTimer();
           _runStatus = HarnessRunStatus.failed;
-          _errorMessage = event.message;
+          _runErrorMessage = event.message;
+          _setFeedback(
+            WizardFeedbackBlock.actions,
+            event.message,
+            FeedbackSeverity.error,
+          );
           final Object? rs = event.details['resumable_from_step'];
           if (rs is int) {
             _resumableFromStep = rs;
           }
         } else if (event.kind == HarnessEventKind.warning &&
             event.details['status'] == 'cancelled') {
+          _liveStreamPhase = null;
+          _stopElapsedTimer();
           _runStatus = HarnessRunStatus.cancelled;
-          _errorMessage = event.message;
+          _runErrorMessage = event.message;
+          _setFeedback(
+            WizardFeedbackBlock.actions,
+            event.message,
+            FeedbackSeverity.warning,
+          );
         } else if (event.kind == HarnessEventKind.runCompleted) {
+          _liveStreamPhase = null;
+          _stopElapsedTimer();
           _runStatus = HarnessRunStatus.completed;
+          _runErrorMessage = null;
           _siteIdLocked = true;
           _hasPublishedSite = true;
           _resumableFromStep = null;
-          _statusMessage = event.message;
+          _setFeedback(
+            WizardFeedbackBlock.actions,
+            event.message,
+            FeedbackSeverity.success,
+          );
           final Object? rawSpec = event.details['site_spec'];
           if (rawSpec is Map) {
             _lastPublishedSpec =
@@ -1606,8 +1943,15 @@ class ProjectWizardViewModel extends ChangeNotifier {
       },
       onError: (Object err) {
         _isRunningHarness = false;
+        _liveStreamPhase = null;
+        _stopElapsedTimer();
         _runStatus = HarnessRunStatus.failed;
-        _errorMessage = err.toString();
+        _runErrorMessage = err.toString();
+        _setFeedback(
+          WizardFeedbackBlock.actions,
+          err.toString(),
+          FeedbackSeverity.error,
+        );
         notifyListeners();
         if (!completer.isCompleted) {
           completer.complete(null);
@@ -1615,6 +1959,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
       },
       onDone: () {
         _isRunningHarness = false;
+        _liveStreamPhase = null;
+        _stopElapsedTimer();
         if (_runStatus == HarnessRunStatus.running) {
           _runStatus = HarnessRunStatus.interrupted;
         }

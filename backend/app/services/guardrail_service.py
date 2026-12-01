@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +29,7 @@ from app.services.json_utils import extract_json_object
 
 if TYPE_CHECKING:
     from app.gateways.dual_gateway import DualInferenceGateway
+    from app.gateways.generative_gateway import StreamProgressCallback
     from app.services.secret_vault_service import SecretVaultService
 
 logger = logging.getLogger(__name__)
@@ -409,32 +412,71 @@ class ControlPlaneStructuredHarness:
         return f"{base}\n\n{policy}" if base else policy
 
     @staticmethod
+    async def _synthesize_compat(
+        gateway: DualInferenceGateway,
+        request: GenerativeSynthesisRequest,
+        on_stream_progress: StreamProgressCallback | None,
+    ) -> GenerativeSynthesisResponse:
+        if on_stream_progress is not None:
+            try:
+                sig = inspect.signature(gateway.synthesize)
+                accepts_stream = "on_stream_progress" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig.parameters.values()
+                )
+            except (TypeError, ValueError):
+                accepts_stream = False
+            if accepts_stream:
+                return await gateway.synthesize(
+                    request, on_stream_progress=on_stream_progress
+                )
+        return await gateway.synthesize(request)
+
+    @staticmethod
     async def invoke_json_with_repair(
         gateway: DualInferenceGateway,
         request: GenerativeSynthesisRequest,
         *,
         max_repair_attempts: int = 1,
+        on_stream_progress: StreamProgressCallback | None = None,
+        on_repair_attempt: Callable[[int, str], Awaitable[None]] | None = None,
+        remaining_budget_seconds: float | None = None,
     ) -> tuple[dict[str, Any], GenerativeSynthesisResponse]:
-        """Request JSON mode and run at most one bounded repair retry on malformed output."""
+        """Request JSON mode and run bounded repair retries while harness budget permits."""
         json_request = request.model_copy(
             update={"response_mime_type": request.response_mime_type or "application/json"}
         )
-        synth = await gateway.synthesize(json_request)
+        synth = await ControlPlaneStructuredHarness._synthesize_compat(
+            gateway, json_request, on_stream_progress
+        )
         try:
             return extract_json_object(synth.output_text), synth
         except ValueError as first_exc:
-            if synth.latency_ms >= 20000.0:
+            if max_repair_attempts <= 0:
                 raise ProviderExecutionError(
-                    f"Creation LLM did not return valid JSON (repair skipped after {synth.latency_ms:.0f}ms): {first_exc}",
+                    f"Creation LLM did not return valid JSON: {first_exc}",
                     details={
                         "provider": synth.provider_used.value,
                         "model": synth.model_used,
                         "widget_id": request.widget_id,
                     },
                 ) from first_exc
+            if remaining_budget_seconds is not None:
+                remaining_after_call = remaining_budget_seconds - (synth.latency_ms / 1000.0)
+                if remaining_after_call < 15.0:
+                    raise ProviderExecutionError(
+                        f"Creation LLM did not return valid JSON (repair skipped with {max(0.0, remaining_after_call):.0f}s remaining in budget): {first_exc}",
+                        details={
+                            "provider": synth.provider_used.value,
+                            "model": synth.model_used,
+                            "widget_id": request.widget_id,
+                        },
+                    ) from first_exc
             last_error: ValueError = first_exc
             last_synth = synth
-            for _attempt in range(max_repair_attempts):
+            for attempt_idx in range(max_repair_attempts):
+                if on_repair_attempt is not None:
+                    await on_repair_attempt(attempt_idx + 1, str(last_error))
                 repair_prompt = (
                     "The previous response was not a valid JSON object.\n"
                     f"Parse error: {last_error}\n\n"
@@ -449,7 +491,9 @@ class ControlPlaneStructuredHarness:
                         "use_cache": False,
                     }
                 )
-                last_synth = await gateway.synthesize(repair_request)
+                last_synth = await ControlPlaneStructuredHarness._synthesize_compat(
+                    gateway, repair_request, on_stream_progress
+                )
                 try:
                     return extract_json_object(last_synth.output_text), last_synth
                 except ValueError as retry_exc:

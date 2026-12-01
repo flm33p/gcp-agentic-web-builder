@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
+from app.gateways.generative_gateway import StreamProgressUpdate
 from app.schemas.api import (
     CancelRunResponse,
     HarnessExecuteRequest,
@@ -604,10 +605,58 @@ class HarnessService:
             fallback_providers=[],
             use_cache=False,
         )
+        remaining_budget = max(
+            0.0,
+            ctx.blueprint.harness_limits.max_duration_seconds
+            - (time.monotonic() - ctx.started_mono),
+        )
+
+        async def _on_stream_progress(update: StreamProgressUpdate) -> None:
+            await self._check_control_signals(ctx)
+            self._check_budget(ctx, step_index)
+            phase_label = {
+                "waiting": "Esperando primer token del modelo...",
+                "thinking": "Razonando...",
+                "generating": "Generando respuesta estructurada...",
+                "retrying": "Reintentando conexión...",
+            }.get(update.phase, "Generando...")
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.HEARTBEAT,
+                step_index=step_index,
+                message=update.message or phase_label,
+                provider=ctx.creation_provider.value,
+                model_name=ctx.creation_model,
+                details={
+                    "live_stream": True,
+                    "widget_id": widget_id,
+                    "phase": update.phase,
+                    "stream_output_tokens": update.output_tokens_estimate,
+                    "stream_thinking_tokens": update.thinking_tokens_estimate,
+                    "tokens_per_sec": round(update.tokens_per_second, 1),
+                    "elapsed_s": round(update.elapsed_seconds, 1),
+                },
+                persist_event=False,
+            )
+
+        async def _on_repair_attempt(attempt: int, err_text: str) -> None:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.REPAIR_ATTEMPT,
+                step_index=step_index,
+                message=f"Reparando formato JSON devuelto por {widget_id} (intento {attempt}): {err_text[:180]}",
+                provider=ctx.creation_provider.value,
+                model_name=ctx.creation_model,
+                details={"widget_id": widget_id, "attempt": attempt},
+            )
+
         parsed, resp = await ControlPlaneStructuredHarness.invoke_json_with_repair(
             self.gateway,
             req,
             max_repair_attempts=ctx.blueprint.harness_limits.max_repair_attempts,
+            on_stream_progress=_on_stream_progress,
+            on_repair_attempt=_on_repair_attempt,
+            remaining_budget_seconds=remaining_budget,
         )
         ctx.run = ctx.run.model_copy(
             update={
@@ -751,7 +800,11 @@ class HarnessService:
                             kind=HarnessEventKind.HEARTBEAT,
                             step_index=ctx.run.current_step,
                             step_name=_STEP_NAMES.get(ctx.run.current_step, "harness"),
-                            message="Heartbeat SSE activo durante operación LLM.",
+                            message="Conexión SSE activa esperando respuesta del modelo...",
+                            details={
+                                "keepalive": True,
+                                "elapsed_s": round(time.monotonic() - ctx.started_mono, 1),
+                            },
                             timestamp=datetime.now(UTC),
                         )
                 if item is None:
@@ -1231,12 +1284,21 @@ class HarnessService:
                 details={"missing": list(dict.fromkeys(missing)), "errors": errors},
             )
 
+        mode_label = (
+            f"Iteración sobre v{ctx.existing_spec.version}"
+            if ctx.is_iteration and ctx.existing_spec is not None
+            else (
+                "Regeneración desde cero"
+                if ctx.request.iteration_mode == HarnessRunMode.REGENERATE
+                else "Nueva web"
+            )
+        )
         await self._emit(
             ctx,
             kind=HarnessEventKind.THINKING,
             step_index=1,
             message=(
-                f"Motores listos — Creación: {ctx.creation_provider.value}/{ctx.creation_model}; "
+                f"Motores listos ({mode_label}) — Creación: {ctx.creation_provider.value}/{ctx.creation_model}; "
                 f"Secciones especiales: {len(ctx.special_sections)}."
             ),
         )
@@ -1393,6 +1455,16 @@ class HarnessService:
         ctx.site_description = (
             str(parsed.get("site_description") or bp.site_description or bp.general_instructions or bp.site_title)
             .strip()[:300]
+        )
+        key_facts_count = len(parsed.get("key_facts")) if isinstance(parsed.get("key_facts"), list) else 0
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=2,
+            message=(
+                f"Contexto analizado: {len(extracted_general)} fuente(s), {len(ctx.web_media_manifest)} medio(s) web, "
+                f"{len(combined_refs)} imagen(es) de referencia y {key_facts_count} hechos clave."
+            ),
         )
 
     def _build_default_free_blocks(self, ctx: _HarnessRunContext) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
@@ -1768,6 +1840,18 @@ class HarnessService:
                 for key in fb_dict
             }
         ctx.i18n_copy = merged_i18n
+        free_count = sum(1 for b in blocks if b.get("kind") == PageBlockKind.FREE_HTML.value)
+        slot_count = sum(1 for b in blocks if b.get("kind") == PageBlockKind.SPECIAL_SLOT.value)
+        sandbox_count = sum(1 for b in blocks if b.get("kind") == PageBlockKind.SANDBOX_IFRAME.value)
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=3,
+            message=(
+                f"Diseño completado: {free_count} bloque(s) HTML/CSS, {slot_count} slot(s) especiales "
+                f"y {sandbox_count} sandbox(es) interactivos validados."
+            ),
+        )
 
     async def _step_4_populate_catalogs(self, ctx: _HarnessRunContext) -> None:
         bp = ctx.blueprint
@@ -1996,6 +2080,16 @@ class HarnessService:
         ctx.collections = collections
         ctx.catalog_docs_by_collection = docs_by_col
         ctx.media_catalogue = list(media_seen.values())
+        total_items = sum(len(v) for v in docs_by_col.values())
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=4,
+            message=(
+                f"Catálogos listos: {len(collections)} colección(es), {total_items} ítem(s) "
+                f"y {len(ctx.media_catalogue)} medio(s) referenciados."
+            ),
+        )
 
     async def _step_5_compile_evaluators(self, ctx: _HarnessRunContext) -> None:
         bp = ctx.blueprint
@@ -2153,6 +2247,16 @@ class HarnessService:
         ctx.evaluator_questions_by_section = q_by_sec
         ctx.evaluator_summary_by_section = sum_by_sec
         ctx.evaluator_images_by_section = img_by_sec
+        total_questions = sum(len(qs) for qs in q_by_sec.values())
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=5,
+            message=(
+                f"Evaluadores System 1 compilados: {len(q_by_sec)} evaluador(es) "
+                f"con {total_questions} criterio(s) ponderado(s)."
+            ),
+        )
 
     async def _step_6_index_rag_sections(self, ctx: _HarnessRunContext) -> None:
         bp = ctx.blueprint
@@ -2272,6 +2376,15 @@ class HarnessService:
         ctx.rag_indexes = rag_indexes
         ctx.rag_chunks = all_indexed_chunks
         ctx.rag_images_by_section = rag_images
+        await self._emit(
+            ctx,
+            kind=HarnessEventKind.THINKING,
+            step_index=6,
+            message=(
+                f"Indexación completada: {len(rag_indexes)} índice(s) RAG "
+                f"y {len(all_indexed_chunks)} fragmento(s) vectorizados."
+            ),
+        )
 
     async def _step_7_publish_and_version(self, ctx: _HarnessRunContext) -> None:
         bp = ctx.blueprint
@@ -2722,16 +2835,18 @@ class HarnessService:
         if self.telegram is not None:
             await self.telegram.notify_site_built(spec)
 
+        elapsed_total = max(0.0, time.monotonic() - ctx.started_mono)
         await self._emit(
             ctx,
             kind=HarnessEventKind.RUN_COMPLETED,
             step_index=_TOTAL_STEPS,
-            message=f"Sitio '{spec.site_id}' publicado en versión v{spec.version}.",
+            message=f"Sitio '{spec.site_id}' publicado en versión v{spec.version} en {elapsed_total:.1f}s.",
             details={
                 "run_id": ctx.run.run_id,
                 "site_id": spec.site_id,
                 "spec_id": spec.spec_id,
                 "version": spec.version,
+                "elapsed_s": round(elapsed_total, 1),
                 "live_urls": spec.live_urls,
                 "site_spec": spec.model_dump(mode="json"),
                 "blueprint": updated_bp.model_dump(mode="json"),

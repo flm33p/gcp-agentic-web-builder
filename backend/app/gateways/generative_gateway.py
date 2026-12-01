@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
 import ipaddress
+import json
 import logging
 import math
+import re
+import time
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -38,6 +44,165 @@ _DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
 _MAX_IMAGE_BYTES = 4 * 1024 * 1024
 _MAX_MULTIMODAL_IMAGES = 6
+_STREAM_EMIT_INTERVAL_SECONDS = 1.2
+_INLINE_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+
+
+@dataclass(frozen=True)
+class StreamProgressUpdate:
+    """Real-time progress snapshot emitted while a Control Plane LLM call streams."""
+
+    phase: Literal["waiting", "thinking", "generating", "retrying"]
+    output_tokens_estimate: int
+    thinking_tokens_estimate: int
+    elapsed_seconds: float
+    tokens_per_second: float
+    message: str | None = None
+
+
+StreamProgressCallback = Callable[[StreamProgressUpdate], Awaitable[None]]
+
+
+class _StreamProgressTracker:
+    """Throttled progress tracker for thinking/output tokens and tok/s across streaming providers."""
+
+    def __init__(
+        self,
+        callback: StreamProgressCallback | None,
+        *,
+        emit_interval_seconds: float = _STREAM_EMIT_INTERVAL_SECONDS,
+    ) -> None:
+        self._callback = callback
+        self._emit_interval = emit_interval_seconds
+        self._started_mono = time.perf_counter()
+        self._last_emit_mono = 0.0
+        self._last_phase: str | None = None
+        self.thinking_chars = 0
+        self.output_chars = 0
+        self.thinking_chunks = 0
+        self.output_chunks = 0
+
+    def _estimate_tokens(self, chars: int, chunks: int) -> int:
+        if chars <= 0 and chunks <= 0:
+            return 0
+        return max(chunks, chars // 4)
+
+    async def emit_phase(
+        self,
+        phase: Literal["waiting", "thinking", "generating", "retrying"],
+        *,
+        force: bool = False,
+        message: str | None = None,
+    ) -> None:
+        if self._callback is None:
+            return
+        now = time.perf_counter()
+        if (
+            not force
+            and phase == self._last_phase
+            and (now - self._last_emit_mono) < self._emit_interval
+        ):
+            return
+        elapsed = max(0.001, now - self._started_mono)
+        out_tok = self._estimate_tokens(self.output_chars, self.output_chunks)
+        think_tok = self._estimate_tokens(self.thinking_chars, self.thinking_chunks)
+        total_tok = out_tok + think_tok
+        tok_s = total_tok / elapsed if elapsed >= 0.25 and total_tok > 0 else 0.0
+        self._last_emit_mono = now
+        self._last_phase = phase
+        await self._callback(
+            StreamProgressUpdate(
+                phase=phase,
+                output_tokens_estimate=out_tok,
+                thinking_tokens_estimate=think_tok,
+                elapsed_seconds=elapsed,
+                tokens_per_second=tok_s,
+                message=message,
+            )
+        )
+
+    async def record_thinking(self, text: str) -> None:
+        if not text:
+            return
+        self.thinking_chars += len(text)
+        self.thinking_chunks += 1
+        await self.emit_phase("thinking", force=(self._last_phase != "thinking"))
+
+    async def record_output(self, text: str) -> None:
+        if not text:
+            return
+        self.output_chars += len(text)
+        self.output_chunks += 1
+        await self.emit_phase("generating", force=(self._last_phase != "generating"))
+
+
+class _StreamNotSupported(Exception):
+    """Internal sentinel raised when an injected test HTTP client lacks .stream()."""
+
+
+def _strip_inline_think_blocks(raw_text: str) -> str:
+    """Remove <think>...</think> wrappers if meaningful content remains outside them."""
+    if "<think>" not in raw_text.lower():
+        return raw_text.strip()
+    stripped = _INLINE_THINK_BLOCK_RE.sub("", raw_text).strip()
+    return stripped if stripped else raw_text.strip()
+
+
+class _InlineThinkSplitter:
+    """Routes streaming content chunks into thinking vs visible output across <think> boundaries."""
+
+    def __init__(self, tracker: _StreamProgressTracker) -> None:
+        self._tracker = tracker
+        self._in_think = False
+        self._buffer = ""
+        self.visible_parts: list[str] = []
+
+    async def feed(self, chunk: str) -> None:
+        if not chunk:
+            return
+        self._buffer += chunk
+        while self._buffer:
+            lower = self._buffer.lower()
+            if self._in_think:
+                end_idx = lower.find("</think>")
+                if end_idx != -1:
+                    if end_idx > 0:
+                        await self._tracker.record_thinking(self._buffer[:end_idx])
+                    self._buffer = self._buffer[end_idx + len("</think>") :]
+                    self._in_think = False
+                    continue
+                # Hold back partial suffix that could be "</think>"
+                safe_len = max(0, len(self._buffer) - 8)
+                if safe_len > 0:
+                    await self._tracker.record_thinking(self._buffer[:safe_len])
+                    self._buffer = self._buffer[safe_len:]
+                break
+            start_idx = lower.find("<think>")
+            if start_idx != -1:
+                if start_idx > 0:
+                    visible = self._buffer[:start_idx]
+                    self.visible_parts.append(visible)
+                    await self._tracker.record_output(visible)
+                self._buffer = self._buffer[start_idx + len("<think>") :]
+                self._in_think = True
+                continue
+            safe_len = max(0, len(self._buffer) - 7)
+            if safe_len > 0:
+                visible = self._buffer[:safe_len]
+                self.visible_parts.append(visible)
+                await self._tracker.record_output(visible)
+                self._buffer = self._buffer[safe_len:]
+            break
+
+    async def finish(self) -> str:
+        if self._buffer:
+            if self._in_think:
+                await self._tracker.record_thinking(self._buffer)
+            else:
+                self.visible_parts.append(self._buffer)
+                await self._tracker.record_output(self._buffer)
+            self._buffer = ""
+        return "".join(self.visible_parts).strip()
 
 
 def _is_safe_public_image_url(raw_url: str, *, gcs_emulator_host: str | None = None) -> bool:
@@ -300,6 +465,7 @@ class GenerativeGateway:
         model_name: str,
         *,
         connection: ResolvedConnectionCredentials | None = None,
+        on_stream_progress: StreamProgressCallback | None = None,
     ) -> tuple[str, int, int]:
         """Generate open-ended text or RAG synthesis.
 
@@ -332,6 +498,7 @@ class GenerativeGateway:
                     or self._secret(SecretProviderKey.GEMINI_API_KEY)
                 ),
                 multimodal_images=resolved_images,
+                on_stream_progress=on_stream_progress,
             )
         if provider == GenerativeProvider.VERTEX_AI:
             return await self._synthesize_google_genai(
@@ -348,6 +515,7 @@ class GenerativeGateway:
                 gcp_project_id=connection.gcp_project_id if connection else None,
                 gcp_region=connection.gcp_region if connection else None,
                 multimodal_images=resolved_images,
+                on_stream_progress=on_stream_progress,
             )
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return await self._synthesize_ollama(
@@ -360,6 +528,7 @@ class GenerativeGateway:
                 response_mime_type=request.response_mime_type,
                 base_url=connection.endpoint_url if connection else None,
                 multimodal_images=resolved_images,
+                on_stream_progress=on_stream_progress,
             )
         return await self._synthesize_byok_openai(
             full_prompt,
@@ -372,6 +541,7 @@ class GenerativeGateway:
             byok_api_key=request.byok_api_key or (connection.api_key if connection else None),
             base_url=connection.endpoint_url if connection else None,
             multimodal_images=resolved_images,
+            on_stream_progress=on_stream_progress,
         )
 
     async def embed_texts(
@@ -544,8 +714,14 @@ class GenerativeGateway:
         api_key: str | None,
         gcp_project_id: str | None = None,
         gcp_region: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> genai.Client:
-        timeout_ms = max(1000, int(self._settings.request_timeout_seconds * 1000))
+        effective_timeout = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else self._settings.request_timeout_seconds
+        )
+        timeout_ms = max(1000, int(effective_timeout * 1000))
         if use_vertex_ai:
             project = gcp_project_id or self._settings.gcp_project_id
             location = gcp_region or self._settings.gcp_region
@@ -600,17 +776,24 @@ class GenerativeGateway:
         gcp_project_id: str | None = None,
         gcp_region: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
+        on_stream_progress: StreamProgressCallback | None = None,
     ) -> tuple[str, int, int]:
         provider = (
             GenerativeProvider.VERTEX_AI
             if use_vertex_ai
             else GenerativeProvider.GEMINI_AI_STUDIO
         )
+        inactivity_timeout = (
+            self._settings.control_plane_stream_inactivity_timeout_seconds
+            if on_stream_progress is not None
+            else self._settings.request_timeout_seconds
+        )
         client = self._build_genai_client(
             use_vertex_ai=use_vertex_ai,
             api_key=api_key,
             gcp_project_id=gcp_project_id,
             gcp_region=gcp_region,
+            timeout_seconds=inactivity_timeout,
         )
         allowed_efforts = supported_efforts_for_model(model_name, provider=provider.value)
         thinking_config: genai_types.ThinkingConfig | None = None
@@ -680,6 +863,21 @@ class GenerativeGateway:
                 ],
             ]
 
+        if on_stream_progress is not None and hasattr(
+            client.aio.models, "generate_content_stream"
+        ):
+            return await self._synthesize_google_genai_stream(
+                client=client,
+                provider=provider,
+                model_name=model_name,
+                contents_payload=contents_payload,
+                prompt=prompt,
+                config=config,
+                multimodal_images=multimodal_images,
+                inactivity_timeout=inactivity_timeout,
+                on_stream_progress=on_stream_progress,
+            )
+
         try:
             response = await client.aio.models.generate_content(
                 model=model_name,
@@ -741,6 +939,103 @@ class GenerativeGateway:
         output_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
         return text, input_tokens, output_tokens
 
+    async def _synthesize_google_genai_stream(
+        self,
+        *,
+        client: genai.Client,
+        provider: GenerativeProvider,
+        model_name: str,
+        contents_payload: Any,
+        prompt: str,
+        config: genai_types.GenerateContentConfig,
+        multimodal_images: list[tuple[bytes, str]] | None,
+        inactivity_timeout: float,
+        on_stream_progress: StreamProgressCallback,
+    ) -> tuple[str, int, int]:
+        import inspect
+
+        tracker = _StreamProgressTracker(on_stream_progress)
+        await tracker.emit_phase("waiting", force=True)
+
+        async def _consume(active_contents: Any) -> tuple[str, int, int]:
+            stream_obj = client.aio.models.generate_content_stream(
+                model=model_name,
+                contents=active_contents,
+                config=config,
+            )
+            if inspect.isawaitable(stream_obj):
+                stream_obj = await asyncio.wait_for(stream_obj, timeout=inactivity_timeout)
+            aiter = stream_obj.__aiter__()
+            text_parts: list[str] = []
+            input_tokens = 0
+            output_tokens = 0
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(anext(aiter), timeout=inactivity_timeout)
+                except StopAsyncIteration:
+                    break
+                usage = getattr(chunk, "usage_metadata", None)
+                if usage is not None:
+                    p_tok = int(getattr(usage, "prompt_token_count", 0) or 0)
+                    c_tok = int(getattr(usage, "candidates_token_count", 0) or 0)
+                    if p_tok:
+                        input_tokens = p_tok
+                    if c_tok:
+                        output_tokens = c_tok
+
+                chunk_handled_parts = False
+                candidates = getattr(chunk, "candidates", None) or []
+                if candidates:
+                    content = getattr(candidates[0], "content", None)
+                    parts = getattr(content, "parts", None) or []
+                    for part in parts:
+                        part_text = str(getattr(part, "text", "") or "")
+                        if not part_text:
+                            continue
+                        chunk_handled_parts = True
+                        if getattr(part, "thought", False):
+                            await tracker.record_thinking(part_text)
+                        else:
+                            text_parts.append(part_text)
+                            await tracker.record_output(part_text)
+                if not chunk_handled_parts:
+                    raw_text = ""
+                    try:
+                        raw_text = str(getattr(chunk, "text", "") or "")
+                    except Exception:
+                        raw_text = ""
+                    if raw_text:
+                        text_parts.append(raw_text)
+                        await tracker.record_output(raw_text)
+
+            joined = "".join(text_parts).strip()
+            if not output_tokens and joined:
+                output_tokens = tracker._estimate_tokens(
+                    tracker.output_chars, tracker.output_chunks
+                )
+            return joined, input_tokens, output_tokens
+
+        try:
+            return await _consume(contents_payload)
+        except Exception as exc:
+            if multimodal_images:
+                logger.warning(
+                    "google-genai multimodal stream failed (%s); degrading to text-only prompt: %s",
+                    provider.value,
+                    type(exc).__name__,
+                )
+                try:
+                    return await _consume(prompt)
+                except Exception as text_exc:
+                    raise ProviderExecutionError(
+                        f"google-genai call failed ({provider.value}: {type(text_exc).__name__}).",
+                        details={"provider": provider.value},
+                    ) from text_exc
+            raise ProviderExecutionError(
+                f"google-genai call failed ({provider.value}: {type(exc).__name__}).",
+                details={"provider": provider.value},
+            ) from exc
+
     async def _synthesize_ollama(
         self,
         prompt: str,
@@ -753,6 +1048,7 @@ class GenerativeGateway:
         response_mime_type: str | None = None,
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
+        on_stream_progress: StreamProgressCallback | None = None,
     ) -> tuple[str, int, int]:
         effective_base = _normalize_ollama_base_url(
             base_url or self._settings.ollama_base_url or ""
@@ -798,6 +1094,20 @@ class GenerativeGateway:
             payload["think"] = False
         if system_instruction:
             payload["system"] = system_instruction
+
+        if on_stream_progress is not None:
+            return await self._synthesize_ollama_stream(
+                effective_base=effective_base,
+                url=url,
+                payload=payload,
+                prompt=prompt,
+                model_name=model_name,
+                system_instruction=system_instruction,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+                response_mime_type=response_mime_type,
+                on_stream_progress=on_stream_progress,
+            )
 
         try:
             data = await self._post_json(url, {}, payload, GenerativeProvider.OLLAMA_LOCAL)
@@ -880,6 +1190,154 @@ class GenerativeGateway:
                 f"(done_reason={done_reason}, eval_count={output_tokens}, has_thinking={has_thinking}).",
                 details={"provider": GenerativeProvider.OLLAMA_LOCAL.value, "model": model_name},
             )
+        return text, input_tokens, output_tokens
+
+    async def _synthesize_ollama_stream(
+        self,
+        *,
+        effective_base: str,
+        url: str,
+        payload: dict[str, Any],
+        prompt: str,
+        model_name: str,
+        system_instruction: str | None,
+        temperature: float,
+        max_output_tokens: int,
+        response_mime_type: str | None,
+        on_stream_progress: StreamProgressCallback,
+    ) -> tuple[str, int, int]:
+        inactivity_timeout = self._settings.control_plane_stream_inactivity_timeout_seconds
+        tracker = _StreamProgressTracker(on_stream_progress)
+        await tracker.emit_phase("waiting", force=True)
+
+        async def _consume_ndjson(resp: httpx.Response, *, is_chat: bool = False) -> dict[str, Any]:
+            content_type = str(resp.headers.get("content-type", "")).lower()
+            if "application/json" in content_type and "ndjson" not in content_type:
+                raw_bytes = await resp.aread()
+                return dict(json.loads(raw_bytes.decode("utf-8")))
+            splitter = _InlineThinkSplitter(tracker)
+            thinking_parts: list[str] = []
+            last_meta: dict[str, Any] = {}
+            async for raw_line in resp.aiter_lines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    chunk = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                last_meta = chunk
+                if is_chat:
+                    msg = chunk.get("message") if isinstance(chunk.get("message"), dict) else {}
+                    delta_think = str(msg.get("thinking") or chunk.get("thinking") or "")
+                    delta_text = str(msg.get("content") or chunk.get("response") or "")
+                else:
+                    delta_think = str(chunk.get("thinking") or "")
+                    delta_text = str(chunk.get("response") or "")
+                if delta_think:
+                    thinking_parts.append(delta_think)
+                    await tracker.record_thinking(delta_think)
+                if delta_text:
+                    await splitter.feed(delta_text)
+            final_text = await splitter.finish()
+            return {
+                **last_meta,
+                "response": _strip_inline_think_blocks(final_text),
+                "thinking": "".join(thinking_parts),
+            }
+
+        stream_payload = {**payload, "stream": True}
+
+        async def _call_ollama(target_url: str, body: dict[str, Any], *, is_chat: bool = False) -> dict[str, Any]:
+            try:
+                return await self._post_stream_and_consume(
+                    target_url,
+                    {},
+                    body,
+                    GenerativeProvider.OLLAMA_LOCAL,
+                    inactivity_timeout,
+                    lambda r: _consume_ndjson(r, is_chat=is_chat),
+                )
+            except _StreamNotSupported:
+                return await self._post_json(
+                    target_url,
+                    {},
+                    {**body, "stream": False},
+                    GenerativeProvider.OLLAMA_LOCAL,
+                    timeout_seconds=inactivity_timeout,
+                    retry_on_timeout=False,
+                )
+
+        try:
+            data = await _call_ollama(url, stream_payload)
+        except ProviderExecutionError as exc:
+            if "images" in stream_payload and "400" in str(exc):
+                stream_payload.pop("images", None)
+                data = await _call_ollama(url, stream_payload)
+            elif "think" in stream_payload and "400" in str(exc):
+                stream_payload.pop("think", None)
+                data = await _call_ollama(url, stream_payload)
+            else:
+                raise
+
+        text = str(data.get("response") or "").strip()
+        input_tokens = int(data.get("prompt_eval_count", 0) or 0)
+        output_tokens = int(data.get("eval_count", 0) or 0)
+
+        if not text:
+            thinking_text = str(data.get("thinking") or "").strip()
+            if response_mime_type == "application/json" and "{" in thinking_text:
+                from app.services.json_utils import extract_json_object
+
+                try:
+                    extract_json_object(thinking_text)
+                    text = thinking_text
+                except ValueError:
+                    text = ""
+
+        if not text:
+            chat_url = f"{effective_base}/api/chat"
+            chat_messages: list[dict[str, str]] = []
+            if system_instruction:
+                chat_messages.append({"role": "system", "content": system_instruction})
+            chat_messages.append({"role": "user", "content": prompt})
+            chat_payload: dict[str, Any] = {
+                "model": model_name,
+                "messages": chat_messages,
+                "stream": True,
+                "keep_alive": "10m",
+                "options": {
+                    "temperature": temperature,
+                    "num_predict": max(max_output_tokens, 1024),
+                    "num_ctx": 4096,
+                },
+            }
+            chat_data = await _call_ollama(chat_url, chat_payload, is_chat=True)
+            text = str(chat_data.get("response") or "").strip()
+            if not text:
+                msg = chat_data.get("message")
+                if isinstance(msg, dict):
+                    text = str(msg.get("content") or "").strip()
+            if not text:
+                chat_thinking = str(chat_data.get("thinking") or "").strip()
+                if response_mime_type != "application/json" or "{" in chat_thinking:
+                    text = chat_thinking
+            input_tokens = int(chat_data.get("prompt_eval_count", input_tokens) or input_tokens)
+            output_tokens = int(chat_data.get("eval_count", output_tokens) or output_tokens)
+            data = chat_data
+
+        if not text:
+            done_reason = data.get("done_reason")
+            has_thinking = bool(str(data.get("thinking") or "").strip())
+            raise ProviderExecutionError(
+                f"Ollama ({model_name}) returned empty output after /api/generate and /api/chat "
+                f"(done_reason={done_reason}, eval_count={output_tokens}, has_thinking={has_thinking}).",
+                details={"provider": GenerativeProvider.OLLAMA_LOCAL.value, "model": model_name},
+            )
+        if not output_tokens and text:
+            output_tokens = tracker._estimate_tokens(tracker.output_chars, tracker.output_chunks)
         return text, input_tokens, output_tokens
 
     async def _embed_ollama(
@@ -967,6 +1425,7 @@ class GenerativeGateway:
         byok_api_key: str | None,
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
+        on_stream_progress: StreamProgressCallback | None = None,
     ) -> tuple[str, int, int]:
         effective_key = byok_api_key or self._secret(SecretProviderKey.BYOK_API_KEY)
         if not effective_key:
@@ -1014,6 +1473,18 @@ class GenerativeGateway:
             payload["reasoning_effort"] = reasoning_effort.value
 
         headers = {"Authorization": f"Bearer {effective_key}"}
+        if on_stream_progress is not None:
+            return await self._synthesize_byok_openai_stream(
+                chat_url=chat_url,
+                headers=headers,
+                payload=payload,
+                prompt=prompt,
+                model_name=model_name,
+                system_instruction=system_instruction,
+                multimodal_images=multimodal_images,
+                on_stream_progress=on_stream_progress,
+            )
+
         try:
             data = await self._post_json(
                 chat_url,
@@ -1058,7 +1529,9 @@ class GenerativeGateway:
                 "BYOK completion returned empty choices.",
                 details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
             )
-        text = str(choices[0].get("message", {}).get("content", ""))
+        text = _strip_inline_think_blocks(
+            str(choices[0].get("message", {}).get("content", ""))
+        )
         usage = data.get("usage") or {}
         return (
             text,
@@ -1066,19 +1539,283 @@ class GenerativeGateway:
             int(usage.get("completion_tokens", 0) or 0),
         )
 
+    async def _synthesize_byok_openai_stream(
+        self,
+        *,
+        chat_url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        prompt: str,
+        model_name: str,
+        system_instruction: str | None,
+        multimodal_images: list[tuple[bytes, str]] | None,
+        on_stream_progress: StreamProgressCallback,
+    ) -> tuple[str, int, int]:
+        inactivity_timeout = self._settings.control_plane_stream_inactivity_timeout_seconds
+        tracker = _StreamProgressTracker(on_stream_progress)
+        await tracker.emit_phase("waiting", force=True)
+
+        async def _consume_sse(resp: httpx.Response) -> tuple[str, int, int]:
+            content_type = str(resp.headers.get("content-type", "")).lower()
+            if "application/json" in content_type and "text/event-stream" not in content_type:
+                raw_bytes = await resp.aread()
+                data = dict(json.loads(raw_bytes.decode("utf-8")))
+                choices = data.get("choices") or []
+                if not choices:
+                    raise ProviderExecutionError(
+                        "BYOK completion returned empty choices.",
+                        details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                    ) from None
+                text = _strip_inline_think_blocks(
+                    str(choices[0].get("message", {}).get("content", ""))
+                )
+                usage = data.get("usage") or {}
+                return (
+                    text,
+                    int(usage.get("prompt_tokens", 0) or 0),
+                    int(usage.get("completion_tokens", 0) or 0),
+                )
+
+            splitter = _InlineThinkSplitter(tracker)
+            input_tokens = 0
+            output_tokens = 0
+            async for raw_line in resp.aiter_lines():
+                line = raw_line.strip()
+                if not line or line.startswith(":"):
+                    continue
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if not data_str:
+                    continue
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                usage = chunk.get("usage")
+                if isinstance(usage, dict):
+                    p_tok = int(usage.get("prompt_tokens", 0) or 0)
+                    c_tok = int(usage.get("completion_tokens", 0) or 0)
+                    if p_tok:
+                        input_tokens = p_tok
+                    if c_tok:
+                        output_tokens = c_tok
+                choices = chunk.get("choices") or []
+                if not choices or not isinstance(choices[0], dict):
+                    continue
+                delta = choices[0].get("delta")
+                if not isinstance(delta, dict):
+                    msg = choices[0].get("message")
+                    delta = msg if isinstance(msg, dict) else {}
+                reasoning_chunk = str(
+                    delta.get("reasoning_content") or delta.get("reasoning") or ""
+                )
+                if reasoning_chunk:
+                    await tracker.record_thinking(reasoning_chunk)
+                content_chunk = delta.get("content")
+                if isinstance(content_chunk, str) and content_chunk:
+                    await splitter.feed(content_chunk)
+
+            final_text = _strip_inline_think_blocks(await splitter.finish())
+            if not final_text:
+                raise ProviderExecutionError(
+                    "BYOK streaming completion returned empty output.",
+                    details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                )
+            if not output_tokens:
+                output_tokens = tracker._estimate_tokens(
+                    tracker.output_chars, tracker.output_chunks
+                )
+            return final_text, input_tokens, output_tokens
+
+        stream_payload: dict[str, Any] = {
+            **payload,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        has_images = bool(multimodal_images)
+
+        while True:
+            try:
+                return await self._post_stream_and_consume(
+                    chat_url,
+                    headers,
+                    stream_payload,
+                    GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                    inactivity_timeout,
+                    _consume_sse,
+                )
+            except _StreamNotSupported:
+                non_stream_payload = dict(stream_payload)
+                non_stream_payload.pop("stream", None)
+                non_stream_payload.pop("stream_options", None)
+                data = await self._post_json(
+                    chat_url,
+                    headers,
+                    non_stream_payload,
+                    GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                    timeout_seconds=inactivity_timeout,
+                    retry_on_timeout=False,
+                )
+                choices = data.get("choices") or []
+                if not choices:
+                    raise ProviderExecutionError(
+                        "BYOK completion returned empty choices.",
+                        details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                    ) from None
+                text = _strip_inline_think_blocks(
+                    str(choices[0].get("message", {}).get("content", ""))
+                )
+                usage = data.get("usage") or {}
+                return (
+                    text,
+                    int(usage.get("prompt_tokens", 0) or 0),
+                    int(usage.get("completion_tokens", 0) or 0),
+                )
+            except ProviderExecutionError as exc:
+                if "400" not in str(exc):
+                    raise
+                if "stream_options" in stream_payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'stream_options' with HTTP 400; retrying without stream_options.",
+                        model_name,
+                    )
+                    stream_payload.pop("stream_options", None)
+                    continue
+                if has_images:
+                    logger.warning(
+                        "BYOK model '%s' rejected multimodal payload with HTTP 400; retrying text-only.",
+                        model_name,
+                    )
+                    text_only_msgs: list[dict[str, Any]] = []
+                    if system_instruction:
+                        text_only_msgs.append({"role": "system", "content": system_instruction})
+                    text_only_msgs.append({"role": "user", "content": prompt})
+                    stream_payload["messages"] = text_only_msgs
+                    has_images = False
+                    continue
+                if "response_format" in stream_payload:
+                    logger.warning(
+                        "BYOK model '%s' rejected 'response_format' with HTTP 400; retrying without response_format.",
+                        model_name,
+                    )
+                    stream_payload.pop("response_format", None)
+                    continue
+                if stream_payload.get("stream"):
+                    logger.warning(
+                        "BYOK model '%s' rejected streaming with HTTP 400; retrying non-streaming.",
+                        model_name,
+                    )
+                    non_stream_payload = dict(stream_payload)
+                    non_stream_payload.pop("stream", None)
+                    non_stream_payload.pop("stream_options", None)
+                    data = await self._post_json(
+                        chat_url,
+                        headers,
+                        non_stream_payload,
+                        GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                        timeout_seconds=inactivity_timeout,
+                        retry_on_timeout=False,
+                    )
+                    choices = data.get("choices") or []
+                    if not choices:
+                        raise ProviderExecutionError(
+                            "BYOK completion returned empty choices.",
+                            details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                        ) from None
+                    text = _strip_inline_think_blocks(
+                        str(choices[0].get("message", {}).get("content", ""))
+                    )
+                    usage = data.get("usage") or {}
+                    return (
+                        text,
+                        int(usage.get("prompt_tokens", 0) or 0),
+                        int(usage.get("completion_tokens", 0) or 0),
+                    )
+                raise
+
+    async def _post_stream_and_consume(
+        self,
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        provider: GenerativeProvider,
+        inactivity_timeout: float,
+        consume_fn: Callable[[httpx.Response], Any],
+    ) -> Any:
+        req_headers = {
+            "User-Agent": "AWB-ControlPlane/1.0",
+            "Accept": "text/event-stream, application/x-ndjson, application/json",
+            **headers,
+        }
+        stream_timeout = httpx.Timeout(inactivity_timeout, connect=15.0, read=inactivity_timeout)
+
+        async def _run_with_client(client: httpx.AsyncClient) -> Any:
+            if not hasattr(client, "stream"):
+                raise _StreamNotSupported()
+            async with client.stream(
+                "POST",
+                url,
+                headers=req_headers,
+                json=payload,
+                timeout=stream_timeout,
+            ) as resp:
+                if resp.status_code == 400:
+                    err_body = (await resp.aread()).decode("utf-8", errors="replace")[:240].strip()
+                    raise ProviderExecutionError(
+                        f"{provider.value} HTTP call failed: HTTP 400 {err_body}".strip(),
+                        details={"provider": provider.value, "status_code": 400},
+                    )
+                resp.raise_for_status()
+                return await consume_fn(resp)
+
+        try:
+            active_client = self._active_http_client()
+            if active_client is not None:
+                return await _run_with_client(active_client)
+            try:
+                async with httpx.AsyncClient(timeout=stream_timeout) as client:
+                    return await _run_with_client(client)
+            except httpx.InvalidURL:
+                async with httpx.AsyncClient(
+                    timeout=stream_timeout,
+                    trust_env=False,
+                ) as client:
+                    return await _run_with_client(client)
+        except (_StreamNotSupported, ProviderExecutionError):
+            raise
+        except Exception as exc:
+            raise ProviderExecutionError(
+                f"{provider.value} HTTP call failed: "
+                f"{_format_httpx_error(exc, url, inactivity_timeout)}",
+                details={"provider": provider.value},
+            ) from exc
+
     async def _post_json(
         self,
         url: str,
         headers: dict[str, str],
         payload: dict[str, Any],
         provider: GenerativeProvider,
+        *,
+        timeout_seconds: float | None = None,
+        retry_on_timeout: bool = True,
     ) -> dict[str, Any]:
+        effective_timeout = (
+            timeout_seconds
+            if timeout_seconds is not None
+            else self._settings.request_timeout_seconds
+        )
         req_headers = {
             "User-Agent": "AWB-ControlPlane/1.0",
             "Accept": "application/json",
             **headers,
         }
-        client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
+        client_timeout = httpx.Timeout(effective_timeout, connect=15.0)
         try:
             active_client = self._active_http_client()
             if active_client is not None:
@@ -1087,14 +1824,16 @@ class GenerativeGateway:
                         url,
                         headers=req_headers,
                         json=payload,
-                        timeout=self._settings.request_timeout_seconds,
-                    )
+                        timeout=effective_timeout,
+                    ),
+                    retry_on_timeout=retry_on_timeout,
                 )
             else:
                 try:
                     async with httpx.AsyncClient(timeout=client_timeout) as client:
                         resp = await execute_with_retry(
-                            lambda: client.post(url, headers=req_headers, json=payload)
+                            lambda: client.post(url, headers=req_headers, json=payload),
+                            retry_on_timeout=retry_on_timeout,
                         )
                 except httpx.InvalidURL:
                     async with httpx.AsyncClient(
@@ -1102,13 +1841,14 @@ class GenerativeGateway:
                         trust_env=False,
                     ) as client:
                         resp = await execute_with_retry(
-                            lambda: client.post(url, headers=req_headers, json=payload)
+                            lambda: client.post(url, headers=req_headers, json=payload),
+                            retry_on_timeout=retry_on_timeout,
                         )
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:
             raise ProviderExecutionError(
                 f"{provider.value} HTTP call failed: "
-                f"{_format_httpx_error(exc, url, self._settings.request_timeout_seconds)}",
+                f"{_format_httpx_error(exc, url, effective_timeout)}",
                 details={"provider": provider.value},
             ) from exc

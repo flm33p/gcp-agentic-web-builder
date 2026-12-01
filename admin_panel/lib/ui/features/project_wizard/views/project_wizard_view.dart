@@ -158,44 +158,42 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               _buildMissingConnectionsBanner(vm),
               const SizedBox(height: 16),
             ],
-            if (vm.errorMessage != null) ...<Widget>[
-              AdminStatusBanner(
-                icon: Icons.error_outline,
-                message: vm.errorMessage!,
-                color: AdminColors.danger,
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (vm.requiresAiRegenerationPrompt) ...<Widget>[
-              AdminStatusBanner(
-                icon: Icons.auto_awesome,
-                message:
-                    'Los cambios realizados modifican instrucciones, idiomas o secciones y requieren pulsar "Generar y Publicar con IA".',
-                color: AdminColors.warning,
-                trailing: TextButton(
-                  onPressed: vm.isRunningHarness
-                      ? null
-                      : () => vm.runHarness(onSitePublished: widget.onSitePublished),
-                  child: const Text('Generar con IA ahora'),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (vm.statusMessage != null) ...<Widget>[
-              AdminStatusBanner(
-                icon: Icons.check_circle_outline,
-                message: vm.statusMessage!,
-                color: AdminColors.accent,
-              ),
-              const SizedBox(height: 12),
-            ],
+            _buildBlockFeedback(
+              vm,
+              WizardFeedbackBlock.header,
+              key: const Key('wizard_feedback_header'),
+            ),
             _buildBlock1IdentityAndInstructions(vm),
+            _buildBlockFeedback(
+              vm,
+              WizardFeedbackBlock.block1Identity,
+              key: const Key('wizard_feedback_block1'),
+              topSpacing: 10,
+            ),
             const SizedBox(height: 16),
             _buildBlock2DesignAndLocales(vm),
+            _buildBlockFeedback(
+              vm,
+              WizardFeedbackBlock.block2Design,
+              key: const Key('wizard_feedback_block2'),
+              topSpacing: 10,
+            ),
             const SizedBox(height: 16),
             _buildBlock3ConnectionsAndBudgets(vm),
+            _buildBlockFeedback(
+              vm,
+              WizardFeedbackBlock.block3Connections,
+              key: const Key('wizard_feedback_block3'),
+              topSpacing: 10,
+            ),
             const SizedBox(height: 16),
             _buildBlock4SpecialSections(vm),
+            _buildBlockFeedback(
+              vm,
+              WizardFeedbackBlock.block4SpecialSections,
+              key: const Key('wizard_feedback_block4'),
+              topSpacing: 10,
+            ),
             const SizedBox(height: 16),
             HarnessLiveConsole(
               events: vm.traceEvents,
@@ -205,8 +203,16 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               inputTokens: vm.inputTokens,
               outputTokens: vm.outputTokens,
               status: vm.runStatus,
-              errorMessage: vm.errorMessage,
+              errorMessage: vm.runErrorMessage,
               resumableFromStep: vm.resumableFromStep,
+              elapsedSeconds: vm.elapsedSeconds,
+              liveStreamPhase: vm.liveStreamPhase,
+              liveStreamWidgetId: vm.liveStreamWidgetId,
+              liveStreamModel: vm.liveStreamModel,
+              liveStreamOutputTokens: vm.liveStreamOutputTokens,
+              liveStreamThinkingTokens: vm.liveStreamThinkingTokens,
+              liveStreamTokPerSec: vm.liveStreamTokPerSec,
+              heartbeatHealthy: vm.heartbeatHealthy,
               onCancel: vm.cancelActiveRun,
               onResumeFromStep: vm.activeRunId == null
                   ? null
@@ -219,10 +225,53 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ),
             const SizedBox(height: 16),
             _buildActionBar(vm),
+            if (vm.requiresAiRegenerationPrompt) ...<Widget>[
+              const SizedBox(height: 12),
+              AdminStatusBanner(
+                key: const Key('wizard_requires_ai_banner'),
+                icon: Icons.auto_awesome,
+                message:
+                    'Los cambios realizados modifican instrucciones, idiomas o secciones y requieren pulsar "Generar y Publicar con IA".',
+                color: AdminColors.warning,
+                onDismiss: vm.dismissRegenerationPrompt,
+                trailing: TextButton(
+                  onPressed: vm.isRunningHarness
+                      ? null
+                      : () => vm.runHarness(onSitePublished: widget.onSitePublished),
+                  child: const Text('Generar con IA ahora'),
+                ),
+              ),
+            ],
+            _buildBlockFeedback(
+              vm,
+              WizardFeedbackBlock.actions,
+              key: const Key('wizard_feedback_actions'),
+              topSpacing: 12,
+            ),
           ],
         ),
         );
       },
+    );
+  }
+
+  Widget _buildBlockFeedback(
+    ProjectWizardViewModel vm,
+    WizardFeedbackBlock block, {
+    required Key key,
+    double topSpacing = 0,
+  }) {
+    final BlockFeedback? fb = vm.feedbackFor(block);
+    if (fb == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: topSpacing, bottom: topSpacing == 0 ? 12 : 0),
+      child: ContextualFeedbackBanner(
+        key: key,
+        feedback: fb,
+        onDismiss: () => vm.clearBlockFeedback(block),
+      ),
     );
   }
 
