@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -11,24 +12,35 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from app.core.exceptions import ProviderExecutionError
+from app.core.exceptions import DomainError, ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.gateways.generative_gateway import StreamProgressUpdate
-from app.schemas.api import HarnessExecuteRequest
-from app.schemas.blueprint import HarnessBudgetLimits, SiteBlueprint
+from app.schemas.api import (
+    HarnessExecuteRequest,
+    UpsertCatalogItemRequest,
+)
+from app.schemas.blueprint import (
+    CatalogItem,
+    CatalogSectionConfig,
+    HarnessBudgetLimits,
+    SiteBlueprint,
+    SpecialSectionSpec,
+)
 from app.schemas.common import (
+    CatalogMode,
     DecisionProvider,
     GenerativeProvider,
     HarnessEventKind,
     HarnessRunStatus,
     InferencePlane,
     ReasoningEffort,
+    SpecialSectionKind,
     StyleTheme,
 )
 from app.schemas.inference import GenerativeSynthesisRequest
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_service import HarnessService
-from app.services.site_service import InMemorySiteRegistry, SiteService
+from app.services.site_service import FirestoreRepository, InMemorySiteRegistry, SiteService
 from app.services.telegram_service import TelegramNotifier
 
 
@@ -549,3 +561,217 @@ async def test_byok_stream_propagates_sse_error_and_reports_sse_chunks_count() -
             on_stream_progress=_noop,
         )
     assert "sse_chunks=0" in str(empty_exc.value)
+
+
+@pytest.mark.asyncio
+async def test_harness_step7_and_catalog_crud_enforce_strict_firestore_rest_path_parity(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Harness Step 7 + catalog CRUD satisfy Firestore REST v1 even-doc/odd-collection parity."""
+    docs: dict[str, dict[str, Any]] = {}
+    recorded_ops: list[tuple[str, str]] = []
+    marker = "/documents/"
+
+    def _invalid_path(msg: str) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={"error": {"code": 400, "message": msg, "status": "INVALID_ARGUMENT"}},
+        )
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/documents:commit") and request.method == "POST":
+            body = json.loads(request.content.decode("utf-8"))
+            for write in body.get("writes", []):
+                if "update" in write:
+                    full_name = str(write["update"]["name"])
+                    rel = full_name.split(marker, 1)[1].strip("/")
+                    segs = [s for s in rel.split("/") if s]
+                    if len(segs) % 2 != 0:
+                        return _invalid_path(f"Odd segments in commit update: {rel}")
+                    docs[rel] = {"name": full_name, "fields": write["update"].get("fields", {})}
+                    recorded_ops.append(("COMMIT_UPDATE", rel))
+                elif "delete" in write:
+                    full_name = str(write["delete"])
+                    rel = full_name.split(marker, 1)[1].strip("/")
+                    segs = [s for s in rel.split("/") if s]
+                    if len(segs) % 2 != 0:
+                        return _invalid_path(f"Odd segments in commit delete: {rel}")
+                    docs.pop(rel, None)
+                    recorded_ops.append(("COMMIT_DELETE", rel))
+            return httpx.Response(200, json={"writeResults": []})
+
+        assert marker in path, f"Unexpected Firestore URL path: {path}"
+        rel = path.split(marker, 1)[1].strip("/")
+        segs = [s for s in rel.split("/") if s]
+        is_collection_list = request.method == "GET" and "pageSize" in request.url.params
+
+        if is_collection_list:
+            if len(segs) % 2 != 1:
+                return _invalid_path(
+                    f"Collection list requires odd segments, got {len(segs)}: {rel}"
+                )
+            prefix = f"{rel}/"
+            matched = [
+                d
+                for k, d in docs.items()
+                if k.startswith(prefix) and "/" not in k[len(prefix) :]
+            ]
+            recorded_ops.append(("LIST", rel))
+            return httpx.Response(200, json={"documents": matched})
+
+        if len(segs) % 2 != 0:
+            return _invalid_path(
+                f"Document {request.method} requires even segments, got {len(segs)}: {rel}"
+            )
+
+        if request.method == "PATCH":
+            payload = json.loads(request.content.decode("utf-8"))
+            docs[rel] = {
+                "name": f"projects/test/databases/(default)/documents/{rel}",
+                "fields": payload.get("fields", {}),
+            }
+            recorded_ops.append(("PATCH", rel))
+            return httpx.Response(200, json=docs[rel])
+        if request.method == "GET":
+            recorded_ops.append(("GET", rel))
+            if rel not in docs:
+                return httpx.Response(404, json={"error": {"code": 404, "status": "NOT_FOUND"}})
+            return httpx.Response(200, json=docs[rel])
+        if request.method == "DELETE":
+            recorded_ops.append(("DELETE", rel))
+            docs.pop(rel, None)
+            return httpx.Response(200, json={})
+        return _invalid_path(f"Unsupported method {request.method}")
+
+    sse_lines = [
+        'data: {"choices":[{"delta":{"content":"{\\"site_description\\":\\"Demo\\",\\"hero_headline_es\\":\\"Hola\\",\\"hero_headline_en\\":\\"Hi\\",\\"hero_subtitle_es\\":\\"Sub\\",\\"hero_subtitle_en\\":\\"Sub\\",\\"design_direction\\":\\"bento\\",\\"key_facts\\":[\\"F1\\"],\\"i18n\\":{\\"es\\":{\\"site_title\\":\\"Demo\\",\\"hero_headline\\":\\"Hola\\",\\"hero_subtitle\\":\\"Sub\\",\\"meta_description\\":\\"Demo\\"},\\"en\\":{\\"site_title\\":\\"Demo\\",\\"hero_headline\\":\\"Hi\\",\\"hero_subtitle\\":\\"Sub\\",\\"meta_description\\":\\"Demo\\"}},\\"blocks\\":[{\\"block_id\\":\\"hero\\",\\"kind\\":\\"free_html\\",\\"source_section_id\\":null,\\"html_i18n\\":{\\"es\\":\\"<section>Hola</section>\\",\\"en\\":\\"<section>Hi</section>\\"},\\"scoped_css\\":\\"\\"},{\\"block_id\\":\\"slot-cat\\",\\"kind\\":\\"special_slot\\",\\"slot_section_id\\":\\"cat-1\\"}]}"}}],"usage":{"prompt_tokens":90,"completion_tokens":70}}',
+        "data: [DONE]",
+    ]
+
+    class _StreamingClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(lines=sse_lines)
+
+    settings = Settings(
+        gcp_project_id="test-proj",
+        firestore_emulator_host="127.0.0.1:8080",
+        creation_default_provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        creation_default_model="qwen3-local",
+        byok_api_key="local-key",
+        byok_openai_base_url="http://127.0.0.1:8081/v1/chat/completions",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        rag_default_model="qwen3-local",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as fs_http:
+        fs_repo = FirestoreRepository(settings, http_client=fs_http)
+        registry = InMemorySiteRegistry()
+        gateway = DualInferenceGateway(settings)
+        gateway.generative_gateway._http_client = _StreamingClient()  # type: ignore[assignment]
+        site_service = SiteService(
+            settings=settings,
+            registry=registry,
+            gateway=gateway,
+            telegram=TelegramNotifier(settings),
+            firestore=fs_repo,
+        )
+        harness = HarnessService(
+            settings=settings,
+            gateway=gateway,
+            site_service=site_service,
+            heartbeat_interval_seconds=15.0,
+        )
+
+        now = datetime.now(UTC)
+        bp = SiteBlueprint(
+            blueprint_id="bp-fs-parity",
+            site_id="fs-parity-demo",
+            subdomain="fs-parity-demo",
+            site_title="Firestore Parity Demo",
+            general_instructions="Catálogo técnico.",
+            recommended_theme=StyleTheme.BENTO,
+            harness_limits=HarnessBudgetLimits(max_steps=12, max_duration_seconds=300),
+            special_sections=[
+                SpecialSectionSpec(
+                    section_id="cat-1",
+                    kind=SpecialSectionKind.CATALOG,
+                    title="Proyectos",
+                    catalog_config=CatalogSectionConfig(
+                        mode=CatalogMode.AI_AUTO,
+                        collection_name="projects",
+                    ),
+                )
+            ],
+            catalog_items=[
+                CatalogItem(
+                    item_id="proj-a",
+                    collection_name="projects",
+                    title="Proyecto A",
+                    tags=["fastapi"],
+                ),
+                CatalogItem(
+                    item_id="proj-b",
+                    collection_name="projects",
+                    title="Proyecto B",
+                    tags=["gcp"],
+                ),
+            ],
+            created_at=now,
+            updated_at=now,
+        )
+
+        events: list[dict[str, Any]] = []
+        async for frame in harness.execute_stream(HarnessExecuteRequest(blueprint=bp)):
+            for line in frame.splitlines():
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+
+        assert any(e.get("kind") == HarnessEventKind.RUN_COMPLETED.value for e in events)
+        assert not any(e.get("kind") == HarnessEventKind.ERROR.value for e in events)
+        assert "sites/fs-parity-demo/collections/projects/items/proj-a" in docs
+        assert "sites/fs-parity-demo/collections/projects/items/proj-b" in docs
+
+        # Force remote list/query paths & test catalog CRUD against strict parity rules
+        registry.collections["fs-parity-demo"]["projects"] = []
+        listed = await site_service.list_catalog_items("fs-parity-demo", collection_name="projects")
+        assert {it.item_id for it in listed.items} == {"proj-a", "proj-b"}
+
+        registry.collections["fs-parity-demo"]["projects"] = []
+        queried = await site_service.query_collection(
+            "fs-parity-demo", "projects", tag="fastapi"
+        )
+        assert queried.total == 1
+
+        created = await site_service.create_catalog_item(
+            "fs-parity-demo",
+            UpsertCatalogItemRequest(
+                collection_name="projects",
+                title="Proyecto C",
+                tags=["rag"],
+            ),
+        )
+        expected_doc = f"sites/fs-parity-demo/collections/projects/items/{created.item_id}"
+        assert expected_doc in docs
+
+        await site_service.update_catalog_item(
+            "fs-parity-demo",
+            created.item_id,
+            UpsertCatalogItemRequest(
+                collection_name="projects",
+                title="Proyecto C v2",
+                tags=["rag"],
+            ),
+        )
+        await site_service.delete_catalog_item(
+            "fs-parity-demo", created.item_id, collection_name="projects"
+        )
+        assert expected_doc not in docs
+        assert any(op == ("LIST", "sites/fs-parity-demo/collections/projects/items") for op in recorded_ops)
+
+        # Direct bad-path check: logs INVALID_ARGUMENT server-side, keeps DomainError sanitized
+        with caplog.at_level(logging.WARNING), pytest.raises(DomainError) as bad_exc:
+            await fs_repo.upsert_document("sites/x/collections/projects/odd-item", {"id": "1"})
+        assert bad_exc.value.message == "Firestore persistence unavailable during upsert_document."
+        assert "INVALID_ARGUMENT" not in bad_exc.value.message
+        assert "INVALID_ARGUMENT" in caplog.text

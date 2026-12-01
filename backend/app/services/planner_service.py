@@ -49,7 +49,7 @@ from app.services.readiness import (
     check_decision_provider_ready,
     check_generative_provider_ready,
 )
-from app.services.site_service import SiteService
+from app.services.site_service import SiteService, firestore_collection_items_path
 
 if TYPE_CHECKING:
     from app.services.secret_vault_service import (
@@ -662,7 +662,9 @@ class PlannerService:
                 parsed.append(
                     FirestoreCollectionSchema(
                         collection_name=col_name,
-                        firestore_path_template=f"sites/{body.site_id}/collections/{col_name}",
+                        firestore_path_template=firestore_collection_items_path(
+                            body.site_id, col_name
+                        ),
                         purpose=purpose or "Firestore collection",
                         fields=fields,
                         zero_token_runtime=True,
@@ -679,7 +681,9 @@ class PlannerService:
             parsed.append(
                 FirestoreCollectionSchema(
                     collection_name=default_col,
-                    firestore_path_template=f"sites/{body.site_id}/collections/{default_col}",
+                    firestore_path_template=firestore_collection_items_path(
+                        body.site_id, default_col
+                    ),
                     purpose="Zero-token filterable item catalog served directly from Firestore.",
                     fields=[
                         CollectionFieldSpec(
