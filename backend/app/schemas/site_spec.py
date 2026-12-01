@@ -41,6 +41,8 @@ class CustomStyleTheme(StrictBaseModel):
     font_body: str = Field(default="Inter", max_length=128)
     border_radius_px: int = Field(default=12, ge=0, le=32)
     color_scheme: ColorSchemeMode = Field(default=ColorSchemeMode.DARK)
+    custom_design_md: str | None = Field(default=None, max_length=32000)
+    custom_css_vars: dict[str, str] = Field(default_factory=dict)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -185,6 +187,10 @@ class SiteSpec(StrictBaseModel):
     show_theme_selector: bool = Field(
         default=True,
         description="Controls whether the public theme selector toolbar is shown to visitors.",
+    )
+    selectable_style_ids: list[str] = Field(
+        default_factory=list,
+        description="Optional subset of style_ids shown in the public theme selector (empty means all).",
     )
     available_styles: list[CustomStyleTheme] = Field(
         default_factory=list,

@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_MCP_URL = "https://awb-backend-tx5fgs7ijq-uc.a.run.app/mcp/"
+DEFAULT_MCP_URL = "http://localhost:8080/mcp/"
 TOKEN_TTL_SECONDS = 50 * 60
 
 
@@ -99,6 +99,7 @@ class TokenProvider:
                     "print-identity-token",
                     f"--impersonate-service-account={self._impersonate_sa}",
                     f"--audiences={self._audience}",
+                    "--include-email",
                 ]
             )
         else:

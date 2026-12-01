@@ -6,6 +6,10 @@ output "backend_url" {
   value = google_cloud_run_v2_service.backend.uri
 }
 
+output "backend_deterministic_url" {
+  value = local.backend_deterministic_url
+}
+
 output "web_engine_url" {
   value = google_cloud_run_v2_service.web_engine.uri
 }

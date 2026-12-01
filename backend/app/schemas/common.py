@@ -236,11 +236,20 @@ class CatalogGeneratableField(StrEnum):
     """Catalog item columns eligible for column-selective batch AI generation."""
 
     TITLE = "title"
+    CATEGORY = "category"
     SUMMARY = "summary"
     DESCRIPTION = "description"
     TAGS = "tags"
     URL = "url"
     ATTRIBUTES = "attributes"
+
+
+class HarnessRunMode(StrEnum):
+    """Execution mode for the unified agentic harness when a site already exists."""
+
+    AUTO = "auto"
+    ITERATE = "iterate"
+    REGENERATE = "regenerate"
 
 
 class PlannedSectionType(StrEnum):

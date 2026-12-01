@@ -97,6 +97,7 @@ export interface CatalogItem {
   item_id: string;
   collection_name: string;
   title?: string | null;
+  category?: string | null;
   summary?: string | null;
   description?: string | null;
   url?: string | null;
@@ -125,6 +126,8 @@ export interface CustomStyleTheme {
   font_body: string;
   border_radius_px: number;
   color_scheme?: ColorSchemeMode;
+  custom_design_md?: string | null;
+  custom_css_vars?: Record<string, string>;
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -400,6 +403,7 @@ export interface SiteSpec {
   supported_locales: LocaleCode[];
   default_locale: LocaleCode;
   show_theme_selector: boolean;
+  selectable_style_ids?: string[];
   design_tokens: DesignTokens;
   available_styles: CustomStyleTheme[];
   pages: PageSpec[];

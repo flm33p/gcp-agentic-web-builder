@@ -32,6 +32,7 @@ from app.schemas.site_spec import CustomStyleTheme, DesignTokens
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_validator import (
     auto_fix_wcag_aa_colors,
+    relative_luminance,
     validate_custom_style_wcag_aa,
 )
 from app.services.readiness import check_connection_ready, check_generative_provider_ready
@@ -303,7 +304,25 @@ class StyleService:
             font_body=selected.font_body,
             border_radius_px=selected.border_radius_px,
             color_scheme=selected.color_scheme,
+            custom_design_md=selected.custom_design_md,
+            custom_css_vars=dict(selected.custom_css_vars),
         )
+
+    @staticmethod
+    def filter_available_styles(
+        all_styles: list[CustomStyleTheme],
+        selectable_style_ids: list[str] | None,
+        active_style_id: str | None = None,
+    ) -> list[CustomStyleTheme]:
+        """Filter available styles by selectable_style_ids while always preserving the active style."""
+        clean_selected = [sid.strip() for sid in (selectable_style_ids or []) if sid and sid.strip()]
+        if not clean_selected:
+            return list(all_styles)
+        allowed = set(clean_selected)
+        if active_style_id and active_style_id.strip():
+            allowed.add(active_style_id.strip())
+        filtered = [style for style in all_styles if style.style_id in allowed]
+        return filtered or list(all_styles)
 
     async def create_style(self, body: CreateStyleRequest) -> CustomStyleTheme:
         """Validate WCAG AA contrast and persist a named custom style theme."""
@@ -343,6 +362,13 @@ class StyleService:
             font_heading=body.font_heading.strip() or "Inter",
             font_body=body.font_body.strip() or "Inter",
             border_radius_px=body.border_radius_px,
+            color_scheme=(
+                ColorSchemeMode.LIGHT
+                if relative_luminance(body.background_color) >= 0.5
+                else ColorSchemeMode.DARK
+            ),
+            custom_design_md=body.custom_design_md,
+            custom_css_vars=dict(body.custom_css_vars),
             created_at=existing_style.created_at if existing_style else now,
             updated_at=now,
         )

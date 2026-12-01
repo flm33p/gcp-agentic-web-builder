@@ -1,7 +1,10 @@
 import type { LocaleCode, SiteSpec } from "../types/openapi.ts";
 import { pickLocalizedText } from "./i18n.ts";
 import { buildSandboxSrcDoc, sanitizeSandboxAttributes } from "./sandbox.ts";
-import { buildDesignTokensStylesheet } from "./design-tokens.ts";
+import {
+  buildDesignTokensStylesheet,
+  buildGoogleFontsHref,
+} from "./design-tokens.ts";
 
 export interface ZipInputFile {
   path: string;
@@ -208,29 +211,38 @@ function renderStaticLocaleHtml(
     })
     .join("");
 
+  const googleFontsHref = buildGoogleFontsHref(
+    spec.design_tokens.font_heading,
+    spec.design_tokens.font_body,
+  );
+  const hasBlocks = (page?.blocks?.length ?? 0) > 0;
+  const fontsHeadTag = googleFontsHref
+    ? `\n  <link rel="stylesheet" href="${escapeHtml(googleFontsHref)}" />`
+    : "";
+
   return `<!doctype html>
 <html lang="${locale}" data-awb-theme="${escapeHtml(spec.design_tokens.theme)}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)}</title>
-  <meta name="description" content="${escapeHtml(description)}" />
+  <meta name="description" content="${escapeHtml(description)}" />${fontsHeadTag}
   <link rel="stylesheet" href="${rootPrefix}styles/design-tokens.css" />
   <link rel="stylesheet" href="${rootPrefix}styles/awb-free-blocks.css" />
 </head>
 <body>
   <main style="max-width:1080px;margin:0 auto;padding:2rem 1.25rem;">
-    <header style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:2rem;">
-      <div>
-        <h1 style="margin:0;">${escapeHtml(title)}</h1>
-      </div>
+    ${(!hasBlocks || spec.supported_locales.length > 1)
+      ? `<header style="display:flex;justify-content:${hasBlocks ? "flex-end" : "space-between"};align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:2rem;">
+      ${hasBlocks ? "" : `<div><h1 style="margin:0;">${escapeHtml(title)}</h1></div>`}
       ${spec.supported_locales.length > 1
         ? `<nav aria-label="Language switch" style="display:flex;gap:.5rem;">
         ${spec.supported_locales.map((l) => `<a class="awb-btn-primary" style="padding:.45rem .8rem;text-decoration:none;" href="${rootPrefix}${l}/index.html">${l.toUpperCase()}</a>`).join("\n        ")}
       </nav>`
         : ""}
-    </header>
-    ${(page?.blocks?.length ?? 0) > 0
+    </header>`
+      : ""}
+    ${hasBlocks
       ? [...(page?.blocks ?? [])].sort((a, b) => a.order - b.order).map((blk) => {
           if (blk.kind === "free_html") {
             const rawHtml = blk.html_i18n[locale] ?? blk.html_i18n[spec.default_locale] ?? "";

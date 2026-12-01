@@ -6,6 +6,7 @@ import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_browser_actions.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../../../core/widgets/catalog_editor_panel.dart';
+import '../../../core/widgets/site_content_editor_dialog.dart';
 import '../view_models/sites_view_model.dart';
 
 /// View 3 (`Mis Sitios Web`): Live URLs, Active/Maintenance switch, single atomic Root Portfolio
@@ -518,6 +519,28 @@ class _SitesViewState extends State<SitesView> {
                                         : () => vm.openCatalogEditor(site),
                                     icon: const Icon(Icons.view_carousel_outlined, size: 15),
                                     label: const Text('Catálogo'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: Key('edit_content_site_${site.siteId}'),
+                                    onPressed: busy
+                                        ? null
+                                        : () async {
+                                            final SiteSpec? spec =
+                                                await vm.loadSpecForContentEdit(
+                                                    site.siteId);
+                                            if (spec == null || !mounted) {
+                                              return;
+                                            }
+                                            await showSiteContentEditorDialog(
+                                              context,
+                                              spec: spec,
+                                              onSave: (UpdateSiteContentRequest req) =>
+                                                  vm.updateSiteContent(
+                                                      site.siteId, req),
+                                            );
+                                          },
+                                    icon: const Icon(Icons.edit_note, size: 15),
+                                    label: const Text('Editar Contenido / Código'),
                                   ),
                                   OutlinedButton.icon(
                                     key: Key('reopen_plan_${site.siteId}'),

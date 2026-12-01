@@ -1,16 +1,23 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../../data/models/openapi_models.dart';
 import '../theme/admin_theme.dart';
+import '../utils/picked_local_file.dart';
 import '../utils/wcag_contrast.dart';
+import '../utils/web_file_picker.dart';
 import 'admin_widgets.dart';
 
-/// Modal dialog for creating custom WCAG AA-validated style themes manually or via AI.
+enum _StyleCreatorMode { manual, ai, designMd }
+
+/// Modal dialog for creating custom WCAG AA-validated style themes manually, via AI, or by importing DESIGN.md.
 class CustomStyleCreatorDialog extends StatefulWidget {
   const CustomStyleCreatorDialog({
     super.key,
     required this.onCreateManual,
     required this.onGenerateWithAi,
+    this.onParseDesignMd,
     this.creationConnections = const <InferenceConnectionItem>[],
   });
 
@@ -18,6 +25,10 @@ class CustomStyleCreatorDialog extends StatefulWidget {
       onCreateManual;
   final Future<GenerateStyleResponse?> Function(GenerateStyleRequest request)
       onGenerateWithAi;
+  final Future<ParseDesignMdResponse?> Function(
+    String rawMarkdown,
+    StyleTheme baseTheme,
+  )? onParseDesignMd;
   final List<InferenceConnectionItem> creationConnections;
 
   @override
@@ -26,14 +37,18 @@ class CustomStyleCreatorDialog extends StatefulWidget {
 }
 
 class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
-  bool _aiMode = false;
+  _StyleCreatorMode _mode = _StyleCreatorMode.manual;
   StyleTheme _basePreset = StyleTheme.bento;
   String? _selectedConnectionId;
   int _borderRadiusPx = 12;
 
+  String? _importedDesignMd;
+  Map<String, String> _importedCssVars = <String, String>{};
+
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _descController = TextEditingController();
   final TextEditingController _aiPromptController = TextEditingController();
+  final TextEditingController _designMdController = TextEditingController();
   final TextEditingController _primaryController =
       TextEditingController(text: '#635BFF');
   final TextEditingController _accentController =
@@ -56,6 +71,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
       TextEditingController(text: 'Inter');
 
   bool _generating = false;
+  bool _parsingDesignMd = false;
   bool _saving = false;
   String? _errorMessage;
   String? _aiInfoMessage;
@@ -73,6 +89,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
     _nameController.dispose();
     _descController.dispose();
     _aiPromptController.dispose();
+    _designMdController.dispose();
     _primaryController.dispose();
     _accentController.dispose();
     _bgController.dispose();
@@ -84,6 +101,111 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
     _fontHeadingController.dispose();
     _fontBodyController.dispose();
     super.dispose();
+  }
+
+  void _applyDesignTokens(DesignTokens tokens) {
+    _basePreset = tokens.theme;
+    _primaryController.text = tokens.primaryColor;
+    _accentController.text = tokens.accentColor;
+    _bgController.text = tokens.backgroundColor;
+    _surfaceController.text = tokens.surfaceColor;
+    _textController.text = tokens.textColor;
+    _mutedController.text = tokens.mutedColor;
+    _activeBgController.text = tokens.activeBgColor;
+    _activeTextController.text = tokens.activeTextColor;
+    _fontHeadingController.text = tokens.fontHeading;
+    _fontBodyController.text = tokens.fontBody;
+    _borderRadiusPx = tokens.borderRadiusPx;
+    if (tokens.customDesignMd != null && tokens.customDesignMd!.trim().isNotEmpty) {
+      _importedDesignMd = tokens.customDesignMd!.trim();
+    }
+    if (tokens.customCssVars.isNotEmpty) {
+      _importedCssVars = Map<String, String>.from(tokens.customCssVars);
+    }
+  }
+
+  Future<void> _pickDesignMdFile() async {
+    final List<PickedLocalFile> files = await pickLocalFiles(
+      accept: '.md,.txt,.css',
+      multiple: false,
+    );
+    if (files.isEmpty) {
+      return;
+    }
+    final String content = utf8.decode(files.first.bytes, allowMalformed: true);
+    setState(() {
+      _designMdController.text = content;
+    });
+  }
+
+  Future<void> _handleParseDesignMd() async {
+    final String raw = _designMdController.text.trim();
+    if (raw.isEmpty) {
+      setState(() {
+        _errorMessage = 'Pega o carga un archivo DESIGN.md o CSS antes de importar.';
+      });
+      return;
+    }
+    setState(() {
+      _parsingDesignMd = true;
+      _errorMessage = null;
+      _aiInfoMessage = null;
+    });
+    try {
+      if (widget.onParseDesignMd != null) {
+        final ParseDesignMdResponse? resp =
+            await widget.onParseDesignMd!(raw, _basePreset);
+        if (resp != null && mounted) {
+          setState(() {
+            _importedDesignMd = resp.designTokens.customDesignMd ?? raw;
+            _importedCssVars =
+                Map<String, String>.from(resp.designTokens.customCssVars);
+            _applyDesignTokens(resp.designTokens);
+            _mode = _StyleCreatorMode.manual;
+            _aiInfoMessage =
+                'DESIGN.md importado (${resp.extractedVarsCount} tokens/variables detectados). '
+                'Revisa los valores, asigna un nombre y pulsa Guardar Estilo.'
+                '${resp.warnings.isNotEmpty ? ' · Aviso: ${resp.warnings.join('; ')}' : ''}';
+          });
+          return;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _importedDesignMd = raw;
+          _mode = _StyleCreatorMode.manual;
+          _aiInfoMessage =
+              'Contenido DESIGN.md guardado junto al estilo. Ajusta los colores si lo necesitas y pulsa Guardar Estilo.';
+        });
+      }
+    } catch (err) {
+      if (mounted) {
+        setState(() => _errorMessage = err.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _parsingDesignMd = false);
+      }
+    }
+  }
+
+  void _autoFixContrast() {
+    final ({String textColor, String mutedTextColor, String activeTextColor})
+        fixed = autoFixPaletteForWcagAa(
+      backgroundColor: _bgController.text,
+      surfaceColor: _surfaceController.text,
+      activeBgColor: _activeBgController.text,
+      textColor: _textController.text,
+      mutedTextColor: _mutedController.text,
+      activeTextColor: _activeTextController.text,
+    );
+    setState(() {
+      _textController.text = fixed.textColor;
+      _mutedController.text = fixed.mutedTextColor;
+      _activeTextController.text = fixed.activeTextColor;
+      _errorMessage = null;
+      _aiInfoMessage = 'Colores de texto ajustados automáticamente para cumplir WCAG AA.';
+    });
   }
 
   void _applyGeneratedStyle(CustomStyleTheme style) {
@@ -134,7 +256,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
       if (resp != null && mounted) {
         setState(() {
           _applyGeneratedStyle(resp.style);
-          _aiMode = false;
+          _mode = _StyleCreatorMode.manual;
           _aiInfoMessage =
               'Paleta "${resp.style.name}" generada con contraste WCAG AA verificado (${resp.repairAttempted ? "auto-reparada" : "directa"}). Revisa los tokens y pulsa Guardar Estilo.';
         });
@@ -197,6 +319,8 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
               ? 'Inter'
               : _fontBodyController.text.trim(),
           borderRadiusPx: _borderRadiusPx,
+          customDesignMd: _importedDesignMd,
+          customCssVars: _importedCssVars,
         ),
       );
       if (created != null && mounted) {
@@ -276,19 +400,25 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              AdminSegmentedBar<bool>(
-                selected: _aiMode,
-                onChanged: (bool ai) => setState(() => _aiMode = ai),
-                options: const <({bool value, String label, Key? key})>[
+              AdminSegmentedBar<_StyleCreatorMode>(
+                selected: _mode,
+                onChanged: (_StyleCreatorMode next) =>
+                    setState(() => _mode = next),
+                options: const <({_StyleCreatorMode value, String label, Key? key})>[
                   (
-                    value: false,
+                    value: _StyleCreatorMode.manual,
                     label: 'Manual (Tokens & Hex)',
                     key: Key('style_creator_mode_manual'),
                   ),
                   (
-                    value: true,
+                    value: _StyleCreatorMode.ai,
                     label: 'Asistido con IA',
                     key: Key('style_creator_mode_ai'),
+                  ),
+                  (
+                    value: _StyleCreatorMode.designMd,
+                    label: 'Importar DESIGN.md',
+                    key: Key('style_creator_mode_design_md'),
                   ),
                 ],
               ),
@@ -345,7 +475,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                 ],
               ),
               const SizedBox(height: 12),
-              if (_aiMode) ...<Widget>[
+              if (_mode == _StyleCreatorMode.ai) ...<Widget>[
                 if (widget.creationConnections.isNotEmpty) ...<Widget>[
                   AdminLabeledDropdown<String?>(
                     labelText: 'Conexión de Creación para diseñar paleta',
@@ -392,6 +522,49 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                           : 'Generar Paleta con IA',
                     ),
                   ),
+                ),
+              ] else if (_mode == _StyleCreatorMode.designMd) ...<Widget>[
+                const Text(
+                  'Pega tokens de diseño Markdown (DESIGN.md) o variables CSS (:root { --awb-* }) y los convertiremos en un estilo editable reutilizable (0 tokens).',
+                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('design_md_textfield'),
+                  controller: _designMdController,
+                  minLines: 5,
+                  maxLines: 10,
+                  decoration: const InputDecoration(
+                    labelText: 'DESIGN.md o CSS (:root)',
+                    hintText:
+                        ':root { --awb-primary: #3B82F6; --awb-bg: #0B0F19; --awb-radius: 12px; }',
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    OutlinedButton.icon(
+                      key: const Key('pick_design_md_button'),
+                      onPressed: _parsingDesignMd ? null : _pickDesignMdFile,
+                      icon: const Icon(Icons.upload_file_outlined, size: 16),
+                      label: const Text('Cargar .md / .css'),
+                    ),
+                    FilledButton.icon(
+                      key: const Key('apply_design_md_button'),
+                      onPressed: _parsingDesignMd ? null : _handleParseDesignMd,
+                      icon: _parsingDesignMd
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.auto_fix_high_outlined, size: 16),
+                      label: const Text('Importar al Editor Manual (0 tokens)'),
+                    ),
+                  ],
                 ),
               ] else ...<Widget>[
                 TextField(
@@ -500,6 +673,27 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                     ],
                   ),
                 ),
+                if (violations.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('style_auto_fix_wcag_button'),
+                      onPressed: _autoFixContrast,
+                      icon: const Icon(Icons.contrast, size: 16),
+                      label: const Text('Auto-ajustar contraste WCAG AA'),
+                    ),
+                  ),
+                ],
+                if (_importedDesignMd != null &&
+                    _importedDesignMd!.trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  AdminTagChip(
+                    label:
+                        'Incluye DESIGN.md (${_importedCssVars.length} vars CSS)',
+                    color: AdminColors.accent,
+                  ),
+                ],
               ],
             ],
           ),
@@ -507,12 +701,12 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
       ),
       actions: <Widget>[
         TextButton(
-          onPressed: _saving || _generating
+          onPressed: _saving || _generating || _parsingDesignMd
               ? null
               : () => Navigator.of(context).pop(),
           child: const Text('Cancelar'),
         ),
-        if (!_aiMode)
+        if (_mode == _StyleCreatorMode.manual)
           FilledButton.icon(
             key: const Key('style_save_button'),
             onPressed: _saving ? null : _handleSave,

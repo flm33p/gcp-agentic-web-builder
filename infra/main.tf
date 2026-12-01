@@ -143,7 +143,7 @@ module "gcp_ops" {
   project_prefix            = var.project_prefix
   labels                    = local.common_labels
   backend_service_name      = module.gcp_cloud_run.backend_service_name
-  backend_url               = module.gcp_cloud_run.backend_url
+  backend_url               = module.gcp_cloud_run.backend_deterministic_url
   scheduler_sa_email        = module.gcp_iam_oidc.scheduler_sa_email
   scheduler_sync_site_ids   = var.scheduler_sync_site_ids
   scheduler_cron            = var.scheduler_cron

@@ -46,6 +46,7 @@ from app.schemas.common import (
     DeploymentTarget,
     GenerativeProvider,
     HarnessEventKind,
+    HarnessRunMode,
     HarnessRunStatus,
     HarnessSkillId,
     InferenceEngineType,
@@ -164,6 +165,14 @@ class _HarnessRunContext:
     decision_model: str = "gemini-decision-1"
     decision_conn: ResolvedConnectionCredentials | None = None
 
+    # Iteration & ephemeral reference context
+    is_iteration: bool = False
+    existing_spec: SiteSpec | None = None
+    prior_blueprint: SiteBlueprint | None = None
+    iteration_instructions: str = ""
+    ephemeral_reference_images: list[MultimodalAttachment] = field(default_factory=list)
+    web_media_manifest: list[dict[str, str]] = field(default_factory=list)
+
     # Step 2 artifacts
     special_sections: list[SpecialSectionSpec] = field(default_factory=list)
     extracted_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -281,7 +290,10 @@ def _source_to_media_ref(src: ContextSource, *, site_id: str | None = None) -> M
         cdn_url = str(src.metadata.get("cdn_url") or src.uri_or_ref).strip()
     gcs_path = str(src.metadata.get("gcs_object_path") or f"media/{src.source_id}").strip()
     raw_size = src.metadata.get("size_bytes")
-    size_bytes = int(raw_size) if isinstance(raw_size, int) and raw_size >= 0 else 0
+    try:
+        size_bytes = max(0, int(raw_size)) if raw_size is not None else 0
+    except (TypeError, ValueError):
+        size_bytes = 0
     return MediaAssetRef(
         asset_id=src.source_id,
         gcs_object_path=gcs_path,
@@ -290,6 +302,16 @@ def _source_to_media_ref(src: ContextSource, *, site_id: str | None = None) -> M
         size_bytes=size_bytes,
         alt_text_es=(src.title or src.source_id)[:240],
         alt_text_en=(src.title or src.source_id)[:240],
+    )
+
+
+def _is_uploaded_web_asset(src: ContextSource) -> bool:
+    """Return true for images, videos, or GCS-backed web documents (e.g. downloadable CV PDF)."""
+    if src.source_type == SourceType.MEDIA_ASSET or _is_image_source(src) or _is_video_source(src):
+        return True
+    return bool(
+        src.source_type == SourceType.PDF_DOCUMENT
+        and str(src.metadata.get("gcs_object_path") or "").strip()
     )
 
 
@@ -634,6 +656,9 @@ class HarnessService:
             prior_output_tokens = prior.total_output_tokens
 
         run_id = f"run-{uuid.uuid4().hex[:12]}"
+        prior_bp = self.site_service.registry.blueprints.get(body.blueprint.site_id) or (
+            self.site_service.registry.plans.get(body.blueprint.blueprint_id)
+        )
         bp = await self.site_service.save_draft(
             body.blueprint.model_copy(
                 update={
@@ -661,6 +686,20 @@ class HarnessService:
         )
         await self.site_service.save_run_record(run_record)
 
+        if (
+            bp.site_id not in self.site_service.registry.specs
+            and self.site_service.firestore.is_remote_enabled()
+        ):
+            await self.site_service._hydrate_site_from_firestore(bp.site_id)
+
+        existing_spec = self.site_service.registry.specs.get(bp.site_id)
+        if body.iteration_mode == HarnessRunMode.REGENERATE:
+            is_iteration = False
+        elif body.iteration_mode == HarnessRunMode.ITERATE:
+            is_iteration = existing_spec is not None and bool(existing_spec.pages)
+        else:
+            is_iteration = existing_spec is not None and bool(existing_spec.pages)
+
         ctx = _HarnessRunContext(
             run=run_record,
             blueprint=bp,
@@ -668,6 +707,11 @@ class HarnessService:
             started_mono=time.monotonic(),
             queue=asyncio.Queue(),
             is_disconnected=is_disconnected,
+            is_iteration=is_iteration,
+            existing_spec=existing_spec,
+            prior_blueprint=prior_bp,
+            iteration_instructions=(body.iteration_instructions or bp.iteration_instructions or "").strip(),
+            ephemeral_reference_images=list(body.ephemeral_reference_images[:4]),
         )
         ctx.special_sections = (
             list(bp.special_sections)
@@ -912,6 +956,7 @@ class HarnessService:
                 "extracted_sources": ctx.extracted_sources,
                 "general_context_text": ctx.general_context_text,
                 "general_multimodal": [m.model_dump(mode="json") for m in ctx.general_multimodal],
+                "web_media_manifest": ctx.web_media_manifest,
                 "analysis_summary": ctx.analysis_summary,
             }
         elif step_idx == 3:
@@ -977,6 +1022,7 @@ class HarnessService:
                 MultimodalAttachment.model_validate(m)
                 for m in (s2.get("general_multimodal") or [])
             ]
+            ctx.web_media_manifest = list(s2.get("web_media_manifest") or [])
             ctx.analysis_summary = dict(s2.get("analysis_summary") or {})
 
         s3 = cp.get("step_3")
@@ -1239,6 +1285,22 @@ class HarnessService:
             ctx, general_sources, step_index=2
         )
 
+        # Build deduplicated manifest of web media & downloadable documents (images, videos, PDFs)
+        manifest_by_id: dict[str, dict[str, str]] = {}
+        for src in general_sources:
+            if not _is_uploaded_web_asset(src) or src.source_id in manifest_by_id:
+                continue
+            mime = _guess_media_mime(src.uri_or_ref, src.metadata.get("mime_type"))
+            kind = "video" if mime.startswith("video/") else ("document" if mime == "application/pdf" else "image")
+            manifest_by_id[src.source_id] = {
+                "asset_id": src.source_id,
+                "title": (src.title or src.source_id)[:140],
+                "mime_type": mime,
+                "kind": kind,
+                "proxy_url": f"/api/sites/{bp.site_id}/media/{src.source_id}",
+            }
+        ctx.web_media_manifest = list(manifest_by_id.values())
+
         # Also pre-ingest SyncSources URLs so Creation AI inspects real external content!
         sync_snippets: list[str] = []
         for sec in ctx.special_sections:
@@ -1269,22 +1331,38 @@ class HarnessService:
             }
             for s in ctx.special_sections
         ]
+        iteration_block = ""
+        if ctx.is_iteration and ctx.existing_spec is not None:
+            iteration_block = (
+                "\nITERATION MODE ACTIVE (existing published website):\n"
+                f"Current version: v{ctx.existing_spec.version}\n"
+                f"Requested changes (iteration_instructions): {ctx.iteration_instructions or 'Refine and update based on current configuration/sources.'}\n"
+            )
+        ephemeral_note = (
+            f"\nEphemeral visual inspiration images attached: {len(ctx.ephemeral_reference_images)} "
+            "(USE ONLY as aesthetic/layout inspiration; NEVER reference them as <img> URLs)."
+            if ctx.ephemeral_reference_images
+            else ""
+        )
         prompt = (
             "Analyze the website brief, ingested reference documents, synced external URLs, "
-            "and attached reference images (if any). Return ONLY valid JSON with:\n"
+            "web media/documents manifest, and attached images (if any). Return ONLY valid JSON with:\n"
             "{\n"
             '  "site_description": "concise summary <= 240 chars",\n'
             '  "hero_headline_es": "impactful headline ES",\n'
             '  "hero_headline_en": "impactful headline EN",\n'
             '  "hero_subtitle_es": "clear subtitle ES",\n'
             '  "hero_subtitle_en": "clear subtitle EN",\n'
-            '  "design_direction": "concrete visual layout notes",\n'
+            '  "design_direction": "concrete visual layout notes (bento, split hero, SVG accents, color rhythm)",\n'
             '  "key_facts": ["fact 1", "fact 2"]\n'
             "}\n\n"
             f"site_id={bp.site_id} | site_title={bp.site_title}\n"
             f"locales={[loc.value for loc in bp.supported_locales]} (default={bp.default_locale.value})\n"
             f"general_instructions={bp.general_instructions or bp.site_description}\n"
-            f"special_sections={json.dumps(special_desc, ensure_ascii=False)}\n"
+            f"{iteration_block}"
+            f"web_media_and_docs={json.dumps(ctx.web_media_manifest, ensure_ascii=False)}\n"
+            f"special_sections={json.dumps(special_desc, ensure_ascii=False)}"
+            f"{ephemeral_note}\n"
             "Reference material:\n"
             f"{ControlPlaneStructuredHarness.wrap_untrusted_source('general_references', ctx.general_context_text[:5000])}"
         )
@@ -1292,8 +1370,13 @@ class HarnessService:
             ctx,
             kind=HarnessEventKind.THINKING,
             step_index=2,
-            message="Sintetizando arquitectura y hechos clave con LLM de Creación...",
+            message=(
+                "Analizando cambios para iterar sobre la web actual..."
+                if ctx.is_iteration
+                else "Sintetizando arquitectura y hechos clave con LLM de Creación..."
+            ),
         )
+        combined_refs = [*ctx.ephemeral_reference_images, *ctx.general_multimodal][:5]
         parsed = await self._invoke_creation_json(
             ctx,
             step_index=2,
@@ -1303,7 +1386,7 @@ class HarnessService:
                 "Output strict JSON only."
             ),
             prompt=prompt,
-            multimodal_refs=ctx.general_multimodal[:3],
+            multimodal_refs=combined_refs,
             max_output_tokens=2048,
         )
         ctx.analysis_summary = parsed
@@ -1507,14 +1590,58 @@ class HarnessService:
             for s in ctx.special_sections
         ]
 
+        iteration_context = ""
+        if (
+            ctx.is_iteration
+            and ctx.existing_spec is not None
+            and ctx.existing_spec.pages
+        ):
+            existing_page = ctx.existing_spec.pages[0]
+            existing_blocks_payload = [
+                {
+                    "block_id": blk.block_id,
+                    "kind": blk.kind.value,
+                    "source_section_id": blk.source_section_id,
+                    "slot_section_id": blk.slot_section_id,
+                    "html_i18n": blk.html_i18n,
+                    "scoped_css": blk.scoped_css,
+                    "html_content": blk.sandbox_iframe.html_content if blk.sandbox_iframe else None,
+                }
+                for blk in sorted(existing_page.blocks, key=lambda b: b.order)
+            ]
+            iteration_context = (
+                "\nMODE: ITERATE ON EXISTING WEBSITE (do NOT discard intact sections unless requested).\n"
+                f"Iteration instructions: {ctx.iteration_instructions or 'Apply subtle polish and reflect updated sources/config.'}\n"
+                "Existing blocks JSON to evolve:\n"
+                f"{json.dumps(existing_blocks_payload, ensure_ascii=False)[:9000]}\n"
+                f"Existing i18n copy: {json.dumps(ctx.existing_spec.i18n_dictionary, ensure_ascii=False)[:1200]}\n"
+            )
+
+        ephemeral_guidance = (
+            f"Attached ephemeral visual reference images ({len(ctx.ephemeral_reference_images)}) are ONLY for aesthetic/composition inspiration — NEVER emit <img> tags pointing to them.\n"
+            if ctx.ephemeral_reference_images
+            else ""
+        )
+        media_guidance = (
+            "Web media & downloadable documents manifest (embed images with <img src=\"proxy_url\">, videos with <video controls><source src=\"proxy_url\" type=\"...\"></video>, and PDFs/CVs with <a class=\"awb-cta\" href=\"proxy_url\" download>...</a>):\n"
+            f"{json.dumps(ctx.web_media_manifest, ensure_ascii=False)}\n"
+            if ctx.web_media_manifest
+            else "web_media_and_docs=[]\n"
+        )
+
         design_prompt = (
-            "Design the visual web layout using sanitized HTML5 blocks with semantic `.awb-*` classes "
-            "(`.awb-hero`, `.awb-section`, `.awb-card`, `.awb-grid`, `.awb-badge`, `.awb-cta`, `.awb-kpi`), "
-            "CSS custom properties `--awb-primary`, `--awb-accent`, `--awb-bg`, `--awb-surface`, `--awb-text`, "
+            "Design a visually impressive, cohesive, modern web layout using sanitized HTML5 blocks with rich semantic `.awb-*` classes "
+            "(`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, `.awb-subtitle`, `.awb-actions`, `.awb-bento`, `.awb-bento-wide`, `.awb-bento-tall`, "
+            "`.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, `.awb-card`, `.awb-glass`, `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, "
+            "`.awb-timeline`, `.awb-timeline-item`, `.awb-badge`, `.awb-cta`, `.awb-cta-secondary`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`), "
+            "crisp inline `<svg>` accents/diagrams, CSS custom properties `--awb-primary`, `--awb-accent`, `--awb-bg`, `--awb-surface`, `--awb-text`, "
             "`--awb-muted`, `--awb-border`, `--awb-radius`, plus ordered `special_slot` placements for EVERY "
-            "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks only when genuine JS interactivity helps.\n"
-            "Do NOT use `<script>` inside `free_html`; write `scoped_css` with simple selectors if needed.\n"
+            "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks when interactive JS/Canvas visualization genuinely helps.\n"
+            "Write expressive `scoped_css` with subtle gradients, layered shadows, hover states, and `@keyframes` animations. Do NOT use `<script>` inside `free_html`.\n"
             "Tag any `free_html` block summarizing an entry of kind='sync_sources' with `source_section_id` equal to that sync section's `section_id`.\n"
+            f"{ephemeral_guidance}"
+            f"{media_guidance}"
+            f"{iteration_context}"
             "Return ONLY valid JSON:\n"
             "{\n"
             '  "i18n": {"es": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}, "en": {...}},\n'
@@ -1535,19 +1662,20 @@ class HarnessService:
         system_instruction = self.skills.build_system_instruction(
             HarnessSkillId.MODERN_UI_WEB,
             base_instruction=(
-                "You are an expert UI architect crafting clean HTML5, scoped CSS variables (--awb-*), "
+                "You are an award-winning web UI/UX architect crafting expressive HTML5, SVG accents, scoped CSS variables (--awb-*), "
                 "and slot placement JSON. Output strict JSON only."
             ),
             include_output_contract=False,
         )
+        combined_refs = [*ctx.ephemeral_reference_images, *ctx.general_multimodal][:5]
         parsed = await self._invoke_creation_json(
             ctx,
             step_index=3,
             widget_id="harness-design",
             system_instruction=system_instruction,
             prompt=design_prompt,
-            multimodal_refs=ctx.general_multimodal[:3],
-            max_output_tokens=4096,
+            multimodal_refs=combined_refs,
+            max_output_tokens=10240,
         )
 
         blocks, missing_slots = self._normalize_and_sanitize_blocks(
@@ -1557,7 +1685,7 @@ class HarnessService:
         valid_asset_ids = {
             s.source_id
             for s in all_sources
-            if s.source_type == SourceType.MEDIA_ASSET or _is_image_source(s) or _is_video_source(s)
+            if _is_uploaded_web_asset(s)
         }
         verified_ext_urls = {
             s.uri_or_ref.strip()
@@ -1645,16 +1773,15 @@ class HarnessService:
         bp = ctx.blueprint
         media_seen: dict[str, MediaAssetRef] = {}
         for src in [*bp.general_reference_sources, *bp.sources]:
-            if src.source_type == SourceType.MEDIA_ASSET or _is_image_source(src) or _is_video_source(src):
+            if _is_uploaded_web_asset(src):
                 ref = _source_to_media_ref(src, site_id=bp.site_id)
                 media_seen[ref.asset_id] = ref
 
         collections: list[FirestoreCollectionSchema] = []
         docs_by_col: dict[str, list[dict[str, Any]]] = {}
+        catalog_sections = [s for s in ctx.special_sections if s.kind == SpecialSectionKind.CATALOG]
 
-        for sec in ctx.special_sections:
-            if sec.kind != SpecialSectionKind.CATALOG:
-                continue
+        for sec in catalog_sections:
             cfg = sec.catalog_config or CatalogSectionConfig(mode=CatalogMode.AI_AUTO)
             col_name = _snake_id(cfg.collection_name or sec.section_id, f"catalog_{sec.section_id}")
             for msrc in cfg.media_sources:
@@ -1669,6 +1796,14 @@ class HarnessService:
                     "sortable": True,
                     "required": True,
                     "description": "Item title",
+                },
+                {
+                    "name": "category",
+                    "field_type": "string",
+                    "filterable": True,
+                    "sortable": True,
+                    "required": False,
+                    "description": "Primary category",
                 },
                 {
                     "name": "summary",
@@ -1706,8 +1841,29 @@ class HarnessService:
             )
             collections.append(col_schema)
 
+            matching_bp_items = [
+                it
+                for it in bp.catalog_items
+                if it.collection_name == col_name
+                or (
+                    len(catalog_sections) == 1
+                    and it.collection_name in {"catalog", "projects"}
+                )
+            ]
+
             items: list[dict[str, Any]] = []
-            if cfg.mode == CatalogMode.MANUAL:
+            if matching_bp_items:
+                for cat_item in matching_bp_items:
+                    normalized_item = cat_item.model_copy(update={"collection_name": col_name})
+                    for aid in normalized_item.media_asset_ids:
+                        if aid not in media_seen:
+                            resolved_ref = await self.site_service._resolve_media_asset_ref(
+                                bp.site_id, aid, spec=ctx.existing_spec
+                            )
+                            if resolved_ref is not None:
+                                media_seen[aid] = resolved_ref
+                    items.append(self.site_service._catalog_item_to_record(normalized_item))
+            elif cfg.mode == CatalogMode.MANUAL:
                 for idx, man in enumerate(cfg.manual_items):
                     media_url = ""
                     media_type = ""
@@ -1731,7 +1887,7 @@ class HarnessService:
                             "link_url": man.link_url or "",
                         }
                     )
-            else:
+            elif sec.reference_sources or cfg.media_sources:
                 extracted_docs, cat_images = await self._extract_sources_list(
                     ctx, [*sec.reference_sources, *cfg.media_sources], step_index=4
                 )
@@ -1756,7 +1912,7 @@ class HarnessService:
                 prompt = (
                     f"Generate structured catalog items for collection '{col_name}' (section '{sec.title}'). "
                     "Use both the text sources and the uploaded media assets list; attach matching media_url and media_type to items when appropriate. "
-                    'Return ONLY valid JSON: {"items": [{"id": "slug-1", "title": "...", "summary": "...", "tags": ["tag"], "media_url": "", "media_type": "", "link_url": ""}]}\n'
+                    'Return ONLY valid JSON: {"items": [{"id": "slug-1", "title": "...", "category": "...", "summary": "...", "tags": ["tag"], "media_url": "", "media_type": "", "link_url": ""}]}\n'
                     f"Section instructions: {sec.instructions or bp.general_instructions}\n"
                     f"Media assets: {json.dumps(media_summary, ensure_ascii=False)}\n"
                     f"Reference text:\n{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_refs', doc_text[:4500])}"
@@ -1799,19 +1955,21 @@ class HarnessService:
                                 ):
                                     matched_asset_ids.append(aid)
                                     break
-                        items.append(
-                            {
-                                "id": _slugify_id(str(entry.get("id") or f"item-{idx + 1}"), f"item-{idx + 1}"),
-                                "section_id": sec.section_id,
-                                "title": title[:200],
-                                "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
-                                "tags": tags,
-                                "media_asset_ids": matched_asset_ids,
-                                "media_url": raw_media_url,
-                                "media_type": str(entry.get("media_type") or ""),
-                                "link_url": str(entry.get("link_url") or ""),
-                            }
-                        )
+                        cat_val = str(entry.get("category") or "").strip()[:120] or None
+                        item_rec: dict[str, Any] = {
+                            "id": _slugify_id(str(entry.get("id") or f"item-{idx + 1}"), f"item-{idx + 1}"),
+                            "section_id": sec.section_id,
+                            "title": title[:200],
+                            "summary": str(entry.get("summary") or entry.get("description") or title)[:600],
+                            "tags": tags,
+                            "media_asset_ids": matched_asset_ids,
+                            "media_url": raw_media_url,
+                            "media_type": str(entry.get("media_type") or ""),
+                            "link_url": str(entry.get("link_url") or ""),
+                        }
+                        if cat_val:
+                            item_rec["category"] = cat_val
+                        items.append(item_rec)
                 if not items and cfg.media_sources:
                     for idx, m in enumerate(cfg.media_sources):
                         ref = _source_to_media_ref(m, site_id=bp.site_id)
@@ -1828,6 +1986,11 @@ class HarnessService:
                                 "link_url": "",
                             }
                         )
+            elif ctx.is_iteration:
+                # Preserve previously persisted collection documents when iterating without modifying catalog items
+                existing_col = self.site_service.registry.collections.get(bp.site_id, {}).get(col_name)
+                if existing_col:
+                    items = list(existing_col)
             docs_by_col[col_name] = items
 
         ctx.collections = collections
@@ -1846,6 +2009,41 @@ class HarnessService:
             cfg = sec.evaluator_config or EvaluatorSectionConfig(
                 decisions_prompt=sec.instructions or sec.title
             )
+            if ctx.is_iteration and ctx.existing_spec is not None and ctx.prior_blueprint is not None:
+                prev_sec = next(
+                    (
+                        s
+                        for s in ctx.prior_blueprint.special_sections
+                        if s.section_id == sec.section_id and s.kind == SpecialSectionKind.EVALUATOR
+                    ),
+                    None,
+                )
+                prev_binding = next(
+                    (
+                        b
+                        for b in ctx.existing_spec.inference_bindings
+                        if b.section_id == sec.section_id
+                        and b.engine_type == InferenceEngineType.DECISION_MODEL
+                        and b.decision_questions
+                    ),
+                    None,
+                )
+                prev_cfg = prev_sec.evaluator_config if prev_sec else None
+                unchanged = (
+                    prev_sec is not None
+                    and prev_binding is not None
+                    and prev_sec.instructions.strip() == sec.instructions.strip()
+                    and (prev_cfg.decisions_prompt.strip() if prev_cfg else "") == cfg.decisions_prompt.strip()
+                    and [r.source_id for r in prev_sec.reference_sources] == [r.source_id for r in sec.reference_sources]
+                    and (prev_cfg.supports_comparison if prev_cfg else False) == cfg.supports_comparison
+                )
+                if unchanged and prev_binding is not None:
+                    q_by_sec[sec.section_id] = list(prev_binding.decision_questions)
+                    if prev_binding.evaluator_input_schema is not None:
+                        ctx.evaluator_schemas_by_section[sec.section_id] = prev_binding.evaluator_input_schema
+                    sum_by_sec[sec.section_id] = prev_binding.reference_context_text or cfg.stored_reference_summary or ""
+                    img_by_sec[sec.section_id] = list(prev_binding.reference_images)
+                    continue
             extracted_docs, eval_images = await self._extract_sources_list(
                 ctx, sec.reference_sources, step_index=5
             )
@@ -2361,11 +2559,11 @@ class HarnessService:
         )
 
         # Design tokens: resolve custom style_id when set, preserve custom DESIGN.md/css_vars, or apply preset
-        available_styles: list[CustomStyleTheme] = []
+        all_styles: list[CustomStyleTheme] = []
         style_service = getattr(self.site_service, "style_service", None)
         if style_service is not None:
             styles_resp = await style_service.list_styles()
-            available_styles = list(styles_resp.styles)
+            all_styles = list(styles_resp.styles)
 
         base_tokens = design_tokens_for_theme(bp.recommended_theme)
         has_custom_tokens = bool(
@@ -2402,11 +2600,24 @@ class HarnessService:
                 }
             )
 
+        active_style_id = merged_tokens.style_id or bp.style_id or bp.recommended_theme.value
+        if style_service is not None:
+            available_styles = style_service.filter_available_styles(
+                all_styles, bp.selectable_style_ids, active_style_id
+            )
+        else:
+            available_styles = all_styles
+
         for cat_item in bp.catalog_items:
+            target_col = cat_item.collection_name
+            if len(ctx.collections) == 1 and target_col in {"catalog", "projects"}:
+                target_col = ctx.collections[0].collection_name
             self.site_service._upsert_in_memory_collection_record(
                 bp.site_id,
-                cat_item.collection_name,
-                self.site_service._catalog_item_to_record(cat_item),
+                target_col,
+                self.site_service._catalog_item_to_record(
+                    cat_item.model_copy(update={"collection_name": target_col})
+                ),
             )
 
         spec = self.site_service._with_computed_live_urls(
@@ -2425,6 +2636,7 @@ class HarnessService:
                 default_locale=LocaleCode(default_loc),
                 design_tokens=merged_tokens,
                 show_theme_selector=bp.show_theme_selector,
+                selectable_style_ids=list(bp.selectable_style_ids),
                 available_styles=available_styles,
                 sources=[*bp.general_reference_sources, *bp.sources],
                 pages=[page],
@@ -2498,7 +2710,11 @@ class HarnessService:
         self.site_service.registry.specs[updated_bp.site_id] = spec
         await self.site_service.publish_site_atomically(
             spec,
-            change_summary="Generación y publicación con Harness Agéntico v3",
+            change_summary=(
+                "Iteración sobre sitio existente con Harness Agéntico v4"
+                if ctx.is_iteration
+                else "Generación y publicación con Harness Agéntico v4"
+            ),
             blueprint=updated_bp,
             collection_schemas=ctx.collections,
         )

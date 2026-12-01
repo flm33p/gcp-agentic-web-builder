@@ -99,6 +99,7 @@ async def query_site_collection(
     name: str,
     response: Response,
     site_service: Annotated[SiteService, Depends(get_site_service)],
+    category: Annotated[str | None, Query(max_length=120)] = None,
     tag: Annotated[str | None, Query(max_length=64)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> CollectionQueryResponse:
@@ -106,6 +107,7 @@ async def query_site_collection(
     result = await site_service.query_collection(
         site_id,
         name,
+        category=category,
         tag=tag,
         limit=limit,
     )

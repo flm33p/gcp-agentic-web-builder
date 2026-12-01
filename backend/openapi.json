@@ -482,10 +482,51 @@
         "title": "CapabilityReadiness",
         "type": "object"
       },
+      "CatalogBatchFieldDiff": {
+        "additionalProperties": false,
+        "description": "Single before/after column diff proposed by batch AI catalog enrichment.",
+        "properties": {
+          "after_value": {
+            "default": "",
+            "title": "After Value",
+            "type": "string"
+          },
+          "before_value": {
+            "default": "",
+            "title": "Before Value",
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/CatalogGeneratableField"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "item_label": {
+            "title": "Item Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "item_label",
+          "field"
+        ],
+        "title": "CatalogBatchFieldDiff",
+        "type": "object"
+      },
       "CatalogBatchGenerateRequest": {
         "additionalProperties": false,
         "description": "Batch AI enrichment request targeting selected columns of catalog items.",
         "properties": {
+          "allowed_categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Categories",
+            "type": "array"
+          },
           "allowed_tags": {
             "items": {
               "type": "string"
@@ -504,6 +545,11 @@
               }
             ],
             "title": "Collection Name"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
           },
           "instructions": {
             "default": "",
@@ -546,9 +592,21 @@
         "additionalProperties": false,
         "description": "Result of multimodal + System 1 batch catalog column enrichment.",
         "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogBatchFieldDiff"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
           "collection_name": {
             "title": "Collection Name",
             "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
           },
           "fields_filled": {
             "minimum": 0.0,
@@ -579,6 +637,11 @@
             "title": "Updated Items",
             "type": "array"
           },
+          "used_decision_model_for_category": {
+            "default": false,
+            "title": "Used Decision Model For Category",
+            "type": "boolean"
+          },
           "used_decision_model_for_tags": {
             "default": false,
             "title": "Used Decision Model For Tags",
@@ -600,6 +663,7 @@
         "description": "Catalog item columns eligible for column-selective batch AI generation.",
         "enum": [
           "title",
+          "category",
           "summary",
           "description",
           "tags",
@@ -617,6 +681,18 @@
             "additionalProperties": true,
             "title": "Attributes",
             "type": "object"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           },
           "collection_name": {
             "default": "catalog",
@@ -1235,6 +1311,25 @@
             "title": "Border Radius Px",
             "type": "integer"
           },
+          "custom_css_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Custom Css Vars",
+            "type": "object"
+          },
+          "custom_design_md": {
+            "anyOf": [
+              {
+                "maxLength": 32000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Design Md"
+          },
           "description": {
             "default": "",
             "maxLength": 500,
@@ -1358,6 +1453,25 @@
               }
             ],
             "title": "Created At"
+          },
+          "custom_css_vars": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Custom Css Vars",
+            "type": "object"
+          },
+          "custom_design_md": {
+            "anyOf": [
+              {
+                "maxLength": 32000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Design Md"
           },
           "description": {
             "default": "",
@@ -3084,7 +3198,7 @@
           },
           "max_output_tokens": {
             "default": 1024,
-            "maximum": 8192.0,
+            "maximum": 16384.0,
             "minimum": 1.0,
             "title": "Max Output Tokens",
             "type": "integer"
@@ -3438,6 +3552,23 @@
             ],
             "title": "Custom Domain"
           },
+          "ephemeral_reference_images": {
+            "items": {
+              "$ref": "#/components/schemas/MultimodalAttachment"
+            },
+            "title": "Ephemeral Reference Images",
+            "type": "array"
+          },
+          "iteration_instructions": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Iteration Instructions",
+            "type": "string"
+          },
+          "iteration_mode": {
+            "$ref": "#/components/schemas/HarnessRunMode",
+            "default": "auto"
+          },
           "resume_from_run_id": {
             "anyOf": [
               {
@@ -3469,6 +3600,16 @@
         ],
         "title": "HarnessExecuteRequest",
         "type": "object"
+      },
+      "HarnessRunMode": {
+        "description": "Execution mode for the unified agentic harness when a site already exists.",
+        "enum": [
+          "auto",
+          "iterate",
+          "regenerate"
+        ],
+        "title": "HarnessRunMode",
+        "type": "string"
       },
       "HarnessRunRecord": {
         "additionalProperties": false,
@@ -6124,6 +6265,12 @@
             "title": "Inference Bindings",
             "type": "array"
           },
+          "iteration_instructions": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Iteration Instructions",
+            "type": "string"
+          },
           "last_run_error": {
             "anyOf": [
               {
@@ -6180,6 +6327,13 @@
               "$ref": "#/components/schemas/SectionBlueprint"
             },
             "title": "Sections",
+            "type": "array"
+          },
+          "selectable_style_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Selectable Style Ids",
             "type": "array"
           },
           "show_theme_selector": {
@@ -6515,6 +6669,14 @@
               "$ref": "#/components/schemas/RagIndexConfig"
             },
             "title": "Rag Indexes",
+            "type": "array"
+          },
+          "selectable_style_ids": {
+            "description": "Optional subset of style_ids shown in the public theme selector (empty means all).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Selectable Style Ids",
             "type": "array"
           },
           "show_theme_selector": {
@@ -7066,6 +7228,85 @@
         "title": "SyncSourcesSectionConfig",
         "type": "object"
       },
+      "UpdateSiteContentRequest": {
+        "additionalProperties": false,
+        "description": "Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/PageBlockSpec"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "change_summary": {
+            "default": "Edición manual de contenido y código",
+            "maxLength": 500,
+            "title": "Change Summary",
+            "type": "string"
+          },
+          "meta_description_i18n": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Description I18N"
+          },
+          "title_i18n": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title I18N"
+          }
+        },
+        "required": [
+          "blocks"
+        ],
+        "title": "UpdateSiteContentRequest",
+        "type": "object"
+      },
+      "UpdateSiteContentResponse": {
+        "additionalProperties": false,
+        "description": "Result after manually updating a published site's content and code at 0 tokens.",
+        "properties": {
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "site_spec",
+          "version"
+        ],
+        "title": "UpdateSiteContentResponse",
+        "type": "object"
+      },
       "UpdateSiteSourcesRequest": {
         "additionalProperties": false,
         "description": "Replace or reorder the unified global context sources of a site.",
@@ -7107,6 +7348,20 @@
             ],
             "title": "Maintenance Mode"
           },
+          "selectable_style_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selectable Style Ids"
+          },
           "show_theme_selector": {
             "anyOf": [
               {
@@ -7130,6 +7385,18 @@
             "additionalProperties": true,
             "title": "Attributes",
             "type": "object"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           },
           "collection_name": {
             "default": "catalog",
@@ -9556,6 +9823,64 @@
         ]
       }
     },
+    "/api/v1/admin/sites/{site_id}/content": {
+      "put": {
+        "description": "Manually update text, HTML5 blocks, and scoped CSS of a published site at 0 tokens.",
+        "operationId": "update_site_content_api_v1_admin_sites__site_id__content_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSiteContentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateSiteContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Published Site Text & Code Content (0 Tokens)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/admin/sites/{site_id}/export.zip": {
       "get": {
         "description": "Package SiteSpec, dynamic collections, and design tokens assets into a portable .zip.",
@@ -10434,6 +10759,23 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
             }
           },
           {

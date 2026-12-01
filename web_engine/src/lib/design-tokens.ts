@@ -275,11 +275,62 @@ export function customStyleToDesignTokens(style: CustomStyleTheme): DesignTokens
     font_body: style.font_body,
     border_radius_px: style.border_radius_px,
     color_scheme: style.color_scheme,
+    custom_design_md: style.custom_design_md ?? null,
+    custom_css_vars: style.custom_css_vars ?? {},
   };
 }
 
 export function getSelectableStyles(spec: SiteSpec): CustomStyleTheme[] {
   const byId = new Map<string, CustomStyleTheme>();
+  const allowedIds = (spec.selectable_style_ids ?? [])
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const specAvailable = spec.available_styles ?? [];
+
+  if (allowedIds.length > 0) {
+    const activeId = (
+      spec.design_tokens?.style_id ??
+      spec.design_tokens?.theme ??
+      ""
+    ).trim();
+    const allowedSet = new Set(allowedIds);
+    if (activeId) {
+      allowedSet.add(activeId);
+    }
+    for (const style of specAvailable) {
+      if (allowedSet.has(style.style_id)) {
+        byId.set(style.style_id, style);
+      }
+    }
+    for (const theme of ALL_STYLE_THEMES) {
+      const preset = DESIGN_THEME_PRESETS[theme];
+      if (allowedSet.has(preset.style_id) && !byId.has(preset.style_id)) {
+        byId.set(preset.style_id, {
+          style_id: preset.style_id,
+          name: preset.label,
+          description: preset.descriptionEn,
+          is_builtin: true,
+          base_preset: preset.theme,
+          primary_color: preset.primary_color,
+          accent_color: preset.accent_color,
+          background_color: preset.background_color,
+          surface_color: preset.surface_color,
+          text_color: preset.text_color,
+          muted_text_color: preset.muted_color,
+          active_bg_color: preset.active_bg_color,
+          active_text_color: preset.active_text_color,
+          font_heading: preset.font_heading,
+          font_body: preset.font_body,
+          border_radius_px: preset.border_radius_px,
+          color_scheme: preset.color_scheme,
+        });
+      }
+    }
+    if (byId.size > 0) {
+      return Array.from(byId.values());
+    }
+  }
+
   for (const theme of ALL_STYLE_THEMES) {
     const preset = DESIGN_THEME_PRESETS[theme];
     byId.set(preset.style_id, {
@@ -302,7 +353,7 @@ export function getSelectableStyles(spec: SiteSpec): CustomStyleTheme[] {
       color_scheme: preset.color_scheme,
     });
   }
-  for (const custom of spec.available_styles ?? []) {
+  for (const custom of specAvailable) {
     byId.set(custom.style_id, custom);
   }
   return Array.from(byId.values());
@@ -412,4 +463,50 @@ h1, h2, h3, h4 {
   border-radius: var(--awb-radius);
 }
 `;
+}
+
+const SYSTEM_FONTS = new Set([
+  "system-ui",
+  "-apple-system",
+  "blinkmacsystemfont",
+  "segoe ui",
+  "sans-serif",
+  "serif",
+  "monospace",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+  "arial",
+  "helvetica",
+  "georgia",
+  "times new roman",
+  "courier new",
+  "verdana",
+  "inherit",
+  "initial",
+  "unset",
+]);
+
+export function buildGoogleFontsHref(
+  fontHeading?: string | null,
+  fontBody?: string | null,
+): string | null {
+  const families: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [fontHeading, fontBody]) {
+    if (!raw || !raw.trim()) continue;
+    const primary = raw.split(",")[0].trim().replace(/^['"]+|['"]+$/g, "");
+    const lowered = primary.toLowerCase();
+    if (!primary || SYSTEM_FONTS.has(lowered) || seen.has(lowered)) continue;
+    seen.add(lowered);
+    families.push(primary);
+  }
+  if (families.length === 0) return null;
+  const params = families
+    .map(
+      (family) =>
+        `family=${encodeURIComponent(family).replace(/%20/g, "+")}:wght@400;500;600;700;800`,
+    )
+    .join("&");
+  return `https://fonts.googleapis.com/css2?${params}&display=swap`;
 }

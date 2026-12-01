@@ -1,12 +1,8 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import '../../../data/models/openapi_models.dart';
 import '../theme/admin_theme.dart';
-import '../utils/picked_local_file.dart';
 import '../utils/wcag_contrast.dart';
-import '../utils/web_file_picker.dart';
 import 'custom_style_creator_dialog.dart';
 
 /// Visual palette and layout metadata for a curated design system preset.
@@ -212,10 +208,13 @@ class ThemePreviewCard extends StatefulWidget {
     this.selectedStyleId,
     this.availableStyles = const <CustomStyleTheme>[],
     this.showThemeSelector = true,
+    this.selectableStyleIds = const <String>[],
     this.onStyleSelected,
     this.onShowThemeSelectorChanged,
+    this.onSelectableStyleIdsChanged,
     this.onCreateCustomStyle,
     this.onGenerateCustomStyleWithAi,
+    this.onParseDesignMd,
     this.onDeleteCustomStyle,
     this.creationConnections = const <InferenceConnectionItem>[],
     this.customTokens,
@@ -230,12 +229,18 @@ class ThemePreviewCard extends StatefulWidget {
   final String? selectedStyleId;
   final List<CustomStyleTheme> availableStyles;
   final bool showThemeSelector;
+  final List<String> selectableStyleIds;
   final ValueChanged<CustomStyleTheme>? onStyleSelected;
   final ValueChanged<bool>? onShowThemeSelectorChanged;
+  final ValueChanged<List<String>>? onSelectableStyleIdsChanged;
   final Future<CustomStyleTheme?> Function(CreateStyleRequest request)?
       onCreateCustomStyle;
   final Future<GenerateStyleResponse?> Function(GenerateStyleRequest request)?
       onGenerateCustomStyleWithAi;
+  final Future<ParseDesignMdResponse?> Function(
+    String rawMarkdown,
+    StyleTheme baseTheme,
+  )? onParseDesignMd;
   final Future<void> Function(String styleId)? onDeleteCustomStyle;
   final List<InferenceConnectionItem> creationConnections;
   final DesignTokens? customTokens;
@@ -248,48 +253,6 @@ class ThemePreviewCard extends StatefulWidget {
 }
 
 class _ThemePreviewCardState extends State<ThemePreviewCard> {
-  late final TextEditingController _designCtrl;
-  bool _showImporter = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _designCtrl = TextEditingController(text: widget.initialDesignMd);
-  }
-
-  @override
-  void didUpdateWidget(covariant ThemePreviewCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.initialDesignMd != oldWidget.initialDesignMd &&
-        widget.initialDesignMd != _designCtrl.text) {
-      _designCtrl.text = widget.initialDesignMd;
-    }
-  }
-
-  @override
-  void dispose() {
-    _designCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickDesignFile() async {
-    final List<PickedLocalFile> files = await pickLocalFiles(
-      accept: '.md,.txt,.css',
-      multiple: false,
-    );
-    if (files.isEmpty) {
-      return;
-    }
-    final String content = utf8.decode(files.first.bytes, allowMalformed: true);
-    setState(() {
-      _designCtrl.text = content;
-      _showImporter = true;
-    });
-    if (widget.onImportDesignMd != null && content.trim().isNotEmpty) {
-      await widget.onImportDesignMd!(content);
-    }
-  }
-
   CustomStyleTheme? _activeCustomStyle() {
     final String cleanId = (widget.selectedStyleId ?? '').trim();
     if (cleanId.isNotEmpty) {
@@ -314,6 +277,7 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
         return CustomStyleCreatorDialog(
           onCreateManual: widget.onCreateCustomStyle!,
           onGenerateWithAi: widget.onGenerateCustomStyleWithAi!,
+          onParseDesignMd: widget.onParseDesignMd,
           creationConnections: widget.creationConnections,
         );
       },
@@ -419,7 +383,7 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                         key: Key('${widget.keyPrefix}create_custom_style_button'),
                         onPressed: () => _openCreatorDialog(context),
                         icon: const Icon(Icons.add, size: 16),
-                        label: const Text('+ Nuevo Estilo'),
+                        label: const Text('Nuevo Estilo'),
                       ),
                   ],
                 ),
@@ -528,6 +492,15 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                   ),
                 ),
               ),
+              if (widget.showThemeSelector &&
+                  widget.onSelectableStyleIdsChanged != null) ...<Widget>[
+                const SizedBox(height: 10),
+                _buildPublicSelectorFilter(
+                  activeStyleId:
+                      activeCustom?.styleId ?? widget.selectedTheme.value,
+                  nonBuiltinStyles: nonBuiltinStyles,
+                ),
+              ],
             ],
             const SizedBox(height: 14),
             Container(
@@ -669,62 +642,99 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                 ],
               ),
             ),
-            if (widget.onImportDesignMd != null) ...<Widget>[
-              const SizedBox(height: 10),
-              ExpansionTile(
-                key: const Key('design_md_importer_tile'),
-                initiallyExpanded: _showImporter,
-                onExpansionChanged: (bool open) =>
-                    setState(() => _showImporter = open),
-                tilePadding: EdgeInsets.zero,
-                title: const Text(
-                  'Importar DESIGN.md o variables CSS (--awb-* / :root) — 0 tokens',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                children: <Widget>[
-                  TextField(
-                    key: const Key('design_md_textfield'),
-                    controller: _designCtrl,
-                    minLines: 3,
-                    maxLines: 6,
-                    decoration: const InputDecoration(
-                      hintText:
-                          ':root { --awb-primary: #3B82F6; --awb-bg: #0B0F19; --awb-radius: 12px; }',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: <Widget>[
-                      OutlinedButton.icon(
-                        key: const Key('pick_design_md_button'),
-                        onPressed: widget.isImporting ? null : _pickDesignFile,
-                        icon: const Icon(Icons.upload_file_outlined, size: 16),
-                        label: const Text('Cargar .md / .css'),
-                      ),
-                      FilledButton.icon(
-                        key: const Key('apply_design_md_button'),
-                        onPressed: widget.isImporting
-                            ? null
-                            : () => widget.onImportDesignMd!(_designCtrl.text),
-                        icon: widget.isImporting
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.auto_fix_high_outlined, size: 16),
-                        label: const Text('Aplicar Tokens (0 tokens)'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildPublicSelectorFilter({
+    required String activeStyleId,
+    required List<CustomStyleTheme> nonBuiltinStyles,
+  }) {
+    final List<({String id, String label})> entries =
+        <({String id, String label})>[
+      for (final StyleTheme t in StyleTheme.values)
+        (id: t.value, label: DesignThemePresetTokens.of(t).label),
+      for (final CustomStyleTheme custom in nonBuiltinStyles)
+        (id: custom.styleId, label: custom.name),
+    ];
+    final List<String> allIds =
+        entries.map((({String id, String label}) e) => e.id).toList();
+    final Set<String> selectedSet = widget.selectableStyleIds.isEmpty
+        ? allIds.toSet()
+        : <String>{...widget.selectableStyleIds, activeStyleId};
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AdminColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AdminColors.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Expanded(
+                child: Text(
+                  'Temas visibles en la web pública',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                key: Key('${widget.keyPrefix}selectable_styles_all_btn'),
+                onPressed: () =>
+                    widget.onSelectableStyleIdsChanged!(const <String>[]),
+                child: const Text('Todos'),
+              ),
+              TextButton(
+                key: Key('${widget.keyPrefix}selectable_styles_active_btn'),
+                onPressed: () =>
+                    widget.onSelectableStyleIdsChanged!(<String>[activeStyleId]),
+                child: const Text('Solo activo'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: entries.map((({String id, String label}) e) {
+              final bool isLockedActive = e.id == activeStyleId;
+              final bool isSelected = isLockedActive || selectedSet.contains(e.id);
+              return FilterChip(
+                key: Key('${widget.keyPrefix}selectable_style_chip_${e.id}'),
+                selected: isSelected,
+                avatar: isLockedActive
+                    ? const Icon(Icons.lock_outline, size: 14)
+                    : null,
+                label: Text(
+                  isLockedActive ? '${e.label} (Activo)' : e.label,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onSelected: isLockedActive
+                    ? null
+                    : (bool nextVal) {
+                        final Set<String> next = Set<String>.from(selectedSet);
+                        if (nextVal) {
+                          next.add(e.id);
+                        } else {
+                          next.remove(e.id);
+                        }
+                        next.add(activeStyleId);
+                        if (next.length >= allIds.length &&
+                            allIds.every(next.contains)) {
+                          widget.onSelectableStyleIdsChanged!(const <String>[]);
+                        } else {
+                          widget.onSelectableStyleIdsChanged!(next.toList());
+                        }
+                      },
+              );
+            }).toList(),
+          ),
+        ],
       ),
     );
   }

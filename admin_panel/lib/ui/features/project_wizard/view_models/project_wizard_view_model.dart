@@ -38,14 +38,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String _siteId = '';
   String _siteTitle = '';
   String _generalInstructions = '';
+  String _iterationInstructions = '';
   DeploymentTarget _deploymentTarget = DeploymentTarget.gcpPrimary;
   final List<ContextSource> _sources = <ContextSource>[];
   final List<UploadedMediaRecord> _uploadedMedia = <UploadedMediaRecord>[];
+  final List<MultimodalAttachment> _ephemeralReferenceImages =
+      <MultimodalAttachment>[];
 
   // Block 2: Design Tokens & Languages
   StyleTheme _preferredTheme = StyleTheme.bento;
   String? _styleId = StyleTheme.bento.value;
   bool _showThemeSelector = true;
+  List<String> _selectableStyleIds = <String>[];
   DesignTokens _designTokens = const DesignTokens(theme: StyleTheme.bento);
   String _customDesignMd = '';
   bool _isImportingDesignMd = false;
@@ -165,11 +169,14 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String get subdomain => _siteId;
   String get siteTitle => _siteTitle;
   String get generalInstructions => _generalInstructions;
+  String get iterationInstructions => _iterationInstructions;
   String get goalPrompt => _generalInstructions;
   DeploymentTarget get deploymentTarget => _deploymentTarget;
   StyleTheme get preferredTheme => _preferredTheme;
   String? get selectedStyleId => _styleId;
   bool get showThemeSelector => _showThemeSelector;
+  List<String> get selectableStyleIds =>
+      List<String>.unmodifiable(_selectableStyleIds);
   List<CustomStyleTheme> get availableStyles => _repository.cachedStyles;
   DesignTokens get designTokens => _designTokens;
   String get customDesignMd => _customDesignMd;
@@ -206,6 +213,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
   List<ContextSource> get sources => List<ContextSource>.unmodifiable(_sources);
   List<UploadedMediaRecord> get uploadedMedia =>
       List<UploadedMediaRecord>.unmodifiable(_uploadedMedia);
+  List<MultimodalAttachment> get ephemeralReferenceImages =>
+      List<MultimodalAttachment>.unmodifiable(_ephemeralReferenceImages);
   List<SpecialSectionSpec> get specialSections =>
       List<SpecialSectionSpec>.unmodifiable(_specialSections);
   List<CatalogItem> get catalogItems =>
@@ -348,9 +357,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _siteId = req.siteId;
     _siteTitle = req.siteTitle;
     _generalInstructions = req.goalPrompt;
+    _iterationInstructions = '';
     _preferredTheme = req.preferredTheme;
     _styleId = req.styleId ?? req.preferredTheme.value;
     _showThemeSelector = req.showThemeSelector;
+    _selectableStyleIds = <String>[];
     final CustomStyleTheme? presetStyle = _repository.styleById(_styleId);
     _designTokens = presetStyle != null
         ? DesignTokens(
@@ -383,6 +394,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
       ..clear()
       ..addAll(req.sources);
     _uploadedMedia.clear();
+    _ephemeralReferenceImages.clear();
     _specialSections
       ..clear()
       ..addAll(PlanAndBuildUseCase.specialSectionsForTemplate(template.id));
@@ -416,10 +428,13 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _siteTitle = bp.siteTitle;
     _generalInstructions =
         bp.generalInstructions.isNotEmpty ? bp.generalInstructions : bp.siteDescription;
+    _iterationInstructions = bp.iterationInstructions;
     _deploymentTarget = bp.deploymentTarget;
     _preferredTheme = bp.recommendedTheme;
     _styleId = bp.styleId ?? bp.designTokens.styleId ?? bp.recommendedTheme.value;
     _showThemeSelector = bp.showThemeSelector;
+    _selectableStyleIds = List<String>.from(bp.selectableStyleIds);
+    _ephemeralReferenceImages.clear();
     _designTokens = bp.designTokens;
     _customDesignMd = bp.customDesignMd ?? bp.designTokens.customDesignMd ?? '';
     _catalogItems = List<CatalogItem>.from(bp.catalogItems);
@@ -528,6 +543,88 @@ class ProjectWizardViewModel extends ChangeNotifier {
         // Run trace optional when archived.
       }
     }
+    if (_hasPublishedSite) {
+      try {
+        _lastPublishedSpec = await _repository.getPublishedSiteSpec(bp.siteId);
+        notifyListeners();
+      } catch (_) {
+        // Live spec lookup optional when archived or offline.
+      }
+    } else {
+      _lastPublishedSpec = null;
+    }
+  }
+
+  Future<SiteSpec?> fetchCurrentPublishedSpec() async {
+    if (_lastPublishedSpec != null && _lastPublishedSpec!.siteId == _siteId) {
+      return _lastPublishedSpec;
+    }
+    if (_siteId.trim().isEmpty) {
+      return null;
+    }
+    try {
+      final SiteSpec spec =
+          await _repository.getPublishedSiteSpec(_siteId.trim().toLowerCase());
+      _lastPublishedSpec = spec;
+      notifyListeners();
+      return spec;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void setIterationInstructions(String value) {
+    _iterationInstructions = value;
+    notifyListeners();
+  }
+
+  void addEphemeralReferenceImages(List<PickedLocalFile> files) {
+    if (files.isEmpty) {
+      return;
+    }
+    int added = 0;
+    for (final PickedLocalFile file in files) {
+      final String mime = file.mimeType.trim().isNotEmpty
+          ? file.mimeType.trim()
+          : PlanAndBuildUseCase.inferMediaMimeType(file.name);
+      if (!mime.startsWith('image/') &&
+          !file.name.toLowerCase().endsWith('.png') &&
+          !file.name.toLowerCase().endsWith('.jpg') &&
+          !file.name.toLowerCase().endsWith('.jpeg') &&
+          !file.name.toLowerCase().endsWith('.webp')) {
+        continue;
+      }
+      if (_ephemeralReferenceImages.length >= 6) {
+        break;
+      }
+      _ephemeralReferenceImages.add(
+        MultimodalAttachment(
+          sourceId:
+              'ref-${DateTime.now().microsecondsSinceEpoch}-$added',
+          mimeType: mime.startsWith('image/') ? mime : 'image/png',
+          inlineBase64: base64Encode(file.bytes),
+          altText: file.name,
+        ),
+      );
+      added += 1;
+    }
+    if (added > 0) {
+      _statusMessage =
+          '$added imagen(es) de referencia añadidas en memoria (no se suben a GCS ni se guardan).';
+      notifyListeners();
+    }
+  }
+
+  void removeEphemeralReferenceImage(String sourceId) {
+    _ephemeralReferenceImages.removeWhere(
+      (MultimodalAttachment att) => att.sourceId == sourceId,
+    );
+    notifyListeners();
+  }
+
+  void clearEphemeralReferenceImages() {
+    _ephemeralReferenceImages.clear();
+    notifyListeners();
   }
 
   void updateProjectMetadata({
@@ -604,6 +701,14 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setSelectableStyleIds(List<String> ids) {
+    _selectableStyleIds = ids
+        .map((String s) => s.trim())
+        .where((String s) => s.isNotEmpty)
+        .toList();
+    notifyListeners();
+  }
+
   Future<CustomStyleTheme?> createCustomStyle(CreateStyleRequest request) async {
     final CustomStyleTheme created = await _repository.createStyle(request);
     selectCustomStyle(created);
@@ -643,6 +748,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }) async {
     if (!AdminRepository.hasCatalogItemContent(
       title: request.title,
+      category: request.category,
       summary: request.summary,
       description: request.description,
       url: request.url,
@@ -661,6 +767,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
       itemId: itemId,
       collectionName: request.collectionName,
       title: request.title,
+      category: request.category,
       summary: request.summary,
       description: request.description,
       url: request.url,
@@ -700,14 +807,17 @@ class ProjectWizardViewModel extends ChangeNotifier {
       _blueprintId = saved.blueprintId;
       final CatalogBatchGenerateResponse resp =
           await _repository.batchGeneratePlanCatalog(saved.blueprintId, request);
-      final Map<String, CatalogItem> byId = <String, CatalogItem>{
-        for (final CatalogItem it in resp.updatedItems) it.itemId: it,
-      };
-      _catalogItems = _catalogItems
-          .map((CatalogItem it) => byId[it.itemId] ?? it)
-          .toList();
-      _statusMessage =
-          'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
+      if (!request.dryRun) {
+        final Map<String, CatalogItem> byId = <String, CatalogItem>{
+          for (final CatalogItem it in resp.updatedItems) it.itemId: it,
+        };
+        _catalogItems = _catalogItems
+            .map((CatalogItem it) => byId[it.itemId] ?? it)
+            .toList();
+      }
+      _statusMessage = request.dryRun
+          ? 'Vista previa Batch IA (${resp.modelUsed}): ${resp.changes.length} cambios propuestos.'
+          : 'Batch IA (${resp.modelUsed}): ${resp.itemsProcessed} fichas procesadas, ${resp.fieldsFilled} campos completados.';
       return resp;
     } catch (err) {
       _errorMessage = err.toString();
@@ -768,6 +878,30 @@ class ProjectWizardViewModel extends ChangeNotifier {
       _isImportingDesignMd = false;
       notifyListeners();
     }
+  }
+
+  Future<ParseDesignMdResponse?> parseDesignMd(
+    String rawMarkdown,
+    StyleTheme baseTheme,
+  ) async {
+    return _repository.parseDesignMd(
+      rawMarkdown: rawMarkdown,
+      baseTheme: baseTheme,
+    );
+  }
+
+  Future<UpdateSiteContentResponse> updatePublishedSiteContent(
+    UpdateSiteContentRequest request,
+  ) async {
+    final String targetSite =
+        _lastPublishedSpec?.siteId ?? _siteId.trim().toLowerCase();
+    final UpdateSiteContentResponse resp =
+        await _repository.updateSiteContent(targetSite, request);
+    _lastPublishedSpec = resp.siteSpec;
+    _statusMessage =
+        'Contenido actualizado manualmente → v${resp.version} (0 tokens IA).';
+    notifyListeners();
+    return resp;
   }
 
   void setLanguageMode(StudioLanguageMode mode) {
@@ -1278,11 +1412,13 @@ class ProjectWizardViewModel extends ChangeNotifier {
           : safeTitle,
       siteIdLocked: _siteIdLocked,
       generalInstructions: _generalInstructions.trim(),
+      iterationInstructions: _iterationInstructions.trim(),
       generalReferenceSources: List<ContextSource>.from(_sources),
       sources: List<ContextSource>.from(_sources),
       recommendedTheme: _preferredTheme,
       styleId: _styleId,
       showThemeSelector: _showThemeSelector,
+      selectableStyleIds: List<String>.from(_selectableStyleIds),
       designTokens: _designTokens.copyWith(
         theme: _preferredTheme,
         styleId: _styleId,
@@ -1389,6 +1525,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   Future<SiteSpec?> runHarness({
     String? resumeFromRunId,
     int? resumeFromStep,
+    HarnessRunMode? iterationModeOverride,
     VoidCallback? onSitePublished,
   }) async {
     _errorMessage = null;
@@ -1419,8 +1556,14 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
 
     final Completer<SiteSpec?> completer = Completer<SiteSpec?>();
+    final HarnessRunMode effectiveMode = iterationModeOverride ??
+        (_hasPublishedSite ? HarnessRunMode.iterate : HarnessRunMode.auto);
     final HarnessExecuteRequest req = HarnessExecuteRequest(
       blueprint: buildCurrentBlueprintDraft(),
+      iterationMode: effectiveMode,
+      iterationInstructions: _iterationInstructions.trim(),
+      ephemeralReferenceImages:
+          List<MultimodalAttachment>.from(_ephemeralReferenceImages),
       resumeFromRunId: resumeFromRunId,
       resumeFromStep: resumeFromStep,
     );

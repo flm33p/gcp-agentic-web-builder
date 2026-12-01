@@ -19,6 +19,7 @@ from app.schemas.common import (
     DeploymentTarget,
     DesignTokens,
     GenerativeProvider,
+    HarnessRunMode,
     HarnessRunStatus,
     HarnessSkillId,
     InferenceEngineType,
@@ -37,9 +38,10 @@ from app.schemas.common import (
 from app.schemas.inference import (
     DecisionAnswerResult,
     GlobalDecisionScore,
+    MultimodalAttachment,
     validate_model_and_effort,
 )
-from app.schemas.site_spec import CustomStyleTheme, SiteSpec, SiteVersionSummary
+from app.schemas.site_spec import CustomStyleTheme, PageBlockSpec, SiteSpec, SiteVersionSummary
 
 
 class ProviderHealthStatus(StrictBaseModel):
@@ -150,6 +152,27 @@ class UpdateSiteStateRequest(StrictBaseModel):
     maintenance_mode: bool | None = None
     is_root_portfolio: bool | None = None
     show_theme_selector: bool | None = None
+    selectable_style_ids: list[str] | None = None
+
+
+class UpdateSiteContentRequest(StrictBaseModel):
+    """Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks."""
+
+    title_i18n: dict[str, str] | None = None
+    meta_description_i18n: dict[str, str] | None = None
+    blocks: list[PageBlockSpec]
+    change_summary: str = Field(
+        default="Edición manual de contenido y código",
+        max_length=500,
+    )
+
+
+class UpdateSiteContentResponse(StrictBaseModel):
+    """Result after manually updating a published site's content and code at 0 tokens."""
+
+    site_spec: SiteSpec
+    version: int = Field(..., ge=1)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class SiteStateUpdateResponse(StrictBaseModel):
@@ -695,6 +718,9 @@ class HarnessExecuteRequest(StrictBaseModel):
     resume_from_run_id: str | None = Field(default=None, max_length=128)
     resume_from_step: int | None = Field(default=None, ge=0, le=30)
     custom_domain: str | None = Field(default=None, max_length=255)
+    iteration_mode: HarnessRunMode = Field(default=HarnessRunMode.AUTO)
+    iteration_instructions: str = Field(default="", max_length=8000)
+    ephemeral_reference_images: list[MultimodalAttachment] = Field(default_factory=list)
 
 
 class ListRunsResponse(StrictBaseModel):
@@ -766,6 +792,7 @@ class UpsertCatalogItemRequest(StrictBaseModel):
         pattern=r"^[a-z][a-z0-9_]*$",
     )
     title: str | None = Field(default=None, max_length=256)
+    category: str | None = Field(default=None, max_length=120)
     summary: str | None = Field(default=None, max_length=4000)
     description: str | None = Field(default=None, max_length=10000)
     url: str | None = Field(default=None, max_length=2048)
@@ -776,10 +803,10 @@ class UpsertCatalogItemRequest(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_at_least_one_field(self) -> "UpsertCatalogItemRequest":
-        """Ensure at least one descriptive, tag, media, URL, or attribute field is populated."""
+        """Ensure at least one descriptive, category, tag, media, URL, or attribute field is populated."""
         has_scalar = any(
             isinstance(val, str) and bool(val.strip())
-            for val in (self.title, self.summary, self.description, self.url)
+            for val in (self.title, self.category, self.summary, self.description, self.url)
         )
         has_tags = any(isinstance(tag, str) and bool(tag.strip()) for tag in self.tags)
         has_media = any(
@@ -801,6 +828,16 @@ class CatalogItemsListResponse(StrictBaseModel):
     total: int = Field(..., ge=0)
 
 
+class CatalogBatchFieldDiff(StrictBaseModel):
+    """Single before/after column diff proposed by batch AI catalog enrichment."""
+
+    item_id: str
+    item_label: str
+    field: CatalogGeneratableField
+    before_value: str = Field(default="")
+    after_value: str = Field(default="")
+
+
 class CatalogBatchGenerateRequest(StrictBaseModel):
     """Batch AI enrichment request targeting selected columns of catalog items."""
 
@@ -808,9 +845,11 @@ class CatalogBatchGenerateRequest(StrictBaseModel):
     item_ids: list[str] = Field(default_factory=list)
     target_columns: list[CatalogGeneratableField] = Field(..., min_length=1)
     only_empty_fields: bool = Field(default=True)
+    allowed_categories: list[str] = Field(default_factory=list)
     allowed_tags: list[str] = Field(default_factory=list)
     instructions: str = Field(default="", max_length=2000)
     locale: LocaleCode = Field(default=LocaleCode.ES)
+    dry_run: bool = Field(default=False)
 
 
 class CatalogBatchGenerateResponse(StrictBaseModel):
@@ -818,10 +857,13 @@ class CatalogBatchGenerateResponse(StrictBaseModel):
 
     site_id: str
     collection_name: str
+    dry_run: bool = Field(default=False)
     updated_items: list[CatalogItem] = Field(default_factory=list)
+    changes: list[CatalogBatchFieldDiff] = Field(default_factory=list)
     items_processed: int = Field(..., ge=0)
     fields_filled: int = Field(..., ge=0)
     used_decision_model_for_tags: bool = Field(default=False)
+    used_decision_model_for_category: bool = Field(default=False)
     provider_used: str
     model_used: str
 
@@ -856,6 +898,8 @@ class CreateStyleRequest(StrictBaseModel):
     font_heading: str = Field(default="Inter", max_length=128)
     font_body: str = Field(default="Inter", max_length=128)
     border_radius_px: int = Field(default=12, ge=0, le=32)
+    custom_design_md: str | None = Field(default=None, max_length=32000)
+    custom_css_vars: dict[str, str] = Field(default_factory=dict)
 
 
 class GenerateStyleRequest(StrictBaseModel):

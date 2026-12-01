@@ -29,6 +29,7 @@ from app.schemas.api import (
     ApplyConfigNoAiResponse,
     BuildSiteRequest,
     BuildSiteResponse,
+    CatalogBatchFieldDiff,
     CatalogBatchGenerateRequest,
     CatalogBatchGenerateResponse,
     CatalogItemsListResponse,
@@ -50,6 +51,8 @@ from app.schemas.api import (
     SiteSummary,
     SyncSiteRequest,
     SyncSiteResponse,
+    UpdateSiteContentRequest,
+    UpdateSiteContentResponse,
     UpdateSiteSourcesRequest,
     UpdateSiteStateRequest,
     UpsertCatalogItemRequest,
@@ -115,7 +118,10 @@ from app.schemas.site_spec import (
     SiteSpec,
     SiteVersionSummary,
 )
-from app.services.design_tokens_service import design_tokens_for_theme
+from app.services.design_tokens_service import (
+    build_google_fonts_stylesheet_url,
+    design_tokens_for_theme,
+)
 from app.services.gcp_auth import GcpMetadataTokenProvider
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_skills import SkillRegistry
@@ -1621,6 +1627,27 @@ class SiteService:
             if body.show_theme_selector is None
             else body.show_theme_selector
         )
+        new_selectable_style_ids = (
+            list(spec.selectable_style_ids)
+            if body.selectable_style_ids is None
+            else [sid.strip() for sid in body.selectable_style_ids if sid and sid.strip()]
+        )
+        active_style_id = spec.design_tokens.style_id or spec.design_tokens.theme.value
+        next_available_styles = list(spec.available_styles)
+        if self.style_service is not None:
+            all_styles_resp = await self.style_service.list_styles()
+            next_available_styles = self.style_service.filter_available_styles(
+                list(all_styles_resp.styles),
+                new_selectable_style_ids,
+                active_style_id,
+            )
+        elif new_selectable_style_ids:
+            allowed_ids = set(new_selectable_style_ids)
+            if active_style_id:
+                allowed_ids.add(active_style_id)
+            filtered = [s for s in spec.available_styles if s.style_id in allowed_ids]
+            if filtered:
+                next_available_styles = filtered
         new_target = spec.deployment_target
 
         if body.is_root_portfolio is True:
@@ -1638,15 +1665,26 @@ class SiteService:
                             demoted.model_dump(mode="json"),
                         )
             new_target = DeploymentTarget.HYBRID_LOAD_BALANCED
-            if site_id in self.registry.blueprints:
-                bp = self.registry.blueprints[site_id]
-                if bp.deployment_target != DeploymentTarget.HYBRID_LOAD_BALANCED:
-                    updated_bp = bp.model_copy(
-                        update={"deployment_target": DeploymentTarget.HYBRID_LOAD_BALANCED}
+
+        if site_id in self.registry.blueprints:
+            bp = self.registry.blueprints[site_id]
+            bp_updates: dict[str, Any] = {}
+            if body.show_theme_selector is not None and bp.show_theme_selector != new_show_theme_selector:
+                bp_updates["show_theme_selector"] = new_show_theme_selector
+            if body.selectable_style_ids is not None and bp.selectable_style_ids != new_selectable_style_ids:
+                bp_updates["selectable_style_ids"] = new_selectable_style_ids
+            if body.is_root_portfolio is True and bp.deployment_target != DeploymentTarget.HYBRID_LOAD_BALANCED:
+                bp_updates["deployment_target"] = DeploymentTarget.HYBRID_LOAD_BALANCED
+            if bp_updates:
+                updated_bp = bp.model_copy(update=bp_updates)
+                self.registry.blueprints[site_id] = updated_bp
+                if updated_bp.blueprint_id in self.registry.plans:
+                    self.registry.plans[updated_bp.blueprint_id] = updated_bp
+                if self.firestore.is_remote_enabled():
+                    await self.firestore.upsert_document(
+                        f"plans/{updated_bp.blueprint_id}",
+                        updated_bp.model_dump(mode="json"),
                     )
-                    self.registry.blueprints[site_id] = updated_bp
-                    if updated_bp.blueprint_id in self.registry.plans:
-                        self.registry.plans[updated_bp.blueprint_id] = updated_bp
 
         updated_spec = self._with_computed_live_urls(
             spec.model_copy(
@@ -1654,6 +1692,8 @@ class SiteService:
                     "is_root_portfolio": new_is_root,
                     "maintenance_mode": new_maintenance,
                     "show_theme_selector": new_show_theme_selector,
+                    "selectable_style_ids": new_selectable_style_ids,
+                    "available_styles": next_available_styles,
                     "deployment_target": new_target,
                     "export_config": spec.export_config.model_copy(
                         update={"deployment_target": new_target}
@@ -1677,6 +1717,151 @@ class SiteService:
             summary=summary,
             previous_root_site_id=previous_root_site_id,
             cloudflare_republished=False,
+        )
+
+    async def update_site_content(
+        self, site_id: str, body: UpdateSiteContentRequest
+    ) -> UpdateSiteContentResponse:
+        """Manually update text, HTML5 blocks, and scoped CSS of a published site at 0 tokens."""
+        await self._hydrate_site_from_firestore(site_id)
+        spec = await self.get_published_spec(site_id)
+        if not spec.pages:
+            raise DomainError(
+                f"Site '{site_id}' has no editable pages.",
+                status_code=422,
+                error_code="missing_pages",
+            )
+
+        page = spec.pages[0]
+        locales = [loc.value for loc in spec.supported_locales] or [spec.default_locale.value]
+        existing_special_by_id: dict[str, PageBlockSpec] = {}
+        existing_special_by_slot: dict[str, PageBlockSpec] = {}
+        for blk in page.blocks:
+            if blk.kind == PageBlockKind.SPECIAL_SLOT:
+                existing_special_by_id[blk.block_id] = blk
+                if blk.slot_section_id:
+                    existing_special_by_slot[blk.slot_section_id] = blk
+
+        warnings: list[str] = []
+        sanitized_blocks: list[PageBlockSpec] = []
+        seen_ids: set[str] = set()
+
+        for idx, blk in enumerate(body.blocks):
+            clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", blk.block_id or f"block-{idx + 1}").strip("-")
+            if not clean_id:
+                clean_id = f"block-{idx + 1}"
+            if clean_id in seen_ids:
+                clean_id = f"{clean_id}-{idx + 1}"
+            seen_ids.add(clean_id)
+
+            if blk.kind == PageBlockKind.SPECIAL_SLOT:
+                existing_slot = existing_special_by_id.get(blk.block_id) or (
+                    existing_special_by_slot.get(blk.slot_section_id or "")
+                    if blk.slot_section_id
+                    else None
+                )
+                if existing_slot is not None:
+                    sanitized_blocks.append(
+                        existing_slot.model_copy(update={"order": len(sanitized_blocks)})
+                    )
+                else:
+                    sanitized_blocks.append(
+                        blk.model_copy(update={"block_id": clean_id, "order": len(sanitized_blocks)})
+                    )
+                continue
+
+            if blk.kind == PageBlockKind.SANDBOX_IFRAME:
+                sandbox_cfg = blk.sandbox_iframe
+                if sandbox_cfg is not None:
+                    raw_sb = sandbox_cfg.html_content or ""
+                    clean_sb = self._sanitize_sandbox_html(raw_sb)
+                    if clean_sb != raw_sb:
+                        warnings.append(
+                            f"Bloque '{clean_id}': se eliminaron etiquetas no permitidas del sandbox."
+                        )
+                    sandbox_cfg = sandbox_cfg.model_copy(update={"html_content": clean_sb})
+                sanitized_blocks.append(
+                    blk.model_copy(
+                        update={
+                            "block_id": clean_id,
+                            "order": len(sanitized_blocks),
+                            "sandbox_iframe": sandbox_cfg,
+                        }
+                    )
+                )
+                continue
+
+            clean_i18n: dict[str, str] = {}
+            first_clean = ""
+            for loc in locales:
+                raw_html = str(blk.html_i18n.get(loc) or "")
+                cleaned_html = sanitize_free_html(raw_html)
+                if raw_html.strip() and cleaned_html.strip() != raw_html.strip():
+                    warnings.append(
+                        f"Bloque '{clean_id}' ({loc}): HTML saneado según lista segura nh3."
+                    )
+                if cleaned_html.strip():
+                    clean_i18n[loc] = cleaned_html
+                    if not first_clean:
+                        first_clean = cleaned_html
+            for loc, raw_html in blk.html_i18n.items():
+                if loc in clean_i18n:
+                    continue
+                cleaned_html = sanitize_free_html(str(raw_html or ""))
+                if cleaned_html.strip():
+                    clean_i18n[loc] = cleaned_html
+                    if not first_clean:
+                        first_clean = cleaned_html
+            for loc in locales:
+                if loc not in clean_i18n and first_clean:
+                    clean_i18n[loc] = first_clean
+
+            safe_css = sanitize_scoped_css(blk.scoped_css or "", clean_id)
+            if (blk.scoped_css or "").strip() and not safe_css.strip():
+                warnings.append(f"Bloque '{clean_id}': reglas CSS no válidas descartadas.")
+            sanitized_blocks.append(
+                blk.model_copy(
+                    update={
+                        "block_id": clean_id,
+                        "order": len(sanitized_blocks),
+                        "html_i18n": clean_i18n,
+                        "scoped_css": safe_css,
+                    }
+                )
+            )
+
+        updated_page = page.model_copy(
+            update={
+                "title_i18n": body.title_i18n if body.title_i18n is not None else page.title_i18n,
+                "meta_description_i18n": (
+                    body.meta_description_i18n
+                    if body.meta_description_i18n is not None
+                    else page.meta_description_i18n
+                ),
+                "blocks": sanitized_blocks,
+            }
+        )
+        now = datetime.now(UTC)
+        next_version = spec.version + 1
+        updated_spec = self._with_computed_live_urls(
+            spec.model_copy(
+                update={
+                    "spec_id": f"spec-{site_id}-v{next_version}",
+                    "version": next_version,
+                    "pages": [updated_page, *spec.pages[1:]],
+                    "published_at": now,
+                }
+            )
+        )
+        self.registry.specs[site_id] = updated_spec
+        await self.publish_site_atomically(
+            updated_spec,
+            change_summary=body.change_summary or "Edición manual de contenido y código",
+        )
+        return UpdateSiteContentResponse(
+            site_spec=updated_spec,
+            version=next_version,
+            warnings=warnings,
         )
 
     async def delete_site(self, site_id: str) -> DeleteResourceResponse:
@@ -1802,17 +1987,26 @@ class SiteService:
 
         for src in candidate_sources:
             mime_meta = str(src.metadata.get("mime_type") or "").lower()
+            has_gcs_path = bool(str(src.metadata.get("gcs_object_path") or "").strip())
+            is_downloadable_doc = has_gcs_path and (
+                src.source_type == SourceType.PDF_DOCUMENT
+                or mime_meta == "application/pdf"
+                or src.uri_or_ref.lower().endswith(".pdf")
+            )
             is_media = (
                 src.source_type == SourceType.MEDIA_ASSET
                 or mime_meta.startswith(("image/", "video/"))
                 or src.uri_or_ref.lower().endswith(
                     (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".webm", ".mov")
                 )
+                or is_downloadable_doc
             )
             if not is_media or src.source_id in assets_by_id:
                 continue
             mime = src.metadata.get("mime_type") or (
-                "video/mp4"
+                "application/pdf"
+                if is_downloadable_doc
+                else "video/mp4"
                 if src.uri_or_ref.lower().endswith((".mp4", ".webm", ".mov"))
                 else "image/webp"
             )
@@ -2445,7 +2639,11 @@ class SiteService:
         available_styles: list[CustomStyleTheme] = []
         if self.style_service is not None:
             styles_list = await self.style_service.list_styles()
-            available_styles = list(styles_list.styles)
+            available_styles = self.style_service.filter_available_styles(
+                list(styles_list.styles),
+                bp.selectable_style_ids,
+                bp.style_id or bp.recommended_theme.value,
+            )
             if bp.style_id or not (bp.design_tokens.custom_design_md or bp.custom_design_md):
                 base_tokens = await self.style_service.resolve_design_tokens(
                     bp.recommended_theme, bp.style_id
@@ -2545,6 +2743,7 @@ class SiteService:
                 default_locale=bp.default_locale,
                 design_tokens=merged_tokens,
                 show_theme_selector=bp.show_theme_selector,
+                selectable_style_ids=list(bp.selectable_style_ids),
                 available_styles=available_styles,
                 sources=list(bp.sources),
                 pages=pages,
@@ -2605,6 +2804,7 @@ class SiteService:
         site_id: str,
         name: str,
         *,
+        category: str | None = None,
         tag: str | None = None,
         filters: dict[str, str] | None = None,
         limit: int = 20,
@@ -2640,6 +2840,24 @@ class SiteService:
             raise ResourceNotFoundError(f"Collection '{name}' not found for site '{site_id}'.")
 
         items = list(site_cols[name])
+        if category and category.strip():
+            cat_lower = category.strip().lower()
+            items = [
+                item
+                for item in items
+                if str(
+                    item.get("category")
+                    or (
+                        item.get("attributes", {}).get("category")
+                        if isinstance(item.get("attributes"), dict)
+                        else ""
+                    )
+                    or ""
+                )
+                .strip()
+                .lower()
+                == cat_lower
+            ]
         if tag:
             tag_lower = tag.lower()
             items = [
@@ -2828,6 +3046,7 @@ class SiteService:
             "collection_name",
             "title",
             "name",
+            "category",
             "summary",
             "description",
             "url",
@@ -2854,12 +3073,15 @@ class SiteService:
             else []
         )
         title = rec.get("title") or rec.get("name")
+        raw_cat = rec.get("category") or attrs.pop("category", None)
+        category = str(raw_cat).strip()[:120] if isinstance(raw_cat, str) and raw_cat.strip() else None
         summary = rec.get("summary")
         description = rec.get("description")
         url = rec.get("url")
         if not any(
             [
                 isinstance(title, str) and title.strip(),
+                category is not None,
                 isinstance(summary, str) and summary.strip(),
                 isinstance(description, str) and description.strip(),
                 isinstance(url, str) and url.strip(),
@@ -2880,6 +3102,7 @@ class SiteService:
             item_id=item_id,
             collection_name=col_name,
             title=str(title)[:256] if title else None,
+            category=category,
             summary=str(summary)[:4000] if summary else None,
             description=str(description)[:10000] if description else None,
             url=str(url)[:2048] if url else None,
@@ -2899,6 +3122,7 @@ class SiteService:
             "item_id": item.item_id,
             "collection_name": item.collection_name,
             "title": item.title,
+            "category": item.category,
             "summary": item.summary,
             "description": item.description,
             "url": item.url,
@@ -3006,6 +3230,7 @@ class SiteService:
             item_id=f"item-{uuid.uuid4().hex[:10]}",
             collection_name=col,
             title=body.title,
+            category=body.category,
             summary=body.summary,
             description=body.description,
             url=body.url,
@@ -3051,6 +3276,7 @@ class SiteService:
             item_id=item_id,
             collection_name=col,
             title=body.title,
+            category=body.category,
             summary=body.summary,
             description=body.description,
             url=body.url,
@@ -3126,6 +3352,8 @@ class SiteService:
     def _is_catalog_field_empty(item: CatalogItem, field: CatalogGeneratableField) -> bool:
         if field == CatalogGeneratableField.TITLE:
             return not (item.title and item.title.strip())
+        if field == CatalogGeneratableField.CATEGORY:
+            return not (item.category and item.category.strip())
         if field == CatalogGeneratableField.SUMMARY:
             return not (item.summary and item.summary.strip())
         if field == CatalogGeneratableField.DESCRIPTION:
@@ -3251,6 +3479,74 @@ class SiteService:
                 logger.warning("System 1 tag classification failed for %s: %s", item.item_id, exc)
         return tags_by_item, bool(tags_by_item)
 
+    async def _classify_category_with_system1(
+        self,
+        *,
+        site_id: str,
+        items_to_categorize: list[CatalogItem],
+        allowed_categories: list[str],
+        decision_connection_id: str | None,
+    ) -> tuple[dict[str, str], bool]:
+        cleaned_cats = [c.strip() for c in allowed_categories if c.strip()][:20]
+        if not cleaned_cats or not items_to_categorize:
+            return {}, False
+        if len(cleaned_cats) == 1:
+            return {it.item_id: cleaned_cats[0][:120] for it in items_to_categorize}, True
+        resolved = self._resolve_decision_for_tags(decision_connection_id)
+        if resolved is None:
+            return {}, False
+
+        dec_provider, dec_model, dec_conn_id = resolved
+        option_to_cat = {f"cat_{idx}": cat for idx, cat in enumerate(cleaned_cats)}
+        lower_to_cat = {cat.lower(): cat for cat in cleaned_cats}
+        question = DecisionQuestionSpec(
+            question_id="category_choice",
+            type=DecisionQuestionType.CHOICE,
+            instructions=(
+                "Select the single most accurate category option for this catalog item."
+            ),
+            choice_criteria={
+                opt_id: f"Item belongs to category '{cat}'"
+                for opt_id, cat in option_to_cat.items()
+            },
+        )
+        cats_by_item: dict[str, str] = {}
+        for item in items_to_categorize:
+            context = " | ".join(
+                part
+                for part in (
+                    item.title or "",
+                    item.category or "",
+                    item.summary or "",
+                    item.description or "",
+                    ", ".join(item.tags),
+                )
+                if part
+            ) or item.item_id
+            try:
+                dec_resp = await self.gateway.evaluate_decision(
+                    DecisionEvaluationRequest(
+                        site_id=site_id,
+                        widget_id="catalog-category-classifier",
+                        plane=InferencePlane.CONTROL_PLANE,
+                        provider=dec_provider,
+                        connection_id=dec_conn_id,
+                        model_name=dec_model,
+                        input_text=context[:4000],
+                        questions=[question],
+                        use_cache=False,
+                    )
+                )
+                ans = dec_resp.answers.get("category_choice")
+                if ans is not None and ans.winning_option.strip():
+                    raw_win = ans.winning_option.strip()
+                    mapped = option_to_cat.get(raw_win) or lower_to_cat.get(raw_win.lower())
+                    if mapped:
+                        cats_by_item[item.item_id] = mapped[:120]
+            except (ProviderExecutionError, httpx.HTTPError, ValueError) as exc:
+                logger.warning("System 1 category classification failed for %s: %s", item.item_id, exc)
+        return cats_by_item, bool(cats_by_item)
+
     async def batch_generate_catalog_items(
         self, site_id: str, body: CatalogBatchGenerateRequest
     ) -> CatalogBatchGenerateResponse:
@@ -3292,10 +3588,13 @@ class SiteService:
             return CatalogBatchGenerateResponse(
                 site_id=site_id,
                 collection_name=listing.collection_name,
+                dry_run=body.dry_run,
                 updated_items=[],
+                changes=[],
                 items_processed=0,
                 fields_filled=0,
                 used_decision_model_for_tags=False,
+                used_decision_model_for_category=False,
                 provider_used="none",
                 model_used="none",
             )
@@ -3313,6 +3612,21 @@ class SiteService:
                 decision_connection_id=decision_conn_id,
             )
 
+        system1_category_map: dict[str, str] = {}
+        used_decision_for_category = False
+        if CatalogGeneratableField.CATEGORY in target_set and body.allowed_categories:
+            items_needing_cat = [
+                it for it, cols in items_needing_work if CatalogGeneratableField.CATEGORY in cols
+            ]
+            system1_category_map, used_decision_for_category = (
+                await self._classify_category_with_system1(
+                    site_id=site_id,
+                    items_to_categorize=items_needing_cat,
+                    allowed_categories=body.allowed_categories,
+                    decision_connection_id=decision_conn_id,
+                )
+            )
+
         generative_items_payload: list[dict[str, Any]] = []
         multimodal_refs: list[MultimodalAttachment] = []
         for item, cols_for_item in items_needing_work:
@@ -3320,6 +3634,9 @@ class SiteService:
                 c.value
                 for c in cols_for_item
                 if not (c == CatalogGeneratableField.TAGS and item.item_id in system1_tags_map)
+                and not (
+                    c == CatalogGeneratableField.CATEGORY and item.item_id in system1_category_map
+                )
             ]
             if not gen_cols:
                 continue
@@ -3371,6 +3688,7 @@ class SiteService:
                     "columns_to_fill": gen_cols,
                     "existing_fields": {
                         "title": item.title,
+                        "category": item.category,
                         "summary": item.summary,
                         "description": item.description,
                         "url": item.url,
@@ -3394,8 +3712,9 @@ class SiteService:
                 )
             )
             prompt = (
-                f"Generate missing catalog fields in locale '{body.locale.value}' for site '{site_id}'.\n"
+                f"Generate catalog fields in locale '{body.locale.value}' for site '{site_id}'.\n"
                 f"Extra admin instructions: {body.instructions or 'None'}\n"
+                f"Allowed categories vocabulary (if non-empty): {json.dumps(body.allowed_categories, ensure_ascii=False)}\n"
                 f"Allowed tags vocabulary (if non-empty): {json.dumps(body.allowed_tags, ensure_ascii=False)}\n"
                 "Items to enrich (fill ONLY columns listed in columns_to_fill):\n"
                 f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_batch', json.dumps(generative_items_payload, ensure_ascii=False))}"
@@ -3458,6 +3777,7 @@ class SiteService:
 
         now = datetime.now(UTC)
         updated_items: list[CatalogItem] = []
+        changes: list[CatalogBatchFieldDiff] = []
         fields_filled = 0
 
         remote = self.firestore.is_remote_enabled()
@@ -3466,27 +3786,86 @@ class SiteService:
             col_set = set(cols_for_item)
             updates: dict[str, Any] = {}
             ai_entry = ai_results_by_id.get(item.item_id, {})
+            item_label = (item.title or item.item_id).strip() or item.item_id
 
             if CatalogGeneratableField.TITLE in col_set and isinstance(ai_entry.get("title"), str):
                 val = ai_entry["title"].strip()[:256]
-                if val:
+                if val and val != (item.title or ""):
                     updates["title"] = val
                     fields_filled += 1
+                    changes.append(
+                        CatalogBatchFieldDiff(
+                            item_id=item.item_id,
+                            item_label=item_label,
+                            field=CatalogGeneratableField.TITLE,
+                            before_value=item.title or "",
+                            after_value=val,
+                        )
+                    )
+            if CatalogGeneratableField.CATEGORY in col_set:
+                new_cat = ""
+                if item.item_id in system1_category_map:
+                    new_cat = system1_category_map[item.item_id]
+                elif isinstance(ai_entry.get("category"), str):
+                    new_cat = ai_entry["category"].strip()[:120]
+                    if body.allowed_categories:
+                        allowed_cat_map = {c.strip().lower(): c.strip() for c in body.allowed_categories if c.strip()}
+                        if new_cat.lower() in allowed_cat_map:
+                            new_cat = allowed_cat_map[new_cat.lower()]
+                if new_cat and new_cat != (item.category or ""):
+                    updates["category"] = new_cat
+                    fields_filled += 1
+                    changes.append(
+                        CatalogBatchFieldDiff(
+                            item_id=item.item_id,
+                            item_label=item_label,
+                            field=CatalogGeneratableField.CATEGORY,
+                            before_value=item.category or "",
+                            after_value=new_cat,
+                        )
+                    )
             if CatalogGeneratableField.SUMMARY in col_set and isinstance(ai_entry.get("summary"), str):
                 val = ai_entry["summary"].strip()[:4000]
-                if val:
+                if val and val != (item.summary or ""):
                     updates["summary"] = val
                     fields_filled += 1
+                    changes.append(
+                        CatalogBatchFieldDiff(
+                            item_id=item.item_id,
+                            item_label=item_label,
+                            field=CatalogGeneratableField.SUMMARY,
+                            before_value=item.summary or "",
+                            after_value=val,
+                        )
+                    )
             if CatalogGeneratableField.DESCRIPTION in col_set and isinstance(ai_entry.get("description"), str):
                 val = ai_entry["description"].strip()[:10000]
-                if val:
+                if val and val != (item.description or ""):
                     updates["description"] = val
                     fields_filled += 1
+                    changes.append(
+                        CatalogBatchFieldDiff(
+                            item_id=item.item_id,
+                            item_label=item_label,
+                            field=CatalogGeneratableField.DESCRIPTION,
+                            before_value=item.description or "",
+                            after_value=val,
+                        )
+                    )
             if CatalogGeneratableField.URL in col_set and isinstance(ai_entry.get("url"), str):
                 val = ai_entry["url"].strip()[:2048]
-                if val:
+                if val and val != (item.url or ""):
                     updates["url"] = val
                     fields_filled += 1
+                    changes.append(
+                        CatalogBatchFieldDiff(
+                            item_id=item.item_id,
+                            item_label=item_label,
+                            field=CatalogGeneratableField.URL,
+                            before_value=item.url or "",
+                            after_value=val,
+                        )
+                    )
             if CatalogGeneratableField.TAGS in col_set:
                 if item.item_id in system1_tags_map:
                     new_tags = system1_tags_map[item.item_id]
@@ -3497,14 +3876,36 @@ class SiteService:
                         new_tags = [allowed_map[t.lower()] for t in new_tags if t.lower() in allowed_map]
                 else:
                     new_tags = []
-                if new_tags:
+                if new_tags and new_tags != list(item.tags):
                     updates["tags"] = new_tags
                     fields_filled += 1
+                    changes.append(
+                        CatalogBatchFieldDiff(
+                            item_id=item.item_id,
+                            item_label=item_label,
+                            field=CatalogGeneratableField.TAGS,
+                            before_value=", ".join(item.tags),
+                            after_value=", ".join(new_tags),
+                        )
+                    )
             if CatalogGeneratableField.ATTRIBUTES in col_set and isinstance(ai_entry.get("attributes"), dict):
                 cleaned_attrs = {str(k): v for k, v in ai_entry["attributes"].items() if str(k).strip()}
                 if cleaned_attrs:
-                    updates["attributes"] = {**item.attributes, **cleaned_attrs}
-                    fields_filled += 1
+                    merged_attrs = {**item.attributes, **cleaned_attrs}
+                    if merged_attrs != item.attributes:
+                        updates["attributes"] = merged_attrs
+                        fields_filled += 1
+                        changes.append(
+                            CatalogBatchFieldDiff(
+                                item_id=item.item_id,
+                                item_label=item_label,
+                                field=CatalogGeneratableField.ATTRIBUTES,
+                                before_value=json.dumps(item.attributes, ensure_ascii=False)
+                                if item.attributes
+                                else "",
+                                after_value=json.dumps(merged_attrs, ensure_ascii=False),
+                            )
+                        )
 
             if updates:
                 updates["updated_at"] = now
@@ -3512,27 +3913,31 @@ class SiteService:
             else:
                 updated = item
             updated_items.append(updated)
-            rec = self._catalog_item_to_record(updated)
-            self._upsert_in_memory_collection_record(site_id, listing.collection_name, rec)
-            if remote:
-                catalog_writes.append(
-                    self.firestore.build_update_write(
-                        f"sites/{site_id}/collections/{listing.collection_name}/{updated.item_id}",
-                        rec,
+            if not body.dry_run:
+                rec = self._catalog_item_to_record(updated)
+                self._upsert_in_memory_collection_record(site_id, listing.collection_name, rec)
+                if remote:
+                    catalog_writes.append(
+                        self.firestore.build_update_write(
+                            f"sites/{site_id}/collections/{listing.collection_name}/{updated.item_id}",
+                            rec,
+                        )
                     )
-                )
-            await self._sync_catalog_item_into_blueprint(site_id, updated)
+                await self._sync_catalog_item_into_blueprint(site_id, updated)
 
-        if remote and catalog_writes:
+        if not body.dry_run and remote and catalog_writes:
             await self.firestore.commit_writes(catalog_writes)
 
         return CatalogBatchGenerateResponse(
             site_id=site_id,
             collection_name=listing.collection_name,
+            dry_run=body.dry_run,
             updated_items=updated_items,
+            changes=changes,
             items_processed=len(updated_items),
             fields_filled=fields_filled,
             used_decision_model_for_tags=used_decision_for_tags,
+            used_decision_model_for_category=used_decision_for_category,
             provider_used=provider_used,
             model_used=model_used,
         )
@@ -4145,6 +4550,108 @@ class SiteService:
             rebuilt.extend(patched_blocks)
         return [blk.model_copy(update={"order": idx}) for idx, blk in enumerate(rebuilt)]
 
+    @staticmethod
+    def _merge_iterated_sync_blocks(
+        existing_blocks: list[PageBlockSpec],
+        *,
+        section_id: str,
+        raw_blocks: Any,
+        supported_locales: list[LocaleCode],
+        default_locale: LocaleCode,
+    ) -> tuple[list[PageBlockSpec], int]:
+        """Iterate existing page blocks with sync updates while preserving special_slots and siblings."""
+        if not isinstance(raw_blocks, list) or not raw_blocks:
+            return existing_blocks, 0
+
+        locales = [loc.value for loc in supported_locales] or ["es"]
+        default_loc = default_locale.value
+        existing_free_by_id = {
+            blk.block_id: blk
+            for blk in existing_blocks
+            if blk.kind == PageBlockKind.FREE_HTML
+        }
+        protected_ids = {
+            blk.block_id
+            for blk in existing_blocks
+            if blk.kind != PageBlockKind.FREE_HTML
+        }
+
+        matched_by_id: dict[str, PageBlockSpec] = {}
+        unmatched_entries: list[PageBlockSpec] = []
+        used_unmatched_ids = set(existing_free_by_id.keys()) | protected_ids
+
+        for idx, entry in enumerate(raw_blocks[:10]):
+            if not isinstance(entry, dict):
+                continue
+            raw_id = str(entry.get("block_id") or f"sync-{section_id}-{idx + 1}")
+            clean_id = (
+                re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_id).strip("-")
+                or f"sync-{section_id}-{idx + 1}"
+            )
+            raw_i18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
+            raw_fallback = str(entry.get("html") or raw_i18n.get(default_loc) or "")
+            clean_i18n: dict[str, str] = {}
+            first_clean = ""
+            for loc in locales:
+                candidate = sanitize_free_html(str(raw_i18n.get(loc) or raw_fallback))
+                if candidate.strip():
+                    clean_i18n[loc] = candidate
+                    if not first_clean:
+                        first_clean = candidate
+            if not first_clean:
+                continue
+            for loc in locales:
+                clean_i18n.setdefault(loc, first_clean)
+
+            if clean_id in existing_free_by_id:
+                original = existing_free_by_id[clean_id]
+                safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), clean_id)
+                matched_by_id[clean_id] = original.model_copy(
+                    update={
+                        "html_i18n": clean_i18n,
+                        "scoped_css": safe_css or original.scoped_css,
+                    }
+                )
+            else:
+                new_id = clean_id
+                if new_id in used_unmatched_ids or new_id in protected_ids:
+                    new_id = f"{new_id}-{idx + 1}"
+                used_unmatched_ids.add(new_id)
+                safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), new_id)
+                unmatched_entries.append(
+                    PageBlockSpec(
+                        block_id=new_id,
+                        kind=PageBlockKind.FREE_HTML,
+                        order=idx,
+                        source_section_id=section_id,
+                        html_i18n=clean_i18n,
+                        scoped_css=safe_css,
+                    )
+                )
+
+        if not matched_by_id and not unmatched_entries:
+            return existing_blocks, 0
+
+        rebuilt: list[PageBlockSpec] = []
+        inserted_unmatched = False
+        for blk in existing_blocks:
+            if blk.kind != PageBlockKind.FREE_HTML:
+                rebuilt.append(blk)
+            elif blk.block_id in matched_by_id:
+                rebuilt.append(matched_by_id[blk.block_id])
+            elif blk.source_section_id == section_id and unmatched_entries:
+                if not inserted_unmatched:
+                    rebuilt.extend(unmatched_entries)
+                    inserted_unmatched = True
+                continue
+            else:
+                rebuilt.append(blk)
+        if unmatched_entries and not inserted_unmatched:
+            rebuilt.extend(unmatched_entries)
+
+        normalized = [blk.model_copy(update={"order": idx}) for idx, blk in enumerate(rebuilt)]
+        return normalized, len(matched_by_id) + len(unmatched_entries)
+
     async def sync_sync_sources_section(
         self,
         site_id: str,
@@ -4233,16 +4740,19 @@ class SiteService:
             }
 
         page = spec.pages[0]
-        target_blocks = [
-            blk
-            for blk in page.blocks
-            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id
+        free_html_blocks = [
+            blk for blk in page.blocks if blk.kind == PageBlockKind.FREE_HTML
         ]
-        other_block_ids = {
-            blk.block_id
+        special_slots_summary = [
+            {
+                "block_id": blk.block_id,
+                "slot_section_id": blk.slot_section_id,
+                "component_kind": blk.component.component_kind if blk.component else None,
+                "collection_name": blk.component.collection_name if blk.component else None,
+            }
             for blk in page.blocks
-            if not (blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id)
-        }
+            if blk.kind == PageBlockKind.SPECIAL_SLOT
+        ]
         delta_text = "\n\n".join(
             f"[{src.title or src.source_id}]\n{res.cleaned_markdown[:2500]}"
             for src, res in changed_sources
@@ -4250,18 +4760,21 @@ class SiteService:
         existing_blocks_payload = [
             {
                 "block_id": blk.block_id,
+                "source_section_id": blk.source_section_id,
                 "html_i18n": blk.html_i18n,
                 "scoped_css": blk.scoped_css,
             }
-            for blk in target_blocks
+            for blk in free_html_blocks
         ]
         prompt = (
-            "Apply a surgical HTML5/CSS content update ONLY to the blocks below belonging to this synced section.\n"
-            "Use clean `.awb-*` classes and CSS custom properties `--awb-*`. Do NOT output `<script>`.\n"
+            "Iterate on the live page HTML5/CSS blocks below to reflect the synced source updates.\n"
+            "Preserve existing block_id values for blocks you update across the page (hero, bio, synced highlights, etc.). "
+            "Do NOT output special_slot components or `<script>` tags. Use clean `.awb-*` classes and `--awb-*` variables.\n"
             "Return ONLY valid JSON: {\"blocks\": [{\"block_id\": \"...\", \"html_i18n\": {\"es\": \"...\", \"en\": \"...\"}, \"scoped_css\": \"...\"}]}\n\n"
-            f"section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
+            f"sync_section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
             f"locales={[loc.value for loc in spec.supported_locales]}\n"
-            f"current_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:3000]}\n"
+            f"protected_special_slots={json.dumps(special_slots_summary, ensure_ascii=False)}\n"
+            f"current_free_html_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:10000]}\n"
             "Updated external content:\n"
             f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:6000])}"
         )
@@ -4269,21 +4782,22 @@ class SiteService:
             site_id=site_id,
             widget_id="sync-patch",
             system_instruction=(
-                "You apply surgical HTML5/CSS updates ONLY to the provided synced section blocks "
-                "using .awb-* classes and --awb-* variables. Never use <script>. Output strict JSON only."
+                "You iterate live HTML5/CSS page blocks using updated synced sources, "
+                "updating only affected blocks while preserving special_slots, .awb-* classes, and --awb-* variables. "
+                "Never use <script>. Output strict JSON only."
             ),
             prompt=prompt,
-            max_output_tokens=2048,
+            max_output_tokens=4096,
             connection_id=bp.creation_connection_id,
         )
-        patched_blocks = self._build_surgical_patched_blocks(
-            llm_data.get("blocks") if isinstance(llm_data, dict) else None,
+        merged_blocks, patched_count = self._merge_iterated_sync_blocks(
+            page.blocks,
             section_id=section_id,
+            raw_blocks=llm_data.get("blocks") if isinstance(llm_data, dict) else None,
             supported_locales=spec.supported_locales,
             default_locale=spec.default_locale,
-            used_other_block_ids=other_block_ids,
         )
-        if not patched_blocks:
+        if patched_count == 0:
             # Rollback safety: keep live SiteSpec and source fingerprints untouched when patch fails
             return {
                 "site_id": site_id,
@@ -4333,7 +4847,7 @@ class SiteService:
             self.registry.rag_chunks[site_id] = list(by_id.values())
 
         updated_page = page.model_copy(
-            update={"blocks": self._splice_patched_blocks(page.blocks, section_id, patched_blocks)}
+            update={"blocks": merged_blocks}
         )
         next_version = spec.version + 1
         updated_spec = self._with_computed_live_urls(
@@ -4384,7 +4898,7 @@ class SiteService:
             "section_id": section_id,
             "status": "patched",
             "updated_sources": len(changed_sources),
-            "patched_blocks": len(patched_blocks),
+            "patched_blocks": patched_count,
             "embeddings_recomputed": embeddings_recomputed,
             "version": next_version,
         }
@@ -4581,6 +5095,14 @@ class SiteService:
                         f"<section><h2>{sec_title}</h2>"
                         f'<div class="grid">{"".join(comp_html)}</div></section>'
                     )
+            fonts_url = build_google_fonts_stylesheet_url(tokens.font_heading, tokens.font_body)
+            fonts_link = (
+                f'  <link rel="stylesheet" href="{html.escape(fonts_url, quote=True)}" />\n'
+                if fonts_url
+                else ""
+            )
+            has_blocks = bool(page and page.blocks)
+            heading_markup = "" if has_blocks else f"<h1>{html.escape(page_title)}</h1>"
             return (
                 "<!doctype html>\n"
                 f'<html lang="{html.escape(locale_str)}" data-awb-theme="{html.escape(tokens.theme.value)}">\n'
@@ -4589,10 +5111,11 @@ class SiteService:
                 '  <meta name="viewport" content="width=device-width, initial-scale=1" />\n'
                 f"  <title>{html.escape(page_title)}</title>\n"
                 f'  <meta name="description" content="{html.escape(page_desc)}" />\n'
+                f"{fonts_link}"
                 '  <link rel="stylesheet" href="/styles/design-tokens.css" />\n'
                 "</head>\n"
                 "<body>\n"
-                f"  <main><h1>{html.escape(page_title)}</h1>{''.join(sec_blocks)}</main>\n"
+                f"  <main>{heading_markup}{''.join(sec_blocks)}</main>\n"
                 "</body>\n"
                 "</html>\n"
             )
@@ -4987,13 +5510,27 @@ class SiteService:
             else:
                 updated_bindings.append(binding)
 
-        # Sync manual catalog items at 0 tokens directly to Firestore
+        # Sync catalog items at 0 tokens directly to Firestore
         site_cols = self.registry.collections.setdefault(bp.site_id, {})
+        if bp.catalog_items:
+            by_col: dict[str, list[dict[str, Any]]] = {}
+            for cat_item in bp.catalog_items:
+                rec = self._catalog_item_to_record(cat_item)
+                by_col.setdefault(cat_item.collection_name, []).append(rec)
+                if self.firestore.is_remote_enabled():
+                    await self.firestore.upsert_document(
+                        f"sites/{bp.site_id}/collections/{cat_item.collection_name}/{cat_item.item_id}",
+                        rec,
+                    )
+            for col_name, col_records in by_col.items():
+                site_cols[col_name] = col_records
+                collections_updated.append(col_name)
         for sec in bp.special_sections:
             if (
                 sec.kind == SpecialSectionKind.CATALOG
                 and sec.catalog_config
                 and sec.catalog_config.mode == CatalogMode.MANUAL
+                and sec.catalog_config.manual_items
             ):
                 col_name = sec.catalog_config.collection_name or f"catalog_{sec.section_id}"
                 col_items: list[dict[str, Any]] = []
@@ -5020,7 +5557,25 @@ class SiteService:
                             record,
                         )
                 site_cols[col_name] = col_items
-                collections_updated.append(col_name)
+                if col_name not in collections_updated:
+                    collections_updated.append(col_name)
+
+        next_available_styles = list(spec.available_styles)
+        active_style_id = next_tokens.style_id or bp.recommended_theme.value
+        if self.style_service is not None:
+            all_styles_resp = await self.style_service.list_styles()
+            next_available_styles = self.style_service.filter_available_styles(
+                list(all_styles_resp.styles),
+                bp.selectable_style_ids,
+                active_style_id,
+            )
+        elif bp.selectable_style_ids:
+            allowed_ids = set(bp.selectable_style_ids)
+            if active_style_id:
+                allowed_ids.add(active_style_id)
+            filtered = [s for s in spec.available_styles if s.style_id in allowed_ids]
+            if filtered:
+                next_available_styles = filtered
 
         next_version = spec.version + 1
         effective_target = (
@@ -5039,6 +5594,8 @@ class SiteService:
                     "default_locale": bp.default_locale,
                     "design_tokens": next_tokens,
                     "show_theme_selector": bp.show_theme_selector,
+                    "selectable_style_ids": list(bp.selectable_style_ids),
+                    "available_styles": next_available_styles,
                     "inference_bindings": updated_bindings,
                     "creation_connection_id": bp.creation_connection_id,
                     "creation_connection_name": bp.creation_connection_name,

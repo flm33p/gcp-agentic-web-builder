@@ -13,6 +13,7 @@ export interface CatalogCardMedia {
 export interface NormalizedCatalogCard {
   id: string;
   title: string | null;
+  category: string | null;
   summary: string | null;
   description: string | null;
   url: string | null;
@@ -28,6 +29,7 @@ const RESERVED_ITEM_KEYS = new Set([
   "collection_name",
   "title",
   "name",
+  "category",
   "summary",
   "description",
   "url",
@@ -100,6 +102,13 @@ export function normalizeCatalogCard(
     asCleanString(item.id) ??
     `card-${fallbackIndex + 1}`;
   const title = asCleanString(item.title) ?? asCleanString(item.name);
+  const rawAttrs =
+    item.attributes && typeof item.attributes === "object"
+      ? (item.attributes as Record<string, unknown>)
+      : null;
+  const category =
+    asCleanString(item.category) ??
+    (rawAttrs ? asCleanString(rawAttrs.category) : null);
   const summary = asCleanString(item.summary);
   const description = asCleanString(item.description);
   const url = isSafeHttpUrl(item.url)
@@ -202,6 +211,7 @@ export function normalizeCatalogCard(
   return {
     id,
     title,
+    category,
     summary,
     description,
     url,
@@ -209,6 +219,23 @@ export function normalizeCatalogCard(
     media,
     attributes,
   };
+}
+
+export function collectAvailableCategories(
+  items: Record<string, unknown>[],
+): string[] {
+  const catSet = new Set<string>();
+  for (const item of items) {
+    const rawAttrs =
+      item.attributes && typeof item.attributes === "object"
+        ? (item.attributes as Record<string, unknown>)
+        : null;
+    const cat =
+      asCleanString(item.category) ??
+      (rawAttrs ? asCleanString(rawAttrs.category) : null);
+    if (cat) catSet.add(cat);
+  }
+  return Array.from(catSet).sort((a, b) => a.localeCompare(b));
 }
 
 export function collectAvailableTags(
@@ -227,12 +254,27 @@ export function collectAvailableTags(
 
 export function filterCatalogItems(
   items: Record<string, unknown>[],
-  query: { tag?: string; searchTerm?: string },
+  query: { category?: string; tag?: string; searchTerm?: string },
 ): Record<string, unknown>[] {
+  const catNeedle = (query.category ?? "").trim().toLowerCase();
   const tagNeedle = (query.tag ?? "").trim().toLowerCase();
   const searchNeedle = (query.searchTerm ?? "").trim().toLowerCase();
 
   return items.filter((item) => {
+    const rawAttrs =
+      item.attributes && typeof item.attributes === "object"
+        ? (item.attributes as Record<string, unknown>)
+        : null;
+    const itemCat = (
+      asCleanString(item.category) ??
+      (rawAttrs ? asCleanString(rawAttrs.category) : null) ??
+      ""
+    ).toLowerCase();
+
+    if (catNeedle && itemCat !== catNeedle) {
+      return false;
+    }
+
     if (tagNeedle) {
       const tags = Array.isArray(item.tags)
         ? item.tags.map((v) => String(v).trim().toLowerCase())
@@ -262,6 +304,7 @@ export function filterCatalogItems(
 
     return (
       titleText.includes(searchNeedle) ||
+      itemCat.includes(searchNeedle) ||
       summaryText.includes(searchNeedle) ||
       descText.includes(searchNeedle) ||
       tagsText.includes(searchNeedle) ||
