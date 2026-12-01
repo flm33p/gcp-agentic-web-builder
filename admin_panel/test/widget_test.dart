@@ -3,10 +3,16 @@ import 'dart:typed_data';
 
 import 'package:admin_panel/app.dart';
 import 'package:admin_panel/data/models/openapi_models.dart';
+import 'package:admin_panel/data/repositories/admin_repository.dart';
 import 'package:admin_panel/data/services/admin_api_client.dart';
 import 'package:admin_panel/data/services/auth_service.dart';
 import 'package:admin_panel/ui/core/utils/picked_local_file.dart';
 import 'package:admin_panel/ui/core/widgets/admin_widgets.dart';
+import 'package:admin_panel/ui/features/configuration/view_models/configuration_view_model.dart';
+import 'package:admin_panel/ui/features/configuration/views/configuration_view.dart';
+import 'package:admin_panel/ui/features/project_wizard/view_models/project_wizard_view_model.dart';
+import 'package:admin_panel/ui/features/project_wizard/views/project_wizard_view.dart';
+import 'package:admin_panel/ui/features/project_wizard/widgets/harness_live_console.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -312,5 +318,209 @@ void main() {
 
     expect(find.byKey(const Key('login_demo_button')), findsOneWidget);
     expect(find.byKey(const Key('login_google_button')), findsNothing);
+  });
+
+  testWidgets(
+      'HarnessLiveConsole filters heartbeat spam, shows live streaming card & connection chip, and omits 0 tok · 0 ms',
+      (WidgetTester tester) async {
+    final DateTime now = DateTime.now().toUtc();
+    final List<HarnessTraceEvent> events = <HarnessTraceEvent>[
+      HarnessTraceEvent(
+        eventId: 'e1',
+        runId: 'run-1',
+        seq: 1,
+        kind: HarnessEventKind.toolCall,
+        stepIndex: 3,
+        stepName: 'design_layout_and_free_blocks',
+        message: 'Invocando LLM de Creación (harness-design)...',
+        provider: 'byok_openai_compatible',
+        modelName: 'qwen3.8-flash',
+        timestamp: now,
+      ),
+      HarnessTraceEvent(
+        eventId: 'e2',
+        runId: 'run-1',
+        seq: 2,
+        kind: HarnessEventKind.heartbeat,
+        stepIndex: 3,
+        stepName: 'design_layout_and_free_blocks',
+        message: 'Heartbeat SSE activo durante operación LLM.',
+        timestamp: now,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HarnessLiveConsole(
+            events: events,
+            isRunning: true,
+            currentStep: 3,
+            totalSteps: 7,
+            inputTokens: 492,
+            outputTokens: 471,
+            elapsedSeconds: 42,
+            liveStreamPhase: 'generating',
+            liveStreamWidgetId: 'harness-design',
+            liveStreamModel: 'qwen3.8-flash',
+            liveStreamOutputTokens: 1450,
+            liveStreamThinkingTokens: 320,
+            liveStreamTokPerSec: 118.4,
+            heartbeatHealthy: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('harness_live_console')), findsOneWidget);
+    expect(find.byKey(const Key('harness_connection_chip')), findsOneWidget);
+    expect(find.textContaining('Conexión activa · 42s'), findsOneWidget);
+    expect(find.byKey(const Key('harness_live_activity_card')), findsOneWidget);
+    expect(find.text('Generando respuesta…'), findsOneWidget);
+    expect(find.textContaining('~1450 tok salida'), findsOneWidget);
+    expect(find.textContaining('118.4 tok/s'), findsOneWidget);
+
+    // Heartbeat rows and 0 tok · 0 ms noise must be suppressed
+    expect(find.textContaining('Heartbeat SSE activo'), findsNothing);
+    expect(find.textContaining('0 tok · 0 ms'), findsNothing);
+    expect(find.text('byok_openai_compatible/qwen3.8-flash'), findsOneWidget);
+  });
+
+  testWidgets(
+      'ProjectWizardView shows probe errors below Block 3 (dismissible) and run errors below Actions without opening console',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final MockClient mockHttp = MockClient((http.Request request) async {
+      if (request.url.path == '/api/v1/admin/endpoints/probe') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'detail': 'Connection refused by local LLM',
+          }),
+          502,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final AuthService auth = AuthService(initialBaseUrl: 'https://api.example.test')
+      ..enterIsolatedDemoMode();
+    final AdminRepository repo = AdminRepository(
+      apiClient: AdminApiClient(httpClient: mockHttp),
+      authService: auth,
+    );
+    final ProjectWizardViewModel vm = ProjectWizardViewModel(repository: repo);
+    addTearDown(vm.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ProjectWizardView(
+            viewModel: vm,
+            onNavigateToConfiguration: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Trigger Block 3 probe failure -> appears below Block 3, NOT in console
+    await tester.ensureVisible(find.text('Probar Creación'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Probar Creación'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('wizard_feedback_block3')), findsOneWidget);
+    expect(find.byKey(const Key('harness_live_console')), findsNothing);
+
+    // Dismiss Block 3 banner
+    final Finder closeInBlock3 = find.descendant(
+      of: find.byKey(const Key('wizard_feedback_block3')),
+      matching: find.byIcon(Icons.close),
+    );
+    await tester.tap(closeInBlock3);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wizard_feedback_block3')), findsNothing);
+
+    // Trigger runHarness validation error (empty site_id/title on 'empty' template)
+    await tester.ensureVisible(find.byKey(const Key('run_harness_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('run_harness_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('wizard_feedback_actions')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('wizard_feedback_actions')),
+        matching: find.textContaining('Sitio ID'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'ConfigurationView renders section feedback directly below Integrations and Creation cards',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final AuthService auth = AuthService(initialBaseUrl: '')
+      ..enterIsolatedDemoMode();
+    final AdminRepository repo = AdminRepository(
+      apiClient: AdminApiClient(),
+      authService: auth,
+    );
+    final ConfigurationViewModel vm = ConfigurationViewModel(repository: repo);
+    addTearDown(vm.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConfigurationView(viewModel: vm),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Tapping Guardar Token with empty/short token triggers error below Integrations card
+    await tester.ensureVisible(find.byKey(const Key('github_save_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('github_save_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('config_feedback_integrations')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('config_feedback_integrations')),
+        matching: find.textContaining('al menos 4 caracteres'),
+      ),
+      findsOneWidget,
+    );
+
+    // Creating a Creation connection triggers success below Creation card
+    await vm.createConnection(
+      const UpsertConnectionRequest(
+        name: 'Local Qwen',
+        role: ConnectionRole.creation,
+        provider: 'byok_openai_compatible',
+        endpointUrl: 'http://127.0.0.1:8081/v1',
+        apiKey: 'local-key',
+        modelName: 'qwen3.8-flash',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('config_feedback_creation')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('config_feedback_creation')),
+        matching: find.textContaining('Local Qwen'),
+      ),
+      findsOneWidget,
+    );
   });
 }

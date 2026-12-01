@@ -10,16 +10,27 @@ from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait
 RETRYABLE_HTTP_STATUS_CODES: frozenset[int] = frozenset({429, 502, 503, 504})
 
 
-def is_transient_httpx_exception(exc: BaseException) -> bool:
+def is_transient_httpx_exception(
+    exc: BaseException,
+    *,
+    retry_on_timeout: bool = True,
+) -> bool:
     """Return True only for transient network failures or 429/502/503/504 status errors."""
     if isinstance(
         exc,
         (
-            httpx.TimeoutException,
             httpx.ConnectError,
+            httpx.ConnectTimeout,
             httpx.ReadError,
             httpx.WriteError,
             httpx.RemoteProtocolError,
+        ),
+    ):
+        return True
+    if retry_on_timeout and isinstance(
+        exc,
+        (
+            httpx.TimeoutException,
             httpx.PoolTimeout,
         ),
     ):
@@ -35,6 +46,7 @@ async def execute_with_retry(
     max_attempts: int = 3,
     base_wait_seconds: float = 0.15,
     max_wait_seconds: float = 1.0,
+    retry_on_timeout: bool = True,
 ) -> httpx.Response:
     """Execute an async httpx request with up to max_attempts-1 retries on transient failures."""
     bounded_attempts = max(1, int(max_attempts))
@@ -45,7 +57,11 @@ async def execute_with_retry(
             min=base_wait_seconds,
             max=max_wait_seconds,
         ),
-        retry=retry_if_exception(is_transient_httpx_exception),
+        retry=retry_if_exception(
+            lambda exc: is_transient_httpx_exception(
+                exc, retry_on_timeout=retry_on_timeout
+            )
+        ),
         reraise=True,
     ):
         with attempt:

@@ -1,0 +1,390 @@
+"""Tests for Control Plane LLM streaming, no-retry on ReadTimeout, budget-based JSON repair & harness live telemetry."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+import pytest
+
+from app.core.config import Settings
+from app.core.exceptions import ProviderExecutionError
+from app.gateways.dual_gateway import DualInferenceGateway
+from app.gateways.generative_gateway import StreamProgressUpdate
+from app.schemas.api import HarnessExecuteRequest
+from app.schemas.blueprint import HarnessBudgetLimits, SiteBlueprint
+from app.schemas.common import (
+    DecisionProvider,
+    GenerativeProvider,
+    HarnessEventKind,
+    HarnessRunStatus,
+    InferencePlane,
+    StyleTheme,
+)
+from app.schemas.inference import GenerativeSynthesisRequest
+from app.services.guardrail_service import ControlPlaneStructuredHarness
+from app.services.harness_service import HarnessService
+from app.services.site_service import InMemorySiteRegistry, SiteService
+from app.services.telegram_service import TelegramNotifier
+
+
+class _MockStreamResponse:
+    def __init__(
+        self,
+        *,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        lines: list[str] | None = None,
+        body_bytes: bytes = b"",
+    ) -> None:
+        self.status_code = status_code
+        self.headers = headers or {"content-type": "text/event-stream"}
+        self._lines = lines or []
+        self._body_bytes = body_bytes
+        self.request = httpx.Request("POST", "https://local-llm.example/v1/chat/completions")
+
+    async def __aenter__(self) -> _MockStreamResponse:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
+
+    async def aread(self) -> bytes:
+        return self._body_bytes
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError(
+                f"HTTP {self.status_code}",
+                request=self.request,
+                response=httpx.Response(self.status_code, request=self.request, content=self._body_bytes),
+            )
+
+    async def aiter_lines(self) -> AsyncIterator[str]:
+        for line in self._lines:
+            yield line
+
+
+@pytest.mark.asyncio
+async def test_byok_openai_stream_reasoning_and_no_retry_on_read_timeout() -> None:
+    """BYOK streaming parses reasoning_content + content + usage and never retries ReadTimeout."""
+    sse_lines = [
+        'data: {"choices":[{"delta":{"reasoning_content":"Analizando estructura..."}}]}',
+        'data: {"choices":[{"delta":{"content":"{\\"ok\\": "}}]}',
+        'data: {"choices":[{"delta":{"content":"true}"}}],"usage":{"prompt_tokens":120,"completion_tokens":45}}',
+        "data: [DONE]",
+    ]
+    calls = 0
+
+    class _Client:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            nonlocal calls
+            calls += 1
+            payload = kwargs.get("json") or {}
+            messages = payload.get("messages") or []
+            if any("timeout" in str(m.get("content", "")) for m in messages):
+                raise httpx.ReadTimeout("slow local model")
+            return _MockStreamResponse(lines=sse_lines)
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _Client()  # type: ignore[assignment]
+
+    updates: list[StreamProgressUpdate] = []
+
+    async def _on_progress(u: StreamProgressUpdate) -> None:
+        updates.append(u)
+
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="qwen3.8-flash",
+            byok_api_key="test-key",
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        ),
+        on_stream_progress=_on_progress,
+    )
+
+    assert resp.output_text == '{"ok": true}'
+    assert resp.input_tokens == 120
+    assert resp.output_tokens == 45
+    phases = [u.phase for u in updates]
+    assert "waiting" in phases
+    assert "thinking" in phases
+    assert "generating" in phases
+    assert calls == 1
+
+    # ReadTimeout must fail after 1 attempt (not 3 retries)
+    calls = 0
+    with pytest.raises(ProviderExecutionError) as exc_info:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="trigger timeout",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name="qwen3.8-flash",
+                byok_api_key="test-key",
+                fallback_providers=[],
+                use_cache=False,
+            ),
+            on_stream_progress=_on_progress,
+        )
+    assert calls == 1
+    assert "ReadTimeout after 120s" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_byok_openai_stream_inline_think_tag_splitting() -> None:
+    """Inline <think>...</think> split across SSE chunks emits thinking phase and returns clean JSON."""
+    sse_lines = [
+        'data: {"choices":[{"delta":{"content":"<thi"}}]}',
+        'data: {"choices":[{"delta":{"content":"nk>paso 1 razonamiento</th"}}]}',
+        'data: {"choices":[{"delta":{"content":"ink>{\\"site\\": \\"ok\\"}"}}]}',
+        "data: [DONE]",
+    ]
+
+    class _Client:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(lines=sse_lines)
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _Client()  # type: ignore[assignment]
+
+    updates: list[StreamProgressUpdate] = []
+
+    async def _on_progress(u: StreamProgressUpdate) -> None:
+        updates.append(u)
+
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="qwen3-local",
+            byok_api_key="test-key",
+            fallback_providers=[],
+            use_cache=False,
+        ),
+        on_stream_progress=_on_progress,
+    )
+
+    assert resp.output_text == '{"site": "ok"}'
+    phases = [u.phase for u in updates]
+    assert "thinking" in phases
+    assert "generating" in phases
+
+
+@pytest.mark.asyncio
+async def test_ollama_stream_ndjson_progress_and_tokens() -> None:
+    """Ollama NDJSON streaming tracks thinking + response and reads eval_count on done."""
+    ndjson_lines = [
+        json.dumps({"thinking": "planificando...", "done": False}),
+        json.dumps({"response": '{"blocks": ', "done": False}),
+        json.dumps(
+            {
+                "response": "[]}",
+                "done": True,
+                "prompt_eval_count": 88,
+                "eval_count": 32,
+            }
+        ),
+    ]
+
+    class _Client:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(
+                headers={"content-type": "application/x-ndjson"},
+                lines=ndjson_lines,
+            )
+
+    settings = Settings(ollama_base_url="http://127.0.0.1:11434")
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _Client()  # type: ignore[assignment]
+
+    updates: list[StreamProgressUpdate] = []
+
+    async def _on_progress(u: StreamProgressUpdate) -> None:
+        updates.append(u)
+
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="ollama stream",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=GenerativeProvider.OLLAMA_LOCAL,
+            model_name="qwen3:8b",
+            response_mime_type="application/json",
+            fallback_providers=[],
+            use_cache=False,
+        ),
+        on_stream_progress=_on_progress,
+    )
+
+    assert resp.output_text == '{"blocks": []}'
+    assert resp.input_tokens == 88
+    assert resp.output_tokens == 32
+    assert any(u.phase == "thinking" for u in updates)
+    assert any(u.phase == "generating" for u in updates)
+
+
+@pytest.mark.asyncio
+async def test_invoke_json_with_repair_respects_remaining_budget_instead_of_20s_cutoff() -> None:
+    """JSON repair runs even after >20s call when budget permits, and skips when <15s remain."""
+
+    class _SlowThenFixedGateway:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def synthesize(
+            self,
+            request: GenerativeSynthesisRequest,
+            *,
+            on_stream_progress: Any = None,
+        ) -> Any:
+            from app.schemas.inference import GenerativeSynthesisResponse
+
+            self.calls += 1
+            if self.calls == 1:
+                return GenerativeSynthesisResponse(
+                    request_id="r1",
+                    plane=request.plane,
+                    provider_used=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                    model_used="local-qwen",
+                    output_text="not valid json {",
+                    input_tokens=100,
+                    output_tokens=50,
+                    latency_ms=48000.0,  # >20s legacy cutoff
+                    cached=False,
+                    cache_key_sha256="k1",
+                )
+            return GenerativeSynthesisResponse(
+                request_id="r2",
+                plane=request.plane,
+                provider_used=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_used="local-qwen",
+                output_text='{"repaired": true}',
+                input_tokens=40,
+                output_tokens=10,
+                latency_ms=1200.0,
+                cached=False,
+                cache_key_sha256="k2",
+            )
+
+    gw = _SlowThenFixedGateway()
+    repairs: list[tuple[int, str]] = []
+
+    async def _on_repair(attempt: int, err: str) -> None:
+        repairs.append((attempt, err))
+
+    req = GenerativeSynthesisRequest(
+        prompt="build",
+        plane=InferencePlane.CONTROL_PLANE,
+        provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        model_name="local-qwen",
+    )
+    parsed, _ = await ControlPlaneStructuredHarness.invoke_json_with_repair(
+        gw,  # type: ignore[arg-type]
+        req,
+        max_repair_attempts=1,
+        on_repair_attempt=_on_repair,
+        remaining_budget_seconds=200.0,
+    )
+    assert parsed == {"repaired": True}
+    assert len(repairs) == 1
+
+    # Now with insufficient budget (<15s remaining after call)
+    gw_tight = _SlowThenFixedGateway()
+    with pytest.raises(ProviderExecutionError) as exc_info:
+        await ControlPlaneStructuredHarness.invoke_json_with_repair(
+            gw_tight,  # type: ignore[arg-type]
+            req,
+            max_repair_attempts=1,
+            remaining_budget_seconds=50.0,  # 50 - 48 = 2s < 15s
+        )
+    assert gw_tight.calls == 1
+    assert "remaining in budget" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -> None:
+    """HarnessService emits non-persisted live_stream heartbeat events and enriched summaries."""
+    sse_lines = [
+        'data: {"choices":[{"delta":{"reasoning_content":"Pensando diseño..."}}]}',
+        'data: {"choices":[{"delta":{"content":"{\\"site_description\\":\\"Demo\\",\\"hero_headline_es\\":\\"Hola\\",\\"hero_headline_en\\":\\"Hi\\",\\"hero_subtitle_es\\":\\"Sub\\",\\"hero_subtitle_en\\":\\"Sub\\",\\"design_direction\\":\\"bento\\",\\"key_facts\\":[\\"F1\\"],\\"i18n\\":{\\"es\\":{\\"site_title\\":\\"Demo\\",\\"hero_headline\\":\\"Hola\\",\\"hero_subtitle\\":\\"Sub\\",\\"meta_description\\":\\"Demo\\"},\\"en\\":{\\"site_title\\":\\"Demo\\",\\"hero_headline\\":\\"Hi\\",\\"hero_subtitle\\":\\"Sub\\",\\"meta_description\\":\\"Demo\\"}},\\"blocks\\":[{\\"block_id\\":\\"hero\\",\\"kind\\":\\"free_html\\",\\"source_section_id\\":null,\\"html_i18n\\":{\\"es\\":\\"<section>Hola</section>\\",\\"en\\":\\"<section>Hi</section>\\"},\\"scoped_css\\":\\"\\"}]}"}}],"usage":{"prompt_tokens":100,"completion_tokens":80}}',
+        "data: [DONE]",
+    ]
+
+    class _StreamingClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(lines=sse_lines)
+
+    settings = Settings(
+        creation_default_provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        creation_default_model="qwen3-local",
+        byok_api_key="local-key",
+        byok_openai_base_url="http://127.0.0.1:8081/v1/chat/completions",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+        rag_default_model="qwen3-local",
+    )
+    registry = InMemorySiteRegistry()
+    gateway = DualInferenceGateway(settings)
+    gateway.generative_gateway._http_client = _StreamingClient()  # type: ignore[assignment]
+    site_service = SiteService(
+        settings=settings,
+        registry=registry,
+        gateway=gateway,
+        telegram=TelegramNotifier(settings),
+    )
+    harness = HarnessService(
+        settings=settings,
+        gateway=gateway,
+        site_service=site_service,
+        heartbeat_interval_seconds=15.0,
+    )
+
+    now = datetime.now(UTC)
+    bp = SiteBlueprint(
+        blueprint_id="bp-stream-1",
+        site_id="stream-demo",
+        subdomain="stream-demo",
+        site_title="Stream Demo",
+        general_instructions="Web de prueba con streaming.",
+        recommended_theme=StyleTheme.BENTO,
+        harness_limits=HarnessBudgetLimits(max_steps=12, max_duration_seconds=300),
+        created_at=now,
+        updated_at=now,
+    )
+
+    events: list[dict[str, Any]] = []
+    async for frame in harness.execute_stream(HarnessExecuteRequest(blueprint=bp)):
+        for line in frame.splitlines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+
+    live_hbs = [
+        e
+        for e in events
+        if e.get("kind") == HarnessEventKind.HEARTBEAT.value
+        and e.get("details", {}).get("live_stream") is True
+    ]
+    assert len(live_hbs) >= 2
+    assert any(e["details"].get("phase") == "thinking" for e in live_hbs)
+    assert any(e["details"].get("phase") == "generating" for e in live_hbs)
+
+    completed = [e for e in events if e.get("kind") == HarnessEventKind.RUN_COMPLETED.value]
+    assert len(completed) == 1
+    assert "publicado en versión v1 en " in completed[0]["message"]
+
+    # Heartbeats must NOT be persisted in run.events
+    run_id = completed[0]["run_id"]
+    run_record = registry.runs[run_id]
+    assert run_record.status == HarnessRunStatus.COMPLETED
+    assert all(ev.kind != HarnessEventKind.HEARTBEAT for ev in run_record.events)

@@ -130,24 +130,16 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   const SizedBox(height: 16),
                   _buildReadinessOverview(r),
                   const SizedBox(height: 16),
-                  if (vm.errorMessage != null) ...<Widget>[
-                    AdminStatusBanner(
-                      key: const Key('config_error_banner'),
-                      message: vm.errorMessage!,
-                      color: AdminColors.danger,
-                      icon: Icons.error_outline,
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.header,
+                    key: Key(
+                      vm.feedbackFor(ConfigFeedbackSection.header)?.severity ==
+                              FeedbackSeverity.error
+                          ? 'config_error_banner'
+                          : 'config_status_banner',
                     ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (vm.statusBanner != null) ...<Widget>[
-                    AdminStatusBanner(
-                      key: const Key('config_status_banner'),
-                      message: vm.statusBanner!,
-                      color: AdminColors.accent,
-                      icon: Icons.check_circle_outline,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
+                  ),
                   _buildRoleConnectionsCard(
                     key: const Key('config_role_card_creation'),
                     vm: vm,
@@ -157,6 +149,12 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                         'Planificación (/plan), construcción (/build) y redacción inicial. Totalmente aislada de la cuota de visitantes.',
                     icon: Icons.architecture_outlined,
                     addButtonKey: const Key('add_connection_creation'),
+                  ),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.creation,
+                    key: const Key('config_feedback_creation'),
+                    topSpacing: 10,
                   ),
                   const SizedBox(height: 16),
                   _buildRoleConnectionsCard(
@@ -169,6 +167,12 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     icon: Icons.public_outlined,
                     addButtonKey: const Key('add_connection_web'),
                   ),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.web,
+                    key: const Key('config_feedback_web'),
+                    topSpacing: 10,
+                  ),
                   const SizedBox(height: 16),
                   _buildRoleConnectionsCard(
                     key: const Key('config_role_card_decision'),
@@ -180,14 +184,46 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     icon: Icons.speed_outlined,
                     addButtonKey: const Key('add_connection_decision'),
                   ),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.decision,
+                    key: const Key('config_feedback_decision'),
+                    topSpacing: 10,
+                  ),
                   const SizedBox(height: 16),
                   _buildOptionalIntegrationsCard(vm),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.integrations,
+                    key: const Key('config_feedback_integrations'),
+                    topSpacing: 10,
+                  ),
                 ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSectionFeedback(
+    ConfigurationViewModel vm,
+    ConfigFeedbackSection section, {
+    required Key key,
+    double topSpacing = 0,
+  }) {
+    final BlockFeedback? fb = vm.feedbackFor(section);
+    if (fb == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: topSpacing, bottom: topSpacing == 0 ? 12 : 0),
+      child: ContextualFeedbackBanner(
+        key: key,
+        feedback: fb,
+        onDismiss: () => vm.clearSectionFeedback(section),
+      ),
     );
   }
 
@@ -818,6 +854,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     final EndpointProbeResponse? resp =
         await widget.viewModel.probeConnection(
       provider: _provider,
+      role: widget.role,
       connectionId: widget.existing?.connectionId,
       endpointUrl: _needsUrl ? _endpointController.text : null,
       apiKeyOverride: _apiKeyController.text,

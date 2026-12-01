@@ -139,6 +139,9 @@ class Settings(BaseSettings):
     markdown_new_base_url: str = Field(default="https://markdown.new")
 
     request_timeout_seconds: float = Field(default=50.0, ge=1.0, le=300.0)
+    control_plane_stream_inactivity_timeout_seconds: float = Field(
+        default=120.0, ge=5.0, le=600.0
+    )
 
     @property
     def is_production_runtime(self) -> bool:

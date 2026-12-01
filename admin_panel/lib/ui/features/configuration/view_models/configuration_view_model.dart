@@ -2,6 +2,16 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
+import '../../../core/widgets/admin_widgets.dart';
+
+/// Feedback sections inside ConfigurationView.
+enum ConfigFeedbackSection {
+  header,
+  creation,
+  web,
+  decision,
+  integrations,
+}
 
 /// Supported provider options strictly scoped per inference section.
 class RoleProviderOption {
@@ -36,6 +46,58 @@ class ConfigurationViewModel extends ChangeNotifier {
   String? errorMessage;
   String? statusBanner;
   int lastPurgedExpiredCount = 0;
+
+  final Map<ConfigFeedbackSection, BlockFeedback> _sectionFeedback =
+      <ConfigFeedbackSection, BlockFeedback>{};
+
+  BlockFeedback? feedbackFor(ConfigFeedbackSection section) =>
+      _sectionFeedback[section];
+
+  static ConfigFeedbackSection sectionForRole(ConnectionRole role) {
+    return switch (role) {
+      ConnectionRole.creation => ConfigFeedbackSection.creation,
+      ConnectionRole.web => ConfigFeedbackSection.web,
+      ConnectionRole.decision => ConfigFeedbackSection.decision,
+    };
+  }
+
+  void clearSectionFeedback(ConfigFeedbackSection section) {
+    final BlockFeedback? removed = _sectionFeedback.remove(section);
+    if (removed != null) {
+      if (removed.severity == FeedbackSeverity.error &&
+          errorMessage == removed.message) {
+        errorMessage = null;
+      } else if (removed.severity != FeedbackSeverity.error &&
+          statusBanner == removed.message) {
+        statusBanner = null;
+      }
+      notifyListeners();
+    }
+  }
+
+  void _setFeedback(
+    ConfigFeedbackSection section,
+    String message,
+    FeedbackSeverity severity,
+  ) {
+    _sectionFeedback[section] = BlockFeedback(
+      message: message,
+      severity: severity,
+    );
+    if (severity == FeedbackSeverity.error) {
+      errorMessage = message;
+      statusBanner = null;
+    } else {
+      statusBanner = message;
+      errorMessage = null;
+    }
+  }
+
+  void _clearFeedback(ConfigFeedbackSection section) {
+    _sectionFeedback.remove(section);
+    errorMessage = null;
+    statusBanner = null;
+  }
 
   List<InferenceConnectionItem> connections = <InferenceConnectionItem>[];
   List<SecretStatusItem> secrets = <SecretStatusItem>[];
@@ -166,17 +228,24 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   Future<void> loadSettings() async {
     isLoading = true;
-    errorMessage = null;
+    _clearFeedback(ConfigFeedbackSection.header);
     notifyListeners();
     try {
       final AdminSettingsResponse resp = await _repository.getAdminSettings();
       _applyResponse(resp);
       if (resp.purgedExpiredKeys.isNotEmpty) {
-        statusBanner =
-            'Se purgaron ${resp.purgedExpiredKeys.length} credenciales caducadas de la bóveda.';
+        _setFeedback(
+          ConfigFeedbackSection.header,
+          'Se purgaron ${resp.purgedExpiredKeys.length} credenciales caducadas de la bóveda.',
+          FeedbackSeverity.warning,
+        );
       }
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(
+        ConfigFeedbackSection.header,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
     } finally {
       isLoading = false;
       notifyListeners();
@@ -184,19 +253,22 @@ class ConfigurationViewModel extends ChangeNotifier {
   }
 
   Future<bool> createConnection(UpsertConnectionRequest request) async {
+    final ConfigFeedbackSection target = sectionForRole(request.role);
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(target);
     notifyListeners();
     try {
       final AdminSettingsResponse resp =
           await _repository.createConnection(request);
       _applyResponse(resp);
-      statusBanner =
-          'Conexión "${request.name.trim()}" cifrada (AES-256-GCM) en ${AdminRepository.roleDisplayName(request.role)}.';
+      _setFeedback(
+        target,
+        'Conexión "${request.name.trim()}" cifrada (AES-256-GCM) en ${AdminRepository.roleDisplayName(request.role)}.',
+        FeedbackSeverity.success,
+      );
       return true;
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(target, e.toString(), FeedbackSeverity.error);
       return false;
     } finally {
       isLoading = false;
@@ -208,19 +280,22 @@ class ConfigurationViewModel extends ChangeNotifier {
     String connectionId,
     UpsertConnectionRequest request,
   ) async {
+    final ConfigFeedbackSection target = sectionForRole(request.role);
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(target);
     notifyListeners();
     try {
       final AdminSettingsResponse resp =
           await _repository.updateConnection(connectionId, request);
       _applyResponse(resp);
-      statusBanner =
-          'Conexión "${request.name.trim()}" actualizada y cifrada.';
+      _setFeedback(
+        target,
+        'Conexión "${request.name.trim()}" actualizada y cifrada.',
+        FeedbackSeverity.success,
+      );
       return true;
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(target, e.toString(), FeedbackSeverity.error);
       return false;
     } finally {
       isLoading = false;
@@ -229,18 +304,21 @@ class ConfigurationViewModel extends ChangeNotifier {
   }
 
   Future<void> deleteConnection(InferenceConnectionItem conn) async {
+    final ConfigFeedbackSection target = sectionForRole(conn.role);
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(target);
     notifyListeners();
     try {
       final AdminSettingsResponse resp =
           await _repository.deleteConnection(conn.connectionId);
       _applyResponse(resp);
-      statusBanner =
-          'Conexión "${conn.name}" eliminada permanentemente de la bóveda.';
+      _setFeedback(
+        target,
+        'Conexión "${conn.name}" eliminada permanentemente de la bóveda.',
+        FeedbackSeverity.success,
+      );
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(target, e.toString(), FeedbackSeverity.error);
     } finally {
       isLoading = false;
       notifyListeners();
@@ -249,6 +327,7 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   Future<EndpointProbeResponse?> probeConnection({
     required String provider,
+    ConnectionRole? role,
     String? connectionId,
     String? endpointUrl,
     String? apiKeyOverride,
@@ -257,6 +336,8 @@ class ConfigurationViewModel extends ChangeNotifier {
     ReasoningEffort? reasoningEffort,
     String? testPrompt,
   }) async {
+    final ConfigFeedbackSection target =
+        role != null ? sectionForRole(role) : ConfigFeedbackSection.header;
     isProbing = true;
     notifyListeners();
     try {
@@ -280,7 +361,7 @@ class ConfigurationViewModel extends ChangeNotifier {
         ),
       );
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(target, e.toString(), FeedbackSeverity.error);
       return null;
     } finally {
       isProbing = false;
@@ -295,14 +376,16 @@ class ConfigurationViewModel extends ChangeNotifier {
   }) async {
     final String trimmed = rawSecretValue.trim();
     if (trimmed.length < 4) {
-      errorMessage =
-          'El valor introducido debe tener al menos 4 caracteres.';
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        'El valor introducido debe tener al menos 4 caracteres.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return false;
     }
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(ConfigFeedbackSection.integrations);
     notifyListeners();
     try {
       final AdminSettingsResponse resp = await _repository.upsertSecret(
@@ -314,11 +397,18 @@ class ConfigurationViewModel extends ChangeNotifier {
         ),
       );
       _applyResponse(resp);
-      statusBanner =
-          'Credencial ${secretKey.value} cifrada con AES-256-GCM en Firestore.';
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        'Credencial ${secretKey.value} cifrada con AES-256-GCM en Firestore.',
+        FeedbackSeverity.success,
+      );
       return true;
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
       return false;
     } finally {
       isLoading = false;
@@ -328,17 +418,23 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   Future<void> deleteSecret(SecretProviderKey secretKey) async {
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(ConfigFeedbackSection.integrations);
     notifyListeners();
     try {
       final AdminSettingsResponse resp =
           await _repository.deleteSecret(secretKey);
       _applyResponse(resp);
-      statusBanner =
-          'Credencial ${secretKey.value} eliminada de la bóveda.';
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        'Credencial ${secretKey.value} eliminada de la bóveda.',
+        FeedbackSeverity.success,
+      );
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
     } finally {
       isLoading = false;
       notifyListeners();
@@ -353,14 +449,16 @@ class ConfigurationViewModel extends ChangeNotifier {
     final String cleanToken = botToken.trim();
     final String cleanChat = chatId.trim();
     if (cleanToken.isEmpty && cleanChat.isEmpty) {
-      errorMessage =
-          'Introduce el Bot Token y/o el Chat ID de Telegram antes de guardar.';
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        'Introduce el Bot Token y/o el Chat ID de Telegram antes de guardar.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
       return false;
     }
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(ConfigFeedbackSection.integrations);
     notifyListeners();
     try {
       final AdminSettingsResponse resp = await _repository.upsertTelegram(
@@ -371,11 +469,18 @@ class ConfigurationViewModel extends ChangeNotifier {
         ),
       );
       _applyResponse(resp);
-      statusBanner =
-          'Integración de Telegram guardada y cifrada con AES-256-GCM.';
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        'Integración de Telegram guardada y cifrada con AES-256-GCM.',
+        FeedbackSeverity.success,
+      );
       return true;
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
       return false;
     } finally {
       isLoading = false;
@@ -385,15 +490,22 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   Future<void> deleteTelegram() async {
     isLoading = true;
-    errorMessage = null;
-    statusBanner = null;
+    _clearFeedback(ConfigFeedbackSection.integrations);
     notifyListeners();
     try {
       final AdminSettingsResponse resp = await _repository.deleteTelegram();
       _applyResponse(resp);
-      statusBanner = 'Integración de Telegram eliminada permanentemente.';
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        'Integración de Telegram eliminada permanentemente.',
+        FeedbackSeverity.success,
+      );
     } catch (e) {
-      errorMessage = e.toString();
+      _setFeedback(
+        ConfigFeedbackSection.integrations,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
     } finally {
       isLoading = false;
       notifyListeners();

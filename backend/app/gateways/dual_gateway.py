@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError, RateLimitExceededError
 from app.gateways.decision_gateway import DecisionGateway, compute_global_decision_score
-from app.gateways.generative_gateway import GenerativeGateway
+from app.gateways.generative_gateway import GenerativeGateway, StreamProgressCallback
 from app.schemas.api import ProviderHealthStatus, QuotaPlaneSnapshot
 from app.schemas.common import DecisionProvider, GenerativeProvider, InferencePlane
 from app.schemas.inference import (
@@ -387,7 +387,10 @@ class DualInferenceGateway:
         )
 
     async def synthesize(
-        self, request: GenerativeSynthesisRequest
+        self,
+        request: GenerativeSynthesisRequest,
+        *,
+        on_stream_progress: StreamProgressCallback | None = None,
     ) -> GenerativeSynthesisResponse:
         """Execute System 2 generative synthesis with strict plane isolation & circuit breaker."""
         quota = self._quotas[request.plane]
@@ -490,6 +493,7 @@ class DualInferenceGateway:
                     provider,
                     model_name,
                     connection=(conn if idx == 0 else None),
+                    on_stream_progress=on_stream_progress,
                 )
                 self._record_success(circuit_key)
                 latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
