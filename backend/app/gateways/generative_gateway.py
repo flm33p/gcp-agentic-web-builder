@@ -148,6 +148,61 @@ def _strip_inline_think_blocks(raw_text: str) -> str:
     return stripped if stripped else raw_text.strip()
 
 
+def _build_empty_output_error(
+    *,
+    provider: GenerativeProvider,
+    model_name: str,
+    finish_reason: str | None,
+    thinking_tokens: int,
+    completion_tokens: int,
+    max_output_tokens: int,
+    streaming: bool,
+    thinking_preview: str = "",
+) -> ProviderExecutionError:
+    """Log server-side reasoning diagnostics and return an actionable ProviderExecutionError."""
+    reason_label = finish_reason or "unknown"
+    logger.warning(
+        "Empty visible output from %s (%s) streaming=%s finish_reason=%s thinking_tok=%s completion_tok=%s max_tokens=%s preview=%r",
+        provider.value,
+        model_name,
+        streaming,
+        reason_label,
+        thinking_tokens,
+        completion_tokens,
+        max_output_tokens,
+        thinking_preview[:200],
+    )
+    prefix = (
+        "BYOK"
+        if provider == GenerativeProvider.BYOK_OPENAI_COMPATIBLE
+        else provider.value
+    )
+    if reason_label == "length" and thinking_tokens > 0:
+        msg = (
+            f"{prefix} ({model_name}) agotó max_tokens={max_output_tokens} durante el razonamiento "
+            f"(finish_reason=length, ~{thinking_tokens} tok thinking, 0 tok salida visible). "
+            "Reduce el presupuesto de razonamiento en el servidor o desactiva thinking."
+        )
+    else:
+        mode_tag = " en streaming" if streaming else ""
+        msg = (
+            f"{prefix} ({model_name}) devolvió salida visible vacía{mode_tag} "
+            f"(finish_reason={reason_label}, thinking_tok~={thinking_tokens}, "
+            f"completion_tok={completion_tokens}, max_tokens={max_output_tokens})."
+        )
+    return ProviderExecutionError(
+        msg,
+        details={
+            "provider": provider.value,
+            "model": model_name,
+            "finish_reason": reason_label,
+            "thinking_tokens": thinking_tokens,
+            "completion_tokens": completion_tokens,
+            "max_output_tokens": max_output_tokens,
+        },
+    )
+
+
 class _InlineThinkSplitter:
     """Routes streaming content chunks into thinking vs visible output across <think> boundaries."""
 
@@ -969,6 +1024,7 @@ class GenerativeGateway:
             text_parts: list[str] = []
             input_tokens = 0
             output_tokens = 0
+            finish_reason: str | None = None
             while True:
                 try:
                     chunk = await asyncio.wait_for(anext(aiter), timeout=inactivity_timeout)
@@ -986,6 +1042,9 @@ class GenerativeGateway:
                 chunk_handled_parts = False
                 candidates = getattr(chunk, "candidates", None) or []
                 if candidates:
+                    cand_reason = getattr(candidates[0], "finish_reason", None)
+                    if cand_reason is not None:
+                        finish_reason = str(cand_reason).lower()
                     content = getattr(candidates[0], "content", None)
                     parts = getattr(content, "parts", None) or []
                     for part in parts:
@@ -1009,6 +1068,19 @@ class GenerativeGateway:
                         await tracker.record_output(raw_text)
 
             joined = "".join(text_parts).strip()
+            if not joined:
+                thinking_tok = tracker._estimate_tokens(
+                    tracker.thinking_chars, tracker.thinking_chunks
+                )
+                raise _build_empty_output_error(
+                    provider=provider,
+                    model_name=model_name,
+                    finish_reason=finish_reason,
+                    thinking_tokens=thinking_tok,
+                    completion_tokens=output_tokens,
+                    max_output_tokens=int(getattr(config, "max_output_tokens", 0) or 0),
+                    streaming=True,
+                )
             if not output_tokens and joined:
                 output_tokens = tracker._estimate_tokens(
                     tracker.output_chars, tracker.output_chunks
@@ -1017,6 +1089,8 @@ class GenerativeGateway:
 
         try:
             return await _consume(contents_payload)
+        except ProviderExecutionError:
+            raise
         except Exception as exc:
             if multimodal_images:
                 logger.warning(
@@ -1529,15 +1603,38 @@ class GenerativeGateway:
                 "BYOK completion returned empty choices.",
                 details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
             )
-        text = _strip_inline_think_blocks(
-            str(choices[0].get("message", {}).get("content", ""))
-        )
+        choice_msg = choices[0].get("message") or {}
+        raw_content = str(choice_msg.get("content") or "")
+        text = _strip_inline_think_blocks(raw_content)
         usage = data.get("usage") or {}
-        return (
-            text,
-            int(usage.get("prompt_tokens", 0) or 0),
-            int(usage.get("completion_tokens", 0) or 0),
-        )
+        in_tok = int(usage.get("prompt_tokens", 0) or 0)
+        out_tok = int(usage.get("completion_tokens", 0) or 0)
+        if not text:
+            reasoning_raw = str(
+                choice_msg.get("reasoning_content") or choice_msg.get("reasoning") or ""
+            )
+            details_usage = usage.get("completion_tokens_details") or {}
+            reasoning_tok = int(
+                (details_usage.get("reasoning_tokens") if isinstance(details_usage, dict) else 0)
+                or (len(reasoning_raw) // 4 if reasoning_raw else 0)
+            )
+            if not reasoning_tok and "<think>" in raw_content.lower():
+                reasoning_tok = max(1, len(raw_content) // 4)
+            raise _build_empty_output_error(
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name=model_name,
+                finish_reason=(
+                    str(choices[0].get("finish_reason"))
+                    if choices[0].get("finish_reason") is not None
+                    else None
+                ),
+                thinking_tokens=reasoning_tok,
+                completion_tokens=out_tok,
+                max_output_tokens=max_output_tokens,
+                streaming=False,
+                thinking_preview=reasoning_raw or raw_content,
+            )
+        return text, in_tok, out_tok
 
     async def _synthesize_byok_openai_stream(
         self,
@@ -1579,6 +1676,10 @@ class GenerativeGateway:
             splitter = _InlineThinkSplitter(tracker)
             input_tokens = 0
             output_tokens = 0
+            reasoning_tokens_usage = 0
+            finish_reason: str | None = None
+            thinking_preview_parts: list[str] = []
+            thinking_preview_len = 0
             async for raw_line in resp.aiter_lines():
                 line = raw_line.strip()
                 if not line or line.startswith(":"):
@@ -1604,9 +1705,17 @@ class GenerativeGateway:
                         input_tokens = p_tok
                     if c_tok:
                         output_tokens = c_tok
+                    comp_details = usage.get("completion_tokens_details")
+                    if isinstance(comp_details, dict):
+                        r_tok = int(comp_details.get("reasoning_tokens", 0) or 0)
+                        if r_tok:
+                            reasoning_tokens_usage = r_tok
                 choices = chunk.get("choices") or []
                 if not choices or not isinstance(choices[0], dict):
                     continue
+                cand_reason = choices[0].get("finish_reason")
+                if cand_reason is not None:
+                    finish_reason = str(cand_reason)
                 delta = choices[0].get("delta")
                 if not isinstance(delta, dict):
                     msg = choices[0].get("message")
@@ -1615,16 +1724,33 @@ class GenerativeGateway:
                     delta.get("reasoning_content") or delta.get("reasoning") or ""
                 )
                 if reasoning_chunk:
+                    if thinking_preview_len < 200:
+                        snippet = reasoning_chunk[: 200 - thinking_preview_len]
+                        thinking_preview_parts.append(snippet)
+                        thinking_preview_len += len(snippet)
                     await tracker.record_thinking(reasoning_chunk)
                 content_chunk = delta.get("content")
                 if isinstance(content_chunk, str) and content_chunk:
+                    if thinking_preview_len < 200 and splitter._in_think:
+                        snippet = content_chunk[: 200 - thinking_preview_len]
+                        thinking_preview_parts.append(snippet)
+                        thinking_preview_len += len(snippet)
                     await splitter.feed(content_chunk)
 
             final_text = _strip_inline_think_blocks(await splitter.finish())
             if not final_text:
-                raise ProviderExecutionError(
-                    "BYOK streaming completion returned empty output.",
-                    details={"provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value},
+                thinking_tok = reasoning_tokens_usage or tracker._estimate_tokens(
+                    tracker.thinking_chars, tracker.thinking_chunks
+                )
+                raise _build_empty_output_error(
+                    provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                    model_name=model_name,
+                    finish_reason=finish_reason,
+                    thinking_tokens=thinking_tok,
+                    completion_tokens=output_tokens,
+                    max_output_tokens=int(payload.get("max_tokens", 0) or 0),
+                    streaming=True,
+                    thinking_preview="".join(thinking_preview_parts),
                 )
             if not output_tokens:
                 output_tokens = tracker._estimate_tokens(

@@ -322,7 +322,13 @@ async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -
     ]
 
     class _StreamingClient:
+        def __init__(self) -> None:
+            self.max_tokens_seen: list[int] = []
+
         def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            payload = kwargs.get("json") or {}
+            if "max_tokens" in payload:
+                self.max_tokens_seen.append(int(payload["max_tokens"]))
             return _MockStreamResponse(lines=sse_lines)
 
     settings = Settings(
@@ -336,7 +342,8 @@ async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -
     )
     registry = InMemorySiteRegistry()
     gateway = DualInferenceGateway(settings)
-    gateway.generative_gateway._http_client = _StreamingClient()  # type: ignore[assignment]
+    streaming_client = _StreamingClient()
+    gateway.generative_gateway._http_client = streaming_client  # type: ignore[assignment]
     site_service = SiteService(
         settings=settings,
         registry=registry,
@@ -388,3 +395,46 @@ async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -
     run_record = registry.runs[run_id]
     assert run_record.status == HarnessRunStatus.COMPLETED
     assert all(ev.kind != HarnessEventKind.HEARTBEAT for ev in run_record.events)
+    assert 32768 in streaming_client.max_tokens_seen
+
+
+@pytest.mark.asyncio
+async def test_byok_openai_stream_empty_output_reports_thinking_length_diagnostic() -> None:
+    """When reasoning exhausts max_tokens with finish_reason=length and 0 visible content, error reports exact diagnostics."""
+    sse_lines = [
+        'data: {"choices":[{"delta":{"reasoning_content":"Pensando en detalle sobre el layout... "}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":3085,"completion_tokens":32768,"completion_tokens_details":{"reasoning_tokens":32768}}}',
+        "data: [DONE]",
+    ]
+
+    class _Client:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(lines=sse_lines)
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _Client()  # type: ignore[assignment]
+
+    async def _noop_progress(_u: StreamProgressUpdate) -> None:
+        return None
+
+    with pytest.raises(ProviderExecutionError) as exc_info:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="design layout",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name="qwen3.8-flash-next-iq3_xxs",
+                byok_api_key="test-key",
+                max_output_tokens=32768,
+                fallback_providers=[],
+                use_cache=False,
+            ),
+            on_stream_progress=_noop_progress,
+        )
+
+    msg = str(exc_info.value)
+    assert "finish_reason=length" in msg
+    assert "max_tokens=32768" in msg
+    assert "32768 tok thinking" in msg
+    assert "0 tok salida visible" in msg
