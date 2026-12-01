@@ -913,11 +913,12 @@ class AdminApiClient {
   /// GET /api/v1/sites/{site_id}/spec — Fetch published immutable SiteSpec.
   Future<SiteSpec> getPublishedSiteSpec({
     required String baseUrl,
+    String? googleIdToken,
     required String siteId,
   }) async {
     final http.Response response = await _httpClient.get(
       Uri.parse('$baseUrl/api/v1/sites/${Uri.encodeComponent(siteId)}/spec'),
-      headers: _buildHeaders(),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
     );
     if (response.statusCode != 200) {
       _throwHttpError(response);
@@ -949,11 +950,12 @@ class AdminApiClient {
   /// POST /api/v1/gateways/decision — Test System 1 decision model gateway.
   Future<DecisionEvaluationResponse> testDecisionGateway({
     required String baseUrl,
+    String? googleIdToken,
     required DecisionEvaluationRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/gateways/decision'),
-      headers: _buildHeaders(jsonBody: true),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
@@ -965,11 +967,12 @@ class AdminApiClient {
   /// POST /api/v1/gateways/generative — Test System 2 generative synthesis gateway.
   Future<GenerativeSynthesisResponse> testGenerativeGateway({
     required String baseUrl,
+    String? googleIdToken,
     required GenerativeSynthesisRequest request,
   }) async {
     final http.Response response = await _httpClient.post(
       Uri.parse('$baseUrl/api/v1/gateways/generative'),
-      headers: _buildHeaders(jsonBody: true),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
       body: jsonEncode(request.toJson()),
     );
     if (response.statusCode != 200) {
