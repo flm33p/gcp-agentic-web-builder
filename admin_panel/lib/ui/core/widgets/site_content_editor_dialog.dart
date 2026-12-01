@@ -59,6 +59,8 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
       <EditableHtmlTextSegment>[];
   final Map<int, TextEditingController> _segmentCtrls =
       <int, TextEditingController>{};
+  String _textModeBaseHtml = '';
+  int _lastModeTabIndex = 0;
 
   bool _saving = false;
   String? _errorMessage;
@@ -68,8 +70,15 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
     super.initState();
     _modeTabController = TabController(length: 2, vsync: this);
     _modeTabController.addListener(() {
-      if (!_modeTabController.indexIsChanging && _modeTabController.index == 0) {
-        _refreshSegmentsFromActiveBlock();
+      if (_modeTabController.indexIsChanging) {
+        return;
+      }
+      if (_modeTabController.index == _lastModeTabIndex) {
+        return;
+      }
+      _lastModeTabIndex = _modeTabController.index;
+      if (_modeTabController.index == 0 && mounted) {
+        setState(_refreshSegmentsFromActiveBlock);
       }
     });
 
@@ -157,15 +166,18 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
     _disposeSegmentControllers();
     if (_blocks.isEmpty) {
       _textSegments = <EditableHtmlTextSegment>[];
+      _textModeBaseHtml = '';
       return;
     }
     final PageBlockSpec blk = _blocks[_selectedBlockIndex];
     if (blk.kind != PageBlockKind.freeHtml) {
       _textSegments = <EditableHtmlTextSegment>[];
+      _textModeBaseHtml = '';
       return;
     }
+    _textModeBaseHtml = _htmlCodeCtrl.text;
     final List<EditableHtmlTextSegment> parsed =
-        extractEditableHtmlTextSegments(_htmlCodeCtrl.text);
+        extractEditableHtmlTextSegments(_textModeBaseHtml);
     _textSegments = parsed;
     for (final EditableHtmlTextSegment seg in parsed) {
       _segmentCtrls[seg.index] = TextEditingController(text: seg.text);
@@ -203,8 +215,10 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
           in _segmentCtrls.entries)
         entry.key: entry.key == index ? value : entry.value.text,
     };
+    final String baseHtml =
+        _textModeBaseHtml.isNotEmpty ? _textModeBaseHtml : _htmlCodeCtrl.text;
     final String rewritten = applyEditableHtmlTextSegments(
-      _htmlCodeCtrl.text,
+      baseHtml,
       updates,
     );
     _htmlCodeCtrl.text = rewritten;

@@ -1339,19 +1339,29 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ),
             OutlinedButton.icon(
               key: const Key('edit_site_content_button'),
-              onPressed: vm.isRunningHarness
+              onPressed: vm.isRunningHarness || vm.isLoadingPublishedSpec
                   ? null
                   : () async {
                       final SiteSpec? spec =
                           await vm.fetchCurrentPublishedSpec();
                       if (spec == null || !mounted) return;
-                      await showSiteContentEditorDialog(
+                      final UpdateSiteContentResponse? saved =
+                          await showSiteContentEditorDialog(
                         context,
                         spec: spec,
                         onSave: vm.updatePublishedSiteContent,
                       );
+                      if (saved != null) {
+                        widget.onSitePublished?.call();
+                      }
                     },
-              icon: const Icon(Icons.edit_note, size: 18),
+              icon: vm.isLoadingPublishedSpec
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.edit_note, size: 18),
               label: const Text('Editar Contenido / Código'),
             ),
             OutlinedButton.icon(

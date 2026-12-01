@@ -633,7 +633,11 @@ export function createAdminServerHandler(options = {}) {
         const respHeaders = { ...SECURITY_HEADERS };
         upstreamResp.headers.forEach((value, key) => {
           const lower = key.toLowerCase();
-          if (lower !== "transfer-encoding" && lower !== "connection") {
+          if (
+            lower !== "transfer-encoding" &&
+            lower !== "connection" &&
+            lower !== "cache-control"
+          ) {
             respHeaders[key] = value;
           }
         });
@@ -662,6 +666,7 @@ export function createAdminServerHandler(options = {}) {
           sseStream.pipe(res);
           return;
         }
+        respHeaders["Cache-Control"] = "no-store";
         const buf = Buffer.from(await upstreamResp.arrayBuffer());
         res.writeHead(upstreamResp.status, respHeaders);
         res.end(buf);

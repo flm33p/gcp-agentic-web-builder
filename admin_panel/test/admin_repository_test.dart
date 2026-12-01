@@ -71,6 +71,14 @@ void main() {
         }
 
         if (request.url.path == '/health') {
+          expect(
+            request.headers['Authorization'],
+            equals('Bearer $sampleJwt'),
+          );
+          expect(
+            request.headers['X-Admin-Id-Token'],
+            equals(sampleJwt),
+          );
           return http.Response(
             jsonEncode(<String, dynamic>{
               'status': 'ok',
@@ -314,6 +322,19 @@ void main() {
           );
         }
 
+        if (request.url.path == '/api/v1/sites/portfolio/spec' &&
+            request.method == 'GET') {
+          expect(
+            request.headers['Authorization'],
+            equals('Bearer $sampleJwt'),
+          );
+          expect(
+            request.headers['X-Admin-Id-Token'],
+            equals(sampleJwt),
+          );
+          return http.Response(jsonEncode(sampleSiteSpecJson), 200);
+        }
+
         if (request.url.path == '/api/v1/admin/sites/portfolio/export.zip') {
           expect(
             request.headers['Authorization'],
@@ -411,6 +432,9 @@ void main() {
       final Uint8List zipBytes = await repo.exportSiteZip('portfolio');
       expect(zipBytes.sublist(0, 2), equals(<int>[0x50, 0x4B]));
 
+      final SiteSpec fetchedSpec = await repo.getPublishedSiteSpec('portfolio');
+      expect(fetchedSpec.specId, equals('spec-portfolio-v1'));
+
       final ChaosTriggerResponse chaosResp = await repo.triggerChaos500(
         reason: 'chaos-panel-verify',
       );
@@ -419,7 +443,7 @@ void main() {
 
       final DeleteResourceResponse delSiteResp = await repo.deleteSite('portfolio');
       expect(delSiteResp.deleted, isTrue);
-      expect(seenCalls.length, equals(17));
+      expect(seenCalls.length, equals(18));
     });
 
     test(

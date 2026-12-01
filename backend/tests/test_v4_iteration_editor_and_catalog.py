@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -40,6 +41,7 @@ from app.services.design_tokens_service import build_google_fonts_stylesheet_url
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import IngestionService
 from tests.helpers import FakeCreationController, install_fake_creation_llm
+from tests.test_v3_unified_e2e_devsecops import _strip_strings_and_comments
 
 
 def _make_settings() -> Settings:
@@ -532,3 +534,173 @@ def test_catalog_category_crud_public_filter_and_batch_dry_run_preview() -> None
     assert item3_stored["category"] is None
     assert item3_stored["summary"] is None
     assert item2_id != item3_id
+
+
+def test_list_plans_cold_start_hydrates_published_specs_from_firestore() -> None:
+    """Cold-start GET /admin/plans hydrates registry.specs so has_published_site=True and _admin_plans wins."""
+    app = create_app(_make_settings())
+    older_bp = _base_blueprint(
+        site_id="cold-site",
+        blueprint_id="bp-cold-site",
+    ).model_dump(mode="json")
+    fresher_bp = {
+        **older_bp,
+        "site_title": "Updated Draft Title From _admin_plans",
+    }
+    published_spec = {
+        "spec_id": "spec-cold-site-v1",
+        "site_id": "cold-site",
+        "blueprint_id": "bp-cold-site",
+        "subdomain": "cold-site",
+        "deployment_target": "gcp_primary",
+        "is_root_portfolio": False,
+        "maintenance_mode": False,
+        "live_urls": ["https://web.example.test/sites/cold-site"],
+        "published_at": datetime.now(UTC).isoformat(),
+    }
+
+    class _MockRemoteFirestore:
+        def is_remote_enabled(self) -> bool:
+            return True
+
+        async def list_documents(self, collection_path: str, page_size: int = 100):
+            if collection_path == "sites":
+                return [
+                    {
+                        "site_id": "cold-site",
+                        "blueprint": older_bp,
+                        "site_spec": published_spec,
+                    }
+                ]
+            if collection_path == "_admin_plans":
+                return [fresher_bp]
+            return []
+
+        async def get_document(self, doc_path: str):
+            return None
+
+        async def upsert_document(self, doc_path: str, data: dict):
+            return True
+
+        async def delete_document(self, doc_path: str):
+            return True
+
+    app.state.site_service.firestore = _MockRemoteFirestore()
+    client = TestClient(app)
+
+    plans_resp = client.get("/api/v1/admin/plans")
+    assert plans_resp.status_code == 200
+    body = plans_resp.json()
+    assert body["total"] == 1
+    plan_summary = body["plans"][0]
+    assert plan_summary["blueprint_id"] == "bp-cold-site"
+    assert plan_summary["has_published_site"] is True
+    assert plan_summary["site_title"] == "Updated Draft Title From _admin_plans"
+    assert "cold-site" in app.state.site_registry.specs
+
+
+def _assert_balanced_delimiters(source: str, path: Path) -> None:
+    """Lightweight syntax sanity check for Dart/MJS files when flutter/node are unavailable."""
+    stripped = _strip_strings_and_comments(source, is_js=path.suffix in {".mjs", ".ts", ".tsx"})
+    assert stripped.count("{") == stripped.count("}"), f"Unbalanced {{}} in {path}"
+    assert stripped.count("(") == stripped.count(")"), f"Unbalanced () in {path}"
+    assert stripped.count("[") == stripped.count("]"), f"Unbalanced [] in {path}"
+
+
+def test_admin_content_editor_auth_proxy_and_dialog_contracts() -> None:
+    """Regression contracts for Admin OIDC tokens on /spec & /health, proxy no-store, and editor UX."""
+    repo_root = Path(__file__).resolve().parents[2]
+    api_client = (
+        repo_root / "admin_panel" / "lib" / "data" / "services" / "admin_api_client.dart"
+    )
+    repo_dart = (
+        repo_root / "admin_panel" / "lib" / "data" / "repositories" / "admin_repository.dart"
+    )
+    wizard_vm = (
+        repo_root
+        / "admin_panel"
+        / "lib"
+        / "ui"
+        / "features"
+        / "project_wizard"
+        / "view_models"
+        / "project_wizard_view_model.dart"
+    )
+    wizard_view = (
+        repo_root
+        / "admin_panel"
+        / "lib"
+        / "ui"
+        / "features"
+        / "project_wizard"
+        / "views"
+        / "project_wizard_view.dart"
+    )
+    editor_dialog = (
+        repo_root
+        / "admin_panel"
+        / "lib"
+        / "ui"
+        / "core"
+        / "widgets"
+        / "site_content_editor_dialog.dart"
+    )
+    proxy_mjs = repo_root / "admin_panel" / "proxy" / "server.mjs"
+
+    api_client_src = api_client.read_text(encoding="utf-8")
+    repo_src = repo_dart.read_text(encoding="utf-8")
+    wizard_vm_src = wizard_vm.read_text(encoding="utf-8")
+    wizard_view_src = wizard_view.read_text(encoding="utf-8")
+    editor_src = editor_dialog.read_text(encoding="utf-8")
+    proxy_src = proxy_mjs.read_text(encoding="utf-8")
+
+    # 1. AdminApiClient passes googleIdToken on getPublishedSiteSpec, testDecisionGateway, testGenerativeGateway
+    spec_section = api_client_src.split("Future<SiteSpec> getPublishedSiteSpec(", 1)[1].split(
+        "Future<Uint8List> downloadSiteZip", 1
+    )[0]
+    assert "String? googleIdToken" in spec_section
+    assert "_buildHeaders(googleIdToken: googleIdToken)" in spec_section
+
+    decision_section = api_client_src.split(
+        "Future<DecisionEvaluationResponse> testDecisionGateway(", 1
+    )[1].split("Future<GenerativeSynthesisResponse> testGenerativeGateway(", 1)[0]
+    assert "String? googleIdToken" in decision_section
+    assert "_buildHeaders(googleIdToken: googleIdToken, jsonBody: true)" in decision_section
+
+    gen_section = api_client_src.split(
+        "Future<GenerativeSynthesisResponse> testGenerativeGateway(", 1
+    )[1].split("Future<SiteBlueprint> saveProjectDraft(", 1)[0]
+    assert "String? googleIdToken" in gen_section
+    assert "_buildHeaders(googleIdToken: googleIdToken, jsonBody: true)" in gen_section
+
+    # 2. AdminRepository forwards session.googleIdToken in getHealth and getPublishedSiteSpec
+    health_section = repo_src.split("Future<HealthResponse> getHealth()", 1)[1].split(
+        "Future<ListSitesResponse> listSites(", 1
+    )[0]
+    assert "googleIdToken: session.googleIdToken" in health_section
+
+    repo_spec_section = repo_src.split("Future<SiteSpec> getPublishedSiteSpec(", 1)[1].split(
+        "Future<Uint8List> exportSiteZip(", 1
+    )[0]
+    assert "googleIdToken: session.googleIdToken" in repo_spec_section
+
+    # 3. ProjectWizardViewModel & View surface errors and loading state instead of silent no-op
+    assert "bool get isLoadingPublishedSpec => _isLoadingPublishedSpec;" in wizard_vm_src
+    fetch_section = wizard_vm_src.split("Future<SiteSpec?> fetchCurrentPublishedSpec()", 1)[
+        1
+    ].split("void setIterationInstructions(", 1)[0]
+    assert "_setFeedback(" in fetch_section
+    assert "FeedbackSeverity.error" in fetch_section
+    assert "vm.isLoadingPublishedSpec" in wizard_view_src
+    assert "widget.onSitePublished?.call();" in wizard_view_src
+
+    # 4. SiteContentEditorDialog preserves Text Mode base HTML & triggers setState on tab switch
+    assert "_textModeBaseHtml" in editor_src
+    assert "setState(_refreshSegmentsFromActiveBlock)" in editor_src
+
+    # 5. Admin proxy strips upstream Cache-Control and sets no-store on non-SSE API responses
+    assert 'lower !== "cache-control"' in proxy_src
+    assert 'respHeaders["Cache-Control"] = "no-store";' in proxy_src
+
+    for file_path in (api_client, wizard_vm, wizard_view, editor_dialog, proxy_mjs):
+        _assert_balanced_delimiters(file_path.read_text(encoding="utf-8"), file_path)

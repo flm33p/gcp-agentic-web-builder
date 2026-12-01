@@ -1169,6 +1169,13 @@ class SiteService:
     async def _hydrate_plans_from_firestore(self) -> None:
         if not self.firestore.is_remote_enabled():
             return
+        # Hydrate sites first so registry.specs is populated on cold start for has_published_site.
+        site_docs = await self.firestore.list_documents("sites")
+        for doc in site_docs:
+            if isinstance(doc, dict):
+                self._ingest_site_document(doc)
+
+        # Then load _admin_plans so dedicated draft/plan edits take precedence over embedded blueprints.
         plan_docs = await self.firestore.list_documents(_ADMIN_PLANS_COLLECTION)
         for doc in plan_docs:
             if not isinstance(doc, dict) or not doc.get("blueprint_id"):
@@ -1178,17 +1185,6 @@ class SiteService:
                 self.registry.plans[bp.blueprint_id] = bp
             except ValidationError as exc:
                 logger.warning("Skipping invalid plan document in Firestore: %s", exc)
-
-        # Also index any blueprints nested in sites/ not yet present in plans
-        site_docs = await self.firestore.list_documents("sites")
-        for doc in site_docs:
-            raw_bp = doc.get("blueprint") if isinstance(doc, dict) else None
-            if isinstance(raw_bp, dict):
-                try:
-                    bp = SiteBlueprint.model_validate(_sanitize_legacy_blueprint_dict(raw_bp))
-                    self.registry.plans.setdefault(bp.blueprint_id, bp)
-                except ValidationError:
-                    continue
 
     def _build_site_state_payload(self, site_id: str) -> dict[str, Any]:
         bp = self.registry.blueprints.get(site_id)

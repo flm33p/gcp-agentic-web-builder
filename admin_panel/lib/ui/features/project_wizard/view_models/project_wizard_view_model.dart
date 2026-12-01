@@ -89,6 +89,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   bool _isUploadingMedia = false;
   bool _isSavingDraft = false;
   bool _isApplyingConfigNoAi = false;
+  bool _isLoadingPublishedSpec = false;
   bool _isRunningHarness = false;
   bool _isProbingPlanner = false;
   bool _isProbingDecision = false;
@@ -323,6 +324,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   bool get isUploadingMedia => _isUploadingMedia;
   bool get isSavingDraft => _isSavingDraft;
   bool get isApplyingConfigNoAi => _isApplyingConfigNoAi;
+  bool get isLoadingPublishedSpec => _isLoadingPublishedSpec;
   bool get isRunningHarness => _isRunningHarness;
   bool get isGeneratingPlan => _isRunningHarness;
   bool get isProbingPlanner => _isProbingPlanner;
@@ -696,20 +698,34 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }
 
   Future<SiteSpec?> fetchCurrentPublishedSpec() async {
-    if (_lastPublishedSpec != null && _lastPublishedSpec!.siteId == _siteId) {
-      return _lastPublishedSpec;
-    }
-    if (_siteId.trim().isEmpty) {
-      return null;
-    }
-    try {
-      final SiteSpec spec =
-          await _repository.getPublishedSiteSpec(_siteId.trim().toLowerCase());
-      _lastPublishedSpec = spec;
+    final String targetSiteId = _siteId.trim().toLowerCase();
+    if (targetSiteId.isEmpty) {
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'Define un subdominio (site_id) antes de abrir el editor de contenido.',
+        FeedbackSeverity.error,
+      );
       notifyListeners();
-      return spec;
-    } catch (_) {
       return null;
+    }
+    _isLoadingPublishedSpec = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteSpec spec = await _repository.getPublishedSiteSpec(targetSiteId);
+      _lastPublishedSpec = spec;
+      return spec;
+    } catch (err) {
+      _errorMessage = err.toString();
+      _setFeedback(
+        WizardFeedbackBlock.actions,
+        'No se pudo cargar el contenido publicado: $err',
+        FeedbackSeverity.error,
+      );
+      return null;
+    } finally {
+      _isLoadingPublishedSpec = false;
+      notifyListeners();
     }
   }
 

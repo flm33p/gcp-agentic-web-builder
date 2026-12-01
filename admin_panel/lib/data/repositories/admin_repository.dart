@@ -1347,7 +1347,10 @@ class AdminRepository {
     if (session.demoMode) {
       return _buildDemoHealth();
     }
-    return _apiClient.fetchHealth(session.backendBaseUrl);
+    return _apiClient.fetchHealth(
+      session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+    );
   }
 
   Future<ListSitesResponse> listSites({bool publishedOnly = false}) async {
@@ -2065,6 +2068,7 @@ class AdminRepository {
     }
     final SiteSpec spec = await _apiClient.getPublishedSiteSpec(
       baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
       siteId: siteId,
     );
     _cachedSpecs[siteId] = spec;
