@@ -50,13 +50,39 @@ export function FilterableCardGrid({
   }, [initialItems]);
 
   const availableCategories = useMemo(
-    () => collectAvailableCategories(cachedAllItems),
-    [cachedAllItems],
+    () => collectAvailableCategories(cachedAllItems, locale),
+    [cachedAllItems, locale],
   );
   const availableTags = useMemo(
-    () => collectAvailableTags(cachedAllItems),
-    [cachedAllItems],
+    () => collectAvailableTags(cachedAllItems, locale),
+    [cachedAllItems, locale],
   );
+
+  useEffect(() => {
+    let resetNeeded = false;
+    if (selectedCategory && !availableCategories.includes(selectedCategory)) {
+      setSelectedCategory("");
+      resetNeeded = true;
+    }
+    if (selectedTag && !availableTags.includes(selectedTag)) {
+      setSelectedTag("");
+      resetNeeded = true;
+    }
+    if (resetNeeded) {
+      setItems(cachedAllItems);
+    }
+  }, [locale, availableCategories, availableTags, selectedCategory, selectedTag, cachedAllItems]);
+
+  useEffect(() => {
+    if (!quickViewCard || typeof document === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setQuickViewCard(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [quickViewCard]);
 
   const applyCombinedFilter = async (nextCategory: string, nextTag: string) => {
     setSelectedCategory(nextCategory);
@@ -94,8 +120,9 @@ export function FilterableCardGrid({
         category: selectedCategory,
         tag: selectedTag,
         searchTerm,
+        locale,
       }),
-    [items, selectedCategory, selectedTag, searchTerm],
+    [items, selectedCategory, selectedTag, searchTerm, locale],
   );
 
   const cards = useMemo(
@@ -203,7 +230,7 @@ export function FilterableCardGrid({
 
       {availableCategories.length > 0 && (
         <div
-          className="flex flex-wrap items-center gap-1.5 border border-awb-border bg-awb-surface/60 p-1.5"
+          className="flex flex-wrap items-center gap-1.5 border border-awb-border bg-awb-surface p-1.5"
           style={{ borderRadius: "var(--awb-radius)" }}
         >
           <span className="px-2 text-[11px] font-bold uppercase tracking-wider text-awb-muted">
@@ -334,12 +361,26 @@ export function FilterableCardGrid({
               <article
                 key={card.id}
                 className={`awb-surface-card flex justify-between gap-4 p-5 transition hover:-translate-y-0.5 ${
-                  viewMode === "list" ? "flex-col sm:flex-row sm:items-center" : "flex-col"
+                  viewMode === "list"
+                    ? "flex-col sm:flex-row sm:items-center"
+                    : "flex-col"
                 }`}
               >
-                <div className={viewMode === "list" ? "flex flex-1 flex-wrap items-center gap-4" : "space-y-3"}>
+                <div
+                  className={
+                    viewMode === "list"
+                      ? "flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:flex-nowrap sm:items-center"
+                      : "space-y-3"
+                  }
+                >
                   {currentMedia && (
-                    <div className={viewMode === "list" ? "w-full shrink-0 sm:w-48" : "space-y-1.5"}>
+                    <div
+                      className={
+                        viewMode === "list"
+                          ? "w-full shrink-0 sm:w-40 md:w-44"
+                          : "space-y-1.5"
+                      }
+                    >
                       <div
                         className="overflow-hidden border border-awb-border bg-black/15"
                         style={{ borderRadius: "var(--awb-radius)" }}
@@ -395,7 +436,7 @@ export function FilterableCardGrid({
                   <div className="min-w-0 flex-1 space-y-2">
                     {card.category && (
                       <div>
-                        <span className="inline-block border border-awb-border bg-awb-bg/70 px-2.5 py-0.5 text-[11px] font-semibold text-awb-primary" style={{ borderRadius: "var(--awb-radius)" }}>
+                        <span className="inline-block border border-awb-border bg-awb-bg px-2.5 py-0.5 text-[11px] font-semibold text-awb-primary" style={{ borderRadius: "var(--awb-radius)" }}>
                           {card.category}
                         </span>
                       </div>
@@ -412,7 +453,7 @@ export function FilterableCardGrid({
                     )}
 
                     {card.description && card.description !== card.summary && (
-                      <p className="line-clamp-3 text-xs leading-relaxed text-awb-text/85">
+                      <p className="line-clamp-3 text-xs leading-relaxed text-awb-text">
                         {card.description}
                       </p>
                     )}
@@ -422,7 +463,7 @@ export function FilterableCardGrid({
                         {card.attributes.slice(0, 4).map((attr) => (
                           <div
                             key={attr.key}
-                            className="border border-awb-border bg-awb-bg/50 px-2 py-0.5 text-[11px]"
+                            className="border border-awb-border bg-awb-bg px-2 py-0.5 text-[11px]"
                             style={{ borderRadius: "var(--awb-radius)" }}
                           >
                             <dt className="inline font-semibold text-awb-muted">
@@ -438,7 +479,13 @@ export function FilterableCardGrid({
                   </div>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-awb-border/60 pt-3">
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 border-awb-border ${
+                    viewMode === "list"
+                      ? "mt-2 border-t pt-3 sm:mt-0 sm:shrink-0 sm:flex-col sm:items-end sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0"
+                      : "mt-2 border-t pt-3"
+                  }`}
+                >
                   <div className="flex flex-wrap gap-1.5">
                     {card.tags.map((tag) => (
                       <span
@@ -510,7 +557,13 @@ export function FilterableCardGrid({
             </div>
 
             {quickViewCard.media.length > 0 && (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div
+                className={
+                  quickViewCard.media.length === 1
+                    ? "grid grid-cols-1 gap-3"
+                    : "grid gap-3 sm:grid-cols-2"
+                }
+              >
                 {quickViewCard.media.map((m) => (
                   <div
                     key={m.assetId}
@@ -559,43 +612,45 @@ export function FilterableCardGrid({
               </dl>
             )}
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-awb-border pt-4">
-              {onEvaluateCard && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onEvaluateCard(formatCardSummary(quickViewCard));
-                    setQuickViewCard(null);
-                  }}
-                  className="awb-btn-primary px-4 py-2 text-xs font-semibold"
-                >
-                  {t(spec, locale, "evaluate_in_widget")}
-                </button>
-              )}
-              {onAskRagCard && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAskRagCard(formatCardSummary(quickViewCard));
-                    setQuickViewCard(null);
-                  }}
-                  className="border border-awb-border px-4 py-2 text-xs font-semibold text-awb-text"
-                  style={{ borderRadius: "var(--awb-radius)" }}
-                >
-                  {t(spec, locale, "ask_in_rag")}
-                </button>
-              )}
-              {quickViewCard.url && (
-                <a
-                  href={quickViewCard.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="ml-auto text-xs font-semibold text-awb-accent underline underline-offset-4"
-                >
-                  URL →
-                </a>
-              )}
-            </div>
+            {(onEvaluateCard || onAskRagCard || quickViewCard.url) && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-awb-border pt-4">
+                {onEvaluateCard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onEvaluateCard(formatCardSummary(quickViewCard));
+                      setQuickViewCard(null);
+                    }}
+                    className="awb-btn-primary px-4 py-2 text-xs font-semibold"
+                  >
+                    {t(spec, locale, "evaluate_in_widget")}
+                  </button>
+                )}
+                {onAskRagCard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAskRagCard(formatCardSummary(quickViewCard));
+                      setQuickViewCard(null);
+                    }}
+                    className="border border-awb-border px-4 py-2 text-xs font-semibold text-awb-text"
+                    style={{ borderRadius: "var(--awb-radius)" }}
+                  >
+                    {t(spec, locale, "ask_in_rag")}
+                  </button>
+                )}
+                {quickViewCard.url && (
+                  <a
+                    href={quickViewCard.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ml-auto text-xs font-semibold text-awb-accent underline underline-offset-4"
+                  >
+                    URL →
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

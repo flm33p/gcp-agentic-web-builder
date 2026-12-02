@@ -2957,10 +2957,9 @@ class SiteService:
         items = list(site_cols[name])
         if category and category.strip():
             cat_lower = category.strip().lower()
-            items = [
-                item
-                for item in items
-                if str(
+
+            def _matches_category(item: dict[str, Any]) -> bool:
+                base_cat = str(
                     item.get("category")
                     or (
                         item.get("attributes", {}).get("category")
@@ -2968,18 +2967,37 @@ class SiteService:
                         else ""
                     )
                     or ""
-                )
-                .strip()
-                .lower()
-                == cat_lower
-            ]
+                ).strip().lower()
+                if base_cat == cat_lower:
+                    return True
+                tr = item.get("translations")
+                if isinstance(tr, dict):
+                    for loc_map in tr.values():
+                        if isinstance(loc_map, dict):
+                            tr_cat = str(loc_map.get("category") or "").strip().lower()
+                            if tr_cat == cat_lower:
+                                return True
+                return False
+
+            items = [item for item in items if _matches_category(item)]
         if tag:
             tag_lower = tag.lower()
-            items = [
-                item
-                for item in items
-                if tag_lower in [str(t).lower() for t in item.get("tags", [])]
-            ]
+
+            def _matches_tag(item: dict[str, Any]) -> bool:
+                if tag_lower in [str(t).strip().lower() for t in item.get("tags", [])]:
+                    return True
+                tr = item.get("translations")
+                if isinstance(tr, dict):
+                    for loc_map in tr.values():
+                        if (
+                            isinstance(loc_map, dict)
+                            and isinstance(loc_map.get("tags"), list)
+                            and tag_lower in [str(t).strip().lower() for t in loc_map["tags"]]
+                        ):
+                            return True
+                return False
+
+            items = [item for item in items if _matches_tag(item)]
         if filters:
             items = [
                 rec
@@ -3168,6 +3186,7 @@ class SiteService:
             "tags",
             "media_asset_ids",
             "attributes",
+            "translations",
             "manually_edited",
             "updated_at",
         }
@@ -3213,6 +3232,13 @@ class SiteService:
         elif isinstance(updated_at, str) and updated_at.strip():
             with contextlib.suppress(ValueError):
                 parsed_dt = datetime.fromisoformat(updated_at)
+        translations: dict[str, dict[str, Any]] = {}
+        translations_raw = rec.get("translations")
+        if isinstance(translations_raw, dict):
+            for loc_key, loc_val in translations_raw.items():
+                clean_loc = str(loc_key).strip().lower()
+                if clean_loc and isinstance(loc_val, dict):
+                    translations[clean_loc] = dict(loc_val)
         return CatalogItem(
             item_id=item_id,
             collection_name=col_name,
@@ -3224,6 +3250,7 @@ class SiteService:
             tags=tags,
             media_asset_ids=media_ids,
             attributes=attrs,
+            translations=translations,
             manually_edited=bool(rec.get("manually_edited", False)),
             updated_at=parsed_dt,
         )
@@ -3247,6 +3274,10 @@ class SiteService:
             "manually_edited": item.manually_edited,
             "updated_at": now_iso,
         }
+        if item.translations:
+            rec["translations"] = {
+                str(k): dict(v) for k, v in item.translations.items() if isinstance(v, dict)
+            }
         return {k: v for k, v in rec.items() if v is not None}
 
     def _upsert_in_memory_collection_record(
@@ -3354,6 +3385,7 @@ class SiteService:
             tags=list(body.tags),
             media_asset_ids=list(body.media_asset_ids),
             attributes=dict(body.attributes),
+            translations=dict(body.translations),
             manually_edited=body.manually_edited,
             updated_at=now,
         )
@@ -3383,11 +3415,17 @@ class SiteService:
 
         col = body.collection_name or self._resolve_default_catalog_collection(site_id)
         existing_list = await self.list_catalog_items(site_id, collection_name=col)
-        if not any(it.item_id == item_id for it in existing_list.items):
+        existing_item = next((it for it in existing_list.items if it.item_id == item_id), None)
+        if existing_item is None:
             raise ResourceNotFoundError(
                 f"Catalog item '{item_id}' not found in site '{site_id}' collection '{col}'."
             )
 
+        effective_translations = (
+            dict(body.translations)
+            if body.translations
+            else dict(existing_item.translations)
+        )
         now = datetime.now(UTC)
         item = CatalogItem(
             item_id=item_id,
@@ -3400,6 +3438,7 @@ class SiteService:
             tags=list(body.tags),
             media_asset_ids=list(body.media_asset_ids),
             attributes=dict(body.attributes),
+            translations=effective_translations,
             manually_edited=body.manually_edited,
             updated_at=now,
         )

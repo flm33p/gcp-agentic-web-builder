@@ -37,6 +37,7 @@ const RESERVED_ITEM_KEYS = new Set([
   "tags",
   "media_asset_ids",
   "attributes",
+  "translations",
   "manually_edited",
   "updated_at",
   "embedding",
@@ -71,6 +72,68 @@ function asCleanString(raw: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
+function isRawFilenameAlt(raw: string): boolean {
+  const t = raw.trim();
+  if (!t) return true;
+  return (
+    /^(?:captura\s+de\s+pantalla|screenshot|img[-_ ]?\d|dsc[-_ ]?\d)/i.test(t) ||
+    /\.(?:png|jpe?g|webp|gif|svg|mp4|webm|mov)$/i.test(t)
+  );
+}
+
+function getItemTranslationMap(
+  item: Record<string, unknown>,
+  locale?: LocaleCode,
+): Record<string, unknown> | null {
+  if (!locale) return null;
+  const rawTr = item.translations;
+  if (!rawTr || typeof rawTr !== "object" || Array.isArray(rawTr)) return null;
+  const locObj = (rawTr as Record<string, unknown>)[locale];
+  if (!locObj || typeof locObj !== "object" || Array.isArray(locObj)) return null;
+  return locObj as Record<string, unknown>;
+}
+
+function resolveLocalizedItemFields(
+  item: Record<string, unknown>,
+  locale?: LocaleCode,
+): {
+  title: string | null;
+  category: string | null;
+  summary: string | null;
+  description: string | null;
+  tags: string[];
+} {
+  const tr = getItemTranslationMap(item, locale);
+  const rawAttrs =
+    item.attributes && typeof item.attributes === "object"
+      ? (item.attributes as Record<string, unknown>)
+      : null;
+
+  const title =
+    (tr ? asCleanString(tr.title) : null) ??
+    asCleanString(item.title) ??
+    asCleanString(item.name);
+  const category =
+    (tr ? asCleanString(tr.category) : null) ??
+    asCleanString(item.category) ??
+    (rawAttrs ? asCleanString(rawAttrs.category) : null);
+  const summary =
+    (tr ? asCleanString(tr.summary) : null) ?? asCleanString(item.summary);
+  const description =
+    (tr ? asCleanString(tr.description) : null) ??
+    asCleanString(item.description);
+  const baseTags = Array.isArray(item.tags)
+    ? item.tags.map((t) => String(t).trim()).filter(Boolean)
+    : [];
+  const trTags =
+    tr && Array.isArray(tr.tags)
+      ? tr.tags.map((t) => String(t).trim()).filter(Boolean)
+      : [];
+  const tags = trTags.length > 0 ? trTags : baseTags;
+
+  return { title, category, summary, description, tags };
+}
+
 function formatAttributeValue(val: unknown): string | null {
   if (val === null || val === undefined) return null;
   if (typeof val === "string") {
@@ -101,25 +164,13 @@ export function normalizeCatalogCard(
     asCleanString(item.item_id) ??
     asCleanString(item.id) ??
     `card-${fallbackIndex + 1}`;
-  const title = asCleanString(item.title) ?? asCleanString(item.name);
-  const rawAttrs =
-    item.attributes && typeof item.attributes === "object"
-      ? (item.attributes as Record<string, unknown>)
-      : null;
-  const category =
-    asCleanString(item.category) ??
-    (rawAttrs ? asCleanString(rawAttrs.category) : null);
-  const summary = asCleanString(item.summary);
-  const description = asCleanString(item.description);
+  const { title, category, summary, description, tags } =
+    resolveLocalizedItemFields(item, locale);
   const url = isSafeHttpUrl(item.url)
     ? item.url.trim()
     : isSafeHttpUrl(item.link_url)
       ? item.link_url.trim()
       : null;
-
-  const tags = Array.isArray(item.tags)
-    ? item.tags.map((t) => String(t).trim()).filter(Boolean)
-    : [];
 
   const assetById = new Map<string, MediaAssetRef>();
   for (const asset of spec.media_catalogue ?? []) {
@@ -139,13 +190,15 @@ export function normalizeCatalogCard(
     const asset = assetById.get(assetId);
     const mimeType = asset?.mime_type ?? "image/webp";
     const isVideo = mimeType.toLowerCase().startsWith("video/");
-    const alt = asset
+    const rawAlt = asset
       ? (locale === "es"
           ? asset.alt_text_es || asset.alt_text_en
-          : asset.alt_text_en || asset.alt_text_es) ||
-        title ||
-        assetId
-      : title || assetId;
+          : asset.alt_text_en || asset.alt_text_es) || ""
+      : "";
+    const alt =
+      (rawAlt && !isRawFilenameAlt(rawAlt) ? rawAlt : null) ??
+      title ??
+      assetId;
     const src = asset
       ? resolveMediaProxyUrl(siteId, asset)
       : resolveSiteMediaUrl(siteId, assetId);
@@ -223,29 +276,24 @@ export function normalizeCatalogCard(
 
 export function collectAvailableCategories(
   items: Record<string, unknown>[],
+  locale?: LocaleCode,
 ): string[] {
   const catSet = new Set<string>();
   for (const item of items) {
-    const rawAttrs =
-      item.attributes && typeof item.attributes === "object"
-        ? (item.attributes as Record<string, unknown>)
-        : null;
-    const cat =
-      asCleanString(item.category) ??
-      (rawAttrs ? asCleanString(rawAttrs.category) : null);
-    if (cat) catSet.add(cat);
+    const { category } = resolveLocalizedItemFields(item, locale);
+    if (category) catSet.add(category);
   }
   return Array.from(catSet).sort((a, b) => a.localeCompare(b));
 }
 
 export function collectAvailableTags(
   items: Record<string, unknown>[],
+  locale?: LocaleCode,
 ): string[] {
   const tagSet = new Set<string>();
   for (const item of items) {
-    if (!Array.isArray(item.tags)) continue;
-    for (const raw of item.tags) {
-      const val = String(raw).trim();
+    const { tags } = resolveLocalizedItemFields(item, locale);
+    for (const val of tags) {
       if (val) tagSet.add(val);
     }
   }
@@ -254,32 +302,71 @@ export function collectAvailableTags(
 
 export function filterCatalogItems(
   items: Record<string, unknown>[],
-  query: { category?: string; tag?: string; searchTerm?: string },
+  query: {
+    category?: string;
+    tag?: string;
+    searchTerm?: string;
+    locale?: LocaleCode;
+  },
 ): Record<string, unknown>[] {
   const catNeedle = (query.category ?? "").trim().toLowerCase();
   const tagNeedle = (query.tag ?? "").trim().toLowerCase();
   const searchNeedle = (query.searchTerm ?? "").trim().toLowerCase();
 
   return items.filter((item) => {
+    const localized = resolveLocalizedItemFields(item, query.locale);
     const rawAttrs =
       item.attributes && typeof item.attributes === "object"
         ? (item.attributes as Record<string, unknown>)
         : null;
-    const itemCat = (
+    const baseCat = (
       asCleanString(item.category) ??
       (rawAttrs ? asCleanString(rawAttrs.category) : null) ??
       ""
     ).toLowerCase();
+    const localizedCat = (localized.category ?? "").toLowerCase();
 
-    if (catNeedle && itemCat !== catNeedle) {
+    const allCats = new Set<string>();
+    if (localizedCat) allCats.add(localizedCat);
+    if (baseCat) allCats.add(baseCat);
+    if (item.translations && typeof item.translations === "object") {
+      for (const locObj of Object.values(
+        item.translations as Record<string, unknown>,
+      )) {
+        if (locObj && typeof locObj === "object") {
+          const tc = asCleanString((locObj as Record<string, unknown>).category);
+          if (tc) allCats.add(tc.toLowerCase());
+        }
+      }
+    }
+
+    if (catNeedle && !allCats.has(catNeedle)) {
       return false;
     }
 
     if (tagNeedle) {
-      const tags = Array.isArray(item.tags)
-        ? item.tags.map((v) => String(v).trim().toLowerCase())
-        : [];
-      if (!tags.includes(tagNeedle)) {
+      const allTags = new Set<string>(
+        localized.tags.map((v) => v.toLowerCase()),
+      );
+      if (Array.isArray(item.tags)) {
+        for (const v of item.tags) allTags.add(String(v).trim().toLowerCase());
+      }
+      if (item.translations && typeof item.translations === "object") {
+        for (const locObj of Object.values(
+          item.translations as Record<string, unknown>,
+        )) {
+          if (
+            locObj &&
+            typeof locObj === "object" &&
+            Array.isArray((locObj as Record<string, unknown>).tags)
+          ) {
+            for (const v of (locObj as Record<string, unknown>).tags as unknown[]) {
+              allTags.add(String(v).trim().toLowerCase());
+            }
+          }
+        }
+      }
+      if (!allTags.has(tagNeedle)) {
         return false;
       }
     }
@@ -288,12 +375,21 @@ export function filterCatalogItems(
       return true;
     }
 
-    const titleText = String(item.title ?? item.name ?? "").toLowerCase();
-    const summaryText = String(item.summary ?? "").toLowerCase();
-    const descText = String(item.description ?? "").toLowerCase();
-    const tagsText = Array.isArray(item.tags)
-      ? item.tags.map((v) => String(v).toLowerCase()).join(" ")
-      : "";
+    const titleText = String(
+      localized.title ?? item.title ?? item.name ?? "",
+    ).toLowerCase();
+    const summaryText = String(
+      localized.summary ?? item.summary ?? "",
+    ).toLowerCase();
+    const descText = String(
+      localized.description ?? item.description ?? "",
+    ).toLowerCase();
+    const tagsText = [
+      ...localized.tags,
+      ...(Array.isArray(item.tags) ? item.tags.map((v) => String(v)) : []),
+    ]
+      .join(" ")
+      .toLowerCase();
     const attrsText =
       item.attributes && typeof item.attributes === "object"
         ? Object.entries(item.attributes as Record<string, unknown>)
@@ -304,7 +400,8 @@ export function filterCatalogItems(
 
     return (
       titleText.includes(searchNeedle) ||
-      itemCat.includes(searchNeedle) ||
+      localizedCat.includes(searchNeedle) ||
+      baseCat.includes(searchNeedle) ||
       summaryText.includes(searchNeedle) ||
       descText.includes(searchNeedle) ||
       tagsText.includes(searchNeedle) ||

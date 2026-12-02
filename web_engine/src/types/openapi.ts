@@ -125,6 +125,7 @@ export interface CatalogItem {
   tags: string[];
   media_asset_ids: string[];
   attributes: Record<string, unknown>;
+  translations?: Record<string, Record<string, unknown>>;
   manually_edited: boolean;
   updated_at?: string | null;
 }

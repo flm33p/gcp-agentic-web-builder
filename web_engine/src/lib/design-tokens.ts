@@ -255,6 +255,16 @@ export function resolveDesignTokens(
   }
   const muted =
     baseTokens.muted_text_color || baseTokens.muted_color || preset.muted_color;
+  const genericBorders = new Set([
+    "rgba(15, 23, 42, 0.14)",
+    "rgba(148, 163, 184, 0.22)",
+  ]);
+  const baseStyleId = (baseTokens.style_id ?? activeTheme).trim();
+  const resolvedBorder =
+    !baseTokens.border_color ||
+    (baseStyleId === activeTheme && genericBorders.has(baseTokens.border_color))
+      ? preset.border_color
+      : baseTokens.border_color;
   return {
     theme: activeTheme,
     style_id: baseTokens.style_id ?? activeTheme,
@@ -266,7 +276,7 @@ export function resolveDesignTokens(
     text_color: baseTokens.text_color || preset.text_color,
     muted_color: muted,
     muted_text_color: muted,
-    border_color: baseTokens.border_color || preset.border_color,
+    border_color: resolvedBorder,
     active_bg_color: baseTokens.active_bg_color || preset.active_bg_color,
     active_text_color: baseTokens.active_text_color || preset.active_text_color,
     font_heading: baseTokens.font_heading || preset.font_heading,
@@ -276,6 +286,22 @@ export function resolveDesignTokens(
     custom_design_md: baseTokens.custom_design_md ?? null,
     custom_css_vars: baseTokens.custom_css_vars ?? {},
   };
+}
+
+export function resolveBorderColorForStyle(style: CustomStyleTheme): string {
+  const customBorder = style.custom_css_vars?.["--awb-border"]?.trim();
+  if (customBorder) {
+    return customBorder;
+  }
+  if (style.is_builtin) {
+    const preset = DESIGN_THEME_PRESETS[style.base_preset];
+    if (preset?.border_color) {
+      return preset.border_color;
+    }
+  }
+  return style.color_scheme === "dark"
+    ? "rgba(148, 163, 184, 0.26)"
+    : "rgba(15, 23, 42, 0.16)";
 }
 
 export function customStyleToDesignTokens(style: CustomStyleTheme): DesignTokens {
@@ -290,6 +316,7 @@ export function customStyleToDesignTokens(style: CustomStyleTheme): DesignTokens
     text_color: style.text_color,
     muted_color: style.muted_text_color,
     muted_text_color: style.muted_text_color,
+    border_color: resolveBorderColorForStyle(style),
     active_bg_color: style.active_bg_color,
     active_text_color: style.active_text_color,
     font_heading: style.font_heading,
@@ -394,12 +421,7 @@ export function resolveStyleById(
     (item) => item.style_id === cleanId,
   );
   if (matchedCustom) {
-    return {
-      ...baseTokens,
-      ...customStyleToDesignTokens(matchedCustom),
-      custom_design_md: baseTokens.custom_design_md ?? null,
-      custom_css_vars: baseTokens.custom_css_vars ?? {},
-    };
+    return customStyleToDesignTokens(matchedCustom);
   }
   if ((ALL_STYLE_THEMES as string[]).includes(cleanId)) {
     return resolveDesignTokens(baseTokens, cleanId as StyleTheme);

@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ComponentSpec,
   LocaleCode,
@@ -53,6 +53,25 @@ export function SiteExperience({
     () => designTokensToCssVars(activeTokens),
     [activeTokens],
   );
+  const appliedRootVarsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    root.dataset.awbTheme = activeTokens.theme;
+    root.lang = locale;
+    for (const prevKey of appliedRootVarsRef.current) {
+      if (!(prevKey in cssVars)) {
+        root.style.removeProperty(prevKey);
+      }
+    }
+    const nextKeys: string[] = [];
+    for (const [k, v] of Object.entries(cssVars)) {
+      root.style.setProperty(k, v);
+      nextKeys.push(k);
+    }
+    appliedRootVarsRef.current = nextKeys;
+  }, [activeTokens.theme, cssVars, locale]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -400,7 +419,7 @@ export function SiteExperience({
       {/* Sticky Minimalist Editorial Navbar */}
       <nav
         aria-label="Site navigation"
-        className="sticky top-0 z-30 border-b border-awb-border/80 bg-awb-bg/85 backdrop-blur-md"
+        className="awb-sticky-nav sticky top-0 z-30"
       >
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <a

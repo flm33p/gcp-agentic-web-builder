@@ -1825,6 +1825,7 @@ class CatalogItem {
     this.summary,
     this.tags = const <String>[],
     this.title,
+    this.translations = const <String, dynamic>{},
     this.updatedAt,
     this.url,
   });
@@ -1839,6 +1840,7 @@ class CatalogItem {
   final String? summary;
   final List<String> tags;
   final String? title;
+  final Map<String, dynamic> translations;
   final DateTime? updatedAt;
   final String? url;
 
@@ -1854,6 +1856,7 @@ class CatalogItem {
       summary: json['summary'] as String?,
       tags: json['tags'] == null ? const <String>[] : (json['tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       title: json['title'] as String?,
+      translations: json['translations'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['translations'] as Map<dynamic, dynamic>),
       updatedAt: json['updated_at'] == null ? null : DateTime.parse(json['updated_at'] as String),
       url: json['url'] as String?,
     );
@@ -1871,6 +1874,7 @@ class CatalogItem {
       if (summary case final v?) 'summary': v,
       'tags': tags,
       if (title case final v?) 'title': v,
+      'translations': translations,
       if (updatedAt case final v?) 'updated_at': v.toUtc().toIso8601String(),
       if (url case final v?) 'url': v,
     };
@@ -1887,6 +1891,7 @@ class CatalogItem {
     Object? summary = _unset,
     List<String>? tags,
     Object? title = _unset,
+    Map<String, dynamic>? translations,
     Object? updatedAt = _unset,
     Object? url = _unset,
   }) {
@@ -1901,6 +1906,7 @@ class CatalogItem {
       summary: identical(summary, _unset) ? this.summary : summary as String?,
       tags: tags ?? this.tags,
       title: identical(title, _unset) ? this.title : title as String?,
+      translations: translations ?? this.translations,
       updatedAt: identical(updatedAt, _unset) ? this.updatedAt : updatedAt as DateTime?,
       url: identical(url, _unset) ? this.url : url as String?,
     );
@@ -2020,12 +2026,14 @@ class CatalogSectionConfig {
     this.manualItems = const <CatalogManualItem>[],
     this.mediaSources = const <ContextSource>[],
     this.mode = CatalogMode.manual,
+    this.translatableFields = const <CatalogGeneratableField>[CatalogGeneratableField.category, CatalogGeneratableField.summary, CatalogGeneratableField.description],
   });
 
   final String collectionName;
   final List<CatalogManualItem> manualItems;
   final List<ContextSource> mediaSources;
   final CatalogMode mode;
+  final List<CatalogGeneratableField> translatableFields;
 
   factory CatalogSectionConfig.fromJson(Map<String, dynamic> json) {
     return CatalogSectionConfig(
@@ -2033,6 +2041,7 @@ class CatalogSectionConfig {
       manualItems: json['manual_items'] == null ? const <CatalogManualItem>[] : (json['manual_items'] as List<dynamic>).map<CatalogManualItem>((dynamic e) => CatalogManualItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       mediaSources: json['media_sources'] == null ? const <ContextSource>[] : (json['media_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       mode: json['mode'] == null ? CatalogMode.manual : CatalogMode.fromJson(json['mode'] as String),
+      translatableFields: json['translatable_fields'] == null ? const <CatalogGeneratableField>[CatalogGeneratableField.category, CatalogGeneratableField.summary, CatalogGeneratableField.description] : (json['translatable_fields'] as List<dynamic>).map<CatalogGeneratableField>((dynamic e) => CatalogGeneratableField.fromJson(e as String)).toList(),
     );
   }
 
@@ -2042,6 +2051,7 @@ class CatalogSectionConfig {
       'manual_items': manualItems.map((CatalogManualItem e) => e.toJson()).toList(),
       'media_sources': mediaSources.map((ContextSource e) => e.toJson()).toList(),
       'mode': mode.toJson(),
+      'translatable_fields': translatableFields.map((CatalogGeneratableField e) => e.toJson()).toList(),
     };
   }
 
@@ -2050,12 +2060,14 @@ class CatalogSectionConfig {
     List<CatalogManualItem>? manualItems,
     List<ContextSource>? mediaSources,
     CatalogMode? mode,
+    List<CatalogGeneratableField>? translatableFields,
   }) {
     return CatalogSectionConfig(
       collectionName: collectionName ?? this.collectionName,
       manualItems: manualItems ?? this.manualItems,
       mediaSources: mediaSources ?? this.mediaSources,
       mode: mode ?? this.mode,
+      translatableFields: translatableFields ?? this.translatableFields,
     );
   }
 }
@@ -8680,6 +8692,7 @@ class UpsertCatalogItemRequest {
     this.summary,
     this.tags = const <String>[],
     this.title,
+    this.translations = const <String, dynamic>{},
     this.url,
   });
 
@@ -8692,6 +8705,7 @@ class UpsertCatalogItemRequest {
   final String? summary;
   final List<String> tags;
   final String? title;
+  final Map<String, dynamic> translations;
   final String? url;
 
   factory UpsertCatalogItemRequest.fromJson(Map<String, dynamic> json) {
@@ -8705,6 +8719,7 @@ class UpsertCatalogItemRequest {
       summary: json['summary'] as String?,
       tags: json['tags'] == null ? const <String>[] : (json['tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       title: json['title'] as String?,
+      translations: json['translations'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['translations'] as Map<dynamic, dynamic>),
       url: json['url'] as String?,
     );
   }
@@ -8720,6 +8735,7 @@ class UpsertCatalogItemRequest {
       if (summary case final v?) 'summary': v,
       'tags': tags,
       if (title case final v?) 'title': v,
+      'translations': translations,
       if (url case final v?) 'url': v,
     };
   }
@@ -8734,6 +8750,7 @@ class UpsertCatalogItemRequest {
     Object? summary = _unset,
     List<String>? tags,
     Object? title = _unset,
+    Map<String, dynamic>? translations,
     Object? url = _unset,
   }) {
     return UpsertCatalogItemRequest(
@@ -8746,6 +8763,7 @@ class UpsertCatalogItemRequest {
       summary: identical(summary, _unset) ? this.summary : summary as String?,
       tags: tags ?? this.tags,
       title: identical(title, _unset) ? this.title : title as String?,
+      translations: translations ?? this.translations,
       url: identical(url, _unset) ? this.url : url as String?,
     );
   }

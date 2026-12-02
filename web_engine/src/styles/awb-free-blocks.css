@@ -62,12 +62,27 @@
   margin-right: auto;
 }
 
+.awb-cta-band .awb-subtitle,
+.awb-quote .awb-subtitle,
+[style*="text-align: center"] .awb-subtitle,
+[style*="text-align:center"] .awb-subtitle {
+  margin-left: auto;
+  margin-right: auto;
+}
+
 .awb-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   margin-top: 1.65rem;
+}
+
+.awb-cta-band .awb-actions,
+.awb-quote .awb-actions,
+[style*="text-align: center"] .awb-actions,
+[style*="text-align:center"] .awb-actions {
+  justify-content: center;
 }
 
 [data-awb-theme="showcase"] .awb-hero .awb-actions {
@@ -105,6 +120,7 @@
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius);
   padding: 1.35rem;
+  overflow: hidden;
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -196,6 +212,12 @@
   display: grid;
   gap: 1.15rem;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.awb-bento > *,
+.awb-bento-1-2 > * {
+  overflow: hidden;
+  min-width: 0;
 }
 
 .awb-bento > .awb-bento-wide,
@@ -406,6 +428,7 @@
 }
 
 .awb-timeline-item {
+  position: relative;
   background: var(--awb-surface);
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius);
@@ -471,7 +494,7 @@
 }
 
 .awb-fade-up {
-  animation: awbFadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: awbFadeUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

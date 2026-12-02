@@ -983,6 +983,15 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     );
   }
 
+  static const List<(CatalogGeneratableField, String)> _translatableCatalogOptions =
+      <(CatalogGeneratableField, String)>[
+    (CatalogGeneratableField.title, 'Título'),
+    (CatalogGeneratableField.category, 'Categoría'),
+    (CatalogGeneratableField.summary, 'Resumen'),
+    (CatalogGeneratableField.description, 'Descripción'),
+    (CatalogGeneratableField.tags, 'Etiquetas'),
+  ];
+
   Widget _buildCatalogConfigEditor(
       ProjectWizardViewModel vm, SpecialSectionSpec sec) {
     final CatalogSectionConfig cfg =
@@ -993,7 +1002,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     final List<CatalogItem> sectionItems = vm.catalogItems
         .where((CatalogItem it) => it.collectionName == colName)
         .toList();
-    return CatalogEditorPanel(
+    final CatalogEditorPanel editor = CatalogEditorPanel(
       panelKey: Key('wizard_catalog_panel_${sec.sectionId}'),
       keyPrefix: 'wizard_catalog_${sec.sectionId}_',
       title: 'Fichas de Catálogo ($colName)',
@@ -1009,6 +1018,55 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       onBatchGenerate: vm.batchGenerateCatalog,
       onUploadMediaFile: vm.uploadCatalogMediaFile,
       pickFilesOverride: widget.pickFilesOverride,
+    );
+    if (vm.supportedLocales.length <= 1) {
+      return editor;
+    }
+    final Set<CatalogGeneratableField> selectedTranslate =
+        cfg.translatableFields.toSet();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const Text(
+          'Campos a traducir al generar (ES ↔ EN · por defecto se conservan Título y Etiquetas):',
+          style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: _translatableCatalogOptions.map(
+            ((CatalogGeneratableField, String) entry) {
+              final CatalogGeneratableField field = entry.$1;
+              final String label = entry.$2;
+              final bool isSelected = selectedTranslate.contains(field);
+              return FilterChip(
+                key: Key('catalog_translate_chip_${sec.sectionId}_${field.toJson()}'),
+                label: Text(label, style: const TextStyle(fontSize: 12)),
+                selected: isSelected,
+                onSelected: (bool selected) {
+                  final List<CatalogGeneratableField> nextFields =
+                      _translatableCatalogOptions
+                          .map((e) => e.$1)
+                          .where(
+                            (CatalogGeneratableField f) => f == field
+                                ? selected
+                                : selectedTranslate.contains(f),
+                          )
+                          .toList();
+                  vm.updateSpecialSection(
+                    sec.copyWith(
+                      catalogConfig: cfg.copyWith(translatableFields: nextFields),
+                    ),
+                  );
+                },
+              );
+            },
+          ).toList(),
+        ),
+        const SizedBox(height: 10),
+        editor,
+      ],
     );
   }
 

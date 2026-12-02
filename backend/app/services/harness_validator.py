@@ -300,22 +300,202 @@ def validate_latex_document(latex_source: str) -> ValidationReport:
 
 
 class _HybridHtmlInspector(HTMLParser):
-    """Zero-dependency HTML5 inspector extracting slot mount points and media src URLs."""
+    """Zero-dependency HTML5 inspector extracting slot mount points, IDs, hash links, and media src URLs."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.slots: list[str] = []
         self.media_srcs: list[str] = []
+        self.ids: set[str] = set()
+        self.hash_hrefs: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k.lower(): (v or "") for k, v in attrs}
+        el_id = attr_map.get("id", "").strip()
+        if el_id:
+            self.ids.add(el_id)
         slot_val = attr_map.get("data-awb-slot", "").strip()
         if slot_val:
             self.slots.append(slot_val)
+        if tag.lower() == "a":
+            href_val = attr_map.get("href", "").strip()
+            if href_val.startswith("#") and len(href_val) > 1:
+                target_id = href_val[1:].strip()
+                if target_id and target_id.lower() != "top":
+                    self.hash_hrefs.append(target_id)
         if tag.lower() in {"img", "video", "source"}:
             src_val = attr_map.get("src", "").strip()
             if src_val:
                 self.media_srcs.append(src_val)
+
+
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_CSS_HEX_COLOR_RE = re.compile(r"^#[0-9a-f]{3,8}(?:\s*!important)?$", re.IGNORECASE)
+_CSS_THEME_BG_TOKEN_RE = re.compile(
+    r"var\(\s*--awb-(?:accent|primary|surface|bg)\s*\)", re.IGNORECASE
+)
+
+
+def _iter_css_rule_blocks(css_text: str) -> list[tuple[str, str]]:
+    """Extract (selector, declaration_block) pairs from scoped CSS, unwrapping @media/@supports."""
+    cleaned = _CSS_COMMENT_RE.sub("", css_text or "")
+    rules: list[tuple[str, str]] = []
+
+    def _walk(segment: str) -> None:
+        idx = 0
+        n = len(segment)
+        while idx < n:
+            brace_open = segment.find("{", idx)
+            if brace_open < 0:
+                break
+            selector = segment[idx:brace_open].strip()
+            depth = 1
+            pos = brace_open + 1
+            while pos < n and depth > 0:
+                if segment[pos] == "{":
+                    depth += 1
+                elif segment[pos] == "}":
+                    depth -= 1
+                pos += 1
+            body = segment[brace_open + 1 : pos - 1] if depth == 0 else segment[brace_open + 1 :]
+            idx = pos
+            if not selector:
+                continue
+            sel_lower = selector.lower()
+            if sel_lower.startswith(("@media", "@supports", "@layer")):
+                _walk(body)
+            elif sel_lower.startswith("@"):
+                continue
+            else:
+                rules.append((selector, body))
+
+    _walk(cleaned)
+    return rules
+
+
+def _parse_css_declarations(decls_str: str) -> dict[str, str]:
+    decls: dict[str, str] = {}
+    for stmt in decls_str.split(";"):
+        if ":" not in stmt:
+            continue
+        prop, val = stmt.split(":", 1)
+        prop_clean = prop.strip().lower()
+        val_clean = val.strip()
+        if prop_clean and val_clean:
+            decls[prop_clean] = val_clean
+    return decls
+
+
+def _validate_scoped_css_contrast(scoped_css: str, *, target: str) -> list[ValidationViolation]:
+    """Detect theme-breaking CSS contrast antipatterns in AI-generated scoped_css."""
+    if not scoped_css or not scoped_css.strip():
+        return []
+    violations: list[ValidationViolation] = []
+    rules = _iter_css_rule_blocks(scoped_css)
+    details_open_has_active_text = any(
+        "details[open]" in sel.lower()
+        and "var(--awb-active-text)" in (_parse_css_declarations(body).get("color", "").lower())
+        for sel, body in rules
+    )
+
+    for selector, body in rules:
+        decls = _parse_css_declarations(body)
+        bg = (decls.get("background") or decls.get("background-color") or "").lower()
+        fg = (decls.get("color") or "").lower()
+        if not bg:
+            continue
+
+        if "var(--awb-active-bg)" in bg:
+            is_gradient = "linear-gradient(" in bg or "radial-gradient(" in bg
+            is_tinted_mix = "color-mix(" in bg and not is_gradient
+            if not is_tinted_mix and "transparent" not in bg:
+                if "var(--awb-primary)" in fg:
+                    violations.append(
+                        ValidationViolation(
+                            rule="css_primary_on_active_bg",
+                            target=target,
+                            message=(
+                                f"Selector '{selector}' sets color: var(--awb-primary) on "
+                                "var(--awb-active-bg), which renders invisible when primary == active-bg. "
+                                "Use color: var(--awb-active-text)."
+                            ),
+                        )
+                    )
+                elif "var(--awb-active-text)" not in fg and not (
+                    "details[open]" in selector.lower() and details_open_has_active_text
+                ):
+                    violations.append(
+                        ValidationViolation(
+                            rule="css_active_bg_without_active_text",
+                            target=target,
+                            message=(
+                                f"Selector '{selector}' sets background with var(--awb-active-bg) "
+                                "without pairing color: var(--awb-active-text)."
+                            ),
+                        )
+                    )
+
+        if _CSS_THEME_BG_TOKEN_RE.search(bg) and fg and _CSS_HEX_COLOR_RE.match(fg):
+            violations.append(
+                ValidationViolation(
+                    rule="css_hardcoded_text_on_theme_token",
+                    target=target,
+                    message=(
+                        f"Selector '{selector}' sets hardcoded hex color '{fg}' on dynamic theme "
+                        "background. Use var(--awb-active-text) or var(--awb-text)."
+                    ),
+                )
+            )
+    return violations
+
+
+def _validate_internal_anchors(
+    blocks: list[PageBlockSpec] | list[dict[str, Any]],
+) -> list[ValidationViolation]:
+    """Verify internal #anchor hrefs in free_html blocks target an existing block/slot/element ID."""
+    valid_ids: set[str] = set()
+    block_hrefs: list[tuple[str, str]] = []
+
+    for blk in blocks:
+        blk_dict = blk.model_dump(mode="python") if isinstance(blk, PageBlockSpec) else blk
+        kind = str(blk_dict.get("kind") or "")
+        block_id = str(blk_dict.get("block_id") or "")
+        if kind == PageBlockKind.SPECIAL_SLOT.value:
+            slot_id = str(blk_dict.get("slot_section_id") or block_id).strip()
+            if slot_id:
+                valid_ids.add(f"slot-{slot_id}")
+        elif (
+            kind in {PageBlockKind.FREE_HTML.value, PageBlockKind.SANDBOX_IFRAME.value}
+            and block_id
+        ):
+            valid_ids.add(f"blk-{block_id}")
+        if kind == PageBlockKind.FREE_HTML.value:
+            html_i18n = blk_dict.get("html_i18n") or {}
+            if isinstance(html_i18n, dict):
+                for loc_key, html_body in html_i18n.items():
+                    if not isinstance(html_body, str) or not html_body.strip():
+                        continue
+                    inspector = _HybridHtmlInspector()
+                    inspector.feed(html_body)
+                    inspector.close()
+                    valid_ids.update(inspector.ids)
+                    for target_id in inspector.hash_hrefs:
+                        block_hrefs.append((f"{block_id}.html_i18n.{loc_key}", target_id))
+
+    violations: list[ValidationViolation] = []
+    for target, anchor_id in block_hrefs:
+        if anchor_id not in valid_ids:
+            violations.append(
+                ValidationViolation(
+                    rule="broken_internal_anchor",
+                    target=target,
+                    message=(
+                        f"Internal link '#{anchor_id}' does not match any block or slot ID "
+                        f"(valid targets: {sorted(valid_ids)})."
+                    ),
+                )
+            )
+    return violations
 
 
 def _check_text_for_internal_noise(text: str, *, target: str) -> list[ValidationViolation]:
@@ -492,6 +672,11 @@ def validate_site_spec_deterministic(
         seen_slot_sections: set[str] = set()
         for blk in page.blocks:
             if blk.kind == PageBlockKind.FREE_HTML:
+                violations.extend(
+                    _validate_scoped_css_contrast(
+                        blk.scoped_css, target=f"{blk.block_id}.scoped_css"
+                    )
+                )
                 for loc_key, html_body in blk.html_i18n.items():
                     blk_target = f"{blk.block_id}.html_i18n.{loc_key}"
                     for rule_name, pattern in _FORBIDDEN_HTML_TAG_PATTERNS:
@@ -553,6 +738,8 @@ def validate_site_spec_deterministic(
                             )
                         )
 
+        violations.extend(_validate_internal_anchors(page.blocks))
+
         for sec in page.sections:
             for loc_key, title_val in sec.title_i18n.items():
                 violations.extend(
@@ -612,6 +799,11 @@ def validate_free_blocks_deterministic(
         if str(blk_dict.get("kind", "")) != PageBlockKind.FREE_HTML.value:
             continue
         block_id = str(blk_dict.get("block_id") or "free-block")
+        violations.extend(
+            _validate_scoped_css_contrast(
+                str(blk_dict.get("scoped_css") or ""), target=f"{block_id}.scoped_css"
+            )
+        )
         html_i18n = blk_dict.get("html_i18n") or {}
         if not isinstance(html_i18n, dict):
             continue
@@ -649,6 +841,7 @@ def validate_free_blocks_deterministic(
                             ),
                         )
                     )
+    violations.extend(_validate_internal_anchors(blocks))
     return ValidationReport(passed=not violations, violations=violations)
 
 

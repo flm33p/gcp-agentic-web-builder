@@ -763,6 +763,15 @@
             ],
             "title": "Title"
           },
+          "translations": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "description": "Per-locale translated catalog fields, e.g. {'en': {'category': 'Dog', 'summary': '...', 'description': '...'}}.",
+            "title": "Translations",
+            "type": "object"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -922,6 +931,14 @@
           "mode": {
             "$ref": "#/components/schemas/CatalogMode",
             "default": "manual"
+          },
+          "translatable_fields": {
+            "description": "Catalog fields translated automatically into secondary site locales during Step 4 (defaults to category, summary, description; title and tags are opt-in).",
+            "items": {
+              "$ref": "#/components/schemas/CatalogGeneratableField"
+            },
+            "title": "Translatable Fields",
+            "type": "array"
           }
         },
         "title": "CatalogSectionConfig",
@@ -7664,6 +7681,14 @@
               }
             ],
             "title": "Title"
+          },
+          "translations": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Translations",
+            "type": "object"
           },
           "url": {
             "anyOf": [

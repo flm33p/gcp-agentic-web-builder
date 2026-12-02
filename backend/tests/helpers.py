@@ -27,6 +27,7 @@ _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "harness-design",
     "harness-repair-layout",
     "harness-catalog",
+    "harness-catalog-i18n",
     "harness-evaluator",
     "sync-patch",
     "catalog-batch-generate",
@@ -405,6 +406,45 @@ def _build_default_widget_output(
                     }
                 ]
             },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id == "harness-catalog-i18n":
+        payload: dict[str, Any] = {}
+        start_tag = '<untrusted_source label="catalog_i18n">'
+        end_tag = "</untrusted_source>"
+        if start_tag in req.prompt and end_tag in req.prompt:
+            raw_json = req.prompt.split(start_tag, 1)[1].split(end_tag, 1)[0].strip()
+            try:
+                parsed_payload = json.loads(raw_json)
+                if isinstance(parsed_payload, dict):
+                    payload = parsed_payload
+            except ValueError:
+                payload = {}
+        target_locales = [str(loc) for loc in payload.get("target_locales") or ["en"]]
+        fields_to_translate = [str(f) for f in payload.get("fields_to_translate") or []]
+        sec_title = str(payload.get("section_title") or "")
+        out_sec_titles = {
+            loc: f"[{loc.upper()}] {sec_title}" for loc in target_locales if sec_title
+        }
+        out_items: list[dict[str, Any]] = []
+        for entry in payload.get("items") or []:
+            if not isinstance(entry, dict):
+                continue
+            item_out: dict[str, Any] = {"id": str(entry.get("id") or "")}
+            for loc in target_locales:
+                loc_fields: dict[str, Any] = {}
+                for field_name in fields_to_translate:
+                    val = entry.get(field_name)
+                    if isinstance(val, str) and val.strip():
+                        loc_fields[field_name] = f"[{loc.upper()}] {val}"
+                    elif isinstance(val, list):
+                        loc_fields[field_name] = [f"[{loc.upper()}] {t}" for t in val]
+                if loc_fields:
+                    item_out[loc] = loc_fields
+            out_items.append(item_out)
+        return json.dumps(
+            {"section_title": out_sec_titles, "items": out_items},
             ensure_ascii=False,
         )
 

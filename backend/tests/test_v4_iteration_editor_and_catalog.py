@@ -704,3 +704,66 @@ def test_admin_content_editor_auth_proxy_and_dialog_contracts() -> None:
 
     for file_path in (api_client, wizard_vm, wizard_view, editor_dialog, proxy_mjs):
         _assert_balanced_delimiters(file_path.read_text(encoding="utf-8"), file_path)
+
+
+@pytest.mark.asyncio
+async def test_style_service_preserves_preset_borders() -> None:
+    """Verify StyleService resolves preset-authentic border_color values."""
+    from app.schemas.common import StyleTheme
+    from app.services.design_tokens_service import design_tokens_for_theme
+    from app.services.style_service import StyleService
+
+    settings = Settings(app_env="test")
+    app = create_app(settings)
+    style_svc = StyleService(
+        settings=settings,
+        gateway=app.state.dual_gateway,
+        firestore=app.state.firestore_repository,
+    )
+    brutalist = await style_svc.resolve_design_tokens(StyleTheme.BRUTALIST, "brutalist")
+    obsidian = await style_svc.resolve_design_tokens(StyleTheme.OBSIDIAN, "obsidian")
+    terminal = await style_svc.resolve_design_tokens(StyleTheme.TERMINAL, "terminal")
+    assert brutalist.border_color == design_tokens_for_theme(StyleTheme.BRUTALIST).border_color
+    assert obsidian.border_color == design_tokens_for_theme(StyleTheme.OBSIDIAN).border_color
+    assert terminal.border_color == design_tokens_for_theme(StyleTheme.TERMINAL).border_color
+
+
+def test_web_engine_and_dart_static_contracts() -> None:
+    """Static delimiter balance and regression contracts across modified web_engine and Dart files."""
+    repo_root = Path(__file__).resolve().parents[2]
+    toolbar_tsx = repo_root / "web_engine" / "src" / "components" / "islands" / "ThemeLocaleToolbar.tsx"
+    exp_tsx = repo_root / "web_engine" / "src" / "components" / "islands" / "SiteExperience.tsx"
+    grid_tsx = repo_root / "web_engine" / "src" / "components" / "islands" / "FilterableCardGrid.tsx"
+    maint_tsx = repo_root / "web_engine" / "src" / "components" / "islands" / "MaintenanceScreen.tsx"
+    tokens_ts = repo_root / "web_engine" / "src" / "lib" / "design-tokens.ts"
+    catalog_ts = repo_root / "web_engine" / "src" / "lib" / "catalog-helpers.ts"
+    web_test_ts = repo_root / "web_engine" / "tests" / "web_engine.test.ts"
+    wizard_view = (
+        repo_root / "admin_panel" / "lib" / "ui" / "features" / "project_wizard" / "views" / "project_wizard_view.dart"
+    )
+    cat_editor = (
+        repo_root / "admin_panel" / "lib" / "ui" / "core" / "widgets" / "catalog_editor_panel.dart"
+    )
+
+    assert "bg-zinc-950/92" not in toolbar_tsx.read_text(encoding="utf-8")
+    assert "awb-sticky-nav" in exp_tsx.read_text(encoding="utf-8")
+    assert "bg-awb-bg/85" not in exp_tsx.read_text(encoding="utf-8")
+    assert "bg-awb-surface/60" not in grid_tsx.read_text(encoding="utf-8")
+    assert 'event.key === "Escape"' in grid_tsx.read_text(encoding="utf-8")
+    assert "bg-awb-bg/60" not in maint_tsx.read_text(encoding="utf-8")
+    assert "catalog_translate_chip_" in wizard_view.read_text(encoding="utf-8")
+    assert "translations: Map<String, dynamic>.from(updated.translations)" in cat_editor.read_text(encoding="utf-8")
+
+    for path in (
+        toolbar_tsx,
+        exp_tsx,
+        grid_tsx,
+        maint_tsx,
+        tokens_ts,
+        catalog_ts,
+        web_test_ts,
+        wizard_view,
+        cat_editor,
+    ):
+        _assert_balanced_delimiters(path.read_text(encoding="utf-8"), path)
+

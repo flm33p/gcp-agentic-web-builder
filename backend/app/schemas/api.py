@@ -831,6 +831,7 @@ class UpsertCatalogItemRequest(StrictBaseModel):
     tags: list[str] = Field(default_factory=list)
     media_asset_ids: list[str] = Field(default_factory=list)
     attributes: dict[str, Any] = Field(default_factory=dict)
+    translations: dict[str, dict[str, Any]] = Field(default_factory=dict)
     manually_edited: bool = Field(default=True)
 
     @model_validator(mode="after")
