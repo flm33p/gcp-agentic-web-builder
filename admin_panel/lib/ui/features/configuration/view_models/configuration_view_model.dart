@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/openapi_models.dart';
 import '../../../../data/repositories/admin_repository.dart';
+import '../../../core/utils/passkey_bridge.dart';
 import '../../../core/widgets/admin_widgets.dart';
 
 /// Feedback sections inside ConfigurationView.
@@ -11,6 +14,7 @@ enum ConfigFeedbackSection {
   web,
   decision,
   integrations,
+  passkeys,
 }
 
 /// Supported provider options strictly scoped per inference section.
@@ -101,6 +105,9 @@ class ConfigurationViewModel extends ChangeNotifier {
 
   List<InferenceConnectionItem> connections = <InferenceConnectionItem>[];
   List<SecretStatusItem> secrets = <SecretStatusItem>[];
+  List<PasskeyItem> passkeys = <PasskeyItem>[];
+  bool isManagingPasskey = false;
+  bool get passkeySupported => isPasskeySupported;
   CapabilityReadiness readiness = const CapabilityReadiness();
 
   static const List<RoleProviderOption> generativeProviderOptions =
@@ -233,6 +240,7 @@ class ConfigurationViewModel extends ChangeNotifier {
     try {
       final AdminSettingsResponse resp = await _repository.getAdminSettings();
       _applyResponse(resp);
+      await loadPasskeys();
       if (resp.purgedExpiredKeys.isNotEmpty) {
         _setFeedback(
           ConfigFeedbackSection.header,
@@ -508,6 +516,95 @@ class ConfigurationViewModel extends ChangeNotifier {
       );
     } finally {
       isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadPasskeys() async {
+    try {
+      final ListPasskeysResponse resp = await _repository.listPasskeys();
+      passkeys = List<PasskeyItem>.from(resp.passkeys);
+    } catch (_) {
+      // Keep existing passkey list if endpoint is unavailable on offline mocks.
+    }
+  }
+
+  Future<bool> registerPasskey({String label = ''}) async {
+    if (!isPasskeySupported) {
+      _setFeedback(
+        ConfigFeedbackSection.passkeys,
+        'Este navegador no admite WebAuthn / Passkeys.',
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return false;
+    }
+    isManagingPasskey = true;
+    _clearFeedback(ConfigFeedbackSection.passkeys);
+    notifyListeners();
+    try {
+      final String cleanLabel = label.trim();
+      final PasskeyRegisterOptionsResponse options =
+          await _repository.createPasskeyRegisterOptions(label: cleanLabel);
+      final Map<String, dynamic> created =
+          jsonDecode(await createPasskey(jsonEncode(options.toJson())))
+              as Map<String, dynamic>;
+      final List<String> transports =
+          (created['transports'] as List<dynamic>? ?? <dynamic>[])
+              .map((dynamic e) => e.toString())
+              .toList();
+      await _repository.verifyPasskeyRegistration(
+        PasskeyRegisterVerifyRequest(
+          challengeId: options.challengeId,
+          label: cleanLabel,
+          id: (created['id'] as String? ?? '').trim(),
+          clientDataJson:
+              (created['client_data_json'] as String? ?? '').trim(),
+          attestationObject:
+              (created['attestation_object'] as String? ?? '').trim(),
+          transports: transports,
+        ),
+      );
+      await loadPasskeys();
+      _setFeedback(
+        ConfigFeedbackSection.passkeys,
+        'Passkey registrada. Ya puedes usarla en la pantalla de acceso.',
+        FeedbackSeverity.success,
+      );
+      return true;
+    } catch (e) {
+      _setFeedback(
+        ConfigFeedbackSection.passkeys,
+        'No se pudo registrar la passkey: $e',
+        FeedbackSeverity.error,
+      );
+      return false;
+    } finally {
+      isManagingPasskey = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deletePasskey(String passkeyId) async {
+    isManagingPasskey = true;
+    _clearFeedback(ConfigFeedbackSection.passkeys);
+    notifyListeners();
+    try {
+      await _repository.deletePasskey(passkeyId);
+      await loadPasskeys();
+      _setFeedback(
+        ConfigFeedbackSection.passkeys,
+        'Passkey revocada.',
+        FeedbackSeverity.success,
+      );
+    } catch (e) {
+      _setFeedback(
+        ConfigFeedbackSection.passkeys,
+        'No se pudo revocar la passkey: $e',
+        FeedbackSeverity.error,
+      );
+    } finally {
+      isManagingPasskey = false;
       notifyListeners();
     }
   }

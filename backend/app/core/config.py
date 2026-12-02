@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     # Public Domains (Cloudflare Wildcard & Cloud Run Web Engine)
     public_base_domain: str | None = Field(default=None)
     web_engine_public_url: str | None = Field(default=None)
+    passkey_rp_id: str | None = Field(default=None)
+    passkey_origin: str | None = Field(default=None)
 
     # Cloudflare
     cloudflare_account_id: str | None = Field(default=None)

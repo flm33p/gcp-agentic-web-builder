@@ -31,6 +31,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
   final TextEditingController _telegramChatIdController =
       TextEditingController();
   int? _telegramExpiryDays;
+  final TextEditingController _passkeyLabelController =
+      TextEditingController();
 
   @override
   void initState() {
@@ -45,6 +47,7 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     _githubTokenController.dispose();
     _telegramBotTokenController.dispose();
     _telegramChatIdController.dispose();
+    _passkeyLabelController.dispose();
     super.dispose();
   }
 
@@ -95,6 +98,15 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     if (ok && mounted) {
       _telegramBotTokenController.clear();
       _telegramChatIdController.clear();
+    }
+  }
+
+  Future<void> _addPasskey() async {
+    final bool ok = await widget.viewModel.registerPasskey(
+      label: _passkeyLabelController.text,
+    );
+    if (ok && mounted) {
+      _passkeyLabelController.clear();
     }
   }
 
@@ -196,6 +208,14 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     vm,
                     ConfigFeedbackSection.integrations,
                     key: const Key('config_feedback_integrations'),
+                    topSpacing: 10,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildPasskeysCard(vm),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.passkeys,
+                    key: const Key('config_feedback_passkeys'),
                     topSpacing: 10,
                   ),
                 ],
@@ -734,6 +754,118 @@ class _ConfigurationViewState extends State<ConfigurationView> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildPasskeysCard(ConfigurationViewModel vm) {
+    return AdminSectionCard(
+      key: const Key('config_passkeys_card'),
+      title: '5. Acceso con Passkeys',
+      subtitle:
+          'Inicia sesión en studio sin depender de Google usando huella, Face ID o llave de seguridad.',
+      icon: Icons.fingerprint,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  key: const Key('config_passkey_label_input'),
+                  controller: _passkeyLabelController,
+                  decoration: const InputDecoration(
+                    labelText: 'Nombre del dispositivo (opcional)',
+                    hintText: 'Ej. MacBook Touch ID o Llave USB',
+                    prefixIcon: Icon(Icons.devices_outlined),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.icon(
+                key: const Key('config_add_passkey_button'),
+                onPressed: (vm.isManagingPasskey || !vm.passkeySupported)
+                    ? null
+                    : _addPasskey,
+                icon: vm.isManagingPasskey
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.fingerprint, size: 18),
+                label: Text(
+                  vm.isManagingPasskey ? 'Registrando...' : 'Añadir passkey',
+                ),
+              ),
+            ],
+          ),
+          if (!vm.passkeySupported) ...<Widget>[
+            const SizedBox(height: 10),
+            const Text(
+              'Disponible en navegadores web compatibles con WebAuthn.',
+              style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+            ),
+          ],
+          if (vm.passkeys.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            for (final PasskeyItem item in vm.passkeys) ...<Widget>[
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AdminColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AdminColors.border),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.verified_user_outlined,
+                      size: 18,
+                      color: AdminColors.accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            item.label,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            item.lastUsedAt != null
+                                ? '${item.email} · Último uso: ${item.lastUsedAt!.toLocal().toString().split('.').first}'
+                                : '${item.email} · Creada: ${item.createdAt.toLocal().toString().split('.').first}',
+                            style: const TextStyle(
+                              color: AdminColors.textMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    AdminDangerIconButton(
+                      key: Key('delete_passkey_${item.passkeyId}'),
+                      tooltip: 'Revocar passkey',
+                      onPressed: vm.isManagingPasskey
+                          ? null
+                          : () => vm.deletePasskey(item.passkeyId),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ],
       ),
     );
   }

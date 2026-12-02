@@ -1,24 +1,31 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
+import '../../../../data/models/openapi_models.dart';
 import '../../../../data/services/admin_api_client.dart';
 import '../../../../data/services/auth_service.dart';
 import '../../../core/utils/google_identity_bridge.dart';
+import '../../../core/utils/passkey_bridge.dart';
 
 /// ViewModel managing Google Identity Services login (`studio.`),
-/// localhost development fallback, and isolated Demo mode (`builder.`).
+/// WebAuthn Passkeys, localhost development fallback, and Demo mode (`builder.`).
 class AuthViewModel extends ChangeNotifier {
   AuthViewModel({
     required AuthService authService,
     AdminApiClient? apiClient,
     Future<String> Function(String clientId)? googleIdTokenProvider,
+    Future<String> Function(String optionsJson)? passkeyAssertionProvider,
   })  : _authService = authService,
         _apiClient = apiClient,
         _googleIdTokenProvider =
-            googleIdTokenProvider ?? requestGoogleIdentityToken;
+            googleIdTokenProvider ?? requestGoogleIdentityToken,
+        _passkeyAssertionProvider = passkeyAssertionProvider ?? getPasskey;
 
   final AuthService _authService;
   final AdminApiClient? _apiClient;
   final Future<String> Function(String clientId) _googleIdTokenProvider;
+  final Future<String> Function(String optionsJson) _passkeyAssertionProvider;
 
   AdminAuthConfig? _authConfig;
   String? _errorMessage;
@@ -29,6 +36,9 @@ class AuthViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get isConnecting => _isConnecting;
   bool get isLoadingConfig => _isLoadingConfig;
+
+  bool get passkeyAvailable =>
+      isPasskeySupported && (_authConfig?.passkeyEnabled ?? false);
   AdminSession? get session => _authService.session;
   bool get isAuthenticated => _authService.isAuthenticated;
 
@@ -61,6 +71,24 @@ class AuthViewModel extends ChangeNotifier {
       final String baseUrl =
           (baseUrlOverride ?? _authService.backendBaseUrl).trim();
       _authConfig = await _apiClient.fetchAuthConfig(baseUrl);
+      if (_authConfig!.sameOriginProxy &&
+          _authConfig!.passkeyEnabled &&
+          !isDemoIsolated) {
+        try {
+          final AdminAuthSessionStatus sessionStatus =
+              await _apiClient.fetchAuthSession(baseUrl);
+          if (sessionStatus.authenticated && sessionStatus.email.isNotEmpty) {
+            await _apiClient.fetchHealth(baseUrl);
+            await _apiClient.getAdminSettings(baseUrl: baseUrl);
+            _authService.signInWithPasskey(
+              backendBaseUrl: baseUrl,
+              adminEmail: sessionStatus.email,
+            );
+          }
+        } catch (_) {
+          // Ignore expired or missing HttpOnly passkey cookie.
+        }
+      }
     } catch (_) {
       // Local Flutter dev servers without the Node proxy return HTML/404 for /auth/config.
       _authConfig ??= AdminAuthConfig(
@@ -92,7 +120,7 @@ class AuthViewModel extends ChangeNotifier {
       final String clientId = (clientIdOverride ?? resolvedGoogleClientId).trim();
       if (clientId.isEmpty) {
         throw ArgumentError(
-          'GOOGLE_OAUTH_CLIENT_ID no está configurado en el proxy de studio. Configúralo en Cloud Run para habilitar Google Sign-In.',
+          'Falta configurar el inicio de sesión con Google.',
         );
       }
 
@@ -119,7 +147,54 @@ class AuthViewModel extends ChangeNotifier {
       return false;
     } catch (err) {
       _errorMessage =
-          'No se pudo iniciar sesión con Google: $err. Verifica que tu email figure en ADMIN_ALLOWED_EMAILS.';
+          'No se pudo iniciar sesión con Google. Comprueba que tu email esté autorizado.';
+      return false;
+    } finally {
+      _isConnecting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> signInWithPasskey({String? backendBaseUrl}) async {
+    final AdminApiClient? api = _apiClient;
+    if (api == null) {
+      return false;
+    }
+    _errorMessage = null;
+    _isConnecting = true;
+    notifyListeners();
+    try {
+      final String baseUrl =
+          (backendBaseUrl ?? _authService.backendBaseUrl).trim();
+      final PasskeyLoginOptionsResponse options =
+          await api.postPasskeyLoginOptions(baseUrl);
+      final Map<String, dynamic> assertion =
+          jsonDecode(await _passkeyAssertionProvider(jsonEncode(options.toJson())))
+              as Map<String, dynamic>;
+      final AdminAuthSessionStatus status = await api.postPasskeyLoginVerify(
+        baseUrl,
+        PasskeyLoginVerifyRequest(
+          challengeId: options.challengeId,
+          id: (assertion['id'] as String? ?? '').trim(),
+          clientDataJson: (assertion['client_data_json'] as String? ?? '').trim(),
+          authenticatorData:
+              (assertion['authenticator_data'] as String? ?? '').trim(),
+          signature: (assertion['signature'] as String? ?? '').trim(),
+        ),
+      );
+      if (!status.authenticated) {
+        throw StateError('Passkey session was not established.');
+      }
+      await api.fetchHealth(baseUrl);
+      await api.getAdminSettings(baseUrl: baseUrl);
+      _authService.signInWithPasskey(
+        backendBaseUrl: baseUrl,
+        adminEmail: status.email,
+      );
+      return true;
+    } catch (_) {
+      _errorMessage =
+          'No se pudo entrar con la passkey. Inténtalo de nuevo o usa Google.';
       return false;
     } finally {
       _isConnecting = false;
@@ -141,7 +216,7 @@ class AuthViewModel extends ChangeNotifier {
           : trimmed;
       if (!AuthService.isLocalBackendUrl(cleanUrl)) {
         throw ArgumentError(
-          'El acceso sin Google Sign-In está restringido a http://localhost o http://127.0.0.1.',
+          'Solo se permite localhost en desarrollo local.',
         );
       }
       if (_apiClient != null) {
@@ -158,7 +233,7 @@ class AuthViewModel extends ChangeNotifier {
       return false;
     } catch (err) {
       _errorMessage =
-          'No se pudo conectar con el backend local: $err.';
+          'No se pudo conectar con el backend local.';
       return false;
     } finally {
       _isConnecting = false;
@@ -174,6 +249,9 @@ class AuthViewModel extends ChangeNotifier {
 
   void signOut() {
     _errorMessage = null;
+    if (_authService.session?.provider == AdminAuthProvider.passkey) {
+      _apiClient?.postPasskeyLogout(_authService.backendBaseUrl).ignore();
+    }
     signOutGoogleIdentity();
     _authService.signOut();
     notifyListeners();

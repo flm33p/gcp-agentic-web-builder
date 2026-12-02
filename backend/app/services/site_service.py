@@ -644,6 +644,39 @@ class FirestoreRepository:
             )
         return True
 
+    async def consume_document(self, doc_path: str) -> dict[str, Any] | None:
+        """Atomically read and delete a Firestore document (single-use challenge)."""
+        if not self.is_remote_enabled():
+            return None
+        doc = await self.get_document(doc_path)
+        if doc is None:
+            return None
+        try:
+            base_url, headers = await self._documents_base_url_and_headers()
+            commit_url = f"{base_url}:commit"
+            write = {
+                "delete": self.document_resource_name(doc_path),
+                "currentDocument": {"exists": True},
+            }
+            resp = await self._request(
+                "POST",
+                commit_url,
+                headers=headers,
+                json_body={"writes": [write]},
+            )
+        except (httpx.HTTPError, DomainError) as exc:
+            self._raise_persistence_error("consume_document", doc_path, exc=exc)
+        if resp.status_code in {400, 404, 409, 412}:
+            return None
+        if resp.status_code >= 400:
+            self._raise_persistence_error(
+                "consume_document",
+                doc_path,
+                status_code=resp.status_code,
+                response_excerpt=self._response_excerpt(resp),
+            )
+        return doc
+
     async def commit_writes(self, writes: list[dict[str, Any]]) -> bool:
         """Atomically execute Firestore REST v1 writes bounded by count and payload size."""
         if not self.is_remote_enabled() or not writes:

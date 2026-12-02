@@ -10,6 +10,7 @@ from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.harness_service import HarnessService
 from app.services.ingestion_service import IngestionService
 from app.services.media_service import MediaService
+from app.services.passkey_service import PasskeyService
 from app.services.planner_service import PlannerService
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import (
@@ -31,6 +32,7 @@ __all__ = [
     "get_firestore_repository",
     "get_ingestion_service",
     "get_media_service",
+    "get_passkey_service",
     "get_harness_service",
     "get_planner_service",
     "get_rag_service",
@@ -252,5 +254,17 @@ def get_web_context_service(request: Request) -> SafeWebContextService:
         if shared_client is not None:
             service.set_shared_http_client(shared_client)
         request.app.state.web_context_service = service
+    return service
+
+
+def get_passkey_service(request: Request) -> PasskeyService:
+    """Retrieve shared PasskeyService singleton from app.state."""
+    service = getattr(request.app.state, "passkey_service", None)
+    if service is None:
+        service = PasskeyService(
+            settings=get_app_settings(request),
+            firestore=get_firestore_repository(request),
+        )
+        request.app.state.passkey_service = service
     return service
 

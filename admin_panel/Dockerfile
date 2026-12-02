@@ -28,7 +28,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-COPY proxy/server.mjs /app/proxy/server.mjs
+COPY proxy/server.mjs proxy/passkey.mjs /app/proxy/
 COPY --from=builder --chown=node:node /app/build/web /usr/share/awb/html
 
 USER node

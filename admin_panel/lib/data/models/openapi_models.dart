@@ -5548,6 +5548,41 @@ class InferenceConnectionItem {
   }
 }
 
+/// List of registered passkeys for the Control Plane.
+class ListPasskeysResponse {
+  const ListPasskeysResponse({
+    this.passkeys = const <PasskeyItem>[],
+    this.rpId = '',
+  });
+
+  final List<PasskeyItem> passkeys;
+  final String rpId;
+
+  factory ListPasskeysResponse.fromJson(Map<String, dynamic> json) {
+    return ListPasskeysResponse(
+      passkeys: json['passkeys'] == null ? const <PasskeyItem>[] : (json['passkeys'] as List<dynamic>).map<PasskeyItem>((dynamic e) => PasskeyItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      rpId: json['rp_id'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'passkeys': passkeys.map((PasskeyItem e) => e.toJson()).toList(),
+      'rp_id': rpId,
+    };
+  }
+
+  ListPasskeysResponse copyWith({
+    List<PasskeyItem>? passkeys,
+    String? rpId,
+  }) {
+    return ListPasskeysResponse(
+      passkeys: passkeys ?? this.passkeys,
+      rpId: rpId ?? this.rpId,
+    );
+  }
+}
+
 /// Persisted SiteBlueprint catalog stored in Firestore.
 class ListPlansResponse {
   const ListPlansResponse({
@@ -6179,6 +6214,483 @@ class ParseDesignMdResponse {
       designTokens: designTokens ?? this.designTokens,
       extractedVarsCount: extractedVarsCount ?? this.extractedVarsCount,
       warnings: warnings ?? this.warnings,
+    );
+  }
+}
+
+/// Registered WebAuthn passkey metadata stored in Firestore.
+class PasskeyItem {
+  const PasskeyItem({
+    required this.alg,
+    required this.createdAt,
+    required this.email,
+    required this.label,
+    this.lastUsedAt,
+    required this.passkeyId,
+  });
+
+  final int alg;
+  final DateTime createdAt;
+  final String email;
+  final String label;
+  final DateTime? lastUsedAt;
+  final String passkeyId;
+
+  factory PasskeyItem.fromJson(Map<String, dynamic> json) {
+    return PasskeyItem(
+      alg: (json['alg'] as num).toInt(),
+      createdAt: DateTime.parse(json['created_at'] as String),
+      email: json['email'] as String,
+      label: json['label'] as String,
+      lastUsedAt: json['last_used_at'] == null ? null : DateTime.parse(json['last_used_at'] as String),
+      passkeyId: json['passkey_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'alg': alg,
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'email': email,
+      'label': label,
+      if (lastUsedAt case final v?) 'last_used_at': v.toUtc().toIso8601String(),
+      'passkey_id': passkeyId,
+    };
+  }
+
+  PasskeyItem copyWith({
+    int? alg,
+    DateTime? createdAt,
+    String? email,
+    String? label,
+    Object? lastUsedAt = _unset,
+    String? passkeyId,
+  }) {
+    return PasskeyItem(
+      alg: alg ?? this.alg,
+      createdAt: createdAt ?? this.createdAt,
+      email: email ?? this.email,
+      label: label ?? this.label,
+      lastUsedAt: identical(lastUsedAt, _unset) ? this.lastUsedAt : lastUsedAt as DateTime?,
+      passkeyId: passkeyId ?? this.passkeyId,
+    );
+  }
+}
+
+/// Public Ed25519 JWK used by the admin proxy to verify Passkey session JWTs.
+class PasskeyJwk {
+  const PasskeyJwk({
+    required this.alg,
+    required this.crv,
+    required this.kid,
+    required this.kty,
+    required this.use,
+    required this.x,
+  });
+
+  final String alg;
+  final String crv;
+  final String kid;
+  final String kty;
+  final String use;
+  final String x;
+
+  factory PasskeyJwk.fromJson(Map<String, dynamic> json) {
+    return PasskeyJwk(
+      alg: json['alg'] as String,
+      crv: json['crv'] as String,
+      kid: json['kid'] as String,
+      kty: json['kty'] as String,
+      use: json['use'] as String,
+      x: json['x'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'alg': alg,
+      'crv': crv,
+      'kid': kid,
+      'kty': kty,
+      'use': use,
+      'x': x,
+    };
+  }
+
+  PasskeyJwk copyWith({
+    String? alg,
+    String? crv,
+    String? kid,
+    String? kty,
+    String? use,
+    String? x,
+  }) {
+    return PasskeyJwk(
+      alg: alg ?? this.alg,
+      crv: crv ?? this.crv,
+      kid: kid ?? this.kid,
+      kty: kty ?? this.kty,
+      use: use ?? this.use,
+      x: x ?? this.x,
+    );
+  }
+}
+
+/// Discoverable WebAuthn navigator.credentials.get parameters.
+class PasskeyLoginOptionsResponse {
+  const PasskeyLoginOptionsResponse({
+    required this.challenge,
+    required this.challengeId,
+    required this.rpId,
+    this.timeoutMs = 60000,
+  });
+
+  final String challenge;
+  final String challengeId;
+  final String rpId;
+  final int timeoutMs;
+
+  factory PasskeyLoginOptionsResponse.fromJson(Map<String, dynamic> json) {
+    return PasskeyLoginOptionsResponse(
+      challenge: json['challenge'] as String,
+      challengeId: json['challenge_id'] as String,
+      rpId: json['rp_id'] as String,
+      timeoutMs: (json['timeout_ms'] as num?)?.toInt() ?? 60000,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'challenge': challenge,
+      'challenge_id': challengeId,
+      'rp_id': rpId,
+      'timeout_ms': timeoutMs,
+    };
+  }
+
+  PasskeyLoginOptionsResponse copyWith({
+    String? challenge,
+    String? challengeId,
+    String? rpId,
+    int? timeoutMs,
+  }) {
+    return PasskeyLoginOptionsResponse(
+      challenge: challenge ?? this.challenge,
+      challengeId: challengeId ?? this.challengeId,
+      rpId: rpId ?? this.rpId,
+      timeoutMs: timeoutMs ?? this.timeoutMs,
+    );
+  }
+}
+
+/// Client WebAuthn assertion payload submitted for verification.
+class PasskeyLoginVerifyRequest {
+  const PasskeyLoginVerifyRequest({
+    required this.authenticatorData,
+    required this.challengeId,
+    required this.clientDataJson,
+    required this.id,
+    required this.signature,
+  });
+
+  final String authenticatorData;
+  final String challengeId;
+  final String clientDataJson;
+  final String id;
+  final String signature;
+
+  factory PasskeyLoginVerifyRequest.fromJson(Map<String, dynamic> json) {
+    return PasskeyLoginVerifyRequest(
+      authenticatorData: json['authenticator_data'] as String,
+      challengeId: json['challenge_id'] as String,
+      clientDataJson: json['client_data_json'] as String,
+      id: json['id'] as String,
+      signature: json['signature'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'authenticator_data': authenticatorData,
+      'challenge_id': challengeId,
+      'client_data_json': clientDataJson,
+      'id': id,
+      'signature': signature,
+    };
+  }
+
+  PasskeyLoginVerifyRequest copyWith({
+    String? authenticatorData,
+    String? challengeId,
+    String? clientDataJson,
+    String? id,
+    String? signature,
+  }) {
+    return PasskeyLoginVerifyRequest(
+      authenticatorData: authenticatorData ?? this.authenticatorData,
+      challengeId: challengeId ?? this.challengeId,
+      clientDataJson: clientDataJson ?? this.clientDataJson,
+      id: id ?? this.id,
+      signature: signature ?? this.signature,
+    );
+  }
+}
+
+/// Signed Ed25519 session token issued after a valid WebAuthn assertion.
+class PasskeyLoginVerifyResponse {
+  const PasskeyLoginVerifyResponse({
+    required this.email,
+    required this.expiresIn,
+    required this.passkeyId,
+    required this.sessionToken,
+  });
+
+  final String email;
+  final int expiresIn;
+  final String passkeyId;
+  final String sessionToken;
+
+  factory PasskeyLoginVerifyResponse.fromJson(Map<String, dynamic> json) {
+    return PasskeyLoginVerifyResponse(
+      email: json['email'] as String,
+      expiresIn: (json['expires_in'] as num).toInt(),
+      passkeyId: json['passkey_id'] as String,
+      sessionToken: json['session_token'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'email': email,
+      'expires_in': expiresIn,
+      'passkey_id': passkeyId,
+      'session_token': sessionToken,
+    };
+  }
+
+  PasskeyLoginVerifyResponse copyWith({
+    String? email,
+    int? expiresIn,
+    String? passkeyId,
+    String? sessionToken,
+  }) {
+    return PasskeyLoginVerifyResponse(
+      email: email ?? this.email,
+      expiresIn: expiresIn ?? this.expiresIn,
+      passkeyId: passkeyId ?? this.passkeyId,
+      sessionToken: sessionToken ?? this.sessionToken,
+    );
+  }
+}
+
+/// Request options to register a new discoverable WebAuthn passkey.
+class PasskeyRegisterOptionsRequest {
+  const PasskeyRegisterOptionsRequest({
+    this.label = '',
+  });
+
+  final String label;
+
+  factory PasskeyRegisterOptionsRequest.fromJson(Map<String, dynamic> json) {
+    return PasskeyRegisterOptionsRequest(
+      label: json['label'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'label': label,
+    };
+  }
+
+  PasskeyRegisterOptionsRequest copyWith({
+    String? label,
+  }) {
+    return PasskeyRegisterOptionsRequest(
+      label: label ?? this.label,
+    );
+  }
+}
+
+/// WebAuthn navigator.credentials.create parameters.
+class PasskeyRegisterOptionsResponse {
+  const PasskeyRegisterOptionsResponse({
+    required this.challenge,
+    required this.challengeId,
+    this.excludeCredentials = const <String>[],
+    required this.rpId,
+    required this.rpName,
+    this.timeoutMs = 60000,
+    required this.userId,
+    required this.userName,
+  });
+
+  final String challenge;
+  final String challengeId;
+  final List<String> excludeCredentials;
+  final String rpId;
+  final String rpName;
+  final int timeoutMs;
+  final String userId;
+  final String userName;
+
+  factory PasskeyRegisterOptionsResponse.fromJson(Map<String, dynamic> json) {
+    return PasskeyRegisterOptionsResponse(
+      challenge: json['challenge'] as String,
+      challengeId: json['challenge_id'] as String,
+      excludeCredentials: json['exclude_credentials'] == null ? const <String>[] : (json['exclude_credentials'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      rpId: json['rp_id'] as String,
+      rpName: json['rp_name'] as String,
+      timeoutMs: (json['timeout_ms'] as num?)?.toInt() ?? 60000,
+      userId: json['user_id'] as String,
+      userName: json['user_name'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'challenge': challenge,
+      'challenge_id': challengeId,
+      'exclude_credentials': excludeCredentials,
+      'rp_id': rpId,
+      'rp_name': rpName,
+      'timeout_ms': timeoutMs,
+      'user_id': userId,
+      'user_name': userName,
+    };
+  }
+
+  PasskeyRegisterOptionsResponse copyWith({
+    String? challenge,
+    String? challengeId,
+    List<String>? excludeCredentials,
+    String? rpId,
+    String? rpName,
+    int? timeoutMs,
+    String? userId,
+    String? userName,
+  }) {
+    return PasskeyRegisterOptionsResponse(
+      challenge: challenge ?? this.challenge,
+      challengeId: challengeId ?? this.challengeId,
+      excludeCredentials: excludeCredentials ?? this.excludeCredentials,
+      rpId: rpId ?? this.rpId,
+      rpName: rpName ?? this.rpName,
+      timeoutMs: timeoutMs ?? this.timeoutMs,
+      userId: userId ?? this.userId,
+      userName: userName ?? this.userName,
+    );
+  }
+}
+
+/// Client attestation response submitted to finalize passkey registration.
+class PasskeyRegisterVerifyRequest {
+  const PasskeyRegisterVerifyRequest({
+    required this.attestationObject,
+    required this.challengeId,
+    required this.clientDataJson,
+    this.id = '',
+    this.label = '',
+    this.transports = const <String>[],
+  });
+
+  final String attestationObject;
+  final String challengeId;
+  final String clientDataJson;
+  final String id;
+  final String label;
+  final List<String> transports;
+
+  factory PasskeyRegisterVerifyRequest.fromJson(Map<String, dynamic> json) {
+    return PasskeyRegisterVerifyRequest(
+      attestationObject: json['attestation_object'] as String,
+      challengeId: json['challenge_id'] as String,
+      clientDataJson: json['client_data_json'] as String,
+      id: json['id'] as String? ?? '',
+      label: json['label'] as String? ?? '',
+      transports: json['transports'] == null ? const <String>[] : (json['transports'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'attestation_object': attestationObject,
+      'challenge_id': challengeId,
+      'client_data_json': clientDataJson,
+      'id': id,
+      'label': label,
+      'transports': transports,
+    };
+  }
+
+  PasskeyRegisterVerifyRequest copyWith({
+    String? attestationObject,
+    String? challengeId,
+    String? clientDataJson,
+    String? id,
+    String? label,
+    List<String>? transports,
+  }) {
+    return PasskeyRegisterVerifyRequest(
+      attestationObject: attestationObject ?? this.attestationObject,
+      challengeId: challengeId ?? this.challengeId,
+      clientDataJson: clientDataJson ?? this.clientDataJson,
+      id: id ?? this.id,
+      label: label ?? this.label,
+      transports: transports ?? this.transports,
+    );
+  }
+}
+
+/// Public-key and readiness status for zero-config WebAuthn Passkey authentication.
+class PasskeyStatusResponse {
+  const PasskeyStatusResponse({
+    this.activeCredentialHashes = const <String>[],
+    required this.enabled,
+    required this.hasCredentials,
+    this.jwks = const <PasskeyJwk>[],
+    this.rpId = '',
+  });
+
+  final List<String> activeCredentialHashes;
+  final bool enabled;
+  final bool hasCredentials;
+  final List<PasskeyJwk> jwks;
+  final String rpId;
+
+  factory PasskeyStatusResponse.fromJson(Map<String, dynamic> json) {
+    return PasskeyStatusResponse(
+      activeCredentialHashes: json['active_credential_hashes'] == null ? const <String>[] : (json['active_credential_hashes'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      enabled: json['enabled'] as bool,
+      hasCredentials: json['has_credentials'] as bool,
+      jwks: json['jwks'] == null ? const <PasskeyJwk>[] : (json['jwks'] as List<dynamic>).map<PasskeyJwk>((dynamic e) => PasskeyJwk.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      rpId: json['rp_id'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'active_credential_hashes': activeCredentialHashes,
+      'enabled': enabled,
+      'has_credentials': hasCredentials,
+      'jwks': jwks.map((PasskeyJwk e) => e.toJson()).toList(),
+      'rp_id': rpId,
+    };
+  }
+
+  PasskeyStatusResponse copyWith({
+    List<String>? activeCredentialHashes,
+    bool? enabled,
+    bool? hasCredentials,
+    List<PasskeyJwk>? jwks,
+    String? rpId,
+  }) {
+    return PasskeyStatusResponse(
+      activeCredentialHashes: activeCredentialHashes ?? this.activeCredentialHashes,
+      enabled: enabled ?? this.enabled,
+      hasCredentials: hasCredentials ?? this.hasCredentials,
+      jwks: jwks ?? this.jwks,
+      rpId: rpId ?? this.rpId,
     );
   }
 }
