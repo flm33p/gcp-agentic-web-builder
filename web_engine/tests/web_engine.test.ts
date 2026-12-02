@@ -944,6 +944,7 @@ Deno.test("Catalog helpers localize translated item fields and sanitize raw scre
         gcs_object_path: "sites/pets/media/dog-1.png",
         cdn_url: "/api/sites/pets/media/img-dog-1",
         mime_type: "image/png",
+        size_bytes: 2048,
         alt_text_es: "Captura de pantalla 2026-11-24 181234.png",
         alt_text_en: "Screenshot 2026-11-24.png",
       },
