@@ -1881,6 +1881,17 @@ class HarnessService:
         blocks, missing_slots = self._normalize_and_sanitize_blocks(
             ctx, parsed.get("blocks"), fallback_blocks=fallback_blocks
         )
+        # Inject missing special_slots deterministically before validation so valid
+        # `#slot-<section_id>` links are not flagged as broken_internal_anchor.
+        for miss_id in missing_slots:
+            blocks.append(
+                {
+                    "block_id": f"slot-{miss_id}",
+                    "kind": PageBlockKind.SPECIAL_SLOT.value,
+                    "slot_section_id": miss_id,
+                }
+            )
+        missing_slots = []
         all_sources = [*bp.general_reference_sources, *bp.sources]
         valid_asset_ids = {
             s.source_id
@@ -1899,7 +1910,7 @@ class HarnessService:
             verified_external_urls=verified_ext_urls,
         )
 
-        if (missing_slots or not val_report.passed) and ctx.blueprint.harness_limits.max_repair_attempts > 0:
+        if not val_report.passed and ctx.blueprint.harness_limits.max_repair_attempts > 0:
             await self._emit(
                 ctx,
                 kind=HarnessEventKind.REPAIR_ATTEMPT,
@@ -1914,14 +1925,39 @@ class HarnessService:
                     "violations": [v.rule for v in val_report.violations],
                 },
             )
+            block_ids_in_order = [
+                str(b.get("block_id") or "").strip()
+                for b in blocks
+                if str(b.get("block_id") or "").strip()
+            ]
+            offending_ids: set[str] = set()
+            for v in val_report.violations:
+                matched_bid = next(
+                    (
+                        bid
+                        for bid in block_ids_in_order
+                        if v.target == bid or v.target.startswith(f"{bid}.")
+                    ),
+                    None,
+                )
+                if matched_bid:
+                    offending_ids.add(matched_bid)
+            target_blocks = [
+                b for b in blocks if str(b.get("block_id") or "").strip() in offending_ids
+            ]
+            if not target_blocks:
+                target_blocks = [
+                    b for b in blocks if b.get("kind") == PageBlockKind.FREE_HTML.value
+                ] or list(blocks)
+
             repair_prompt = (
-                "DETERMINISTIC VALIDATION FAILED on your previous blocks JSON.\n"
-                f"Missing required special_slot section_ids: {missing_slots}\n"
+                "DETERMINISTIC VALIDATION FAILED on the following target blocks.\n"
                 f"Validator errors:\n{val_report.error_summary() or 'None'}\n"
-                "Return ONLY valid JSON with key 'blocks' fixing ALL errors above, "
-                "using /api/sites/{site_id}/media/{asset_id} for private media and zero technical noise.\n"
-                f"Current blocks={json.dumps(blocks, ensure_ascii=False)[:2500]}\n"
-                f"Required section_ids={missing_slots}"
+                "Return ONLY valid JSON with key 'blocks' containing the repaired versions of ONLY those blocks "
+                "(keep each block's exact `block_id`), fixing ALL errors above, "
+                "using /api/sites/{site_id}/media/{asset_id} for private media, "
+                "var(--awb-active-text) on var(--awb-active-bg), and zero technical noise.\n"
+                f"Target blocks={json.dumps(target_blocks, ensure_ascii=False)[:24000]}"
             )
             try:
                 repaired = await self._invoke_creation_json(
@@ -1933,9 +1969,58 @@ class HarnessService:
                     max_output_tokens=8192,
                     temperature=0.1,
                 )
-                blocks, missing_slots = self._normalize_and_sanitize_blocks(
-                    ctx, repaired.get("blocks"), fallback_blocks=fallback_blocks
-                )
+                repaired_raw = repaired.get("blocks")
+                if isinstance(repaired_raw, list) and repaired_raw:
+                    def _has_repair_payload(item: dict[str, Any]) -> bool:
+                        kind_val = str(item.get("kind") or PageBlockKind.FREE_HTML.value).strip().lower()
+                        if kind_val == PageBlockKind.SPECIAL_SLOT.value:
+                            return bool(str(item.get("slot_section_id") or "").strip())
+                        if kind_val == PageBlockKind.SANDBOX_IFRAME.value:
+                            return bool(str(item.get("html_content") or "").strip())
+                        hi18n = item.get("html_i18n")
+                        if isinstance(hi18n, dict) and any(str(v or "").strip() for v in hi18n.values()):
+                            return True
+                        return bool(str(item.get("html") or "").strip())
+
+                    repaired_by_id: dict[str, dict[str, Any]] = {}
+                    extra_repaired: list[dict[str, Any]] = []
+                    target_id_set = {
+                        str(b.get("block_id") or "").strip() for b in target_blocks
+                    }
+                    for entry in repaired_raw:
+                        if not isinstance(entry, dict) or not _has_repair_payload(entry):
+                            continue
+                        eid = _slugify_id(str(entry.get("block_id") or ""), "")
+                        if eid and eid in block_ids_in_order:
+                            repaired_by_id[eid] = {**entry, "block_id": eid}
+                        elif str(entry.get("kind") or "").strip().lower() == PageBlockKind.SPECIAL_SLOT.value:
+                            extra_repaired.append(entry)
+
+                    if (
+                        not repaired_by_id
+                        and len(target_blocks) == 1
+                        and len(repaired_raw) == 1
+                        and isinstance(repaired_raw[0], dict)
+                        and _has_repair_payload(repaired_raw[0])
+                    ):
+                        only_target_id = next(iter(target_id_set), "")
+                        if only_target_id and str(
+                            repaired_raw[0].get("kind") or PageBlockKind.FREE_HTML.value
+                        ).strip().lower() == PageBlockKind.FREE_HTML.value:
+                            repaired_by_id[only_target_id] = {
+                                **repaired_raw[0],
+                                "block_id": only_target_id,
+                            }
+
+                    if repaired_by_id or extra_repaired:
+                        merged_raw = [
+                            repaired_by_id.get(str(orig.get("block_id") or "").strip(), orig)
+                            for orig in blocks
+                        ]
+                        merged_raw.extend(extra_repaired)
+                        blocks, missing_slots = self._normalize_and_sanitize_blocks(
+                            ctx, merged_raw, fallback_blocks=fallback_blocks
+                        )
             except (ProviderExecutionError, ValueError, _HarnessBudgetExceeded) as exc:
                 if isinstance(exc, _HarnessBudgetExceeded):
                     raise
@@ -1943,7 +2028,7 @@ class HarnessService:
                     ctx,
                     kind=HarnessEventKind.WARNING,
                     step_index=3,
-                    message=f"Reparación LLM omitida ({exc}); inyectando slots faltantes determinísticamente.",
+                    message=f"Reparación LLM omitida ({exc}); conservando bloques originales e inyectando slots faltantes.",
                 )
 
         # Deterministic guarantee: append any remaining required slots

@@ -908,7 +908,8 @@ export class DataPlaneClient {
   }) {
     this.baseUrl = (options?.baseUrl ?? "").replace(/\/+$/, "");
     this.allowFallback = options?.allowFallback ?? false;
-    this.fetchImpl = options?.fetchImpl ?? fetch;
+    this.fetchImpl =
+      options?.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.authHeadersProvider = options?.authHeadersProvider;
   }
 
