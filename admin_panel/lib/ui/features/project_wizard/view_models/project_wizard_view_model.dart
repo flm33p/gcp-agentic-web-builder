@@ -501,7 +501,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
           )
         : DesignTokens(theme: req.preferredTheme, styleId: _styleId);
     _customDesignMd = PlanAndBuildUseCase.customDesignMdForTemplate(template.id);
-    _catalogItems = <CatalogItem>[];
+    _catalogItems = List<CatalogItem>.from(
+      PlanAndBuildUseCase.catalogItemsForTemplate(template.id),
+    );
     _deploymentTarget = req.deploymentTarget;
     _supportedLocales
       ..clear()

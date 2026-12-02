@@ -259,6 +259,152 @@ class PlanAndBuildUseCase {
     return '';
   }
 
+  static List<CatalogItem> catalogItemsForTemplate(String templateId) {
+    if (templateId != 'ai-flagship-studio') {
+      return const <CatalogItem>[];
+    }
+    return const <CatalogItem>[
+      CatalogItem(
+        itemId: 'blueprint-dual-inference',
+        collectionName: 'ai_blueprints',
+        title: 'Arquitectura Dual System 1 + System 2',
+        category: 'Arquitectura',
+        summary:
+            'Aislamiento estricto entre plano de control y plano de datos con escala a cero a \$0/mes.',
+        description:
+            'Patrón base del motor AI Web & Portfolio Engine: separa el enrutado rápido System 1 (0 tokens de salida) de la síntesis generativa System 2 sobre Cloud Run con min_instance_count=0 y Firestore.',
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        tags: <String>['system-1', 'system-2', 'serverless'],
+        manuallyEdited: true,
+        translations: <String, dynamic>{
+          'en': <String, dynamic>{
+            'title': 'Dual Inference System 1 + System 2 Architecture',
+            'category': 'Architecture',
+            'summary':
+                'Strict Control Plane vs Data Plane isolation running serverless at \$0/month.',
+            'description':
+                'Core blueprint of the AI Web & Portfolio Engine: isolates fast System 1 routing (0 output tokens) from System 2 generative synthesis on Cloud Run scale-to-zero and Firestore.',
+          },
+        },
+      ),
+      CatalogItem(
+        itemId: 'blueprint-decisions-api',
+        collectionName: 'ai_blueprints',
+        title: 'Evaluador Calibrado Gemini Decisions & Clef',
+        category: 'Inferencia',
+        summary:
+            'Rúbricas paralelas noul/choice/score en ~50-200 ms con comparador A/B ponderado y 0 tokens de salida.',
+        description:
+            'Motor System 1 con soporte para Gemini Decisions API, Cloudflare Workers AI (@cf/cloudflare/clef-flash) y Ollama System One, incluyendo alertas de riesgo y veredicto ponderado en el Data Plane.',
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        tags: <String>['gemini-decisions', 'clef', '0-output-tokens'],
+        manuallyEdited: true,
+        translations: <String, dynamic>{
+          'en': <String, dynamic>{
+            'title': 'Calibrated Evaluator (Gemini Decisions & Clef)',
+            'category': 'Inference',
+            'summary':
+                'Parallel noul/choice/score rubrics in ~50-200 ms with weighted A/B scoring and 0 output tokens.',
+            'description':
+                'System 1 engine supporting Gemini Decisions API, Cloudflare Workers AI (@cf/cloudflare/clef-flash), and Ollama System One, featuring risk alerts and weighted Data Plane verdicts.',
+          },
+        },
+      ),
+      CatalogItem(
+        itemId: 'blueprint-isolated-rag',
+        collectionName: 'ai_blueprints',
+        title: 'RAG Aislado por Sección + PDF LaTeX WASM',
+        category: 'RAG & Documentos',
+        summary:
+            'Búsqueda vectorial nativa en Firestore filtrada por section_id y compilación LaTeX→PDF en cliente.',
+        description:
+            'Combina índices vectoriales aislados en Firestore (:runQuery findNearest) con enriquecimiento web seguro (markdown.new + búsqueda) y generación de dosieres/RFC compilados a PDF en navegador vía WASM.',
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        tags: <String>['firestore-vector', 'rag', 'latex-wasm'],
+        manuallyEdited: true,
+        translations: <String, dynamic>{
+          'en': <String, dynamic>{
+            'title': 'Section-Isolated RAG + LaTeX WASM PDF',
+            'category': 'RAG & Docs',
+            'summary':
+                'Native Firestore vector search scoped by section_id with client-side LaTeX→PDF WASM export.',
+            'description':
+                'Combines section-isolated Firestore vector indexes (:runQuery findNearest) with safe live web context enrichment and RFC/dossier generation compiled to PDF directly in the browser via WASM.',
+          },
+        },
+      ),
+      CatalogItem(
+        itemId: 'blueprint-zero-bearer-oidc',
+        collectionName: 'ai_blueprints',
+        title: 'Seguridad Zero-Bearer OIDC + Passkeys WebAuthn',
+        category: 'Seguridad',
+        summary:
+            'Cloud Run cerrado tras IAM OIDC, bóveda AES-256-GCM y passkeys Ed25519 sin tokens estáticos.',
+        description:
+            'Autenticación Zero-Bearer para studio. mediante WebAuthn/Passkeys y proxy same-origin, saneamiento HTML5 con nh3, CSS con scope estricto y protección anti-SSRF en fetch de enlaces.',
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        tags: <String>['oidc', 'webauthn', 'nh3-csp'],
+        manuallyEdited: true,
+        translations: <String, dynamic>{
+          'en': <String, dynamic>{
+            'title': 'Zero-Bearer OIDC Security + WebAuthn Passkeys',
+            'category': 'Security',
+            'summary':
+                'Private Cloud Run via IAM OIDC, AES-256-GCM secret vault, and Ed25519 passkeys with zero static tokens.',
+            'description':
+                'Zero-Bearer studio authentication powered by WebAuthn passkeys and a same-origin proxy, paired with Rust nh3 HTML5 sanitization, strict scoped CSS, and anti-SSRF URL validation.',
+          },
+        },
+      ),
+      CatalogItem(
+        itemId: 'blueprint-cloudflare-edge',
+        collectionName: 'ai_blueprints',
+        title: 'Enrutamiento Wildcard Cloudflare Worker + Astro SSR',
+        category: 'Edge & CDN',
+        summary:
+            'Multitenancy dinámico *.<dominio> con islas React, caché en borde y firma V4 para multimedia.',
+        description:
+            'Worker de Cloudflare que enruta subdominios hacia Astro SSR en Cloud Run con X-Forwarded-Host, políticas Cache-Control stale-while-revalidate y redirección 302 Signed GET hacia GCS.',
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        tags: <String>['cloudflare-workers', 'astro-ssr', 'scale-to-zero'],
+        manuallyEdited: true,
+        translations: <String, dynamic>{
+          'en': <String, dynamic>{
+            'title': 'Cloudflare Worker Wildcard Routing + Astro SSR',
+            'category': 'Edge & CDN',
+            'summary':
+                'Dynamic *.<domain> multitenancy with React islands, edge caching, and V4 Signed GET media delivery.',
+            'description':
+                'Cloudflare Worker routing arbitrary subdomains to Astro SSR on Cloud Run with X-Forwarded-Host, stale-while-revalidate Cache-Control headers, and 302 V4 Signed GET GCS media URLs.',
+          },
+        },
+      ),
+      CatalogItem(
+        itemId: 'blueprint-devsecops-chaos',
+        collectionName: 'ai_blueprints',
+        title: 'Pipeline DevSecOps WIF + Chaos Locust',
+        category: 'DevSecOps',
+        summary:
+            'Auditoría automática con Gitleaks, Ruff, Bandit, Trivy y pruebas de resiliencia con Locust + Telegram.',
+        description:
+            'Flujo CI/CD keyless mediante Workload Identity Federation (OIDC), escaneo IaC de Terraform/Dockerfiles, límite HTTP 429 en Data Plane, circuit-breaker y alertas operativas vía Pub/Sub → Telegram.',
+        url: 'https://github.com/flm33p/gcp-agentic-web-builder',
+        tags: <String>['gitleaks', 'trivy', 'locust'],
+        manuallyEdited: true,
+        translations: <String, dynamic>{
+          'en': <String, dynamic>{
+            'title': 'DevSecOps WIF Pipeline + Chaos Locust',
+            'category': 'DevSecOps',
+            'summary':
+                'Automated Gitleaks, Ruff, Bandit, and Trivy scanning alongside Locust chaos resilience & Telegram alerts.',
+            'description':
+                'Keyless CI/CD via Workload Identity Federation (OIDC), Terraform/Dockerfile scanning, Data Plane HTTP 429 rate-limiting, circuit-breaker failover, and Pub/Sub → Telegram incident alerts.',
+          },
+        },
+      ),
+    ];
+  }
+
   static List<EvaluatorCriterionSpec> _laptopRubricCriteria() =>
       const <EvaluatorCriterionSpec>[
         EvaluatorCriterionSpec(
