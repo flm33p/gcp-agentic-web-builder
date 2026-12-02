@@ -41,7 +41,7 @@ class LiveWebSubmodulesExpansion extends StatelessWidget {
           leading: Icon(
             Icons.travel_explore_outlined,
             size: 18,
-            color: hasAny ? AdminColors.primary : AdminColors.mutedText,
+            color: hasAny ? AdminColors.primary : AdminColors.textMuted,
           ),
           title: const Text(
             'Submódulos web en vivo (opcional)',
@@ -51,7 +51,7 @@ class LiveWebSubmodulesExpansion extends StatelessWidget {
             hasAny
                 ? 'Activos: ${config.enableUrlFetch ? "URL→MD " : ""}${config.enableWebSearch ? "Búsqueda web" : ""}'
                 : 'Permite leer enlaces HTTPS seguros (markdown.new) o buscar datos faltantes en la web.',
-            style: const TextStyle(fontSize: 11, color: AdminColors.mutedText),
+            style: const TextStyle(fontSize: 11, color: AdminColors.textMuted),
           ),
           children: <Widget>[
             SwitchListTile.adaptive(
