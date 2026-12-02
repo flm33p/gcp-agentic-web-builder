@@ -189,6 +189,10 @@ export function SemaphoreEvaluator({
 
   const applyExample = () => {
     if (!exampleText) return;
+    const exampleB =
+      locale === "es"
+        ? `Alternativa B (baseline comparativa): ${exampleText}`
+        : `Option B (comparison baseline): ${exampleText}`;
     if (schemaFields.length > 0) {
       const targetField =
         schemaFields.find(
@@ -200,10 +204,19 @@ export function SemaphoreEvaluator({
           targetField.field_type === "text")
       ) {
         setValuesA((prev) => ({ ...prev, [targetField.field_id]: exampleText }));
+        if (compareMode) {
+          setValuesB((prev) => {
+            const cur = String(prev[targetField.field_id] ?? "").trim();
+            return cur ? prev : { ...prev, [targetField.field_id]: exampleB };
+          });
+        }
         return;
       }
     }
     setFreeTextA(exampleText);
+    if (compareMode && !freeTextB.trim()) {
+      setFreeTextB(exampleB);
+    }
   };
 
   const handleEvaluate = async (e: FormEvent) => {

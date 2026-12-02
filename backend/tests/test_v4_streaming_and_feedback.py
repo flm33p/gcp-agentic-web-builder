@@ -408,7 +408,7 @@ async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -
     run_record = registry.runs[run_id]
     assert run_record.status == HarnessRunStatus.COMPLETED
     assert all(ev.kind != HarnessEventKind.HEARTBEAT for ev in run_record.events)
-    assert 16384 in streaming_client.max_tokens_seen
+    assert 8192 in streaming_client.max_tokens_seen
 
 
 @pytest.mark.asyncio
@@ -775,3 +775,40 @@ async def test_harness_step7_and_catalog_crud_enforce_strict_firestore_rest_path
         assert bad_exc.value.message == "Firestore persistence unavailable during upsert_document."
         assert "INVALID_ARGUMENT" not in bad_exc.value.message
         assert "INVALID_ARGUMENT" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_byok_sse_propagates_finish_reason_length() -> None:
+    """DualInferenceGateway.synthesize must propagate finish_reason from BYOK SSE stream."""
+
+    class _TruncatedSseClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _MockStreamResponse:
+            return _MockStreamResponse(
+                lines=[
+                    'data: {"choices":[{"delta":{"content":"{\\"blocks\\":[]"},"finish_reason":null}]}',
+                    'data: {"choices":[{"delta":{"content":"}"},"finish_reason":"length"}],"usage":{"prompt_tokens":120,"completion_tokens":16384}}',
+                    "data: [DONE]",
+                ]
+            )
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _TruncatedSseClient()  # type: ignore[assignment]
+
+    async def _noop(_u: StreamProgressUpdate) -> None:
+        return None
+
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="stepfun-ai/step-5-preview",
+            byok_api_key="test-key",
+            fallback_providers=[],
+            use_cache=False,
+        ),
+        on_stream_progress=_noop,
+    )
+    assert resp.finish_reason == "length"
+    assert resp.output_tokens == 16384

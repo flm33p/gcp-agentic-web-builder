@@ -1002,3 +1002,67 @@ Deno.test("Web engine theme pill, sticky nav, and modal contracts avoid ungenera
   assert.ok(gridSrc.includes('event.key === "Escape"'));
 });
 
+Deno.test("DataPlaneClient binds globalThis.fetch safely without Illegal invocation", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = function (
+    this: unknown,
+    input: RequestInfo | URL,
+    _init?: RequestInit,
+  ): Promise<Response> {
+    if (this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+    }
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/collections/")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            site_id: "demo",
+            collection_name: "items",
+            items: [],
+            total: 0,
+            tokens_consumed: 0,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(
+        JSON.stringify({
+          site_id: "demo",
+          widget_id: "eval-1",
+          engine_used: "DECISION_MODEL",
+          provider_used: "gemini_decisions",
+          model_used: "gemini-decision-1",
+          cached: false,
+          latency_ms: 12,
+          input_tokens: 10,
+          output_tokens: 0,
+          decision_answers: {},
+          generated_text: null,
+          records: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+  } as typeof fetch;
+
+  try {
+    const client = new DataPlaneClient({
+      baseUrl: "https://api.example.test",
+      allowFallback: false,
+    });
+    const col = await client.fetchSiteCollection("demo", "items");
+    assert.equal(col.total, 0);
+    const act = await client.runVisitorAIAction("demo", {
+      widget_id: "eval-1",
+      locale: "es",
+      input_text: "test",
+    });
+    assert.equal(act.widget_id, "eval-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

@@ -35,6 +35,7 @@ from app.schemas.common import (
     HarnessRunStatus,
     LocaleCode,
     PageBlockKind,
+    ReasoningEffort,
     SourceType,
     SpecialSectionKind,
     StyleTheme,
@@ -464,7 +465,7 @@ def test_harness_layout_repair_and_failure_preserves_live_site() -> None:
     client = TestClient(app)
 
     bp = _sample_v3_blueprint(site_id="repair-demo-site", blueprint_id="bp-repair-demo")
-    # Force harness-design to drop all special_slot blocks so step 3 triggers repair_attempt
+    # Force harness-design to emit a deterministic CSS contrast violation and drop special_slot blocks
     ctrl.raw_override_by_widget["harness-design"] = json.dumps(
         {
             "i18n": {
@@ -473,9 +474,10 @@ def test_harness_layout_repair_and_failure_preserves_live_site() -> None:
             },
             "blocks": [
                 {
-                    "block_id": "only-hero",
+                    "block_id": "hero",
                     "kind": "free_html",
-                    "html_i18n": {"es": "<div class='awb-hero'>Hi</div>", "en": "<div class='awb-hero'>Hi</div>"},
+                    "html_i18n": {"es": "<div class='awb-hero'><a class='awb-btn' href='#slot-cat-manual'>Hi</a></div>", "en": "<div class='awb-hero'><a class='awb-btn' href='#slot-cat-manual'>Hi</a></div>"},
+                    "scoped_css": ".awb-btn { background: var(--awb-active-bg); color: var(--awb-primary); }",
                 }
             ],
         }
@@ -1216,6 +1218,305 @@ async def test_harness_promotes_hero_first_rewrites_broken_anchors_and_translate
     assert tr_opt_en["category"] == "[EN] perro"
     assert tr_opt_en["tags"] == ["[EN] azul", "[EN] verde"]
     assert "summary" not in tr_opt_en
+
+
+def test_missing_slots_injected_deterministically_without_llm_repair_or_block_loss() -> None:
+    """When val_report passes and only special_slots are missing, skip LLM repair and keep all blocks."""
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="no-loss-slots", blueprint_id="bp-no-loss-slots")
+    # Remove all but one special_section so missing_slots=['cat-manual']
+    bp = bp.model_copy(update={"special_sections": [bp.special_sections[0]]})
+
+    ctrl.raw_override_by_widget["harness-design"] = json.dumps(
+        {
+            "i18n": {
+                "es": {"site_title": "Mascotas", "hero_headline": "Adopta", "hero_subtitle": "Sub", "meta_description": "Meta"},
+                "en": {"site_title": "Pets", "hero_headline": "Adopt", "hero_subtitle": "Sub", "meta_description": "Meta"},
+            },
+            "blocks": [
+                {
+                    "block_id": "hero",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": "<header class='awb-hero'><h1>Adopta hoy</h1><a href='#slot-cat-manual'>Ver</a></header>",
+                        "en": "<header class='awb-hero'><h1>Adopt today</h1><a href='#slot-cat-manual'>View</a></header>",
+                    },
+                    "scoped_css": ".awb-hero { padding: 2rem; }",
+                },
+                {
+                    "block_id": "adoption-process",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": "<section class='awb-card'><h2>Proceso</h2><p>Paso 1, 2 y 3.</p></section>",
+                        "en": "<section class='awb-card'><h2>Process</h2><p>Step 1, 2 and 3.</p></section>",
+                    },
+                    "scoped_css": "",
+                },
+                {
+                    "block_id": "pet-care-guide",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": "<section class='awb-card'><h2>Cuidados</h2><p>Guía veterinaria.</p></section>",
+                        "en": "<section class='awb-card'><h2>Care</h2><p>Vet guide.</p></section>",
+                    },
+                    "scoped_css": "",
+                },
+            ],
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    assert not any(e["kind"] == HarnessEventKind.REPAIR_ATTEMPT.value for e in events)
+    assert "harness-repair-layout" not in [c.widget_id for c in ctrl.calls]
+
+    spec = client.get(f"/api/v1/sites/{bp.site_id}/spec").json()
+    block_ids = [b["block_id"] for b in sorted(spec["pages"][0]["blocks"], key=lambda x: x["order"])]
+    assert "hero" in block_ids
+    assert "adoption-process" in block_ids
+    assert "pet-care-guide" in block_ids
+    assert any(b["kind"] == "special_slot" and b["slot_section_id"] == "cat-manual" for b in spec["pages"][0]["blocks"])
+
+
+def test_partial_layout_repair_preserves_untouched_blocks_over_2500_chars() -> None:
+    """Repairing one offending block in a >3000-char layout must merge by block_id without wiping sibling blocks."""
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="partial-repair", blueprint_id="bp-partial-repair")
+    bp = bp.model_copy(update={"special_sections": [bp.special_sections[0]]})
+
+    long_copy_a = "Historia detallada del refugio y bienestar animal. " * 35  # > 1700 chars
+    long_copy_b = "Requisitos transparentes de adopción responsable. " * 35  # > 1700 chars
+
+    ctrl.raw_override_by_widget["harness-design"] = json.dumps(
+        {
+            "i18n": {
+                "es": {"site_title": "Refugio", "hero_headline": "Adopta", "hero_subtitle": "Sub", "meta_description": "Meta"},
+                "en": {"site_title": "Shelter", "hero_headline": "Adopt", "hero_subtitle": "Sub", "meta_description": "Meta"},
+            },
+            "blocks": [
+                {
+                    "block_id": "hero",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": f"<header class='awb-hero'><h1>Refugio</h1><p>{long_copy_a}</p></header>",
+                        "en": f"<header class='awb-hero'><h1>Shelter</h1><p>{long_copy_a}</p></header>",
+                    },
+                    "scoped_css": ".awb-hero { padding: 2rem; }",
+                },
+                {
+                    "block_id": "story",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": f"<section class='awb-card'><h2>Nuestra Misión</h2><p>{long_copy_b}</p></section>",
+                        "en": f"<section class='awb-card'><h2>Our Mission</h2><p>{long_copy_b}</p></section>",
+                    },
+                    "scoped_css": "",
+                },
+                {
+                    "block_id": "slot-cat-manual",
+                    "kind": "special_slot",
+                    "slot_section_id": "cat-manual",
+                },
+                {
+                    "block_id": "faq",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": "<section class='awb-card'><span class='awb-pill'>FAQ</span><p>Dudas frecuentes.</p></section>",
+                        "en": "<section class='awb-card'><span class='awb-pill'>FAQ</span><p>Common questions.</p></section>",
+                    },
+                    "scoped_css": ".awb-pill { background: var(--awb-active-bg); color: var(--awb-primary); }",
+                },
+            ],
+        }
+    )
+
+    ctrl.raw_override_by_widget["harness-repair-layout"] = json.dumps(
+        {
+            "blocks": [
+                {
+                    "block_id": "faq",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": "<section class='awb-card'><span class='awb-pill'>FAQ</span><p>Dudas resueltas.</p></section>",
+                        "en": "<section class='awb-card'><span class='awb-pill'>FAQ</span><p>Answered questions.</p></section>",
+                    },
+                    "scoped_css": ".awb-pill { background: var(--awb-active-bg); color: var(--awb-active-text); }",
+                }
+            ]
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    assert any(e["kind"] == HarnessEventKind.REPAIR_ATTEMPT.value for e in events)
+    repair_calls = [c for c in ctrl.calls if c.widget_id == "harness-repair-layout"]
+    assert len(repair_calls) == 1
+    assert '"block_id": "faq"' in repair_calls[0].prompt
+    assert '"block_id": "story"' not in repair_calls[0].prompt
+
+    spec = client.get(f"/api/v1/sites/{bp.site_id}/spec").json()
+    blocks_by_id = {b["block_id"]: b for b in spec["pages"][0]["blocks"]}
+    assert set(blocks_by_id.keys()) == {"hero", "story", "slot-cat-manual", "faq"}
+    assert "Historia detallada" in blocks_by_id["hero"]["html_i18n"]["es"]
+    assert "Requisitos transparentes" in blocks_by_id["story"]["html_i18n"]["es"]
+    assert "Dudas resueltas." in blocks_by_id["faq"]["html_i18n"]["es"]
+    assert "var(--awb-active-text)" in blocks_by_id["faq"]["scoped_css"]
+
+
+def test_step3_modular_bilingual_pipeline_outline_batches_and_i18n() -> None:
+    """Step 3 splits fresh sites into outline -> batched base-locale blocks -> secondary-locale i18n."""
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="modular-step3", blueprint_id="bp-modular-step3")
+    ctrl.raw_override_by_widget["harness-design"] = json.dumps(
+        {
+            "i18n": {
+                "es": {
+                    "site_title": "Refugio Modular",
+                    "hero_headline": "Adopta con responsabilidad",
+                    "hero_subtitle": "Conectamos animales rescatados con hogares.",
+                    "meta_description": "Refugio de mascotas.",
+                }
+            },
+            "section_titles": {"es": {"cat-manual": "Animales en Adopción"}},
+            "design_system_notes": "Warm editorial grid.",
+            "outline": [
+                {"block_id": "hero", "kind": "free_html", "purpose": "Hero principal", "needs_svg": True},
+                {"block_id": "mission", "kind": "free_html", "purpose": "Nuestra misión", "needs_svg": False},
+                {"block_id": "slot-cat-manual", "kind": "special_slot", "slot_section_id": "cat-manual"},
+                {"block_id": "process", "kind": "free_html", "purpose": "Proceso de adopción", "needs_svg": False},
+                {"block_id": "care", "kind": "free_html", "purpose": "Guía de cuidados", "needs_svg": False},
+            ],
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    widget_seq = [c.widget_id for c in ctrl.calls]
+    assert "harness-design" in widget_seq
+    assert widget_seq.count("harness-design-batch") == 2  # 4 non-slot blocks / batch size 2
+    assert "harness-design-i18n" in widget_seq
+
+    spec = client.get(f"/api/v1/sites/{bp.site_id}/spec").json()
+    ordered = sorted(spec["pages"][0]["blocks"], key=lambda b: b["order"])
+    assert [b["block_id"] for b in ordered[:2]] == ["hero", "mission"]
+    assert any(b["kind"] == "special_slot" and b["slot_section_id"] == "cat-manual" for b in ordered)
+    assert ordered[0]["block_id"] == "hero"
+    assert ordered[0]["html_i18n"]["es"] != ordered[0]["html_i18n"]["en"]
+    assert "[EN]" in ordered[0]["html_i18n"]["en"]
+    assert spec["i18n_dictionary"]["en"]["hero_headline"].startswith("[EN] ")
+    slot_blk = next(b for b in ordered if b["kind"] == "special_slot" and b["slot_section_id"] == "cat-manual")
+    assert slot_blk["component"]["props"]["title_es"] == "Animales en Adopción"
+    assert slot_blk["component"]["props"]["title_en"] == "[EN] Animales en Adopción"
+
+
+def test_step3_monolingual_skips_design_i18n() -> None:
+    """Monolingual sites must NOT invoke harness-design-i18n."""
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="mono-step3", blueprint_id="bp-mono-step3").model_copy(
+        update={
+            "supported_locales": [LocaleCode.ES],
+            "default_locale": LocaleCode.ES,
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    widget_seq = [c.widget_id for c in ctrl.calls]
+    assert "harness-design" in widget_seq
+    assert "harness-design-batch" in widget_seq
+    assert "harness-design-i18n" not in widget_seq
+
+
+def test_step3_truncation_emits_warning_and_mechanical_calls_downgrade_effort() -> None:
+    """finish_reason='length' emits SSE WARNING + details.truncated, and mechanical widgets downgrade reasoning_effort."""
+    settings = _make_settings().model_copy(
+        update={"creation_default_effort": ReasoningEffort.HIGH}
+    )
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    ctrl.finish_reason_by_widget["harness-design-batch"] = "length"
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="trunc-step3", blueprint_id="bp-trunc-step3")
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    trunc_results = [
+        e
+        for e in events
+        if e["kind"] == HarnessEventKind.TOOL_RESULT.value
+        and e.get("details", {}).get("widget_id") == "harness-design-batch"
+    ]
+    assert trunc_results
+    assert trunc_results[0]["details"]["finish_reason"] == "length"
+    assert trunc_results[0]["details"]["truncated"] is True
+
+    trunc_warnings = [
+        e
+        for e in events
+        if e["kind"] == HarnessEventKind.WARNING.value
+        and "truncada" in e.get("message", "").lower()
+    ]
+    assert trunc_warnings
+
+    # gemini-4-hydrogen supports MINIMAL, so mechanical calls downgrade from HIGH -> MINIMAL
+    design_call = next(c for c in ctrl.calls if c.widget_id == "harness-design")
+    assert design_call.reasoning_effort == ReasoningEffort.HIGH
+    i18n_calls = [c for c in ctrl.calls if c.widget_id == "harness-design-i18n"]
+    assert i18n_calls
+    assert all(c.reasoning_effort == ReasoningEffort.MINIMAL for c in i18n_calls)
 
 
 

@@ -488,13 +488,18 @@ class DualInferenceGateway:
                     details={"provider": provider.value},
                 )
             try:
-                text, in_tokens, out_tokens = await self.generative_gateway.synthesize(
+                raw_result = await self.generative_gateway.synthesize(
                     request,
                     provider,
                     model_name,
                     connection=(conn if idx == 0 else None),
                     on_stream_progress=on_stream_progress,
                 )
+                if len(raw_result) == 4:
+                    text, in_tokens, out_tokens, finish_reason = raw_result
+                else:
+                    text, in_tokens, out_tokens = raw_result
+                    finish_reason = None
                 self._record_success(circuit_key)
                 latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
                 quota.total_input_tokens += in_tokens
@@ -507,6 +512,7 @@ class DualInferenceGateway:
                     output_text=text,
                     input_tokens=in_tokens,
                     output_tokens=out_tokens,
+                    finish_reason=finish_reason,
                     latency_ms=latency_ms,
                     cached=False,
                     cache_key_sha256=cache_key,

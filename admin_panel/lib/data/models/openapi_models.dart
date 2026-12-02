@@ -4588,6 +4588,7 @@ class GenerativeSynthesisResponse {
     required this.cacheKeySha256,
     this.cached = false,
     this.fallbackTriggered = false,
+    this.finishReason,
     this.inputTokens = 0,
     required this.latencyMs,
     required this.modelUsed,
@@ -4601,6 +4602,7 @@ class GenerativeSynthesisResponse {
   final String cacheKeySha256;
   final bool cached;
   final bool fallbackTriggered;
+  final String? finishReason;
   final int inputTokens;
   final double latencyMs;
   final String modelUsed;
@@ -4615,6 +4617,7 @@ class GenerativeSynthesisResponse {
       cacheKeySha256: json['cache_key_sha256'] as String,
       cached: json['cached'] as bool? ?? false,
       fallbackTriggered: json['fallback_triggered'] as bool? ?? false,
+      finishReason: json['finish_reason'] as String?,
       inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
       latencyMs: (json['latency_ms'] as num).toDouble(),
       modelUsed: json['model_used'] as String,
@@ -4631,6 +4634,7 @@ class GenerativeSynthesisResponse {
       'cache_key_sha256': cacheKeySha256,
       'cached': cached,
       'fallback_triggered': fallbackTriggered,
+      if (finishReason case final v?) 'finish_reason': v,
       'input_tokens': inputTokens,
       'latency_ms': latencyMs,
       'model_used': modelUsed,
@@ -4646,6 +4650,7 @@ class GenerativeSynthesisResponse {
     String? cacheKeySha256,
     bool? cached,
     bool? fallbackTriggered,
+    Object? finishReason = _unset,
     int? inputTokens,
     double? latencyMs,
     String? modelUsed,
@@ -4659,6 +4664,7 @@ class GenerativeSynthesisResponse {
       cacheKeySha256: cacheKeySha256 ?? this.cacheKeySha256,
       cached: cached ?? this.cached,
       fallbackTriggered: fallbackTriggered ?? this.fallbackTriggered,
+      finishReason: identical(finishReason, _unset) ? this.finishReason : finishReason as String?,
       inputTokens: inputTokens ?? this.inputTokens,
       latencyMs: latencyMs ?? this.latencyMs,
       modelUsed: modelUsed ?? this.modelUsed,

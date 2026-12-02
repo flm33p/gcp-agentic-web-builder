@@ -148,6 +148,19 @@ def _strip_inline_think_blocks(raw_text: str) -> str:
     return stripped if stripped else raw_text.strip()
 
 
+def _normalize_finish_reason(raw: Any) -> str | None:
+    """Normalize provider finish_reason/done_reason values (e.g. 'FinishReason.MAX_TOKENS' -> 'max_tokens')."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if "." in text:
+        text = text.rsplit(".", 1)[-1].strip()
+    lowered = text.lower()
+    return lowered or None
+
+
 def _is_byok_thinking_model(model_name: str) -> bool:
     """Return True for BYOK reasoning/thinking models where response_format can conflict with <think>."""
     lower = (model_name or "").strip().lower()
@@ -542,10 +555,10 @@ class GenerativeGateway:
         *,
         connection: ResolvedConnectionCredentials | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         """Generate open-ended text or RAG synthesis.
 
-        Returns (output_text, input_tokens, output_tokens).
+        Returns (output_text, input_tokens, output_tokens, finish_reason).
         """
         full_prompt = self._compose_prompt(request)
         resolved_images = (
@@ -853,7 +866,7 @@ class GenerativeGateway:
         gcp_region: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         provider = (
             GenerativeProvider.VERTEX_AI
             if use_vertex_ai
@@ -995,25 +1008,29 @@ class GenerativeGateway:
                 ) from exc
 
         text = ""
+        finish_reason: str | None = None
+        candidates = getattr(response, "candidates", None) or []
+        if candidates:
+            finish_reason = _normalize_finish_reason(
+                getattr(candidates[0], "finish_reason", None)
+            )
         try:
             text = (getattr(response, "text", None) or "").strip()
         except Exception:
             text = ""
-        if not text:
-            candidates = getattr(response, "candidates", None) or []
-            if candidates:
-                content = getattr(candidates[0], "content", None)
-                parts = getattr(content, "parts", None) or []
-                non_thought_parts = [
-                    str(getattr(part, "text", "") or "")
-                    for part in parts
-                    if not getattr(part, "thought", False) and getattr(part, "text", None)
-                ]
-                text = "".join(non_thought_parts).strip()
+        if not text and candidates:
+            content = getattr(candidates[0], "content", None)
+            parts = getattr(content, "parts", None) or []
+            non_thought_parts = [
+                str(getattr(part, "text", "") or "")
+                for part in parts
+                if not getattr(part, "thought", False) and getattr(part, "text", None)
+            ]
+            text = "".join(non_thought_parts).strip()
         usage = getattr(response, "usage_metadata", None)
         input_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
         output_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
-        return text, input_tokens, output_tokens
+        return text, input_tokens, output_tokens, finish_reason
 
     async def _synthesize_google_genai_stream(
         self,
@@ -1027,7 +1044,7 @@ class GenerativeGateway:
         multimodal_images: list[tuple[bytes, str]] | None,
         inactivity_timeout: float,
         on_stream_progress: StreamProgressCallback,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         import inspect
 
         tracker = _StreamProgressTracker(on_stream_progress)
@@ -1106,7 +1123,7 @@ class GenerativeGateway:
                 output_tokens = tracker._estimate_tokens(
                     tracker.output_chars, tracker.output_chunks
                 )
-            return joined, input_tokens, output_tokens
+            return joined, input_tokens, output_tokens, _normalize_finish_reason(finish_reason)
 
         try:
             return await _consume(contents_payload)
@@ -1144,7 +1161,7 @@ class GenerativeGateway:
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         effective_base = _normalize_ollama_base_url(
             base_url or self._settings.ollama_base_url or ""
         )
@@ -1285,7 +1302,7 @@ class GenerativeGateway:
                 f"(done_reason={done_reason}, eval_count={output_tokens}, has_thinking={has_thinking}).",
                 details={"provider": GenerativeProvider.OLLAMA_LOCAL.value, "model": model_name},
             )
-        return text, input_tokens, output_tokens
+        return text, input_tokens, output_tokens, _normalize_finish_reason(data.get("done_reason"))
 
     async def _synthesize_ollama_stream(
         self,
@@ -1300,7 +1317,7 @@ class GenerativeGateway:
         max_output_tokens: int,
         response_mime_type: str | None,
         on_stream_progress: StreamProgressCallback,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         inactivity_timeout = self._settings.control_plane_stream_inactivity_timeout_seconds
         tracker = _StreamProgressTracker(on_stream_progress)
         await tracker.emit_phase("waiting", force=True)
@@ -1433,7 +1450,7 @@ class GenerativeGateway:
             )
         if not output_tokens and text:
             output_tokens = tracker._estimate_tokens(tracker.output_chars, tracker.output_chunks)
-        return text, input_tokens, output_tokens
+        return text, input_tokens, output_tokens, _normalize_finish_reason(data.get("done_reason"))
 
     async def _embed_ollama(
         self,
@@ -1521,7 +1538,7 @@ class GenerativeGateway:
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         effective_key = byok_api_key or self._secret(SecretProviderKey.BYOK_API_KEY)
         if not effective_key:
             raise ProviderExecutionError(
@@ -1672,7 +1689,7 @@ class GenerativeGateway:
                 streaming=False,
                 thinking_preview=reasoning_raw or raw_content,
             )
-        return text, in_tok, out_tok
+        return text, in_tok, out_tok, _normalize_finish_reason(choices[0].get("finish_reason"))
 
     async def _synthesize_byok_openai_stream(
         self,
@@ -1685,12 +1702,12 @@ class GenerativeGateway:
         system_instruction: str | None,
         multimodal_images: list[tuple[bytes, str]] | None,
         on_stream_progress: StreamProgressCallback,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, str | None]:
         inactivity_timeout = self._settings.control_plane_stream_inactivity_timeout_seconds
         tracker = _StreamProgressTracker(on_stream_progress)
         await tracker.emit_phase("waiting", force=True)
 
-        async def _consume_sse(resp: httpx.Response) -> tuple[str, int, int]:
+        async def _consume_sse(resp: httpx.Response) -> tuple[str, int, int, str | None]:
             content_type = str(resp.headers.get("content-type", "")).lower()
             if "application/json" in content_type and "text/event-stream" not in content_type:
                 raw_bytes = await resp.aread()
@@ -1709,6 +1726,7 @@ class GenerativeGateway:
                     text,
                     int(usage.get("prompt_tokens", 0) or 0),
                     int(usage.get("completion_tokens", 0) or 0),
+                    _normalize_finish_reason(choices[0].get("finish_reason")),
                 )
 
             splitter = _InlineThinkSplitter(tracker)
@@ -1816,7 +1834,12 @@ class GenerativeGateway:
                 output_tokens = tracker._estimate_tokens(
                     tracker.output_chars, tracker.output_chunks
                 )
-            return final_text, input_tokens, output_tokens
+            return (
+                final_text,
+                input_tokens,
+                output_tokens,
+                _normalize_finish_reason(finish_reason),
+            )
 
         stream_payload: dict[str, Any] = {
             **payload,
@@ -1861,6 +1884,7 @@ class GenerativeGateway:
                     text,
                     int(usage.get("prompt_tokens", 0) or 0),
                     int(usage.get("completion_tokens", 0) or 0),
+                    _normalize_finish_reason(choices[0].get("finish_reason")),
                 )
             except ProviderExecutionError as exc:
                 err_str = str(exc)
@@ -1951,6 +1975,7 @@ class GenerativeGateway:
                         text,
                         int(usage.get("prompt_tokens", 0) or 0),
                         int(usage.get("completion_tokens", 0) or 0),
+                        _normalize_finish_reason(choices[0].get("finish_reason")),
                     )
                 raise
 

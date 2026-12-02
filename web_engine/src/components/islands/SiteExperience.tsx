@@ -391,7 +391,7 @@ export function SiteExperience({
           );
           links.push({
             href: `#slot-${blk.slot_section_id ?? blk.block_id}`,
-            label: rawLabel.slice(0, 26),
+            label: rawLabel,
           });
         }
         if (links.length >= 4) break;
@@ -400,7 +400,7 @@ export function SiteExperience({
     }
     return legacySections.slice(0, 4).map((s) => ({
       href: `#${s.section_id}`,
-      label: pickLocalizedText(s.title_i18n, locale, s.section_id).slice(0, 26),
+      label: pickLocalizedText(s.title_i18n, locale, s.section_id),
     }));
   }, [blocks, legacySections, locale]);
 
@@ -444,7 +444,8 @@ export function SiteExperience({
               <a
                 key={lnk.href}
                 href={lnk.href}
-                className="text-xs font-medium text-awb-muted transition hover:text-awb-text"
+                title={lnk.label}
+                className="max-w-[14rem] truncate text-xs font-medium text-awb-muted transition hover:text-awb-text"
               >
                 {lnk.label}
               </a>
@@ -530,7 +531,11 @@ export function SiteExperience({
 
       {/* Editorial Dark Footer */}
       <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
-        <div className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6 lg:px-8">
+        <div
+          className={`mx-auto max-w-6xl space-y-8 px-4 sm:px-6 lg:px-8 ${
+            showThemes ? "pt-12 pb-20" : "py-12"
+          }`}
+        >
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div className="max-w-md space-y-2">
               <p className="font-heading text-base font-bold text-white">
