@@ -1360,6 +1360,57 @@ class AdminRepository {
     return resp;
   }
 
+  Future<ListPasskeysResponse> listPasskeys() async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      return const ListPasskeysResponse(passkeys: <PasskeyItem>[], rpId: 'builder.demo');
+    }
+    return _apiClient.listPasskeys(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+    );
+  }
+
+  Future<PasskeyRegisterOptionsResponse> createPasskeyRegisterOptions({
+    String label = '',
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      throw StateError('Las passkeys no están disponibles en Modo Demo offline.');
+    }
+    return _apiClient.createPasskeyRegisterOptions(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      request: PasskeyRegisterOptionsRequest(label: label),
+    );
+  }
+
+  Future<PasskeyItem> verifyPasskeyRegistration(
+    PasskeyRegisterVerifyRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      throw StateError('Las passkeys no están disponibles en Modo Demo offline.');
+    }
+    return _apiClient.verifyPasskeyRegistration(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      request: request,
+    );
+  }
+
+  Future<DeleteResourceResponse> deletePasskey(String passkeyId) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      throw StateError('Las passkeys no están disponibles en Modo Demo offline.');
+    }
+    return _apiClient.deletePasskey(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      passkeyId: passkeyId,
+    );
+  }
+
   Future<HealthResponse> getHealth() async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {

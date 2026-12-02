@@ -42,6 +42,10 @@ LIST_FACTORY_DEFAULTS: dict[tuple[str, str], tuple[str, str]] = {
         "const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase]",
         "const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase]",
     ),
+    ("CatalogSectionConfig", "translatable_fields"): (
+        "const <CatalogGeneratableField>[CatalogGeneratableField.category, CatalogGeneratableField.summary, CatalogGeneratableField.description]",
+        "const <CatalogGeneratableField>[CatalogGeneratableField.category, CatalogGeneratableField.summary, CatalogGeneratableField.description]",
+    ),
     ("DecisionEvaluationRequest", "fallback_providers"): (
         "const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback]",
         "const <DecisionProvider>[DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.calibratedFallback]",

@@ -77,9 +77,7 @@ class _LoginViewState extends State<LoginView> {
                             children: <Widget>[
                               const AdminBrandMark(),
                               AdminTagChip(
-                                label: isDemo
-                                    ? 'builder · Demo'
-                                    : 'studio · Cloud Run IAM',
+                                label: isDemo ? 'builder · Demo' : 'studio · Privado',
                                 icon: isDemo
                                     ? Icons.science_outlined
                                     : Icons.shield_outlined,
@@ -103,8 +101,8 @@ class _LoginViewState extends State<LoginView> {
                           const SizedBox(height: 6),
                           Text(
                             isDemo
-                                ? 'Entorno interactivo aislado (builder.) sin credenciales ni conexión al backend privado. Explora las 5 pestañas y los 4 sitios PRD.'
-                                : 'Panel de Control Privado (studio.) autenticado con Google Identity Services y proxy Cloud Run IAM (\$0/mes, sin tokens estáticos).',
+                                ? 'Entorno de demostración sin conexión al backend.'
+                                : 'Panel de administración privado.',
                             style: const TextStyle(
                               color: AdminColors.textMuted,
                               fontSize: 13,
@@ -117,7 +115,7 @@ class _LoginViewState extends State<LoginView> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: <Widget>[
                                   const Text(
-                                    'Demo Sandbox Offline',
+                                    'Demo sin conexión',
                                     style: TextStyle(
                                       fontWeight: FontWeight.w700,
                                       fontSize: 14,
@@ -125,7 +123,7 @@ class _LoginViewState extends State<LoginView> {
                                   ),
                                   const SizedBox(height: 4),
                                   const Text(
-                                    'Incluye planes guardados, bóveda cifrada simulada y los 4 sitios de ejemplo.',
+                                    'Incluye planes y sitios de ejemplo.',
                                     style: TextStyle(
                                       color: AdminColors.textMuted,
                                       fontSize: 12,
@@ -137,7 +135,7 @@ class _LoginViewState extends State<LoginView> {
                                     onPressed: () => vm.enterDemoMode(),
                                     icon: const Icon(Icons.science_outlined),
                                     label: const Text(
-                                      'Entrar en Modo Demo Offline (4 Sitios PRD)',
+                                      'Entrar en la demo',
                                     ),
                                   ),
                                 ],
@@ -159,7 +157,7 @@ class _LoginViewState extends State<LoginView> {
                                         size: 18,
                                       ),
                                       Text(
-                                        'Acceso Administrativo Google OIDC',
+                                        'Acceso de administrador',
                                         style: TextStyle(
                                           fontWeight: FontWeight.w700,
                                           fontSize: 14,
@@ -167,43 +165,61 @@ class _LoginViewState extends State<LoginView> {
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
-                                  const Text(
-                                    'Tu identidad se verifica mediante firma RS256 en el proxy same-origin de studio. y se autoriza contra ADMIN_ALLOWED_EMAILS.',
-                                    style: TextStyle(
-                                      color: AdminColors.textMuted,
-                                      fontSize: 12,
-                                    ),
-                                  ),
                                   if (missingClientId) ...<Widget>[
                                     const SizedBox(height: 10),
                                     const AdminStatusBanner(
                                       message:
-                                          'GOOGLE_OAUTH_CLIENT_ID aún no está configurado en el servidor proxy. Añádelo en Cloud Run o usa Desarrollo Local debajo.',
+                                          'Falta configurar el inicio de sesión con Google.',
                                       color: AdminColors.warning,
                                       icon: Icons.info_outline,
                                     ),
                                   ],
                                   const SizedBox(height: 14),
-                                  FilledButton.icon(
-                                    key: const Key('login_google_button'),
-                                    onPressed: vm.isConnecting
-                                        ? null
-                                        : () => vm.signInWithGoogle(),
-                                    icon: vm.isConnecting
-                                        ? const SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(Icons.account_circle_outlined),
-                                    label: Text(
-                                      vm.isConnecting
-                                          ? 'Autenticando con Google...'
-                                          : 'Iniciar sesión con Google',
+                                  if (vm.passkeyAvailable) ...<Widget>[
+                                    FilledButton.icon(
+                                      key: const Key('login_passkey_button'),
+                                      onPressed: vm.isConnecting
+                                          ? null
+                                          : () => vm.signInWithPasskey(),
+                                      icon: const Icon(Icons.fingerprint),
+                                      label: const Text('Entrar con passkey'),
                                     ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  Builder(
+                                    builder: (BuildContext context) {
+                                      final Widget icon = vm.isConnecting
+                                          ? const SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Icon(Icons.account_circle_outlined);
+                                      final Widget label = Text(
+                                        vm.isConnecting
+                                            ? 'Conectando...'
+                                            : 'Entrar con Google',
+                                      );
+                                      final VoidCallback? onPressed =
+                                          vm.isConnecting
+                                              ? null
+                                              : () => vm.signInWithGoogle();
+                                      return vm.passkeyAvailable
+                                          ? OutlinedButton.icon(
+                                              key: const Key('login_google_button'),
+                                              onPressed: onPressed,
+                                              icon: icon,
+                                              label: label,
+                                            )
+                                          : FilledButton.icon(
+                                              key: const Key('login_google_button'),
+                                              onPressed: onPressed,
+                                              icon: icon,
+                                              label: label,
+                                            );
+                                    },
                                   ),
                                 ],
                               ),
@@ -230,7 +246,7 @@ class _LoginViewState extends State<LoginView> {
                                   key: const Key('login_local_dev_expansion'),
                                   initiallyExpanded: false,
                                   title: const Text(
-                                    'Desarrollo local (localhost sin OIDC)',
+                                    'Desarrollo local',
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,

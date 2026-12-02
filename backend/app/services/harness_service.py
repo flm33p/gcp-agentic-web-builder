@@ -43,6 +43,7 @@ from app.schemas.blueprint import (
     SpecialSectionSpec,
 )
 from app.schemas.common import (
+    CatalogGeneratableField,
     CatalogMode,
     ConnectionRole,
     DecisionCriterionRole,
@@ -193,6 +194,7 @@ class _HarnessRunContext:
     planned_blocks: list[dict[str, Any]] = field(default_factory=list)
     i18n_copy: dict[str, dict[str, str]] = field(default_factory=dict)
     site_description: str = ""
+    section_titles_i18n: dict[str, dict[str, str]] = field(default_factory=dict)
 
     # Step 4 artifacts
     collections: list[FirestoreCollectionSchema] = field(default_factory=list)
@@ -214,6 +216,7 @@ class _HarnessRunContext:
     # Step 6 artifacts
     rag_indexes: list[RagIndexConfig] = field(default_factory=list)
     rag_chunks: list[dict[str, Any]] = field(default_factory=list)
+    rag_chunks_persisted_remotely: bool = False
     rag_images_by_section: dict[str, list[MultimodalAttachment]] = field(
         default_factory=dict
     )
@@ -1025,12 +1028,14 @@ class HarnessService:
                 "planned_blocks": ctx.planned_blocks,
                 "i18n_copy": ctx.i18n_copy,
                 "site_description": ctx.site_description,
+                "section_titles_i18n": ctx.section_titles_i18n,
             }
         elif step_idx == 4:
             cp["step_4"] = {
                 "collections": [c.model_dump(mode="json") for c in ctx.collections],
                 "catalog_docs_by_collection": ctx.catalog_docs_by_collection,
                 "media_catalogue": [m.model_dump(mode="json") for m in ctx.media_catalogue],
+                "section_titles_i18n": ctx.section_titles_i18n,
             }
         elif step_idx == 5:
             cp["step_5"] = {
@@ -1045,9 +1050,15 @@ class HarnessService:
                 },
             }
         elif step_idx == 6:
+            remote_persisted = self.site_service.firestore.is_remote_enabled() and bool(
+                ctx.rag_chunks
+            )
+            ctx.rag_chunks_persisted_remotely = remote_persisted
             cp["step_6"] = {
                 "rag_indexes": [r.model_dump(mode="json") for r in ctx.rag_indexes],
-                "rag_chunks": ctx.rag_chunks,
+                "rag_chunks": [] if remote_persisted else ctx.rag_chunks,
+                "rag_chunks_persisted": remote_persisted,
+                "rag_chunk_count": len(ctx.rag_chunks),
                 "rag_images_by_section": {
                     k: [m.model_dump(mode="json") for m in v]
                     for k, v in ctx.rag_images_by_section.items()
@@ -1091,6 +1102,13 @@ class HarnessService:
             ctx.planned_blocks = list(s3.get("planned_blocks") or [])
             ctx.i18n_copy = dict(s3.get("i18n_copy") or {})
             ctx.site_description = str(s3.get("site_description") or "")
+            raw_sec_titles = s3.get("section_titles_i18n")
+            if isinstance(raw_sec_titles, dict):
+                ctx.section_titles_i18n = {
+                    str(k): {str(lk): str(lv) for lk, lv in v.items()}
+                    for k, v in raw_sec_titles.items()
+                    if isinstance(v, dict)
+                }
 
         s4 = cp.get("step_4")
         if isinstance(s4, dict):
@@ -1106,6 +1124,13 @@ class HarnessService:
                 MediaAssetRef.model_validate(m)
                 for m in (s4.get("media_catalogue") or [])
             ]
+            raw_s4_titles = s4.get("section_titles_i18n")
+            if isinstance(raw_s4_titles, dict):
+                for k, v in raw_s4_titles.items():
+                    if isinstance(v, dict):
+                        ctx.section_titles_i18n.setdefault(str(k), {}).update(
+                            {str(lk): str(lv) for lk, lv in v.items()}
+                        )
 
         s5 = cp.get("step_5")
         if isinstance(s5, dict):
@@ -1128,6 +1153,7 @@ class HarnessService:
                 RagIndexConfig.model_validate(r) for r in (s6.get("rag_indexes") or [])
             ]
             ctx.rag_chunks = list(s6.get("rag_chunks") or [])
+            ctx.rag_chunks_persisted_remotely = bool(s6.get("rag_chunks_persisted", False))
             ctx.rag_images_by_section = {
                 str(k): [MultimodalAttachment.model_validate(m) for m in v]
                 for k, v in (s6.get("rag_images_by_section") or {}).items()
@@ -1663,6 +1689,85 @@ class HarnessService:
                     normalized.append(blk)
                     break
 
+        # Canonical Hero-first ordering: promote hero free_html block to index 0 if LLM placed it lower
+        hero_idx = next(
+            (
+                i
+                for i, b in enumerate(normalized)
+                if b.get("kind") == PageBlockKind.FREE_HTML.value
+                and (
+                    "hero" in str(b.get("block_id") or "").lower()
+                    or any(
+                        "awb-hero" in str(h) or "<h1" in str(h).lower()
+                        for h in (b.get("html_i18n") or {}).values()
+                    )
+                )
+            ),
+            None,
+        )
+        if hero_idx is not None and hero_idx > 0:
+            hero_blk = normalized.pop(hero_idx)
+            normalized.insert(0, hero_blk)
+
+        # Deterministic broken-anchor auto-fix for common invented aliases (#catalogo, #evaluador, #asistente)
+        valid_anchor_ids: set[str] = {f"slot-{sid}" for sid in slot_targets}
+        for b in normalized:
+            bid = str(b.get("block_id") or "")
+            if bid:
+                valid_anchor_ids.add(f"blk-{bid}")
+            if b.get("kind") == PageBlockKind.FREE_HTML.value:
+                for html_body in (b.get("html_i18n") or {}).values():
+                    for id_match in re.finditer(r"""\bid\s*=\s*["']([^"']+)["']""", str(html_body), re.IGNORECASE):
+                        valid_anchor_ids.add(id_match.group(1).strip())
+
+        kind_first_slot: dict[str, str] = {}
+        for sec in ctx.special_sections:
+            if sec.kind == SpecialSectionKind.CATALOG and "catalog" not in kind_first_slot:
+                kind_first_slot["catalog"] = f"slot-{sec.section_id}"
+            elif sec.kind == SpecialSectionKind.EVALUATOR and "evaluator" not in kind_first_slot:
+                kind_first_slot["evaluator"] = f"slot-{sec.section_id}"
+            elif sec.kind == SpecialSectionKind.RAG and "rag" not in kind_first_slot:
+                kind_first_slot["rag"] = f"slot-{sec.section_id}"
+
+        alias_to_kind = {
+            "catalogo": "catalog",
+            "catalog": "catalog",
+            "productos": "catalog",
+            "products": "catalog",
+            "items": "catalog",
+            "coleccion": "catalog",
+            "collection": "catalog",
+            "galeria": "catalog",
+            "gallery": "catalog",
+            "evaluador": "evaluator",
+            "evaluator": "evaluator",
+            "comparador": "evaluator",
+            "comparator": "evaluator",
+            "semaforo": "evaluator",
+            "asistente": "rag",
+            "assistant": "rag",
+            "rag": "rag",
+            "chat": "rag",
+            "preguntas": "rag",
+        }
+
+        def _rewrite_broken_href(match: re.Match[str]) -> str:
+            prefix, quote, anchor_raw = match.group(1), match.group(2), match.group(3).strip()
+            if anchor_raw in valid_anchor_ids:
+                return match.group(0)
+            mapped_kind = alias_to_kind.get(anchor_raw.lower())
+            replacement_id = kind_first_slot.get(mapped_kind) if mapped_kind else None
+            if replacement_id:
+                return f"{prefix}{quote}#{replacement_id}{quote}"
+            return match.group(0)
+
+        href_pattern = re.compile(r"""(\bhref\s*=\s*)(["'])#([a-zA-Z0-9_-]+)\2""", re.IGNORECASE)
+        for b in normalized:
+            if b.get("kind") == PageBlockKind.FREE_HTML.value and isinstance(b.get("html_i18n"), dict):
+                for loc_key, html_body in list(b["html_i18n"].items()):
+                    if isinstance(html_body, str) and "#" in html_body:
+                        b["html_i18n"][loc_key] = href_pattern.sub(_rewrite_broken_href, html_body)
+
         missing_slots = [sid for sid in slot_targets if sid not in seen_slots]
         return normalized, missing_slots
 
@@ -1672,6 +1777,7 @@ class HarnessService:
         slot_specs = [
             {
                 "section_id": s.section_id,
+                "anchor_href": f"#slot-{s.section_id}",
                 "kind": s.kind.value,
                 "title": s.title,
                 "instructions": s.instructions[:240],
@@ -1730,6 +1836,7 @@ class HarnessService:
             "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks (`frameless: true`, `height_px: 340`, localized `title_es`/`title_en`) when interactive JS/Canvas genuinely helps.\n"
             "Write expressive `scoped_css` with subtle hairline borders, layered depth, hover states, and `@keyframes` animations. Do NOT use `<script>` inside `free_html`.\n"
             "Never output raw theme names (BRUTALIST, BENTO, MINIMAL, SHOWCASE, etc.) as badges.\n"
+            "Place the Hero block FIRST (blocks[0]). Every CTA linking to a special section MUST use its exact `anchor_href` (`#slot-<section_id>`), never invented anchors like `#catalogo`.\n"
             "Tag any `free_html` block summarizing an entry of kind='sync_sources' with `source_section_id` equal to that sync section's `section_id`.\n"
             f"{ephemeral_guidance}"
             f"{media_guidance}"
@@ -1737,6 +1844,7 @@ class HarnessService:
             "Return ONLY valid JSON:\n"
             "{\n"
             '  "i18n": {"es": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}, "en": {...}},\n'
+            '  "section_titles": {"es": {"<section_id>": "..."}, "en": {"<section_id>": "..."}},\n'
             '  "blocks": [\n'
             '    {"block_id": "hero", "kind": "free_html", "source_section_id": null, "html_i18n": {"es": "...", "en": "..."}, "scoped_css": "..."},\n'
             '    {"block_id": "slot-1", "kind": "special_slot", "slot_section_id": "<exact section_id>"},\n'
@@ -1849,6 +1957,15 @@ class HarnessService:
             )
 
         ctx.planned_blocks = blocks
+
+        raw_section_titles = parsed.get("section_titles") if isinstance(parsed.get("section_titles"), dict) else {}
+        for loc_key in ("es", "en"):
+            loc_titles = raw_section_titles.get(loc_key)
+            if isinstance(loc_titles, dict):
+                for sec_id, sec_title_val in loc_titles.items():
+                    clean_title = str(sec_title_val or "").strip()
+                    if str(sec_id).strip() and clean_title:
+                        ctx.section_titles_i18n.setdefault(str(sec_id).strip(), {})[loc_key] = clean_title[:200]
 
         raw_i18n = parsed.get("i18n") if isinstance(parsed.get("i18n"), dict) else {}
         merged_i18n: dict[str, dict[str, str]] = {}
@@ -2095,6 +2212,10 @@ class HarnessService:
                 existing_col = self.site_service.registry.collections.get(bp.site_id, {}).get(col_name)
                 if existing_col:
                     items = list(existing_col)
+
+            await self._translate_catalog_section_items(
+                ctx, sec=sec, cfg=cfg, items=items
+            )
             docs_by_col[col_name] = items
 
         ctx.collections = collections
@@ -2110,6 +2231,137 @@ class HarnessService:
                 f"y {len(ctx.media_catalogue)} medio(s) referenciados."
             ),
         )
+
+    async def _translate_catalog_section_items(
+        self,
+        ctx: _HarnessRunContext,
+        *,
+        sec: SpecialSectionSpec,
+        cfg: CatalogSectionConfig,
+        items: list[dict[str, Any]],
+    ) -> None:
+        """Translate section title and selected catalog fields into secondary site locales."""
+        bp = ctx.blueprint
+        secondary_locales = [
+            loc.value for loc in bp.supported_locales if loc != bp.default_locale
+        ]
+        if not secondary_locales:
+            return
+        allowed_fields = {
+            f.value
+            for f in cfg.translatable_fields
+            if f
+            in {
+                CatalogGeneratableField.TITLE,
+                CatalogGeneratableField.CATEGORY,
+                CatalogGeneratableField.SUMMARY,
+                CatalogGeneratableField.DESCRIPTION,
+                CatalogGeneratableField.TAGS,
+            }
+        }
+        payload_items: list[dict[str, Any]] = []
+        if allowed_fields:
+            for item in items[:40]:
+                iid = str(item.get("item_id") or item.get("id") or "").strip()
+                if not iid:
+                    continue
+                fields_slice: dict[str, Any] = {}
+                for field_name in sorted(allowed_fields):
+                    val = item.get(field_name)
+                    if isinstance(val, str) and val.strip():
+                        fields_slice[field_name] = val.strip()[:1200]
+                    elif isinstance(val, list) and val:
+                        clean_tags = [str(t).strip() for t in val if str(t).strip()][:10]
+                        if clean_tags:
+                            fields_slice[field_name] = clean_tags
+                if fields_slice:
+                    payload_items.append({"id": iid, **fields_slice})
+
+        if not payload_items and not sec.title.strip():
+            return
+
+        payload_obj = {
+            "source_locale": bp.default_locale.value,
+            "target_locales": secondary_locales,
+            "section_title": sec.title,
+            "fields_to_translate": sorted(allowed_fields),
+            "items": payload_items,
+        }
+        prompt = (
+            "Translate the section title and ONLY the listed `fields_to_translate` for each catalog item "
+            f"from '{bp.default_locale.value}' into {secondary_locales}.\n"
+            "Do NOT invent fields outside `fields_to_translate`. Preserve proper nouns when appropriate.\n"
+            'Return ONLY valid JSON: {"section_title": {"<loc>": "..."}, '
+            '"items": [{"id": "<id>", "<loc>": {"<field>": "..."}}]}\n'
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_i18n', json.dumps(payload_obj, ensure_ascii=False))}"
+        )
+        try:
+            data = await self._invoke_creation_json(
+                ctx,
+                step_index=4,
+                widget_id="harness-catalog-i18n",
+                system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
+                    "You are a precise multilingual catalog translator. Output strict JSON only."
+                ),
+                prompt=prompt,
+                max_output_tokens=4096,
+                temperature=0.1,
+            )
+        except (ProviderExecutionError, ValueError) as exc:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.WARNING,
+                step_index=4,
+                message=f"Traducción de catálogo '{sec.title or sec.section_id}' omitida ({exc}).",
+            )
+            return
+
+        if isinstance(data.get("section_title"), dict):
+            sec_map = ctx.section_titles_i18n.setdefault(sec.section_id, {})
+            if sec.title.strip():
+                sec_map.setdefault(bp.default_locale.value, sec.title.strip()[:200])
+            for loc_key in secondary_locales:
+                tr_title = data["section_title"].get(loc_key)
+                if isinstance(tr_title, str) and tr_title.strip():
+                    sec_map[loc_key] = tr_title.strip()[:200]
+
+        if not allowed_fields:
+            return
+        by_id: dict[str, dict[str, Any]] = {
+            str(it.get("item_id") or it.get("id") or ""): it for it in items
+        }
+        raw_items = data.get("items") if isinstance(data.get("items"), list) else []
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            iid = str(entry.get("id") or entry.get("item_id") or "").strip()
+            target_item = by_id.get(iid)
+            if target_item is None:
+                continue
+            item_translations = target_item.get("translations")
+            if not isinstance(item_translations, dict):
+                item_translations = {}
+                target_item["translations"] = item_translations
+            for loc_key in secondary_locales:
+                loc_data = entry.get(loc_key)
+                if not isinstance(loc_data, dict):
+                    continue
+                cleaned_loc: dict[str, Any] = {}
+                for field_name in allowed_fields:
+                    val = loc_data.get(field_name)
+                    if field_name == CatalogGeneratableField.TAGS.value:
+                        if isinstance(val, list):
+                            cleaned_tags = [str(t).strip()[:80] for t in val if str(t).strip()][:10]
+                            if cleaned_tags:
+                                cleaned_loc[field_name] = cleaned_tags
+                    elif isinstance(val, str) and val.strip():
+                        cleaned_loc[field_name] = val.strip()[:4000]
+                if cleaned_loc:
+                    existing_loc = item_translations.get(loc_key)
+                    if isinstance(existing_loc, dict):
+                        existing_loc.update(cleaned_loc)
+                    else:
+                        item_translations[loc_key] = cleaned_loc
 
     @staticmethod
     def _parse_compiled_evaluator_payload(
@@ -2628,8 +2880,16 @@ class HarnessService:
         comp_by_section: dict[str, ComponentSpec] = {}
         updated_special_sections: list[SpecialSectionSpec] = []
 
+        def _localized_section_titles(sec_obj: SpecialSectionSpec) -> tuple[str, str]:
+            base_clean = sanitize_public_copy(sec_obj.title)
+            loc_map = ctx.section_titles_i18n.get(sec_obj.section_id) or {}
+            es_t = sanitize_public_copy(str(loc_map.get("es") or "")) or base_clean
+            en_t = sanitize_public_copy(str(loc_map.get("en") or "")) or base_clean
+            return es_t, en_t
+
         for sec in ctx.special_sections:
             binding_id = f"bind-{sec.section_id}"
+            title_es, title_en = _localized_section_titles(sec)
             if sec.kind == SpecialSectionKind.CATALOG:
                 cfg = sec.catalog_config or CatalogSectionConfig(mode=CatalogMode.AI_AUTO)
                 col_name = _snake_id(cfg.collection_name or sec.section_id, f"catalog_{sec.section_id}")
@@ -2658,7 +2918,9 @@ class HarnessService:
                     collection_name=col_name,
                     props={
                         "section_id": sec.section_id,
-                        "title": sec.title,
+                        "title": title_es,
+                        "title_es": title_es,
+                        "title_en": title_en,
                         "instructions": sec.instructions,
                         "mode": cfg.mode.value,
                         "collection_name": col_name,
@@ -2711,7 +2973,9 @@ class HarnessService:
                     evaluator_input_schema=eval_schema,
                     props={
                         "section_id": sec.section_id,
-                        "title": sanitize_public_copy(sec.title),
+                        "title": title_es,
+                        "title_es": title_es,
+                        "title_en": title_en,
                         "instructions": sec.instructions,
                         "decisions_prompt": cfg.decisions_prompt,
                         "criteria": [q.model_dump(mode="json") for q in compiled_qs],
@@ -2788,7 +3052,9 @@ class HarnessService:
                     latex_pdf_mode=cfg.latex_pdf_mode,
                     props={
                         "section_id": sec.section_id,
-                        "title": sanitize_public_copy(sec.title),
+                        "title": title_es,
+                        "title_es": title_es,
+                        "title_en": title_en,
                         "instructions": sec.instructions,
                         "rag_index_id": rag_id,
                         "rag_mode": cfg.rag_mode.value,
@@ -2836,13 +3102,14 @@ class HarnessService:
                         component=comp,
                     )
                 )
+                sec_title_es, sec_title_en = _localized_section_titles(sec_obj)
                 compat_sections.append(
                     PageSectionSpec(
                         section_id=slot_id,
                         order=idx,
                         title_i18n={
-                            LocaleCode.ES.value: sec_obj.title,
-                            LocaleCode.EN.value: sec_obj.title,
+                            LocaleCode.ES.value: sec_title_es,
+                            LocaleCode.EN.value: sec_title_en,
                         },
                         layout_variant="interactive-island",
                         components=[comp],
@@ -2934,7 +3201,21 @@ class HarnessService:
         else:
             available_styles = all_styles
 
-        for cat_item in bp.catalog_items:
+        translated_by_id: dict[str, dict[str, dict[str, Any]]] = {}
+        for col_docs in ctx.catalog_docs_by_collection.values():
+            for rec in col_docs:
+                rid = str(rec.get("item_id") or rec.get("id") or "")
+                tr = rec.get("translations")
+                if rid and isinstance(tr, dict) and tr:
+                    translated_by_id[rid] = tr
+        updated_catalog_items = [
+            it.model_copy(update={"translations": translated_by_id[it.item_id]})
+            if it.item_id in translated_by_id
+            else it
+            for it in bp.catalog_items
+        ]
+
+        for cat_item in updated_catalog_items:
             target_col = cat_item.collection_name
             if len(ctx.collections) == 1 and target_col in {"catalog", "projects"}:
                 target_col = ctx.collections[0].collection_name
@@ -2996,7 +3277,8 @@ class HarnessService:
             )
 
         # Save RAG chunks & sync source baselines before exposing live SiteSpec
-        self.site_service.registry.rag_chunks[bp.site_id] = list(ctx.rag_chunks)
+        if ctx.rag_chunks or not ctx.rag_chunks_persisted_remotely:
+            self.site_service.registry.rag_chunks[bp.site_id] = list(ctx.rag_chunks)
         fp_map = self.site_service.registry.source_fingerprints.setdefault(bp.site_id, {})
         for sid, res_dict in ctx.extracted_sources.items():
             sha = str(res_dict.get("content_sha256") or "")
@@ -3019,6 +3301,7 @@ class HarnessService:
                 "site_description": ctx.site_description or bp.site_description,
                 "design_tokens": merged_tokens,
                 "collections": ctx.collections,
+                "catalog_items": updated_catalog_items,
                 "rag_indexes": ctx.rag_indexes,
                 "special_sections": updated_special_sections,
                 "inference_bindings": bindings,

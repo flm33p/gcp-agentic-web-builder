@@ -858,3 +858,364 @@ async def test_harness_hydrates_vault_before_resolving_connections(
 
     assert hydrated_calls == ["hydrated"]
 
+
+@pytest.mark.asyncio
+async def test_harness_step_6_large_rag_batches_and_omits_vectors_from_remote_checkpoint() -> None:
+    """Verify >100 RAG chunks batch safely, omit vectors from remote step-6 checkpoint, and keep step-7 resume safe."""
+    import httpx
+
+    from app.schemas.api import HarnessExecuteRequest
+    from app.schemas.inference import EmbeddingRequest
+    from app.services.harness_service import _HarnessRunContext
+
+    commit_paths: list[str] = []
+    saved_docs: dict[str, dict[str, Any]] = {}
+
+    def fs_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/documents:commit"):
+            body = json.loads(request.content.decode("utf-8"))
+            for w in body.get("writes", []):
+                upd = w.get("update")
+                if isinstance(upd, dict) and upd.get("name"):
+                    commit_paths.append(str(upd["name"]))
+            return httpx.Response(200, json={"writeResults": []})
+        if request.method == "PATCH":
+            saved_docs[str(request.url.path)] = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(200, json={"fields": {}})
+        if request.method == "GET":
+            return httpx.Response(404, json={"error": "not found"})
+        return httpx.Response(200, json={})
+
+    settings = Settings(
+        app_env="test",
+        gcp_project_id="remote-harness-proj",
+        firestore_emulator_host="127.0.0.1:8080",
+        gemini_api_key="test-gemini-key",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        rag_default_model="gemini-4-hydrogen",
+        creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_model="gemini-4-hydrogen",
+    )
+    app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
+
+    embedding_batch_sizes: list[int] = []
+
+    async def _fake_embed_texts(
+        req: EmbeddingRequest,
+    ) -> tuple[GenerativeProvider, str, list[list[float]]]:
+        embedding_batch_sizes.append(len(req.texts))
+        return (
+            GenerativeProvider.GEMINI_AI_STUDIO,
+            "gemini-embedding-001",
+            [[0.1, 0.2, 0.3] for _ in req.texts],
+        )
+
+    app.state.dual_gateway.generative_gateway.embed_texts = _fake_embed_texts  # type: ignore[method-assign]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fs_handler)) as fs_client:
+        app.state.firestore_repository._http_client = fs_client
+        harness = app.state.harness_service
+
+        # Build a markdown source with 174 distinct headings -> 174 chunks in step 6
+        large_markdown = "\n\n".join(
+            f"## Release Entry {idx}\nDetails for item {idx} in knowledge base."
+            for idx in range(174)
+        )
+        bp = _sample_v3_blueprint(
+            site_id="large-rag-harness",
+            blueprint_id="bp-large-rag-harness",
+        ).model_copy(
+            update={
+                "special_sections": [
+                    SpecialSectionSpec(
+                        section_id="sec-rag-large",
+                        kind=SpecialSectionKind.RAG,
+                        title="Knowledge Base",
+                        instructions="Answer using the knowledge base.",
+                        reference_sources=[
+                            ContextSource(
+                                source_id="kb-doc",
+                                source_type=SourceType.RAW_TEXT,
+                                uri_or_ref="inline://release-notes",
+                                title="Release Notes",
+                                metadata={"content": large_markdown},
+                            )
+                        ],
+                        rag_config=RagSectionConfig(
+                            rag_index_id="rag_kb",
+                            guardrail_system1_enabled=False,
+                        ),
+                    )
+                ]
+            }
+        )
+
+        events: list[dict[str, Any]] = []
+        async for chunk in harness.execute_stream(HarnessExecuteRequest(blueprint=bp)):
+            for line in chunk.splitlines():
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+
+        kinds = [e["kind"] for e in events]
+        assert HarnessEventKind.ERROR.value not in kinds
+        assert HarnessEventKind.RUN_COMPLETED.value in kinds
+        assert len(embedding_batch_sizes) >= 4
+        assert sum(embedding_batch_sizes) == 174
+        assert all(1 <= size <= 50 for size in embedding_batch_sizes)
+        assert any("/rag_chunks/" in path for path in commit_paths)
+
+        runs = await app.state.site_service.list_run_records(site_id=bp.site_id)
+        assert runs.runs
+        run_rec = runs.runs[0]
+        assert run_rec.status == HarnessRunStatus.COMPLETED
+        s6 = run_rec.checkpoint_state["step_6"]
+        assert s6["rag_chunks"] == []
+        assert s6["rag_chunks_persisted"] is True
+        assert s6["rag_chunk_count"] == 174
+
+        # Simulate step-7 resume from persisted checkpoint when registry already has chunks
+        existing_sentinel = [{"chunk_id": "existing-1", "text": "preserved"}]
+        app.state.site_service.registry.rag_chunks[bp.site_id] = list(existing_sentinel)
+        resumed_ctx = _HarnessRunContext(
+            run=run_rec,
+            blueprint=bp,
+            request=HarnessExecuteRequest(blueprint=bp),
+            started_mono=0.0,
+            queue=__import__("asyncio").Queue(),
+            special_sections=list(bp.special_sections),
+        )
+        harness._resolve_connections(resumed_ctx)
+        harness._hydrate_context_from_checkpoint(resumed_ctx, run_rec.checkpoint_state)
+        assert resumed_ctx.rag_chunks == []
+        assert resumed_ctx.rag_chunks_persisted_remotely is True
+        await harness._step_7_publish_and_version(resumed_ctx)
+        assert app.state.site_service.registry.rag_chunks[bp.site_id] == existing_sentinel
+
+
+def test_harness_validator_catches_contrast_antipatterns_and_broken_anchors() -> None:
+    """Verify deterministic validator detects theme-breaking CSS contrast rules and broken #anchors."""
+    from app.services.harness_validator import validate_free_blocks_deterministic
+
+    bad_blocks = [
+        {
+            "block_id": "hero",
+            "kind": "free_html",
+            "html_i18n": {
+                "es": '<div class="awb-hero"><span class="awb-eyebrow">Tag</span><a class="awb-cta" href="#catalogo">Ver</a></div>',
+            },
+            "scoped_css": (
+                '[data-awb-block="hero"] .awb-eyebrow { color: var(--awb-primary); background: var(--awb-active-bg); }\n'
+                '[data-awb-block="hero"] .awb-cta { background: var(--awb-accent); color: #1a1a1a; }'
+            ),
+        },
+        {
+            "block_id": "faq",
+            "kind": "free_html",
+            "html_i18n": {
+                "es": '<div class="awb-faq"><details><summary>Q</summary><p>A</p></details></div>',
+            },
+            "scoped_css": (
+                '[data-awb-block="faq"] .awb-faq details[open] { background: var(--awb-active-bg); }\n'
+                '[data-awb-block="faq"] .awb-glass { background: linear-gradient(135deg, var(--awb-surface), var(--awb-active-bg)); }'
+            ),
+        },
+    ]
+    report = validate_free_blocks_deterministic(
+        site_id="bad-css-site",
+        blocks=bad_blocks,
+        valid_asset_ids=set(),
+    )
+    assert report.passed is False
+    rules = {v.rule for v in report.violations}
+    assert "css_primary_on_active_bg" in rules
+    assert "css_hardcoded_text_on_theme_token" in rules
+    assert "css_active_bg_without_active_text" in rules
+    assert "broken_internal_anchor" in rules
+
+    good_blocks = [
+        {
+            "block_id": "hero",
+            "kind": "free_html",
+            "html_i18n": {
+                "es": '<div class="awb-hero"><span class="awb-eyebrow">Tag</span><a class="awb-cta" href="#slot-cat-1">Ver</a></div>',
+            },
+            "scoped_css": (
+                '[data-awb-block="hero"] .awb-eyebrow { color: var(--awb-active-text); background: var(--awb-active-bg); }\n'
+                '[data-awb-block="hero"] .awb-cta { background: var(--awb-active-bg); color: var(--awb-active-text); }'
+            ),
+        },
+        {
+            "block_id": "slot-cat-1",
+            "kind": "special_slot",
+            "slot_section_id": "cat-1",
+        },
+        {
+            "block_id": "faq",
+            "kind": "free_html",
+            "html_i18n": {
+                "es": '<div class="awb-faq"><details><summary>Q</summary><p>A</p></details></div>',
+            },
+            "scoped_css": (
+                '[data-awb-block="faq"] .awb-faq details[open] { background: var(--awb-active-bg); color: var(--awb-active-text); }\n'
+                '[data-awb-block="faq"] .awb-faq details[open] summary, [data-awb-block="faq"] .awb-faq details[open] p { color: var(--awb-active-text); }'
+            ),
+        },
+    ]
+    clean_report = validate_free_blocks_deterministic(
+        site_id="good-css-site",
+        blocks=good_blocks,
+        valid_asset_ids=set(),
+    )
+    assert clean_report.passed is True, clean_report.error_summary()
+
+
+@pytest.mark.asyncio
+async def test_harness_promotes_hero_first_rewrites_broken_anchors_and_translates_catalog_selectively() -> None:
+    """Verify Hero-first ordering, #catalogo -> #slot-... rewrite, and configurable catalog item translations."""
+    from app.schemas.api import HarnessExecuteRequest
+    from app.schemas.blueprint import CatalogItem
+    from app.schemas.common import CatalogGeneratableField
+
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    # Deliberately place Hero at the END and use broken #catalogo anchor
+    ctrl.raw_override_by_widget["harness-design"] = json.dumps(
+        {
+            "i18n": {
+                "es": {"site_title": "Hogar Feliz", "hero_headline": "Hogar", "hero_subtitle": "Sub", "meta_description": "Desc"},
+                "en": {"site_title": "Happy Home", "hero_headline": "Home", "hero_subtitle": "Sub", "meta_description": "Desc"},
+            },
+            "blocks": [
+                {
+                    "block_id": "kpis",
+                    "kind": "free_html",
+                    "html_i18n": {"es": '<section class="awb-kpi-strip"><div class="awb-kpi-card"><div class="awb-kpi">12</div></div></section>'},
+                    "scoped_css": "",
+                },
+                {
+                    "block_id": "slot-cat-pets",
+                    "kind": "special_slot",
+                    "slot_section_id": "cat-pets",
+                },
+                {
+                    "block_id": "hero",
+                    "kind": "free_html",
+                    "html_i18n": {
+                        "es": '<section class="awb-hero"><h1 class="awb-title">Adopta</h1><a class="awb-cta" href="#catalogo">Ver catálogo</a></section>',
+                        "en": '<section class="awb-hero"><h1 class="awb-title">Adopt</h1><a class="awb-cta" href="#catalogo">View catalog</a></section>',
+                    },
+                    "scoped_css": '[data-awb-block="hero"] .awb-cta { background: var(--awb-active-bg); color: var(--awb-active-text); }',
+                },
+            ],
+        }
+    )
+
+    bp = SiteBlueprint(
+        blueprint_id="bp-pets-i18n",
+        site_id="pets-i18n",
+        subdomain="pets-i18n",
+        site_title="Hogar Feliz",
+        site_description="Adopción responsable",
+        general_instructions="Web de adopción de perros.",
+        recommended_theme=StyleTheme.BRUTALIST,
+        design_tokens=DesignTokens(theme=StyleTheme.BRUTALIST),
+        deployment_target=DeploymentTarget.HYBRID_LOAD_BALANCED,
+        supported_locales=[LocaleCode.ES, LocaleCode.EN],
+        default_locale=LocaleCode.ES,
+        catalog_items=[
+            CatalogItem(
+                item_id="dog-1",
+                collection_name="pets",
+                title="Doggy",
+                category="perro",
+                summary="Perfil de un perro disponible para adopción.",
+                description="Este artículo corresponde a un perro sociable.",
+                tags=["azul", "verde"],
+            )
+        ],
+        special_sections=[
+            SpecialSectionSpec(
+                section_id="cat-pets",
+                kind=SpecialSectionKind.CATALOG,
+                title="Perros",
+                instructions="Catálogo de perros",
+                catalog_config=CatalogSectionConfig(
+                    mode=CatalogMode.AI_AUTO,
+                    collection_name="pets",
+                    # Default translatable_fields: category, summary, description (NOT title or tags)
+                ),
+            )
+        ],
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    harness = app.state.harness_service
+    async for _ in harness.execute_stream(HarnessExecuteRequest(blueprint=bp)):
+        pass
+
+    spec = await app.state.site_service.get_published_spec("pets-i18n")
+    ordered_blocks = sorted(spec.pages[0].blocks, key=lambda b: b.order)
+    assert ordered_blocks[0].block_id == "hero"
+    assert "#slot-cat-pets" in ordered_blocks[0].html_i18n["es"]
+    assert "#catalogo" not in ordered_blocks[0].html_i18n["es"]
+
+    slot_block = next(b for b in ordered_blocks if b.kind == PageBlockKind.SPECIAL_SLOT)
+    assert slot_block.component is not None
+    assert slot_block.component.props["title_es"] == "Perros"
+    assert slot_block.component.props["title_en"] == "[EN] Perros"
+
+    col_es = await app.state.site_service.query_collection("pets-i18n", "pets")
+    assert col_es.total == 1
+    tr_en = col_es.items[0]["translations"]["en"]
+    assert tr_en["category"] == "[EN] perro"
+    assert tr_en["summary"].startswith("[EN] ")
+    assert tr_en["description"].startswith("[EN] ")
+    assert "title" not in tr_en
+    assert "tags" not in tr_en
+
+    # Querying by translated EN category still resolves the item
+    col_filtered = await app.state.site_service.query_collection(
+        "pets-i18n", "pets", category="[EN] perro"
+    )
+    assert col_filtered.total == 1
+
+    # Opt-in translation of title + tags when selected by admin
+    bp_opt_in = bp.model_copy(
+        update={
+            "blueprint_id": "bp-pets-optin",
+            "site_id": "pets-optin",
+            "subdomain": "pets-optin",
+            "special_sections": [
+                bp.special_sections[0].model_copy(
+                    update={
+                        "catalog_config": CatalogSectionConfig(
+                            mode=CatalogMode.AI_AUTO,
+                            collection_name="pets",
+                            translatable_fields=[
+                                CatalogGeneratableField.TITLE,
+                                CatalogGeneratableField.CATEGORY,
+                                CatalogGeneratableField.TAGS,
+                            ],
+                        )
+                    }
+                )
+            ],
+        }
+    )
+    async for _ in harness.execute_stream(HarnessExecuteRequest(blueprint=bp_opt_in)):
+        pass
+
+    col_opt = await app.state.site_service.query_collection("pets-optin", "pets")
+    tr_opt_en = col_opt.items[0]["translations"]["en"]
+    assert tr_opt_en["title"] == "[EN] Doggy"
+    assert tr_opt_en["category"] == "[EN] perro"
+    assert tr_opt_en["tags"] == ["[EN] azul", "[EN] verde"]
+    assert "summary" not in tr_opt_en
+
+
+

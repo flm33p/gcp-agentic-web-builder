@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 /// Supported authentication providers for the private Admin SPA.
 enum AdminAuthProvider {
   googleOidc('google_oidc', 'Google Identity Services (studio.)'),
+  passkey('passkey', 'Passkey (studio.)'),
   localDev('local_dev', 'Desarrollo Local (localhost)');
 
   const AdminAuthProvider(this.id, this.label);
@@ -182,6 +183,28 @@ class AuthService extends ChangeNotifier {
       provider: AdminAuthProvider.googleOidc,
       backendBaseUrl: cleanUrl,
       googleIdToken: cleanToken,
+      demoMode: false,
+      authenticatedAt: DateTime.now().toUtc(),
+    );
+    notifyListeners();
+  }
+
+  /// Connects to a local FastAPI development server (`localhost` / `127.0.0.1`) without OIDC.
+  void signInWithPasskey({
+    required String backendBaseUrl,
+    required String adminEmail,
+  }) {
+    final String cleanUrl = _normalizeBaseUrl(backendBaseUrl);
+    final String resolvedEmail = adminEmail.trim().isEmpty
+        ? 'admin@flm33p.com'
+        : adminEmail.trim().toLowerCase();
+    _backendBaseUrl = cleanUrl;
+    _session = AdminSession(
+      adminEmail: resolvedEmail,
+      displayName: 'Control Plane Admin',
+      provider: AdminAuthProvider.passkey,
+      backendBaseUrl: cleanUrl,
+      googleIdToken: '',
       demoMode: false,
       authenticatedAt: DateTime.now().toUtc(),
     );

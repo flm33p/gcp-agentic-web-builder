@@ -51,3 +51,9 @@ flutter analyze
 flutter test
 flutter build web --release
 ```
+
+## Login con passkey (opcional, 0 configuración manual)
+
+1. Entra una vez con Google en `studio.`.
+2. Ve a **Configuración → 5. Acceso con Passkeys** y pulsa **Añadir passkey**. La clave pública queda guardada en Firestore sin variables de entorno ni redespliegues.
+3. En siguientes accesos aparecerá **Entrar con passkey** en la pantalla de login (Google sigue disponible como alternativa). Desde **Configuración** puedes revocar cualquier dispositivo al instante.

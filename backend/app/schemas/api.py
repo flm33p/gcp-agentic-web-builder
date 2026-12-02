@@ -831,6 +831,7 @@ class UpsertCatalogItemRequest(StrictBaseModel):
     tags: list[str] = Field(default_factory=list)
     media_asset_ids: list[str] = Field(default_factory=list)
     attributes: dict[str, Any] = Field(default_factory=dict)
+    translations: dict[str, dict[str, Any]] = Field(default_factory=dict)
     manually_edited: bool = Field(default=True)
 
     @model_validator(mode="after")
@@ -1004,5 +1005,103 @@ class MonitoringAlertAckResponse(StrictBaseModel):
     alert_kind: str
     delivered_to_telegram: bool
     summary: str
+
+
+class PasskeyJwk(StrictBaseModel):
+    """Public Ed25519 JWK used by the admin proxy to verify Passkey session JWTs."""
+
+    kty: str
+    crv: str
+    alg: str
+    use: str
+    kid: str
+    x: str
+
+
+class PasskeyStatusResponse(StrictBaseModel):
+    """Public-key and readiness status for zero-config WebAuthn Passkey authentication."""
+
+    enabled: bool
+    has_credentials: bool
+    rp_id: str = ""
+    jwks: list[PasskeyJwk] = Field(default_factory=list)
+    active_credential_hashes: list[str] = Field(default_factory=list)
+
+
+class PasskeyItem(StrictBaseModel):
+    """Registered WebAuthn passkey metadata stored in Firestore."""
+
+    passkey_id: str
+    email: str
+    label: str
+    alg: int
+    created_at: datetime
+    last_used_at: datetime | None = None
+
+
+class ListPasskeysResponse(StrictBaseModel):
+    """List of registered passkeys for the Control Plane."""
+
+    passkeys: list[PasskeyItem] = Field(default_factory=list)
+    rp_id: str = ""
+
+
+class PasskeyRegisterOptionsRequest(StrictBaseModel):
+    """Request options to register a new discoverable WebAuthn passkey."""
+
+    label: str = Field(default="", max_length=80)
+
+
+class PasskeyRegisterOptionsResponse(StrictBaseModel):
+    """WebAuthn navigator.credentials.create parameters."""
+
+    challenge_id: str
+    challenge: str
+    rp_id: str
+    rp_name: str
+    user_id: str
+    user_name: str
+    exclude_credentials: list[str] = Field(default_factory=list)
+    timeout_ms: int = 60000
+
+
+class PasskeyRegisterVerifyRequest(StrictBaseModel):
+    """Client attestation response submitted to finalize passkey registration."""
+
+    challenge_id: str = Field(min_length=16, max_length=128)
+    label: str = Field(default="", max_length=80)
+    id: str = Field(default="", max_length=1024)
+    client_data_json: str = Field(min_length=8, max_length=16384)
+    attestation_object: str = Field(min_length=8, max_length=32768)
+    transports: list[str] = Field(default_factory=list)
+
+
+class PasskeyLoginOptionsResponse(StrictBaseModel):
+    """Discoverable WebAuthn navigator.credentials.get parameters."""
+
+    challenge_id: str
+    challenge: str
+    rp_id: str
+    timeout_ms: int = 60000
+
+
+class PasskeyLoginVerifyRequest(StrictBaseModel):
+    """Client WebAuthn assertion payload submitted for verification."""
+
+    challenge_id: str = Field(min_length=16, max_length=128)
+    id: str = Field(min_length=8, max_length=1024)
+    client_data_json: str = Field(min_length=8, max_length=16384)
+    authenticator_data: str = Field(min_length=32, max_length=16384)
+    signature: str = Field(min_length=16, max_length=4096)
+
+
+class PasskeyLoginVerifyResponse(StrictBaseModel):
+    """Signed Ed25519 session token issued after a valid WebAuthn assertion."""
+
+    session_token: str
+    email: str
+    expires_in: int
+    passkey_id: str
+
 
 

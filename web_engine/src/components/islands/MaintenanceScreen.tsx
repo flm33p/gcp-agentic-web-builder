@@ -435,7 +435,7 @@ export function MaintenanceScreen({
             <div
               role="status"
               aria-live="polite"
-              className="border border-awb-border bg-awb-bg/60 p-3.5 text-xs text-awb-muted"
+              className="border border-awb-border bg-awb-bg p-3.5 text-xs text-awb-muted"
               style={{ borderRadius: "var(--awb-radius)" }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -451,7 +451,7 @@ export function MaintenanceScreen({
             </div>
 
             <details
-              className="border border-awb-border bg-awb-bg/40 p-3 text-xs"
+              className="border border-awb-border bg-awb-bg p-3 text-xs"
               style={{ borderRadius: "var(--awb-radius)" }}
             >
               <summary className="cursor-pointer font-semibold text-awb-text">
@@ -494,7 +494,7 @@ export function MaintenanceScreen({
               type="button"
               aria-label="Edge telemetry radar"
               onClick={() => setPulseCount((c) => c + 1)}
-              className="group relative flex w-full max-w-[320px] items-center justify-center border border-awb-border bg-awb-bg/60 p-4 transition hover:border-awb-primary focus:outline-none focus:ring-2 focus:ring-awb-primary"
+              className="group relative flex w-full max-w-[320px] items-center justify-center border border-awb-border bg-awb-bg p-4 transition hover:border-awb-primary focus:outline-none focus:ring-2 focus:ring-awb-primary"
               style={{ borderRadius: "var(--awb-radius)" }}
             >
               <svg

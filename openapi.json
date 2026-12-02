@@ -763,6 +763,15 @@
             ],
             "title": "Title"
           },
+          "translations": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "description": "Per-locale translated catalog fields, e.g. {'en': {'category': 'Dog', 'summary': '...', 'description': '...'}}.",
+            "title": "Translations",
+            "type": "object"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -922,6 +931,14 @@
           "mode": {
             "$ref": "#/components/schemas/CatalogMode",
             "default": "manual"
+          },
+          "translatable_fields": {
+            "description": "Catalog fields translated automatically into secondary site locales during Step 4 (defaults to category, summary, description; title and tags are opt-in).",
+            "items": {
+              "$ref": "#/components/schemas/CatalogGeneratableField"
+            },
+            "title": "Translatable Fields",
+            "type": "array"
           }
         },
         "title": "CatalogSectionConfig",
@@ -4481,6 +4498,26 @@
         "title": "InferencePlane",
         "type": "string"
       },
+      "ListPasskeysResponse": {
+        "additionalProperties": false,
+        "description": "List of registered passkeys for the Control Plane.",
+        "properties": {
+          "passkeys": {
+            "items": {
+              "$ref": "#/components/schemas/PasskeyItem"
+            },
+            "title": "Passkeys",
+            "type": "array"
+          },
+          "rp_id": {
+            "default": "",
+            "title": "Rp Id",
+            "type": "string"
+          }
+        },
+        "title": "ListPasskeysResponse",
+        "type": "object"
+      },
       "ListPlansResponse": {
         "additionalProperties": false,
         "description": "Persisted SiteBlueprint catalog stored in Firestore.",
@@ -5048,6 +5085,354 @@
           "design_tokens"
         ],
         "title": "ParseDesignMdResponse",
+        "type": "object"
+      },
+      "PasskeyItem": {
+        "additionalProperties": false,
+        "description": "Registered WebAuthn passkey metadata stored in Firestore.",
+        "properties": {
+          "alg": {
+            "title": "Alg",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "passkey_id": {
+            "title": "Passkey Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "passkey_id",
+          "email",
+          "label",
+          "alg",
+          "created_at"
+        ],
+        "title": "PasskeyItem",
+        "type": "object"
+      },
+      "PasskeyJwk": {
+        "additionalProperties": false,
+        "description": "Public Ed25519 JWK used by the admin proxy to verify Passkey session JWTs.",
+        "properties": {
+          "alg": {
+            "title": "Alg",
+            "type": "string"
+          },
+          "crv": {
+            "title": "Crv",
+            "type": "string"
+          },
+          "kid": {
+            "title": "Kid",
+            "type": "string"
+          },
+          "kty": {
+            "title": "Kty",
+            "type": "string"
+          },
+          "use": {
+            "title": "Use",
+            "type": "string"
+          },
+          "x": {
+            "title": "X",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kty",
+          "crv",
+          "alg",
+          "use",
+          "kid",
+          "x"
+        ],
+        "title": "PasskeyJwk",
+        "type": "object"
+      },
+      "PasskeyLoginOptionsResponse": {
+        "additionalProperties": false,
+        "description": "Discoverable WebAuthn navigator.credentials.get parameters.",
+        "properties": {
+          "challenge": {
+            "title": "Challenge",
+            "type": "string"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "rp_id": {
+            "title": "Rp Id",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "default": 60000,
+            "title": "Timeout Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "challenge",
+          "rp_id"
+        ],
+        "title": "PasskeyLoginOptionsResponse",
+        "type": "object"
+      },
+      "PasskeyLoginVerifyRequest": {
+        "additionalProperties": false,
+        "description": "Client WebAuthn assertion payload submitted for verification.",
+        "properties": {
+          "authenticator_data": {
+            "maxLength": 16384,
+            "minLength": 32,
+            "title": "Authenticator Data",
+            "type": "string"
+          },
+          "challenge_id": {
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "client_data_json": {
+            "maxLength": 16384,
+            "minLength": 8,
+            "title": "Client Data Json",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 1024,
+            "minLength": 8,
+            "title": "Id",
+            "type": "string"
+          },
+          "signature": {
+            "maxLength": 4096,
+            "minLength": 16,
+            "title": "Signature",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "id",
+          "client_data_json",
+          "authenticator_data",
+          "signature"
+        ],
+        "title": "PasskeyLoginVerifyRequest",
+        "type": "object"
+      },
+      "PasskeyLoginVerifyResponse": {
+        "additionalProperties": false,
+        "description": "Signed Ed25519 session token issued after a valid WebAuthn assertion.",
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "passkey_id": {
+            "title": "Passkey Id",
+            "type": "string"
+          },
+          "session_token": {
+            "title": "Session Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_token",
+          "email",
+          "expires_in",
+          "passkey_id"
+        ],
+        "title": "PasskeyLoginVerifyResponse",
+        "type": "object"
+      },
+      "PasskeyRegisterOptionsRequest": {
+        "additionalProperties": false,
+        "description": "Request options to register a new discoverable WebAuthn passkey.",
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "title": "PasskeyRegisterOptionsRequest",
+        "type": "object"
+      },
+      "PasskeyRegisterOptionsResponse": {
+        "additionalProperties": false,
+        "description": "WebAuthn navigator.credentials.create parameters.",
+        "properties": {
+          "challenge": {
+            "title": "Challenge",
+            "type": "string"
+          },
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "exclude_credentials": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Credentials",
+            "type": "array"
+          },
+          "rp_id": {
+            "title": "Rp Id",
+            "type": "string"
+          },
+          "rp_name": {
+            "title": "Rp Name",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "default": 60000,
+            "title": "Timeout Ms",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "user_name": {
+            "title": "User Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "challenge",
+          "rp_id",
+          "rp_name",
+          "user_id",
+          "user_name"
+        ],
+        "title": "PasskeyRegisterOptionsResponse",
+        "type": "object"
+      },
+      "PasskeyRegisterVerifyRequest": {
+        "additionalProperties": false,
+        "description": "Client attestation response submitted to finalize passkey registration.",
+        "properties": {
+          "attestation_object": {
+            "maxLength": 32768,
+            "minLength": 8,
+            "title": "Attestation Object",
+            "type": "string"
+          },
+          "challenge_id": {
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "client_data_json": {
+            "maxLength": 16384,
+            "minLength": 8,
+            "title": "Client Data Json",
+            "type": "string"
+          },
+          "id": {
+            "default": "",
+            "maxLength": 1024,
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Label",
+            "type": "string"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Transports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "client_data_json",
+          "attestation_object"
+        ],
+        "title": "PasskeyRegisterVerifyRequest",
+        "type": "object"
+      },
+      "PasskeyStatusResponse": {
+        "additionalProperties": false,
+        "description": "Public-key and readiness status for zero-config WebAuthn Passkey authentication.",
+        "properties": {
+          "active_credential_hashes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Credential Hashes",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_credentials": {
+            "title": "Has Credentials",
+            "type": "boolean"
+          },
+          "jwks": {
+            "items": {
+              "$ref": "#/components/schemas/PasskeyJwk"
+            },
+            "title": "Jwks",
+            "type": "array"
+          },
+          "rp_id": {
+            "default": "",
+            "title": "Rp Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "has_credentials"
+        ],
+        "title": "PasskeyStatusResponse",
         "type": "object"
       },
       "PlanSiteRequest": {
@@ -7665,6 +8050,14 @@
             ],
             "title": "Title"
           },
+          "translations": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Translations",
+            "type": "object"
+          },
           "url": {
             "anyOf": [
               {
@@ -8671,6 +9064,276 @@
           }
         ],
         "summary": "Translate Pub/Sub Monitoring or Billing Alert Push to Telegram",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys": {
+      "get": {
+        "description": "List registered WebAuthn passkeys stored in Firestore.",
+        "operationId": "list_passkeys_api_v1_admin_passkeys_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListPasskeysResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Registered Admin Passkeys",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys/login/options": {
+      "post": {
+        "description": "Issue a single-use WebAuthn login challenge with pinned RP ID.",
+        "operationId": "passkey_login_options_api_v1_admin_passkeys_login_options_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyLoginOptionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Generate Discoverable WebAuthn Login Challenge",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys/login/verify": {
+      "post": {
+        "description": "Cryptographically verify a passkey assertion and mint an Ed25519 session JWT.",
+        "operationId": "passkey_login_verify_api_v1_admin_passkeys_login_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLoginVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyLoginVerifyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Verify WebAuthn Assertion and Issue Ed25519 Studio Session",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys/register/options": {
+      "post": {
+        "description": "Issue WebAuthn registration parameters bound to the authenticated admin email.",
+        "operationId": "passkey_register_options_api_v1_admin_passkeys_register_options_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegisterOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRegisterOptionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Generate WebAuthn Registration Challenge for Authenticated Admin",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys/register/verify": {
+      "post": {
+        "description": "Verify CBOR attestationObject/authData and persist the public key in Firestore.",
+        "operationId": "passkey_register_verify_api_v1_admin_passkeys_register_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegisterVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Verify WebAuthn Attestation and Persist Passkey in Firestore",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys/status": {
+      "get": {
+        "description": "Return Ed25519 verification JWKs and active credential hashes for the admin proxy.",
+        "operationId": "get_passkey_status_api_v1_admin_passkeys_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Passkey Readiness, Public Ed25519 JWKs & Active Credential Hashes",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/passkeys/{passkey_id}": {
+      "delete": {
+        "description": "Permanently delete a registered passkey from Firestore.",
+        "operationId": "delete_passkey_api_v1_admin_passkeys__passkey_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "passkey_id",
+            "required": true,
+            "schema": {
+              "title": "Passkey Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResourceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke and Delete a Registered Admin Passkey",
         "tags": [
           "Control Plane (Admin)"
         ]

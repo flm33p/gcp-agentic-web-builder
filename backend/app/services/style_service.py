@@ -29,6 +29,7 @@ from app.schemas.common import (
 )
 from app.schemas.inference import GenerativeSynthesisRequest, supported_efforts_for_model
 from app.schemas.site_spec import CustomStyleTheme, DesignTokens
+from app.services.design_tokens_service import design_tokens_for_theme
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_validator import (
     auto_fix_wcag_aa_colors,
@@ -302,6 +303,17 @@ class StyleService:
                 (s for s in _BUILTIN_STYLES if s.base_preset == theme),
                 _BUILTIN_STYLES[2],
             )
+        custom_border = (selected.custom_css_vars or {}).get("--awb-border", "").strip()
+        if custom_border:
+            resolved_border = custom_border
+        elif selected.is_builtin:
+            resolved_border = design_tokens_for_theme(selected.base_preset).border_color
+        else:
+            resolved_border = (
+                "rgba(15, 23, 42, 0.16)"
+                if selected.color_scheme == ColorSchemeMode.LIGHT
+                else "rgba(148, 163, 184, 0.26)"
+            )
         return DesignTokens(
             theme=selected.base_preset,
             style_id=selected.style_id if matched_requested or not style_id else style_id,
@@ -314,11 +326,7 @@ class StyleService:
             muted_color=selected.muted_text_color,
             active_bg_color=selected.active_bg_color,
             active_text_color=selected.active_text_color,
-            border_color=(
-                "rgba(15, 23, 42, 0.14)"
-                if selected.color_scheme == ColorSchemeMode.LIGHT
-                else "rgba(148, 163, 184, 0.22)"
-            ),
+            border_color=resolved_border,
             font_heading=selected.font_heading,
             font_body=selected.font_body,
             border_radius_px=selected.border_radius_px,

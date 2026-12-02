@@ -162,7 +162,11 @@ export function ThemeLocaleToolbar({
           aria-expanded={popoverOpen}
           aria-haspopup="menu"
           onClick={() => setPopoverOpen((prev) => !prev)}
-          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/92 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:scale-[1.02]"
+          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:scale-[1.02]"
+          style={{
+            backgroundColor: "rgba(9, 9, 11, 0.94)",
+            color: "#ffffff",
+          }}
         >
           <span
             aria-hidden="true"

@@ -917,3 +917,88 @@ Deno.test("Catalog category + tag + search filtering combines filters cleanly", 
   assert.equal(card.category, "En desarrollo");
   assert.equal(card.attributes.some((a) => a.key === "category"), false);
 });
+
+Deno.test("resolveStyleById preserves theme-appropriate border colors across light and dark switches", () => {
+  const brutalistBase = FALLBACK_SITE_SPECS["repo-landing"].design_tokens;
+  const styles = getSelectableStyles(FALLBACK_SITE_SPECS.portfolio);
+
+  const obsidian = resolveStyleById(brutalistBase, styles, "obsidian");
+  assert.equal(obsidian.theme, "obsidian");
+  assert.equal(obsidian.border_color, "#27272A");
+
+  const terminal = resolveStyleById(brutalistBase, styles, "terminal");
+  assert.equal(terminal.theme, "terminal");
+  assert.equal(terminal.border_color, "rgba(34, 197, 94, 0.34)");
+
+  const brutalist = resolveStyleById(brutalistBase, styles, "brutalist");
+  assert.equal(brutalist.theme, "brutalist");
+  assert.equal(brutalist.border_color, "#111827");
+});
+
+Deno.test("Catalog helpers localize translated item fields and sanitize raw screenshot alt text", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS.portfolio,
+    media_catalogue: [
+      {
+        asset_id: "img-dog-1",
+        gcs_object_path: "sites/pets/media/dog-1.png",
+        cdn_url: "/api/sites/pets/media/img-dog-1",
+        mime_type: "image/png",
+        size_bytes: 2048,
+        alt_text_es: "Captura de pantalla 2026-11-24 181234.png",
+        alt_text_en: "Screenshot 2026-11-24.png",
+      },
+    ],
+  };
+  const items: Record<string, unknown>[] = [
+    {
+      item_id: "dog-1",
+      title: "Doggy",
+      category: "perro",
+      summary: "Perfil de un perro",
+      description: "Sociable y vacunado.",
+      tags: ["azul", "verde"],
+      media_asset_ids: ["img-dog-1"],
+      translations: {
+        en: {
+          category: "Dog",
+          summary: "Dog profile",
+          description: "Friendly and vaccinated.",
+        },
+      },
+    },
+  ];
+
+  const cardEs = normalizeCatalogCard(items[0], spec, "pets", "es");
+  assert.equal(cardEs.title, "Doggy");
+  assert.equal(cardEs.category, "perro");
+  assert.equal(cardEs.summary, "Perfil de un perro");
+  assert.deepEqual(cardEs.tags, ["azul", "verde"]);
+  assert.equal(cardEs.media[0].alt, "Doggy");
+
+  const cardEn = normalizeCatalogCard(items[0], spec, "pets", "en");
+  assert.equal(cardEn.title, "Doggy");
+  assert.equal(cardEn.category, "Dog");
+  assert.equal(cardEn.summary, "Dog profile");
+  assert.equal(cardEn.description, "Friendly and vaccinated.");
+  assert.deepEqual(cardEn.tags, ["azul", "verde"]);
+
+  assert.deepEqual(collectAvailableCategories(items, "en"), ["Dog"]);
+  assert.equal(
+    filterCatalogItems(items, { category: "Dog", locale: "en" }).length,
+    1,
+  );
+});
+
+Deno.test("Web engine theme pill, sticky nav, and modal contracts avoid ungenerated Tailwind opacity classes", async () => {
+  const toolbarSrc = await Deno.readTextFile("src/components/islands/ThemeLocaleToolbar.tsx");
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  const gridSrc = await Deno.readTextFile("src/components/islands/FilterableCardGrid.tsx");
+
+  assert.ok(!toolbarSrc.includes("bg-zinc-950/92"));
+  assert.ok(expSrc.includes("awb-sticky-nav"));
+  assert.ok(!expSrc.includes("bg-awb-bg/85"));
+  assert.ok(!gridSrc.includes("bg-awb-surface/60"));
+  assert.ok(gridSrc.includes('event.key === "Escape"'));
+});
+

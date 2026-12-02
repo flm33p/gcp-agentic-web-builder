@@ -18,6 +18,7 @@ from app.services.gcp_auth import GoogleOidcTokenVerifier
 from app.services.harness_service import HarnessService
 from app.services.ingestion_service import IngestionService
 from app.services.media_service import MediaService
+from app.services.passkey_service import PasskeyService
 from app.services.planner_service import PlannerService
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import (
@@ -152,6 +153,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         telegram=telegram_notifier,
     )
     oidc_verifier = GoogleOidcTokenVerifier(resolved_settings)
+    passkey_service = PasskeyService(
+        settings=resolved_settings,
+        firestore=firestore_repository,
+    )
     mcp_server = create_mcp_server(
         site_service=site_service,
         telegram_notifier=telegram_notifier,
@@ -179,6 +184,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.harness_service = harness_service
     application.state.media_service = media_service
     application.state.oidc_verifier = oidc_verifier
+    application.state.passkey_service = passkey_service
     application.state.mcp_server = mcp_server
 
     application.add_middleware(

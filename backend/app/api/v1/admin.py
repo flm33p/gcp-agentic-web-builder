@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -9,9 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app.api.v1.dependencies import (
+    get_app_settings,
     get_endpoint_catalog_service,
     get_harness_service,
     get_media_service,
+    get_passkey_service,
     get_planner_service,
     get_secret_vault_service,
     get_site_service,
@@ -19,6 +22,8 @@ from app.api.v1.dependencies import (
     get_sync_service,
     get_telegram_notifier,
 )
+from app.core.config import Settings
+from app.core.exceptions import UnauthorizedAdminError
 from app.core.security import (
     verify_admin_oidc_token,
     verify_admin_or_pubsub_oidc_token,
@@ -49,6 +54,7 @@ from app.schemas.api import (
     GenerateStyleResponse,
     HarnessExecuteRequest,
     HarnessSkillDescriptor,
+    ListPasskeysResponse,
     ListPlansResponse,
     ListRunsResponse,
     ListSitesResponse,
@@ -57,6 +63,14 @@ from app.schemas.api import (
     MonitoringAlertAckResponse,
     ParseDesignMdRequest,
     ParseDesignMdResponse,
+    PasskeyItem,
+    PasskeyLoginOptionsResponse,
+    PasskeyLoginVerifyRequest,
+    PasskeyLoginVerifyResponse,
+    PasskeyRegisterOptionsRequest,
+    PasskeyRegisterOptionsResponse,
+    PasskeyRegisterVerifyRequest,
+    PasskeyStatusResponse,
     PlanSiteRequest,
     PlanSiteResponse,
     PubSubPushEnvelope,
@@ -85,6 +99,7 @@ from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.harness_service import HarnessService
 from app.services.harness_skills import SkillRegistry
 from app.services.media_service import MediaService
+from app.services.passkey_service import PasskeyService
 from app.services.planner_service import PlannerService
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import SiteService, SyncService
@@ -835,5 +850,153 @@ async def receive_pubsub_monitoring_alert(
         delivered_to_telegram=delivered,
         summary=summary,
     )
+
+
+def _resolve_admin_actor_email(
+    request: Request,
+    principal: str,
+    settings: Settings,
+) -> str:
+    """Resolve verified human admin email from OIDC principal or proxy-forwarded header."""
+    if principal.startswith("oidc:"):
+        token_email = principal.split(":", 1)[1].strip().lower()
+        sa_email = (settings.admin_panel_service_account_email or "").strip().lower()
+        if sa_email and hmac.compare_digest(token_email, sa_email):
+            header_email = (request.headers.get("x-admin-user-email") or "").strip().lower()
+            allowed = settings.allowed_admin_emails_set
+            if not allowed or not any(
+                hmac.compare_digest(header_email, candidate) for candidate in allowed
+            ):
+                raise UnauthorizedAdminError("Valid X-Admin-User-Email required.")
+            return header_email
+        return token_email
+
+    header_email = (request.headers.get("x-admin-user-email") or "").strip().lower()
+    if header_email:
+        return header_email
+    if settings.allowed_admin_emails_set:
+        return sorted(settings.allowed_admin_emails_set)[0]
+    return "dev@localhost"
+
+
+@router.get(
+    "/passkeys/status",
+    response_model=PasskeyStatusResponse,
+    summary="Get Passkey Readiness, Public Ed25519 JWKs & Active Credential Hashes",
+)
+async def get_passkey_status(
+    request: Request,
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> PasskeyStatusResponse:
+    """Return Ed25519 verification JWKs and active credential hashes for the admin proxy."""
+    return await passkey_service.get_status(
+        local_host=request.headers.get("x-forwarded-host") or request.headers.get("host"),
+        local_proto=request.headers.get("x-forwarded-proto") or request.url.scheme,
+    )
+
+
+@router.post(
+    "/passkeys/login/options",
+    response_model=PasskeyLoginOptionsResponse,
+    summary="Generate Discoverable WebAuthn Login Challenge",
+)
+async def passkey_login_options(
+    request: Request,
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> PasskeyLoginOptionsResponse:
+    """Issue a single-use WebAuthn login challenge with pinned RP ID."""
+    return await passkey_service.login_options(
+        local_host=request.headers.get("x-forwarded-host") or request.headers.get("host"),
+        local_proto=request.headers.get("x-forwarded-proto") or request.url.scheme,
+    )
+
+
+@router.post(
+    "/passkeys/login/verify",
+    response_model=PasskeyLoginVerifyResponse,
+    summary="Verify WebAuthn Assertion and Issue Ed25519 Studio Session",
+)
+async def passkey_login_verify(
+    body: PasskeyLoginVerifyRequest,
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> PasskeyLoginVerifyResponse:
+    """Cryptographically verify a passkey assertion and mint an Ed25519 session JWT."""
+    return await passkey_service.login_verify(body)
+
+
+@router.get(
+    "/passkeys",
+    response_model=ListPasskeysResponse,
+    summary="List Registered Admin Passkeys",
+)
+async def list_passkeys(
+    request: Request,
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> ListPasskeysResponse:
+    """List registered WebAuthn passkeys stored in Firestore."""
+    return await passkey_service.list_passkeys(
+        local_host=request.headers.get("x-forwarded-host") or request.headers.get("host"),
+        local_proto=request.headers.get("x-forwarded-proto") or request.url.scheme,
+    )
+
+
+@router.post(
+    "/passkeys/register/options",
+    response_model=PasskeyRegisterOptionsResponse,
+    summary="Generate WebAuthn Registration Challenge for Authenticated Admin",
+)
+async def passkey_register_options(
+    request: Request,
+    body: PasskeyRegisterOptionsRequest,
+    principal: Annotated[str, Depends(verify_admin_oidc_token)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> PasskeyRegisterOptionsResponse:
+    """Issue WebAuthn registration parameters bound to the authenticated admin email."""
+    actor_email = _resolve_admin_actor_email(request, principal, settings)
+    return await passkey_service.register_options(
+        email=actor_email,
+        request=body,
+        local_host=request.headers.get("x-forwarded-host") or request.headers.get("host"),
+        local_proto=request.headers.get("x-forwarded-proto") or request.url.scheme,
+    )
+
+
+@router.post(
+    "/passkeys/register/verify",
+    response_model=PasskeyItem,
+    summary="Verify WebAuthn Attestation and Persist Passkey in Firestore",
+)
+async def passkey_register_verify(
+    request: Request,
+    body: PasskeyRegisterVerifyRequest,
+    principal: Annotated[str, Depends(verify_admin_oidc_token)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> PasskeyItem:
+    """Verify CBOR attestationObject/authData and persist the public key in Firestore."""
+    actor_email = _resolve_admin_actor_email(request, principal, settings)
+    return await passkey_service.register_verify(email=actor_email, request=body)
+
+
+@router.delete(
+    "/passkeys/{passkey_id}",
+    response_model=DeleteResourceResponse,
+    summary="Revoke and Delete a Registered Admin Passkey",
+)
+async def delete_passkey(
+    passkey_id: str,
+    request: Request,
+    principal: Annotated[str, Depends(verify_admin_oidc_token)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    passkey_service: Annotated[PasskeyService, Depends(get_passkey_service)],
+) -> DeleteResourceResponse:
+    """Permanently delete a registered passkey from Firestore."""
+    actor_email = _resolve_admin_actor_email(request, principal, settings)
+    return await passkey_service.delete_passkey(
+        passkey_id=passkey_id,
+        caller_email=actor_email,
+    )
+
 
 

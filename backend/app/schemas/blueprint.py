@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from app.schemas.common import (
+    CatalogGeneratableField,
     CatalogMode,
     DeploymentTarget,
     DesignTokens,
@@ -64,6 +65,13 @@ class CatalogItem(StrictBaseModel):
     tags: list[str] = Field(default_factory=list)
     media_asset_ids: list[str] = Field(default_factory=list)
     attributes: dict[str, Any] = Field(default_factory=dict)
+    translations: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description=(
+            "Per-locale translated catalog fields, e.g. "
+            "{'en': {'category': 'Dog', 'summary': '...', 'description': '...'}}."
+        ),
+    )
     manually_edited: bool = Field(default=False)
     updated_at: datetime | None = None
 
@@ -137,6 +145,17 @@ class CatalogSectionConfig(StrictBaseModel):
     collection_name: str = Field(default="", max_length=64)
     manual_items: list[CatalogManualItem] = Field(default_factory=list)
     media_sources: list[ContextSource] = Field(default_factory=list)
+    translatable_fields: list[CatalogGeneratableField] = Field(
+        default_factory=lambda: [
+            CatalogGeneratableField.CATEGORY,
+            CatalogGeneratableField.SUMMARY,
+            CatalogGeneratableField.DESCRIPTION,
+        ],
+        description=(
+            "Catalog fields translated automatically into secondary site locales during Step 4 "
+            "(defaults to category, summary, description; title and tags are opt-in)."
+        ),
+    )
 
 
 class EvaluatorCriterionSpec(StrictBaseModel):

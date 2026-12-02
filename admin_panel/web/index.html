@@ -173,6 +173,83 @@
       };
     })();
   </script>
+  <script>
+    // WebAuthn (passkey) bridge: JSON strings in, JSON strings out.
+    (function () {
+      const toB64u = (buf) => {
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 1) {
+          bin += String.fromCharCode(bytes[i]);
+        }
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      };
+      const fromB64u = (s) => {
+        const norm = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+        const pad = '='.repeat((4 - (norm.length % 4)) % 4);
+        const b = atob(norm + pad);
+        return Uint8Array.from(b, (c) => c.charCodeAt(0));
+      };
+      window.__awbPasskey = {
+        isAvailable: () => !!(window.PublicKeyCredential && navigator.credentials),
+        register: async (optsJson) => {
+          const o = JSON.parse(optsJson);
+          const cred = await navigator.credentials.create({
+            publicKey: {
+              challenge: fromB64u(o.challenge),
+              rp: { id: o.rp_id, name: o.rp_name || 'AI Web Studio' },
+              user: {
+                id: fromB64u(o.user_id),
+                name: o.user_name,
+                displayName: o.user_name,
+              },
+              pubKeyCredParams: [
+                { type: 'public-key', alg: -7 },
+                { type: 'public-key', alg: -8 },
+                { type: 'public-key', alg: -257 },
+              ],
+              authenticatorSelection: {
+                residentKey: 'required',
+                requireResidentKey: true,
+                userVerification: 'required',
+              },
+              excludeCredentials: (o.exclude_credentials || []).map((id) => ({
+                type: 'public-key',
+                id: fromB64u(id),
+              })),
+              attestation: 'none',
+              timeout: o.timeout_ms || 60000,
+            },
+          });
+          const r = cred.response;
+          return JSON.stringify({
+            id: cred.id,
+            client_data_json: toB64u(r.clientDataJSON),
+            attestation_object: toB64u(r.attestationObject),
+            transports: typeof r.getTransports === 'function' ? r.getTransports() : [],
+          });
+        },
+        login: async (optsJson) => {
+          const o = JSON.parse(optsJson);
+          const cred = await navigator.credentials.get({
+            publicKey: {
+              challenge: fromB64u(o.challenge),
+              rpId: o.rp_id,
+              userVerification: 'required',
+              timeout: o.timeout_ms || 60000,
+            },
+          });
+          const r = cred.response;
+          return JSON.stringify({
+            id: cred.id,
+            client_data_json: toB64u(r.clientDataJSON),
+            authenticator_data: toB64u(r.authenticatorData),
+            signature: toB64u(r.signature),
+          });
+        },
+      };
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

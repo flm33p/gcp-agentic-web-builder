@@ -240,6 +240,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
             tags: List<String>.from(updated.tags),
             mediaAssetIds: List<String>.from(updated.mediaAssetIds),
             attributes: Map<String, dynamic>.from(updated.attributes),
+            translations: Map<String, dynamic>.from(updated.translations),
             manuallyEdited: false,
           ),
           existingItemId: updated.itemId,

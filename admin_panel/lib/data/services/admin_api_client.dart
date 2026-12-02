@@ -32,12 +32,14 @@ class AdminAuthConfig {
     required this.googleOauthClientId,
     required this.sameOriginProxy,
     required this.oidcRequired,
+    this.passkeyEnabled = false,
   });
 
   final String panelMode;
   final String googleOauthClientId;
   final bool sameOriginProxy;
   final bool oidcRequired;
+  final bool passkeyEnabled;
 
   factory AdminAuthConfig.fromJson(Map<String, dynamic> json) {
     return AdminAuthConfig(
@@ -46,6 +48,28 @@ class AdminAuthConfig {
           (json['google_oauth_client_id'] as String? ?? '').trim(),
       sameOriginProxy: json['same_origin_proxy'] as bool? ?? false,
       oidcRequired: json['oidc_required'] as bool? ?? false,
+      passkeyEnabled: json['passkey_enabled'] as bool? ?? false,
+    );
+  }
+}
+
+/// Session metadata returned by `GET /auth/session` when an HttpOnly passkey cookie is active.
+class AdminAuthSessionStatus {
+  const AdminAuthSessionStatus({
+    required this.authenticated,
+    this.email = '',
+    this.provider = '',
+  });
+
+  final bool authenticated;
+  final String email;
+  final String provider;
+
+  factory AdminAuthSessionStatus.fromJson(Map<String, dynamic> json) {
+    return AdminAuthSessionStatus(
+      authenticated: json['authenticated'] as bool? ?? false,
+      email: (json['email'] as String? ?? '').trim(),
+      provider: (json['provider'] as String? ?? '').trim(),
     );
   }
 }
@@ -64,6 +88,7 @@ class AdminApiClient {
   }) {
     final Map<String, String> headers = <String, String>{
       'Accept': 'application/json',
+      'X-Requested-With': 'awb-studio',
     };
     if (jsonBody) {
       headers['Content-Type'] = 'application/json; charset=UTF-8';
@@ -1181,6 +1206,123 @@ class AdminApiClient {
       _throwHttpError(response);
     }
     return RestoreVersionResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /auth/session — Check active HttpOnly passkey cookie session on same-origin proxy.
+  Future<AdminAuthSessionStatus> fetchAuthSession(String baseUrl) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/auth/session'),
+      headers: _buildHeaders(),
+    );
+    if (response.statusCode != 200) {
+      return const AdminAuthSessionStatus(authenticated: false);
+    }
+    return AdminAuthSessionStatus.fromJson(_decodeObject(response));
+  }
+
+  /// POST /auth/passkey/login/options — Request discoverable WebAuthn login challenge.
+  Future<PasskeyLoginOptionsResponse> postPasskeyLoginOptions(
+    String baseUrl,
+  ) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/auth/passkey/login/options'),
+      headers: _buildHeaders(jsonBody: true),
+      body: '{}',
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return PasskeyLoginOptionsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /auth/passkey/login/verify — Verify WebAuthn assertion and set HttpOnly cookie.
+  Future<AdminAuthSessionStatus> postPasskeyLoginVerify(
+    String baseUrl,
+    PasskeyLoginVerifyRequest request,
+  ) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/auth/passkey/login/verify'),
+      headers: _buildHeaders(jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return AdminAuthSessionStatus.fromJson(_decodeObject(response));
+  }
+
+  /// POST /auth/passkey/logout — Revoke and clear HttpOnly passkey cookie session.
+  Future<void> postPasskeyLogout(String baseUrl) async {
+    await _httpClient.post(
+      Uri.parse('$baseUrl/auth/passkey/logout'),
+      headers: _buildHeaders(jsonBody: true),
+      body: '{}',
+    );
+  }
+
+  /// GET /api/v1/admin/passkeys — List registered passkeys for the Control Plane.
+  Future<ListPasskeysResponse> listPasskeys({
+    required String baseUrl,
+    String? googleIdToken,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/passkeys'),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return ListPasskeysResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/passkeys/register/options — Generate registration options.
+  Future<PasskeyRegisterOptionsResponse> createPasskeyRegisterOptions({
+    required String baseUrl,
+    String? googleIdToken,
+    PasskeyRegisterOptionsRequest request = const PasskeyRegisterOptionsRequest(),
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/passkeys/register/options'),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return PasskeyRegisterOptionsResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/passkeys/register/verify — Verify attestation and save passkey.
+  Future<PasskeyItem> verifyPasskeyRegistration({
+    required String baseUrl,
+    String? googleIdToken,
+    required PasskeyRegisterVerifyRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/passkeys/register/verify'),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return PasskeyItem.fromJson(_decodeObject(response));
+  }
+
+  /// DELETE /api/v1/admin/passkeys/{passkey_id} — Revoke and delete a registered passkey.
+  Future<DeleteResourceResponse> deletePasskey({
+    required String baseUrl,
+    String? googleIdToken,
+    required String passkeyId,
+  }) async {
+    final http.Response response = await _httpClient.delete(
+      Uri.parse('$baseUrl/api/v1/admin/passkeys/${Uri.encodeComponent(passkeyId)}'),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return DeleteResourceResponse.fromJson(_decodeObject(response));
   }
 
   void dispose() {

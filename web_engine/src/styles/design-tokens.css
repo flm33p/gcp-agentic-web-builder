@@ -144,6 +144,13 @@ body {
   font-family: var(--awb-font-body), system-ui, sans-serif;
 }
 
+.awb-sticky-nav {
+  background-color: color-mix(in srgb, var(--awb-bg) 88%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--awb-border) 85%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
 .awb-surface-card {
   background-color: var(--awb-surface);
   color: var(--awb-text);
@@ -204,6 +211,8 @@ body {
 
 [data-awb-theme="brutalist"] .awb-badge,
 [data-awb-theme="brutalist"] .awb-tag,
-[data-awb-theme="brutalist"] .awb-badge-accent {
+[data-awb-theme="brutalist"] .awb-badge-accent,
+[data-awb-theme="brutalist"] .awb-cta,
+[data-awb-theme="brutalist"] .awb-cta-secondary {
   border-radius: 0px;
 }

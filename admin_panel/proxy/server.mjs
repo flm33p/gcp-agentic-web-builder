@@ -15,6 +15,16 @@ import http from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import {
+  MAX_PASSKEY_BODY_BYTES,
+  PasskeyRateLimiter,
+  PasskeyStatusCache,
+  RevokedJtiStore,
+  buildClearSessionCookies,
+  buildSessionSetCookie,
+  extractSessionCookie,
+  verifyPasskeySessionToken,
+} from "./passkey.mjs";
 
 const DEFAULT_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const DEFAULT_METADATA_URL = "http://metadata.google.internal";
@@ -382,13 +392,57 @@ function resolveCacheControl(pathname) {
   return "no-cache";
 }
 
-function readRequestBody(req) {
+function readRequestBody(req, maxBytes = 10 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    let total = 0;
+    let settled = false;
+    req.on("data", (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        const err = new Error("Request body too large");
+        err.statusCode = 413;
+        req.destroy();
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks));
+      }
+    });
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
+}
+
+function isRequestSecure(req) {
+  const proto = String(req.headers["x-forwarded-proto"] ?? "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  return proto === "https" || Boolean(req.socket?.encrypted) || Boolean(process.env.K_SERVICE);
+}
+
+function extractClientIp(req) {
+  const cfIp = req.headers["cf-connecting-ip"];
+  if (typeof cfIp === "string" && cfIp.trim()) {
+    return cfIp.trim();
+  }
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    return forwarded.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress ?? "unknown";
 }
 
 export function createAdminServerHandler(options = {}) {
@@ -457,6 +511,179 @@ export function createAdminServerHandler(options = {}) {
         DEFAULT_METADATA_URL,
       fetchImpl,
     );
+  const passkeyStatusCache =
+    options.passkeyStatusCache ??
+    new PasskeyStatusCache({
+      backendApiUrl,
+      useMetadataAuth,
+      metadataProvider,
+      fetchImpl,
+    });
+  const passkeyRateLimiter = options.passkeyRateLimiter ?? new PasskeyRateLimiter();
+  const revokedJtis = options.revokedJtis ?? new RevokedJtiStore();
+
+  async function buildBackendHeaders(req, extra = {}) {
+    const headers = new Headers({
+      Accept: "application/json",
+      ...extra,
+    });
+    const host = req.headers["x-forwarded-host"] ?? req.headers.host;
+    if (typeof host === "string" && host.trim()) {
+      headers.set("X-Forwarded-Host", host.trim());
+    }
+    const proto = req.headers["x-forwarded-proto"];
+    if (typeof proto === "string" && proto.trim()) {
+      headers.set("X-Forwarded-Proto", proto.trim());
+    }
+    if (useMetadataAuth) {
+      const backendOrigin = new URL(backendApiUrl).origin;
+      const iamOidcToken = await metadataProvider.getIdToken(backendOrigin);
+      headers.set("Authorization", `Bearer ${iamOidcToken}`);
+    }
+    return headers;
+  }
+
+  async function handlePasskeyRoute(req, res, pathname) {
+    if (panelMode === "demo_isolated") {
+      sendJson(res, 403, {
+        error: "demo_isolated",
+        message: "Passkey login is disabled in isolated demo mode.",
+      });
+      return;
+    }
+    if (!backendApiUrl) {
+      sendJson(res, 502, {
+        error: "backend_not_configured",
+        message: "BACKEND_API_URL is not configured on admin_panel proxy.",
+      });
+      return;
+    }
+    if (requireUserGoogleAuth && allowedEmails.length === 0) {
+      sendJson(res, 403, {
+        error: "admin_allowlist_empty",
+        message: "ADMIN_ALLOWED_EMAILS must be configured in production.",
+      });
+      return;
+    }
+    if ((req.method ?? "GET").toUpperCase() !== "POST") {
+      sendJson(res, 405, { error: "method_not_allowed", message: "Use POST." });
+      return;
+    }
+    if (!passkeyRateLimiter.allow(extractClientIp(req))) {
+      sendJson(
+        res,
+        429,
+        { error: "rate_limit_exceeded", message: "Too many passkey requests." },
+        { "Retry-After": "60" },
+      );
+      return;
+    }
+
+    const isSecure = isRequestSecure(req);
+    const route = pathname.slice("/auth/passkey/".length);
+    if (route === "logout") {
+      if (String(req.headers["x-requested-with"] ?? "") !== "awb-studio") {
+        sendJson(res, 403, {
+          error: "csrf_header_required",
+          message: "X-Requested-With: awb-studio header required.",
+        });
+        return;
+      }
+      const existingCookie = extractSessionCookie(req);
+      if (existingCookie) {
+        try {
+          const claims = await verifyPasskeySessionToken(existingCookie, {
+            statusCache: passkeyStatusCache,
+            allowedEmails,
+            revokedJtis,
+          });
+          revokedJtis.revoke(claims.jti, Number(claims.exp) * 1000);
+        } catch {
+          // Ignore invalid/expired cookie on logout.
+        }
+      }
+      sendJson(
+        res,
+        200,
+        { logged_out: true },
+        { "Set-Cookie": buildClearSessionCookies(isSecure) },
+      );
+      return;
+    }
+
+    if (route !== "login/options" && route !== "login/verify") {
+      sendJson(res, 404, { error: "not_found", message: "Unknown passkey route." });
+      return;
+    }
+
+    let rawBody;
+    try {
+      rawBody = await readRequestBody(req, MAX_PASSKEY_BODY_BYTES);
+    } catch (err) {
+      sendJson(res, err?.statusCode === 413 ? 413 : 400, {
+        error: err?.statusCode === 413 ? "payload_too_large" : "invalid_body",
+        message: err instanceof Error ? err.message : "Invalid request body.",
+      });
+      return;
+    }
+
+    try {
+      const headers = await buildBackendHeaders(req, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+      const upstreamResp = await fetchImpl(
+        `${backendApiUrl}/api/v1/admin/passkeys/${route}`,
+        {
+          method: "POST",
+          headers,
+          body: rawBody.length ? rawBody : Buffer.from("{}"),
+          redirect: "manual",
+        },
+      );
+      const text = await upstreamResp.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { message: "Invalid upstream passkey response." };
+      }
+
+      if (!upstreamResp.ok) {
+        sendJson(res, upstreamResp.status, data);
+        return;
+      }
+
+      if (route === "login/verify") {
+        const sessionToken = String(data.session_token ?? "").trim();
+        if (!sessionToken) {
+          sendJson(res, 502, {
+            error: "passkey_failed",
+            message: "Backend did not issue a session token.",
+          });
+          return;
+        }
+        const expiresIn = Number(data.expires_in) || 7200;
+        sendJson(
+          res,
+          200,
+          {
+            authenticated: true,
+            email: data.email,
+            expires_in: expiresIn,
+          },
+          { "Set-Cookie": buildSessionSetCookie(sessionToken, expiresIn, isSecure) },
+        );
+        return;
+      }
+
+      sendJson(res, 200, data);
+    } catch (err) {
+      sendJson(res, 502, {
+        error: "upstream_unreachable",
+        message: err instanceof Error ? err.message : "Passkey backend request failed",
+      });
+    }
+  }
 
   return async function handleRequest(req, res) {
     const reqUrl = new URL(req.url ?? "/", "http://localhost");
@@ -499,12 +726,56 @@ export function createAdminServerHandler(options = {}) {
     }
 
     if (pathname === "/auth/config") {
+      let passkeyEnabled = false;
+      if (panelMode !== "demo_isolated" && backendApiUrl) {
+        try {
+          const status = await passkeyStatusCache.getStatus();
+          passkeyEnabled = Boolean(status?.enabled && status?.has_credentials);
+        } catch {
+          passkeyEnabled = false;
+        }
+      }
       sendJson(res, 200, {
         panel_mode: panelMode,
         google_oauth_client_id: googleClientId,
         same_origin_proxy: true,
         oidc_required: requireUserGoogleAuth,
+        passkey_enabled: passkeyEnabled,
       });
+      return;
+    }
+
+    if (pathname === "/auth/session") {
+      if (
+        panelMode !== "demo_isolated" &&
+        backendApiUrl &&
+        (!requireUserGoogleAuth || allowedEmails.length > 0)
+      ) {
+        const sessionCookie = extractSessionCookie(req);
+        if (sessionCookie) {
+          try {
+            const claims = await verifyPasskeySessionToken(sessionCookie, {
+              statusCache: passkeyStatusCache,
+              allowedEmails,
+              revokedJtis,
+            });
+            sendJson(res, 200, {
+              authenticated: true,
+              email: String(claims.email ?? ""),
+              provider: "passkey",
+            });
+            return;
+          } catch {
+            // Fall through to unauthenticated response.
+          }
+        }
+      }
+      sendJson(res, 200, { authenticated: false });
+      return;
+    }
+
+    if (pathname.startsWith("/auth/passkey/")) {
+      await handlePasskeyRoute(req, res, pathname);
       return;
     }
 
@@ -525,6 +796,7 @@ export function createAdminServerHandler(options = {}) {
         return;
       }
 
+      const method = (req.method ?? "GET").toUpperCase();
       let verifiedEmail = "";
       const rawAuth = req.headers.authorization;
       const altToken = req.headers["x-admin-id-token"];
@@ -543,25 +815,71 @@ export function createAdminServerHandler(options = {}) {
           });
           return;
         }
-        try {
-          const claims = await verifyGoogleIdToken(userIdToken, {
-            jwksCache,
-            allowedEmails,
-            expectedClientId: googleClientId,
-            requireClientId,
-          });
-          verifiedEmail = String(claims.email ?? "");
-        } catch (err) {
-          sendJson(
-            res,
-            401,
-            {
-              error: "unauthorized_admin",
-              message: err instanceof Error ? err.message : "Unauthorized Google ID token",
-            },
-            { "WWW-Authenticate": "Bearer" },
-          );
-          return;
+        if (userIdToken) {
+          try {
+            const claims = await verifyGoogleIdToken(userIdToken, {
+              jwksCache,
+              allowedEmails,
+              expectedClientId: googleClientId,
+              requireClientId,
+            });
+            verifiedEmail = String(claims.email ?? "");
+          } catch (err) {
+            sendJson(
+              res,
+              401,
+              {
+                error: "unauthorized_admin",
+                message: err instanceof Error ? err.message : "Unauthorized Google ID token",
+              },
+              { "WWW-Authenticate": "Bearer" },
+            );
+            return;
+          }
+        } else {
+          const sessionCookie = extractSessionCookie(req);
+          if (!sessionCookie) {
+            sendJson(
+              res,
+              401,
+              {
+                error: "unauthorized_admin",
+                message: "Missing Google ID token or passkey session cookie",
+              },
+              { "WWW-Authenticate": "Bearer" },
+            );
+            return;
+          }
+          if (
+            method !== "GET" &&
+            method !== "HEAD" &&
+            String(req.headers["x-requested-with"] ?? "") !== "awb-studio"
+          ) {
+            sendJson(res, 403, {
+              error: "csrf_header_required",
+              message: "X-Requested-With: awb-studio header required.",
+            });
+            return;
+          }
+          try {
+            const claims = await verifyPasskeySessionToken(sessionCookie, {
+              statusCache: passkeyStatusCache,
+              allowedEmails,
+              revokedJtis,
+            });
+            verifiedEmail = String(claims.email ?? "");
+          } catch (err) {
+            sendJson(
+              res,
+              401,
+              {
+                error: "unauthorized_admin",
+                message: err instanceof Error ? err.message : "Unauthorized passkey session",
+              },
+              { "WWW-Authenticate": "Bearer" },
+            );
+            return;
+          }
         }
       }
 
@@ -573,7 +891,8 @@ export function createAdminServerHandler(options = {}) {
           lower === "connection" ||
           lower === "content-length" ||
           lower === "authorization" ||
-          lower === "x-admin-id-token"
+          lower === "x-admin-id-token" ||
+          lower === "cookie"
         ) {
           continue;
         }
@@ -603,9 +922,18 @@ export function createAdminServerHandler(options = {}) {
         }
       }
 
-      const method = (req.method ?? "GET").toUpperCase();
-      const body =
-        method === "GET" || method === "HEAD" ? undefined : await readRequestBody(req);
+      let body;
+      if (method !== "GET" && method !== "HEAD") {
+        try {
+          body = await readRequestBody(req);
+        } catch (err) {
+          sendJson(res, err?.statusCode === 413 ? 413 : 400, {
+            error: err?.statusCode === 413 ? "payload_too_large" : "invalid_body",
+            message: err instanceof Error ? err.message : "Invalid request body.",
+          });
+          return;
+        }
+      }
 
       const upstreamAbort = new AbortController();
       const abortUpstream = () => {
@@ -629,6 +957,13 @@ export function createAdminServerHandler(options = {}) {
           redirect: "manual",
           signal: upstreamAbort.signal,
         });
+        if (
+          upstreamResp.ok &&
+          pathname.startsWith("/api/v1/admin/passkeys") &&
+          (method === "POST" || method === "DELETE")
+        ) {
+          passkeyStatusCache.invalidate();
+        }
 
         const respHeaders = { ...SECURITY_HEADERS };
         upstreamResp.headers.forEach((value, key) => {
