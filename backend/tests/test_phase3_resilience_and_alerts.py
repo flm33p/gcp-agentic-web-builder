@@ -360,7 +360,7 @@ async def test_http_400_degradation_logs_explicit_warning(
     client = httpx.AsyncClient(transport=httpx.MockTransport(ollama_handler))
     gw = GenerativeGateway(Settings(), http_client=client)
     caplog.set_level(logging.WARNING)
-    text, _, _ = await gw._synthesize_ollama(
+    text, _, _, _ = await gw._synthesize_ollama(
         "Return JSON",
         model_name="llama3.2:latest",
         system_instruction=None,

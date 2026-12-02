@@ -25,6 +25,8 @@ _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "build-sandbox-html",
     "harness-analyze",
     "harness-design",
+    "harness-design-batch",
+    "harness-design-i18n",
     "harness-repair-layout",
     "harness-catalog",
     "harness-catalog-i18n",
@@ -41,6 +43,7 @@ class FakeCreationController:
     calls: list[GenerativeSynthesisRequest] = field(default_factory=list)
     fail_on_widgets: set[str] = field(default_factory=set)
     raw_override_by_widget: dict[str, str] = field(default_factory=dict)
+    finish_reason_by_widget: dict[str, str] = field(default_factory=dict)
     sandbox_html_override: str | None = None
     evaluator_questions_override: list[dict[str, Any]] | None = None
     structured_items_override: list[dict[str, Any]] | None = None
@@ -269,6 +272,85 @@ def _build_default_widget_output(
         )
 
     if req.widget_id in {"harness-design", "harness-repair-layout"}:
+        default_loc = "es"
+        loc_marker = "default_locale="
+        if loc_marker in req.prompt:
+            default_loc = req.prompt.split(loc_marker, 1)[1].splitlines()[0].strip() or "es"
+        spec_match = None
+        marker = "special_sections="
+        if marker in req.prompt:
+            after = req.prompt.split(marker, 1)[1].split("\n", 1)[0].strip()
+            try:
+                spec_match = json.loads(after)
+            except Exception:
+                spec_match = None
+
+        if req.widget_id == "harness-design" and "MODE: ITERATE ON EXISTING WEBSITE" not in req.prompt:
+            outline: list[dict[str, Any]] = [
+                {
+                    "block_id": "hero",
+                    "kind": "free_html",
+                    "source_section_id": None,
+                    "purpose": f"Hero banner introducing {req.site_id}",
+                    "visual_style": "Bold editorial hero",
+                    "needs_svg": True,
+                },
+                {
+                    "block_id": "overview",
+                    "kind": "free_html",
+                    "source_section_id": None,
+                    "purpose": "Architecture overview cards",
+                    "visual_style": "Bento 2-column grid",
+                    "needs_svg": False,
+                },
+            ]
+            sec_titles_default: dict[str, str] = {}
+            if isinstance(spec_match, list):
+                for idx, item in enumerate(spec_match):
+                    if not isinstance(item, dict):
+                        continue
+                    sec_id = str(item.get("section_id") or "")
+                    kind = str(item.get("kind") or "")
+                    title = str(item.get("title") or sec_id)
+                    if not sec_id:
+                        continue
+                    if kind == "sync_sources":
+                        outline.append(
+                            {
+                                "block_id": f"sync-{sec_id}",
+                                "kind": "free_html",
+                                "source_section_id": sec_id,
+                                "purpose": f"Live synchronized digest for {title}",
+                                "visual_style": "Editorial card",
+                                "needs_svg": False,
+                            }
+                        )
+                    else:
+                        sec_titles_default[sec_id] = title
+                        outline.append(
+                            {
+                                "block_id": f"slot-{idx + 1}-{sec_id}",
+                                "kind": "special_slot",
+                                "slot_section_id": sec_id,
+                            }
+                        )
+            return json.dumps(
+                {
+                    "i18n": {
+                        default_loc: {
+                            "site_title": f"{req.site_id} · Estudio v3",
+                            "hero_headline": f"Explora {req.site_id}",
+                            "hero_subtitle": "Generado por Harness v3.",
+                            "meta_description": f"Sitio {req.site_id} v3",
+                        }
+                    },
+                    "section_titles": {default_loc: sec_titles_default},
+                    "design_system_notes": "Cohesive editorial hierarchy using --awb-* variables.",
+                    "outline": outline,
+                },
+                ensure_ascii=False,
+            )
+
         blocks: list[dict[str, Any]] = [
             {
                 "block_id": "hero",
@@ -281,14 +363,6 @@ def _build_default_widget_output(
                 "scoped_css": ".awb-hero { border: 1px solid var(--awb-border); }",
             }
         ]
-        spec_match = None
-        marker = "special_sections="
-        if marker in req.prompt:
-            after = req.prompt.split(marker, 1)[1].split("\n", 1)[0].strip()
-            try:
-                spec_match = json.loads(after)
-            except Exception:
-                spec_match = None
         if isinstance(spec_match, list):
             for idx, item in enumerate(spec_match):
                 if not isinstance(item, dict):
@@ -353,6 +427,106 @@ def _build_default_widget_output(
                 },
                 "blocks": blocks,
             },
+            ensure_ascii=False,
+        )
+
+    if req.widget_id == "harness-design-batch":
+        default_loc = "es"
+        loc_marker = "default_locale="
+        if loc_marker in req.prompt:
+            default_loc = req.prompt.split(loc_marker, 1)[1].splitlines()[0].strip() or "es"
+        batch_specs: list[dict[str, Any]] = []
+        b_marker = "batch_blocks="
+        if b_marker in req.prompt:
+            raw_batch = req.prompt.split(b_marker, 1)[1].split("\n", 1)[0].strip()
+            try:
+                parsed_batch = json.loads(raw_batch)
+                if isinstance(parsed_batch, list):
+                    batch_specs = [b for b in parsed_batch if isinstance(b, dict)]
+            except Exception:
+                batch_specs = []
+        out_blocks: list[dict[str, Any]] = []
+        for entry in batch_specs:
+            bid = str(entry.get("block_id") or "blk")
+            src_id = entry.get("source_section_id")
+            purpose = str(entry.get("purpose") or bid)
+            if "hero" in bid.lower():
+                html_str = (
+                    f'<header class="awb-hero"><h1 class="awb-title">Bienvenido a {req.site_id}</h1>'
+                    f'<p class="awb-subtitle">Diseño limpio generado por Harness IA.</p></header>'
+                )
+                css_str = ".awb-hero { border: 1px solid var(--awb-border); }"
+            else:
+                html_str = f'<section class="awb-card"><h2>{purpose}</h2><p>Contenido modular en {default_loc}.</p></section>'
+                css_str = ""
+            out_blocks.append(
+                {
+                    "block_id": bid,
+                    "kind": str(entry.get("kind") or "free_html"),
+                    "source_section_id": src_id,
+                    "html_i18n": {default_loc: html_str},
+                    "scoped_css": css_str,
+                }
+            )
+        return json.dumps({"blocks": out_blocks}, ensure_ascii=False)
+
+    if req.widget_id == "harness-design-i18n":
+        payload: dict[str, Any] = {}
+        start_tag = '<untrusted_source label="design_i18n">'
+        end_tag = "</untrusted_source>"
+        if start_tag in req.prompt and end_tag in req.prompt:
+            raw_json = req.prompt.split(start_tag, 1)[1].split(end_tag, 1)[0].strip()
+            try:
+                parsed_payload = json.loads(raw_json)
+                if isinstance(parsed_payload, dict):
+                    payload = parsed_payload
+            except ValueError:
+                payload = {}
+        target_locales = [str(loc) for loc in payload.get("target_locales") or ["en"]]
+        out_i18n: dict[str, dict[str, str]] = {}
+        if isinstance(payload.get("i18n"), dict):
+            for loc in target_locales:
+                out_i18n[loc] = {
+                    k: f"[{loc.upper()}] {v}"
+                    for k, v in payload["i18n"].items()
+                    if str(v or "").strip()
+                }
+        out_sec_titles: dict[str, dict[str, str]] = {}
+        if isinstance(payload.get("section_titles"), dict):
+            for loc in target_locales:
+                out_sec_titles[loc] = {
+                    sid: f"[{loc.upper()}] {title}"
+                    for sid, title in payload["section_titles"].items()
+                    if str(title or "").strip()
+                }
+        out_blocks: list[dict[str, Any]] = []
+        for blk in payload.get("blocks") or []:
+            if not isinstance(blk, dict):
+                continue
+            bid = str(blk.get("block_id") or "")
+            if blk.get("kind") == "sandbox_iframe":
+                base_title = str(blk.get("title") or "")
+                out_blocks.append(
+                    {
+                        "block_id": bid,
+                        "title_i18n": {loc: f"[{loc.upper()}] {base_title}" for loc in target_locales},
+                    }
+                )
+            else:
+                base_html = str(blk.get("html") or "")
+                out_blocks.append(
+                    {
+                        "block_id": bid,
+                        "html_i18n": {
+                            loc: base_html.replace(">", f">[{loc.upper()}] ", 1)
+                            if ">" in base_html
+                            else f"[{loc.upper()}] {base_html}"
+                            for loc in target_locales
+                        },
+                    }
+                )
+        return json.dumps(
+            {"i18n": out_i18n, "section_titles": out_sec_titles, "blocks": out_blocks},
             ensure_ascii=False,
         )
 
@@ -516,6 +690,7 @@ def install_fake_creation_llm(
             output_text=output_text,
             input_tokens=max(1, len(req.prompt) // 8),
             output_tokens=max(1, len(output_text) // 8),
+            finish_reason=ctrl.finish_reason_by_widget.get(req.widget_id),
             latency_ms=1.5,
             cached=False,
             cache_key_sha256=digest,

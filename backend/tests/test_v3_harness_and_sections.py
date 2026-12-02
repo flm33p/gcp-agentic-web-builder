@@ -35,6 +35,7 @@ from app.schemas.common import (
     HarnessRunStatus,
     LocaleCode,
     PageBlockKind,
+    ReasoningEffort,
     SourceType,
     SpecialSectionKind,
     StyleTheme,
@@ -1382,6 +1383,140 @@ def test_partial_layout_repair_preserves_untouched_blocks_over_2500_chars() -> N
     assert "Requisitos transparentes" in blocks_by_id["story"]["html_i18n"]["es"]
     assert "Dudas resueltas." in blocks_by_id["faq"]["html_i18n"]["es"]
     assert "var(--awb-active-text)" in blocks_by_id["faq"]["scoped_css"]
+
+
+def test_step3_modular_bilingual_pipeline_outline_batches_and_i18n() -> None:
+    """Step 3 splits fresh sites into outline -> batched base-locale blocks -> secondary-locale i18n."""
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="modular-step3", blueprint_id="bp-modular-step3")
+    ctrl.raw_override_by_widget["harness-design"] = json.dumps(
+        {
+            "i18n": {
+                "es": {
+                    "site_title": "Refugio Modular",
+                    "hero_headline": "Adopta con responsabilidad",
+                    "hero_subtitle": "Conectamos animales rescatados con hogares.",
+                    "meta_description": "Refugio de mascotas.",
+                }
+            },
+            "section_titles": {"es": {"cat-manual": "Animales en Adopción"}},
+            "design_system_notes": "Warm editorial grid.",
+            "outline": [
+                {"block_id": "hero", "kind": "free_html", "purpose": "Hero principal", "needs_svg": True},
+                {"block_id": "mission", "kind": "free_html", "purpose": "Nuestra misión", "needs_svg": False},
+                {"block_id": "slot-cat-manual", "kind": "special_slot", "slot_section_id": "cat-manual"},
+                {"block_id": "process", "kind": "free_html", "purpose": "Proceso de adopción", "needs_svg": False},
+                {"block_id": "care", "kind": "free_html", "purpose": "Guía de cuidados", "needs_svg": False},
+            ],
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    widget_seq = [c.widget_id for c in ctrl.calls]
+    assert "harness-design" in widget_seq
+    assert widget_seq.count("harness-design-batch") == 2  # 4 non-slot blocks / batch size 2
+    assert "harness-design-i18n" in widget_seq
+
+    spec = client.get(f"/api/v1/sites/{bp.site_id}/spec").json()
+    ordered = sorted(spec["pages"][0]["blocks"], key=lambda b: b["order"])
+    assert [b["block_id"] for b in ordered[:2]] == ["hero", "mission"]
+    assert any(b["kind"] == "special_slot" and b["slot_section_id"] == "cat-manual" for b in ordered)
+    assert ordered[0]["block_id"] == "hero"
+    assert ordered[0]["html_i18n"]["es"] != ordered[0]["html_i18n"]["en"]
+    assert "[EN]" in ordered[0]["html_i18n"]["en"]
+    assert spec["i18n_dictionary"]["en"]["hero_headline"].startswith("[EN] ")
+    slot_blk = next(b for b in ordered if b["kind"] == "special_slot" and b["slot_section_id"] == "cat-manual")
+    assert slot_blk["component"]["props"]["title_es"] == "Animales en Adopción"
+    assert slot_blk["component"]["props"]["title_en"] == "[EN] Animales en Adopción"
+
+
+def test_step3_monolingual_skips_design_i18n() -> None:
+    """Monolingual sites must NOT invoke harness-design-i18n."""
+    app = create_app(_make_settings())
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="mono-step3", blueprint_id="bp-mono-step3").model_copy(
+        update={
+            "supported_locales": [LocaleCode.ES],
+            "default_locale": LocaleCode.ES,
+        }
+    )
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    widget_seq = [c.widget_id for c in ctrl.calls]
+    assert "harness-design" in widget_seq
+    assert "harness-design-batch" in widget_seq
+    assert "harness-design-i18n" not in widget_seq
+
+
+def test_step3_truncation_emits_warning_and_mechanical_calls_downgrade_effort() -> None:
+    """finish_reason='length' emits SSE WARNING + details.truncated, and mechanical widgets downgrade reasoning_effort."""
+    settings = _make_settings().model_copy(
+        update={"creation_default_effort": ReasoningEffort.HIGH}
+    )
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    ctrl.finish_reason_by_widget["harness-design-batch"] = "length"
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+    client = TestClient(app)
+
+    bp = _sample_v3_blueprint(site_id="trunc-step3", blueprint_id="bp-trunc-step3")
+
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        headers=_auth_headers(),
+        json={"blueprint": bp.model_dump(mode="json")},
+    ) as resp:
+        events = _parse_sse_events([ln for ln in resp.iter_lines()])
+
+    assert events[-1]["kind"] == HarnessEventKind.RUN_COMPLETED.value
+    trunc_results = [
+        e
+        for e in events
+        if e["kind"] == HarnessEventKind.TOOL_RESULT.value
+        and e.get("details", {}).get("widget_id") == "harness-design-batch"
+    ]
+    assert trunc_results
+    assert trunc_results[0]["details"]["finish_reason"] == "length"
+    assert trunc_results[0]["details"]["truncated"] is True
+
+    trunc_warnings = [
+        e
+        for e in events
+        if e["kind"] == HarnessEventKind.WARNING.value
+        and "truncada" in e.get("message", "").lower()
+    ]
+    assert trunc_warnings
+
+    # gemini-4-hydrogen supports MINIMAL, so mechanical calls downgrade from HIGH -> MINIMAL
+    design_call = next(c for c in ctrl.calls if c.widget_id == "harness-design")
+    assert design_call.reasoning_effort == ReasoningEffort.HIGH
+    i18n_calls = [c for c in ctrl.calls if c.widget_id == "harness-design-i18n"]
+    assert i18n_calls
+    assert all(c.reasoning_effort == ReasoningEffort.MINIMAL for c in i18n_calls)
 
 
 

@@ -572,6 +572,7 @@ class GenerativeSynthesisResponse(StrictBaseModel):
     output_text: str
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
+    finish_reason: str | None = Field(default=None)
     latency_ms: float = Field(..., ge=0.0)
     cached: bool = Field(default=False)
     cache_key_sha256: str

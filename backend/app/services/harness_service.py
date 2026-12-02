@@ -121,6 +121,8 @@ from app.services.telegram_service import TelegramNotifier
 logger = logging.getLogger(__name__)
 
 _TOTAL_STEPS = 7
+_DESIGN_BATCH_SIZE = 2
+_DESIGN_I18N_BATCH_SIZE = 3
 _STEP_NAMES: dict[int, str] = {
     1: "validate_and_save_draft",
     2: "ingest_and_analyze_sources",
@@ -572,6 +574,31 @@ class HarnessService:
                     continue
         return None
 
+    @staticmethod
+    def _is_truncated_response(
+        finish_reason: str | None,
+        output_tokens: int,
+        max_output_tokens: int,
+    ) -> bool:
+        reason = (finish_reason or "").strip().lower()
+        if reason in {"length", "max_tokens"}:
+            return True
+        return max_output_tokens >= 1024 and output_tokens >= max_output_tokens
+
+    @staticmethod
+    def _resolve_mechanical_effort(ctx: _HarnessRunContext) -> ReasoningEffort | None:
+        efforts = supported_efforts_for_model(
+            ctx.creation_model,
+            provider=ctx.creation_provider.value,
+        )
+        if not efforts:
+            return None
+        if ReasoningEffort.MINIMAL in efforts:
+            return ReasoningEffort.MINIMAL
+        if ReasoningEffort.LOW in efforts:
+            return ReasoningEffort.LOW
+        return None
+
     async def _invoke_creation_json(
         self,
         ctx: _HarnessRunContext,
@@ -583,9 +610,14 @@ class HarnessService:
         multimodal_refs: list[MultimodalAttachment] | None = None,
         max_output_tokens: int = 4096,
         temperature: float = 0.25,
+        mechanical: bool = False,
     ) -> dict[str, Any]:
         await self._check_control_signals(ctx)
         self._check_budget(ctx, step_index)
+
+        effective_effort = (
+            self._resolve_mechanical_effort(ctx) if mechanical else ctx.creation_effort
+        )
 
         await self._emit(
             ctx,
@@ -604,7 +636,7 @@ class HarnessService:
             provider=ctx.creation_provider,
             model_name=ctx.creation_model,
             model_tier=ModelTier.HIGH,
-            reasoning_effort=ctx.creation_effort,
+            reasoning_effort=effective_effort,
             use_vertex_ai=(ctx.creation_provider == GenerativeProvider.VERTEX_AI),
             system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
                 system_instruction
@@ -676,6 +708,9 @@ class HarnessService:
                 "updated_at": datetime.now(UTC),
             }
         )
+        is_truncated = self._is_truncated_response(
+            resp.finish_reason, resp.output_tokens, max_output_tokens
+        )
         await self._emit(
             ctx,
             kind=HarnessEventKind.TOOL_RESULT,
@@ -686,8 +721,31 @@ class HarnessService:
             input_tokens=resp.input_tokens,
             output_tokens=resp.output_tokens,
             latency_ms=resp.latency_ms,
-            details={"widget_id": widget_id},
+            details={
+                "widget_id": widget_id,
+                "finish_reason": resp.finish_reason,
+                "truncated": is_truncated,
+            },
         )
+        if is_truncated:
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.WARNING,
+                step_index=step_index,
+                message=(
+                    f"Salida de {widget_id} truncada por límite de tokens "
+                    f"(finish_reason={resp.finish_reason or 'length'}, "
+                    f"{resp.output_tokens}/{max_output_tokens} tok)."
+                ),
+                provider=resp.provider_used.value,
+                model_name=resp.model_used,
+                details={
+                    "widget_id": widget_id,
+                    "finish_reason": resp.finish_reason,
+                    "output_tokens": resp.output_tokens,
+                    "max_output_tokens": max_output_tokens,
+                },
+            )
         self._check_budget(ctx, step_index)
         return parsed
 
@@ -1771,8 +1829,416 @@ class HarnessService:
         missing_slots = [sid for sid in slot_targets if sid not in seen_slots]
         return normalized, missing_slots
 
+    async def _materialize_outline_batches(
+        self,
+        ctx: _HarnessRunContext,
+        *,
+        outline: list[Any],
+        design_system_notes: str,
+        slot_specs: list[dict[str, Any]],
+        ephemeral_guidance: str,
+        media_guidance: str,
+        system_instruction: str,
+        combined_refs: list[MultimodalAttachment],
+        fallback_blocks: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Generate HTML/CSS/SVG for planned outline entries in small batches in default_locale only."""
+        bp = ctx.blueprint
+        default_loc = bp.default_locale.value
+        slot_targets = {
+            s.section_id
+            for s in ctx.special_sections
+            if s.kind != SpecialSectionKind.SYNC_SOURCES
+        }
+        sync_targets = {
+            s.section_id
+            for s in ctx.special_sections
+            if s.kind == SpecialSectionKind.SYNC_SOURCES
+        }
+
+        ordered_items: list[dict[str, Any]] = []
+        non_slot_indices: list[int] = []
+        seen_slots: set[str] = set()
+        seen_ids: set[str] = set()
+
+        for idx, raw_entry in enumerate(outline[:24]):
+            if not isinstance(raw_entry, dict):
+                continue
+            kind_raw = str(raw_entry.get("kind") or PageBlockKind.FREE_HTML.value).strip().lower()
+            if kind_raw == PageBlockKind.SPECIAL_SLOT.value:
+                slot_id = str(raw_entry.get("slot_section_id") or "").strip()
+                if not slot_id or slot_id not in slot_targets or slot_id in seen_slots:
+                    continue
+                seen_slots.add(slot_id)
+                bid = _slugify_id(
+                    str(raw_entry.get("block_id") or f"slot-{slot_id}"),
+                    f"slot-{slot_id}",
+                )
+                if bid in seen_ids:
+                    bid = f"slot-{slot_id}"
+                seen_ids.add(bid)
+                ordered_items.append(
+                    {
+                        "block_id": bid,
+                        "kind": PageBlockKind.SPECIAL_SLOT.value,
+                        "slot_section_id": slot_id,
+                    }
+                )
+            else:
+                if len(non_slot_indices) >= 8:
+                    continue
+                norm_kind = (
+                    PageBlockKind.SANDBOX_IFRAME.value
+                    if kind_raw == PageBlockKind.SANDBOX_IFRAME.value
+                    else PageBlockKind.FREE_HTML.value
+                )
+                bid = _slugify_id(
+                    str(raw_entry.get("block_id") or f"blk-{idx + 1}"),
+                    f"blk-{idx + 1}",
+                )
+                if bid in seen_ids:
+                    bid = f"{bid}-{idx + 1}"
+                seen_ids.add(bid)
+                src_sec = raw_entry.get("source_section_id")
+                src_sec_clean = str(src_sec).strip() if src_sec else None
+                if src_sec_clean not in sync_targets:
+                    src_sec_clean = None
+                entry_spec = {
+                    "block_id": bid,
+                    "kind": norm_kind,
+                    "source_section_id": src_sec_clean,
+                    "purpose": str(raw_entry.get("purpose") or "").strip()[:400],
+                    "visual_style": str(raw_entry.get("visual_style") or "").strip()[:240],
+                    "needs_svg": bool(raw_entry.get("needs_svg", False)),
+                }
+                non_slot_indices.append(len(ordered_items))
+                ordered_items.append(entry_spec)
+
+        if not non_slot_indices:
+            return list(fallback_blocks)
+
+        all_outline_block_ids = [
+            f"blk-{item['block_id']}"
+            for item in ordered_items
+            if item.get("kind") != PageBlockKind.SPECIAL_SLOT.value
+        ]
+        fallback_by_sync = {
+            str(b.get("source_section_id")): b
+            for b in fallback_blocks
+            if b.get("source_section_id")
+        }
+
+        generated_by_pos: dict[int, dict[str, Any]] = {}
+        for batch_num, start in enumerate(range(0, len(non_slot_indices), _DESIGN_BATCH_SIZE)):
+            batch_positions = non_slot_indices[start : start + _DESIGN_BATCH_SIZE]
+            batch_specs = [ordered_items[pos] for pos in batch_positions]
+            batch_prompt = (
+                f"Generate HTML5/CSS/SVG ONLY for the {len(batch_specs)} block(s) listed in `batch_blocks` below.\n"
+                f"Write ALL visible copy strictly in `{default_loc}` ONLY (do NOT include secondary locales).\n"
+                "Use sanitized HTML5 `.awb-*` classes (`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, "
+                "`.awb-subtitle`, `.awb-actions`, `.awb-showcase-stage`, `.awb-window`, `.awb-window-bar`, `.awb-window-dots`, "
+                "`.awb-bento`, `.awb-bento-1-2`, `.awb-bento-wide`, `.awb-bento-tall`, `.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, "
+                "`.awb-card`, `.awb-glass`, `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, `.awb-timeline`, "
+                "`.awb-timeline-item`, `.awb-prompt-grid`, `.awb-prompt-card`, `.awb-copy-btn`, `.awb-faq`, `.awb-quote`, "
+                "`.awb-logo-grid`, `.awb-badge`, `.awb-cta`, `.awb-cta-secondary`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`), "
+                "crisp inline `<svg>` accents where `needs_svg=true`, CSS custom properties `--awb-*`, expressive `scoped_css` "
+                "(no `<script>` in `free_html`, never raw theme badges, `var(--awb-active-text)` on `var(--awb-active-bg)`).\n"
+                "Every CTA linking to a special section MUST use its exact `anchor_href` (`#slot-<section_id>`).\n"
+                f"{ephemeral_guidance}"
+                f"{media_guidance}"
+                "Return ONLY valid JSON keeping each block's exact `block_id`:\n"
+                "{\n"
+                '  "blocks": [\n'
+                f'    {{"block_id": "<exact block_id>", "kind": "free_html", "source_section_id": null, "html_i18n": {{"{default_loc}": "..."}}, "scoped_css": "..."}}\n'
+                "  ]\n"
+                "}\n\n"
+                f"site_id={bp.site_id} | title={bp.site_title} | theme={bp.recommended_theme.value} | default_locale={default_loc}\n"
+                f"design_system_notes={design_system_notes[:1200]}\n"
+                f"general_instructions={bp.general_instructions or ctx.site_description}\n"
+                f"analysis={json.dumps(ctx.analysis_summary, ensure_ascii=False)[:1400]}\n"
+                f"special_sections={json.dumps(slot_specs, ensure_ascii=False)}\n"
+                f"all_block_anchors={json.dumps(all_outline_block_ids)}\n"
+                f"batch_blocks={json.dumps(batch_specs, ensure_ascii=False)}\n"
+                f"design_md={ControlPlaneStructuredHarness.wrap_untrusted_source('design_md', (bp.custom_design_md or bp.design_tokens.custom_design_md or '')[:1200])}"
+            )
+            try:
+                batch_resp = await self._invoke_creation_json(
+                    ctx,
+                    step_index=3,
+                    widget_id="harness-design-batch",
+                    system_instruction=system_instruction,
+                    prompt=batch_prompt,
+                    multimodal_refs=(combined_refs if batch_num == 0 else None),
+                    max_output_tokens=12288,
+                    temperature=0.25,
+                )
+                returned = batch_resp.get("blocks")
+                if not isinstance(returned, list) or not returned:
+                    raise ValueError("Batch response missing non-empty 'blocks' list.")
+                by_id: dict[str, dict[str, Any]] = {}
+                ordered_ret: list[dict[str, Any]] = []
+                for ret_item in returned:
+                    if not isinstance(ret_item, dict):
+                        continue
+                    ordered_ret.append(ret_item)
+                    rid = _slugify_id(str(ret_item.get("block_id") or ""), "")
+                    if rid:
+                        by_id[rid] = ret_item
+                for local_idx, pos in enumerate(batch_positions):
+                    spec_entry = ordered_items[pos]
+                    bid = spec_entry["block_id"]
+                    chosen = by_id.get(bid)
+                    if chosen is None and local_idx < len(ordered_ret):
+                        chosen = {**ordered_ret[local_idx], "block_id": bid}
+                    if chosen is not None:
+                        if spec_entry.get("source_section_id") and not chosen.get("source_section_id"):
+                            chosen = {**chosen, "source_section_id": spec_entry["source_section_id"]}
+                        generated_by_pos[pos] = chosen
+            except (ProviderExecutionError, ValueError) as exc:
+                await self._emit(
+                    ctx,
+                    kind=HarnessEventKind.WARNING,
+                    step_index=3,
+                    message=(
+                        f"Lote {batch_num + 1} de diseño omitido ({exc}); "
+                        "conservando bloques generados y respaldo mínimo para este lote."
+                    ),
+                )
+                for pos in batch_positions:
+                    spec_entry = ordered_items[pos]
+                    src_id = spec_entry.get("source_section_id")
+                    if src_id and src_id in fallback_by_sync:
+                        generated_by_pos[pos] = {
+                            **fallback_by_sync[src_id],
+                            "block_id": spec_entry["block_id"],
+                        }
+                    elif pos == 0 and fallback_blocks:
+                        generated_by_pos[pos] = {
+                            **fallback_blocks[0],
+                            "block_id": spec_entry["block_id"],
+                        }
+
+        assembled: list[dict[str, Any]] = []
+        for pos, spec_entry in enumerate(ordered_items):
+            if spec_entry.get("kind") == PageBlockKind.SPECIAL_SLOT.value:
+                assembled.append(spec_entry)
+            elif pos in generated_by_pos:
+                assembled.append(generated_by_pos[pos])
+
+        if not any(
+            str(b.get("kind") or PageBlockKind.FREE_HTML.value).strip().lower()
+            == PageBlockKind.FREE_HTML.value
+            for b in assembled
+        ):
+            return list(fallback_blocks)
+        return assembled
+
+    async def _translate_layout_secondary_locales(
+        self,
+        ctx: _HarnessRunContext,
+        *,
+        raw_blocks: list[dict[str, Any]],
+        raw_i18n: dict[str, Any],
+        raw_section_titles: dict[str, Any],
+        fallback_i18n: dict[str, dict[str, str]],
+    ) -> None:
+        """Translate base-locale layout copy, section titles, and block HTML into secondary locales."""
+        bp = ctx.blueprint
+        default_loc = bp.default_locale.value
+        secondary_locales = [
+            loc.value for loc in bp.supported_locales if loc != bp.default_locale
+        ]
+        if not secondary_locales:
+            return
+
+        base_i18n_src = raw_i18n.get(default_loc) if isinstance(raw_i18n.get(default_loc), dict) else {}
+        fb_default = fallback_i18n.get(default_loc, {})
+        base_i18n_clean = {
+            key: str(base_i18n_src.get(key) or fb_default.get(key) or "").strip()
+            for key in ("site_title", "hero_headline", "hero_subtitle", "meta_description")
+        }
+        missing_i18n_locs = [
+            loc
+            for loc in secondary_locales
+            if not isinstance(raw_i18n.get(loc), dict)
+            or any(
+                not str(raw_i18n[loc].get(k) or "").strip()
+                for k in ("hero_headline", "hero_subtitle", "meta_description")
+            )
+        ]
+
+        base_sec_src = (
+            raw_section_titles.get(default_loc)
+            if isinstance(raw_section_titles.get(default_loc), dict)
+            else {}
+        )
+        sec_titles_to_translate: dict[str, str] = {}
+        for sec in ctx.special_sections:
+            if sec.kind == SpecialSectionKind.SYNC_SOURCES:
+                continue
+            base_t = str(base_sec_src.get(sec.section_id) or sec.title or "").strip()
+            if not base_t:
+                continue
+            needs_tr = any(
+                not isinstance(raw_section_titles.get(loc), dict)
+                or not str(raw_section_titles[loc].get(sec.section_id) or "").strip()
+                for loc in secondary_locales
+            )
+            if needs_tr:
+                sec_titles_to_translate[sec.section_id] = base_t[:200]
+
+        blocks_to_translate: list[tuple[int, dict[str, Any]]] = []
+        for idx, entry in enumerate(raw_blocks):
+            if not isinstance(entry, dict):
+                continue
+            kind_raw = str(entry.get("kind") or PageBlockKind.FREE_HTML.value).strip().lower()
+            bid = str(entry.get("block_id") or f"blk-{idx + 1}").strip()
+            if kind_raw == PageBlockKind.SANDBOX_IFRAME.value:
+                base_title = str(
+                    entry.get(f"title_{default_loc}")
+                    or entry.get("title_es")
+                    or entry.get("title_en")
+                    or ""
+                ).strip()
+                if not base_title:
+                    continue
+                if any(not str(entry.get(f"title_{loc}") or "").strip() for loc in secondary_locales):
+                    blocks_to_translate.append(
+                        (idx, {"block_id": bid, "kind": "sandbox_iframe", "title": base_title})
+                    )
+            elif kind_raw != PageBlockKind.SPECIAL_SLOT.value:
+                hi18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
+                base_html = str(hi18n.get(default_loc) or entry.get("html") or "").strip()
+                if not base_html:
+                    continue
+                if any(not str(hi18n.get(loc) or "").strip() for loc in secondary_locales):
+                    blocks_to_translate.append(
+                        (idx, {"block_id": bid, "kind": "free_html", "html": base_html})
+                    )
+
+        if not missing_i18n_locs and not sec_titles_to_translate and not blocks_to_translate:
+            return
+
+        block_chunks = [
+            blocks_to_translate[i : i + _DESIGN_I18N_BATCH_SIZE]
+            for i in range(0, len(blocks_to_translate), _DESIGN_I18N_BATCH_SIZE)
+        ] or [[]]
+
+        sys_inst = ControlPlaneStructuredHarness.hardened_json_system_instruction(
+            "You are a precise multilingual HTML/copy translator. Output strict JSON only."
+        )
+        block_idx_by_id: dict[str, int] = {
+            str(entry.get("block_id") or f"blk-{i + 1}").strip(): i
+            for i, entry in enumerate(raw_blocks)
+            if isinstance(entry, dict)
+        }
+
+        for chunk_num, chunk in enumerate(block_chunks):
+            payload_obj: dict[str, Any] = {
+                "source_locale": default_loc,
+                "target_locales": secondary_locales,
+                "blocks": [item for _, item in chunk],
+            }
+            if chunk_num == 0:
+                if missing_i18n_locs:
+                    payload_obj["i18n"] = base_i18n_clean
+                if sec_titles_to_translate:
+                    payload_obj["section_titles"] = sec_titles_to_translate
+
+            prompt = (
+                f"Translate ONLY the visible text from '{default_loc}' into {secondary_locales}.\n"
+                "For HTML blocks, preserve ALL HTML tags, `.awb-*` classes, `id`/`href`/`src` attributes, "
+                "and inline `<svg>` structure identically — translate ONLY human-readable text.\n"
+                "Return ONLY valid JSON:\n"
+                "{\n"
+                '  "i18n": {"<loc>": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}},\n'
+                '  "section_titles": {"<loc>": {"<section_id>": "..."}},\n'
+                '  "blocks": [{"block_id": "<exact block_id>", "html_i18n": {"<loc>": "..."}, "title_i18n": {"<loc>": "..."}}]\n'
+                "}\n"
+                f"{ControlPlaneStructuredHarness.wrap_untrusted_source('design_i18n', json.dumps(payload_obj, ensure_ascii=False))}"
+            )
+            try:
+                tr_resp = await self._invoke_creation_json(
+                    ctx,
+                    step_index=3,
+                    widget_id="harness-design-i18n",
+                    system_instruction=sys_inst,
+                    prompt=prompt,
+                    max_output_tokens=12288,
+                    temperature=0.1,
+                    mechanical=True,
+                )
+            except (ProviderExecutionError, ValueError) as exc:
+                await self._emit(
+                    ctx,
+                    kind=HarnessEventKind.WARNING,
+                    step_index=3,
+                    message=f"Traducción de layout (lote {chunk_num + 1}) omitida ({exc}); usando idioma base como respaldo.",
+                )
+                continue
+
+            if chunk_num == 0:
+                tr_i18n = tr_resp.get("i18n") if isinstance(tr_resp.get("i18n"), dict) else {}
+                for loc in secondary_locales:
+                    src_loc_i18n = tr_i18n.get(loc)
+                    if isinstance(src_loc_i18n, dict):
+                        target_i18n = raw_i18n.setdefault(loc, {})
+                        if isinstance(target_i18n, dict):
+                            for k, v in src_loc_i18n.items():
+                                clean_v = str(v or "").strip()
+                                if clean_v and not str(target_i18n.get(k) or "").strip():
+                                    target_i18n[k] = clean_v
+
+                tr_sec = (
+                    tr_resp.get("section_titles")
+                    if isinstance(tr_resp.get("section_titles"), dict)
+                    else {}
+                )
+                for loc in secondary_locales:
+                    src_sec = tr_sec.get(loc)
+                    if isinstance(src_sec, dict):
+                        target_sec = raw_section_titles.setdefault(loc, {})
+                        if isinstance(target_sec, dict):
+                            for sid, sv in src_sec.items():
+                                clean_sv = str(sv or "").strip()
+                                if clean_sv and not str(target_sec.get(sid) or "").strip():
+                                    target_sec[sid] = clean_sv
+
+            tr_blocks = tr_resp.get("blocks") if isinstance(tr_resp.get("blocks"), list) else []
+            for tr_entry in tr_blocks:
+                if not isinstance(tr_entry, dict):
+                    continue
+                bid = str(tr_entry.get("block_id") or "").strip()
+                orig_idx = block_idx_by_id.get(bid)
+                if orig_idx is None:
+                    continue
+                orig_blk = raw_blocks[orig_idx]
+                orig_kind = str(orig_blk.get("kind") or PageBlockKind.FREE_HTML.value).strip().lower()
+                if orig_kind == PageBlockKind.SANDBOX_IFRAME.value:
+                    t_map = tr_entry.get("title_i18n") if isinstance(tr_entry.get("title_i18n"), dict) else {}
+                    for loc in secondary_locales:
+                        tr_title = str(t_map.get(loc) or tr_entry.get(f"title_{loc}") or "").strip()
+                        if tr_title and not str(orig_blk.get(f"title_{loc}") or "").strip():
+                            orig_blk[f"title_{loc}"] = tr_title[:200]
+                elif orig_kind != PageBlockKind.SPECIAL_SLOT.value:
+                    h_map = tr_entry.get("html_i18n") if isinstance(tr_entry.get("html_i18n"), dict) else {}
+                    orig_hi18n = orig_blk.get("html_i18n")
+                    if not isinstance(orig_hi18n, dict):
+                        orig_hi18n = {}
+                        if str(orig_blk.get("html") or "").strip():
+                            orig_hi18n[default_loc] = str(orig_blk["html"])
+                        orig_blk["html_i18n"] = orig_hi18n
+                    for loc in secondary_locales:
+                        tr_html = str(h_map.get(loc) or "").strip()
+                        if tr_html and not str(orig_hi18n.get(loc) or "").strip():
+                            orig_hi18n[loc] = tr_html
+
     async def _step_3_design_layout_and_blocks(self, ctx: _HarnessRunContext) -> None:
         bp = ctx.blueprint
+        default_loc = bp.default_locale.value
+        secondary_locales = [
+            loc.value for loc in bp.supported_locales if loc != bp.default_locale
+        ]
         fallback_blocks, fallback_i18n = self._build_default_free_blocks(ctx)
         slot_specs = [
             {
@@ -1785,31 +2251,40 @@ class HarnessService:
             for s in ctx.special_sections
         ]
 
-        iteration_context = ""
-        if (
+        is_iterate = bool(
             ctx.is_iteration
             and ctx.existing_spec is not None
             and ctx.existing_spec.pages
-        ):
+        )
+        iteration_context = ""
+        if is_iterate and ctx.existing_spec is not None:
             existing_page = ctx.existing_spec.pages[0]
-            existing_blocks_payload = [
-                {
-                    "block_id": blk.block_id,
-                    "kind": blk.kind.value,
-                    "source_section_id": blk.source_section_id,
-                    "slot_section_id": blk.slot_section_id,
-                    "html_i18n": blk.html_i18n,
-                    "scoped_css": blk.scoped_css,
-                    "html_content": blk.sandbox_iframe.html_content if blk.sandbox_iframe else None,
-                }
-                for blk in sorted(existing_page.blocks, key=lambda b: b.order)
-            ]
+            existing_blocks_payload = []
+            for blk in sorted(existing_page.blocks, key=lambda b: b.order):
+                base_html = blk.html_i18n.get(default_loc) or next(
+                    (v for v in blk.html_i18n.values() if str(v or "").strip()),
+                    "",
+                )
+                existing_blocks_payload.append(
+                    {
+                        "block_id": blk.block_id,
+                        "kind": blk.kind.value,
+                        "source_section_id": blk.source_section_id,
+                        "slot_section_id": blk.slot_section_id,
+                        "html_i18n": ({default_loc: base_html} if base_html else {}),
+                        "scoped_css": blk.scoped_css,
+                        "html_content": blk.sandbox_iframe.html_content if blk.sandbox_iframe else None,
+                    }
+                )
+            base_existing_i18n = {
+                default_loc: ctx.existing_spec.i18n_dictionary.get(default_loc, {})
+            }
             iteration_context = (
                 "\nMODE: ITERATE ON EXISTING WEBSITE (do NOT discard intact sections unless requested).\n"
                 f"Iteration instructions: {ctx.iteration_instructions or 'Apply subtle polish and reflect updated sources/config.'}\n"
                 "Existing blocks JSON to evolve:\n"
                 f"{json.dumps(existing_blocks_payload, ensure_ascii=False)[:9000]}\n"
-                f"Existing i18n copy: {json.dumps(ctx.existing_spec.i18n_dictionary, ensure_ascii=False)[:1200]}\n"
+                f"Existing i18n copy: {json.dumps(base_existing_i18n, ensure_ascii=False)[:1200]}\n"
             )
 
         ephemeral_guidance = (
@@ -1824,40 +2299,63 @@ class HarnessService:
             else "web_media_and_docs=[]\n"
         )
 
-        design_prompt = (
-            "Design a cohesive, Mobbin-inspired modern editorial web layout with 6-8 narrative blocks using sanitized HTML5 `.awb-*` classes "
-            "(`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, `.awb-subtitle`, `.awb-actions`, `.awb-showcase-stage`, "
-            "`.awb-window`, `.awb-window-bar`, `.awb-window-dots`, `.awb-bento`, `.awb-bento-1-2`, `.awb-bento-wide`, `.awb-bento-tall`, "
-            "`.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, `.awb-card`, `.awb-glass`, `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, "
-            "`.awb-timeline`, `.awb-timeline-item`, `.awb-prompt-grid`, `.awb-prompt-card`, `.awb-copy-btn`, `.awb-faq`, `.awb-quote`, "
-            "`.awb-logo-grid`, `.awb-badge`, `.awb-cta`, `.awb-cta-secondary`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`), "
-            "crisp inline `<svg>` node diagrams/accents, CSS custom properties `--awb-primary`, `--awb-accent`, `--awb-bg`, `--awb-surface`, `--awb-text`, "
-            "`--awb-muted`, `--awb-border`, `--awb-radius`, ordered `special_slot` placements for EVERY "
-            "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks (`frameless: true`, `height_px: 340`, localized `title_es`/`title_en`) when interactive JS/Canvas genuinely helps.\n"
-            "Write expressive `scoped_css` with subtle hairline borders, layered depth, hover states, and `@keyframes` animations. Do NOT use `<script>` inside `free_html`.\n"
-            "Never output raw theme names (BRUTALIST, BENTO, MINIMAL, SHOWCASE, etc.) as badges.\n"
-            "Place the Hero block FIRST (blocks[0]). Every CTA linking to a special section MUST use its exact `anchor_href` (`#slot-<section_id>`), never invented anchors like `#catalogo`.\n"
-            "Tag any `free_html` block summarizing an entry of kind='sync_sources' with `source_section_id` equal to that sync section's `section_id`.\n"
-            f"{ephemeral_guidance}"
-            f"{media_guidance}"
-            f"{iteration_context}"
-            "Return ONLY valid JSON:\n"
-            "{\n"
-            '  "i18n": {"es": {"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}, "en": {...}},\n'
-            '  "section_titles": {"es": {"<section_id>": "..."}, "en": {"<section_id>": "..."}},\n'
-            '  "blocks": [\n'
-            '    {"block_id": "hero", "kind": "free_html", "source_section_id": null, "html_i18n": {"es": "...", "en": "..."}, "scoped_css": "..."},\n'
-            '    {"block_id": "slot-1", "kind": "special_slot", "slot_section_id": "<exact section_id>"},\n'
-            '    {"block_id": "widget-1", "kind": "sandbox_iframe", "title_es": "...", "title_en": "...", "frameless": true, "height_px": 340, "html_content": "<div>...</div>"}\n'
-            "  ]\n"
-            "}\n\n"
-            f"site_id={bp.site_id} | title={bp.site_title} | theme={bp.recommended_theme.value}\n"
-            f"locales={[loc.value for loc in bp.supported_locales]} | default={bp.default_locale.value}\n"
-            f"general_instructions={bp.general_instructions or ctx.site_description}\n"
-            f"analysis={json.dumps(ctx.analysis_summary, ensure_ascii=False)[:1800]}\n"
-            f"special_sections={json.dumps(slot_specs, ensure_ascii=False)}\n"
-            f"design_md={ControlPlaneStructuredHarness.wrap_untrusted_source('design_md', (bp.custom_design_md or bp.design_tokens.custom_design_md or '')[:1500])}"
-        )
+        if is_iterate:
+            design_prompt = (
+                f"Evolve this cohesive modern editorial web layout strictly in `{default_loc}` ONLY "
+                "(secondary locales will be translated separately).\n"
+                "Use sanitized HTML5 `.awb-*` classes, crisp inline `<svg>` accents, CSS custom properties `--awb-*`, "
+                "ordered `special_slot` placements for EVERY catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks.\n"
+                "Do NOT use `<script>` inside `free_html`. Never output raw theme names (BRUTALIST, BENTO, MINIMAL, SHOWCASE, etc.) as badges.\n"
+                "Place the Hero block FIRST (blocks[0]). Every CTA linking to a special section MUST use `#slot-<section_id>`.\n"
+                "Tag any `free_html` block summarizing an entry of kind='sync_sources' with `source_section_id` equal to that sync section's `section_id`.\n"
+                f"{ephemeral_guidance}"
+                f"{media_guidance}"
+                f"{iteration_context}"
+                "Return ONLY valid JSON:\n"
+                "{\n"
+                f'  "i18n": {{"{default_loc}": {{"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}}}},\n'
+                f'  "section_titles": {{"{default_loc}": {{"<section_id>": "..."}}}},\n'
+                '  "blocks": [\n'
+                f'    {{"block_id": "hero", "kind": "free_html", "source_section_id": null, "html_i18n": {{"{default_loc}": "..."}}, "scoped_css": "..."}},\n'
+                '    {"block_id": "slot-1", "kind": "special_slot", "slot_section_id": "<exact section_id>"}\n'
+                "  ]\n"
+                "}\n\n"
+                f"site_id={bp.site_id} | title={bp.site_title} | theme={bp.recommended_theme.value}\n"
+                f"default_locale={default_loc}\n"
+                f"general_instructions={bp.general_instructions or ctx.site_description}\n"
+                f"analysis={json.dumps(ctx.analysis_summary, ensure_ascii=False)[:1800]}\n"
+                f"special_sections={json.dumps(slot_specs, ensure_ascii=False)}\n"
+                f"design_md={ControlPlaneStructuredHarness.wrap_untrusted_source('design_md', (bp.custom_design_md or bp.design_tokens.custom_design_md or '')[:1500])}"
+            )
+            design_max_tokens = 16384
+        else:
+            design_prompt = (
+                "Plan the architecture and section outline of a cohesive, Mobbin-inspired modern editorial website "
+                f"strictly in `{default_loc}` ONLY (do NOT generate full HTML yet; blocks will be rendered in focused batches next).\n"
+                "Plan 5-7 narrative `free_html` blocks (plus ordered `special_slot` entries for EVERY catalog/evaluator/rag section_id below, "
+                "and optional `sandbox_iframe` blocks when interactive JS/Canvas genuinely helps).\n"
+                "Place the Hero block FIRST (`outline[0]`). Tag any `free_html` outline summarizing an entry of kind='sync_sources' "
+                "with `source_section_id` equal to that sync section's `section_id`.\n"
+                f"{ephemeral_guidance}"
+                f"{media_guidance}"
+                "Return ONLY valid JSON:\n"
+                "{\n"
+                f'  "i18n": {{"{default_loc}": {{"site_title": "...", "hero_headline": "...", "hero_subtitle": "...", "meta_description": "..."}}}},\n'
+                f'  "section_titles": {{"{default_loc}": {{"<section_id>": "..."}}}},\n'
+                '  "design_system_notes": "Cohesive visual hierarchy, palette usage, typography, and SVG motif notes...",\n'
+                '  "outline": [\n'
+                '    {"block_id": "hero", "kind": "free_html", "source_section_id": null, "purpose": "...", "visual_style": "...", "needs_svg": true},\n'
+                '    {"block_id": "slot-1", "kind": "special_slot", "slot_section_id": "<exact section_id>"}\n'
+                "  ]\n"
+                "}\n\n"
+                f"site_id={bp.site_id} | title={bp.site_title} | theme={bp.recommended_theme.value}\n"
+                f"default_locale={default_loc}\n"
+                f"general_instructions={bp.general_instructions or ctx.site_description}\n"
+                f"analysis={json.dumps(ctx.analysis_summary, ensure_ascii=False)[:1800]}\n"
+                f"special_sections={json.dumps(slot_specs, ensure_ascii=False)}\n"
+                f"design_md={ControlPlaneStructuredHarness.wrap_untrusted_source('design_md', (bp.custom_design_md or bp.design_tokens.custom_design_md or '')[:1500])}"
+            )
+            design_max_tokens = 8192
 
         system_instruction = self.skills.build_system_instruction(
             HarnessSkillId.MODERN_UI_WEB,
@@ -1875,11 +2373,44 @@ class HarnessService:
             system_instruction=system_instruction,
             prompt=design_prompt,
             multimodal_refs=combined_refs,
-            max_output_tokens=16384,
+            max_output_tokens=design_max_tokens,
         )
 
+        raw_i18n = dict(parsed.get("i18n")) if isinstance(parsed.get("i18n"), dict) else {}
+        raw_section_titles = (
+            dict(parsed.get("section_titles"))
+            if isinstance(parsed.get("section_titles"), dict)
+            else {}
+        )
+
+        if isinstance(parsed.get("blocks"), list) and parsed.get("blocks"):
+            raw_blocks = list(parsed["blocks"])
+        elif isinstance(parsed.get("outline"), list) and parsed.get("outline"):
+            raw_blocks = await self._materialize_outline_batches(
+                ctx,
+                outline=parsed["outline"],
+                design_system_notes=str(parsed.get("design_system_notes") or ""),
+                slot_specs=slot_specs,
+                ephemeral_guidance=ephemeral_guidance,
+                media_guidance=media_guidance,
+                system_instruction=system_instruction,
+                combined_refs=combined_refs,
+                fallback_blocks=fallback_blocks,
+            )
+        else:
+            raw_blocks = list(fallback_blocks)
+
+        if secondary_locales:
+            await self._translate_layout_secondary_locales(
+                ctx,
+                raw_blocks=raw_blocks,
+                raw_i18n=raw_i18n,
+                raw_section_titles=raw_section_titles,
+                fallback_i18n=fallback_i18n,
+            )
+
         blocks, missing_slots = self._normalize_and_sanitize_blocks(
-            ctx, parsed.get("blocks"), fallback_blocks=fallback_blocks
+            ctx, raw_blocks, fallback_blocks=fallback_blocks
         )
         # Inject missing special_slots deterministically before validation so valid
         # `#slot-<section_id>` links are not flagged as broken_internal_anchor.
@@ -1966,8 +2497,9 @@ class HarnessService:
                     widget_id="harness-repair-layout",
                     system_instruction=system_instruction,
                     prompt=repair_prompt,
-                    max_output_tokens=8192,
+                    max_output_tokens=12288,
                     temperature=0.1,
+                    mechanical=True,
                 )
                 repaired_raw = repaired.get("blocks")
                 if isinstance(repaired_raw, list) and repaired_raw:
@@ -2043,7 +2575,6 @@ class HarnessService:
 
         ctx.planned_blocks = blocks
 
-        raw_section_titles = parsed.get("section_titles") if isinstance(parsed.get("section_titles"), dict) else {}
         for loc_key in ("es", "en"):
             loc_titles = raw_section_titles.get(loc_key)
             if isinstance(loc_titles, dict):
@@ -2052,7 +2583,6 @@ class HarnessService:
                     if str(sec_id).strip() and clean_title:
                         ctx.section_titles_i18n.setdefault(str(sec_id).strip(), {})[loc_key] = clean_title[:200]
 
-        raw_i18n = parsed.get("i18n") if isinstance(parsed.get("i18n"), dict) else {}
         merged_i18n: dict[str, dict[str, str]] = {}
         for loc in ("es", "en"):
             src_dict = raw_i18n.get(loc) if isinstance(raw_i18n.get(loc), dict) else {}
@@ -2389,8 +2919,9 @@ class HarnessService:
                     "You are a precise multilingual catalog translator. Output strict JSON only."
                 ),
                 prompt=prompt,
-                max_output_tokens=4096,
+                max_output_tokens=8192,
                 temperature=0.1,
+                mechanical=True,
             )
         except (ProviderExecutionError, ValueError) as exc:
             await self._emit(
@@ -2408,7 +2939,7 @@ class HarnessService:
             for loc_key in secondary_locales:
                 tr_title = data["section_title"].get(loc_key)
                 if isinstance(tr_title, str) and tr_title.strip():
-                    sec_map[loc_key] = tr_title.strip()[:200]
+                    sec_map.setdefault(loc_key, tr_title.strip()[:200])
 
         if not allowed_fields:
             return
