@@ -148,6 +148,33 @@ logger = logging.getLogger(__name__)
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
 _ADMIN_RUNS_COLLECTION = "_admin_runs"
 _MAX_SITE_VERSION_SNAPSHOTS = 10
+_EMBEDDING_BATCH_MAX_ITEMS = 50
+_EMBEDDING_BATCH_MAX_CHARS = 40_000
+_FIRESTORE_COMMIT_MAX_WRITES = 450
+_FIRESTORE_COMMIT_MAX_BYTES = 6_000_000
+
+
+def _iter_embedding_batches(
+    texts: list[str],
+    *,
+    max_items: int = _EMBEDDING_BATCH_MAX_ITEMS,
+    max_chars: int = _EMBEDDING_BATCH_MAX_CHARS,
+) -> list[list[str]]:
+    """Split texts into batches bounded by item count and total character budget."""
+    batches: list[list[str]] = []
+    current: list[str] = []
+    current_chars = 0
+    for text in texts:
+        text_len = len(text)
+        if current and (len(current) >= max_items or current_chars + text_len > max_chars):
+            batches.append(current)
+            current = []
+            current_chars = 0
+        current.append(text)
+        current_chars += text_len
+    if current:
+        batches.append(current)
+    return batches
 
 
 def _safe_firestore_segment(value: str, fallback: str) -> str:
@@ -618,27 +645,48 @@ class FirestoreRepository:
         return True
 
     async def commit_writes(self, writes: list[dict[str, Any]]) -> bool:
-        """Atomically execute up to 450 Firestore REST v1 writes per :commit batch."""
+        """Atomically execute Firestore REST v1 writes bounded by count and payload size."""
         if not self.is_remote_enabled() or not writes:
             return False
         try:
             base_url, headers = await self._documents_base_url_and_headers()
             commit_url = f"{base_url}:commit"
-            for idx in range(0, len(writes), 450):
-                batch = writes[idx : idx + 450]
+            batch: list[dict[str, Any]] = []
+            batch_bytes = 0
+            batch_start = 0
+
+            async def _flush(chunk: list[dict[str, Any]], start_idx: int) -> None:
                 resp = await self._request(
                     "POST",
                     commit_url,
                     headers=headers,
-                    json_body={"writes": batch},
+                    json_body={"writes": chunk},
                 )
                 if resp.status_code >= 400:
                     self._raise_persistence_error(
                         "commit_writes",
-                        f"batch[{idx}:{idx + len(batch)}]",
+                        f"batch[{start_idx}:{start_idx + len(chunk)}]",
                         status_code=resp.status_code,
                         response_excerpt=self._response_excerpt(resp),
                     )
+
+            for idx, write in enumerate(writes):
+                write_bytes = len(
+                    json.dumps(write, separators=(",", ":")).encode("utf-8")
+                )
+                if batch and (
+                    len(batch) >= _FIRESTORE_COMMIT_MAX_WRITES
+                    or batch_bytes + write_bytes > _FIRESTORE_COMMIT_MAX_BYTES
+                ):
+                    await _flush(batch, batch_start)
+                    batch = []
+                    batch_bytes = 0
+                    batch_start = idx
+                batch.append(write)
+                batch_bytes += write_bytes
+
+            if batch:
+                await _flush(batch, batch_start)
         except DomainError:
             raise
         except httpx.HTTPError as exc:
@@ -1983,20 +2031,28 @@ class SiteService:
     ) -> list[dict[str, Any]]:
         if not chunks_meta:
             return []
-        texts = [str(c["text"]) for c in chunks_meta]
-        emb_resp = await self.gateway.generate_embeddings(
-            EmbeddingRequest(
-                site_id=site_id,
-                plane=InferencePlane.CONTROL_PLANE,
-                connection_id=connection_id,
-                texts=texts,
+        texts = [
+            str(c["text"])
+            if str(c["text"]).strip()
+            else str(c.get("section_title") or c.get("chunk_id") or " ")
+            for c in chunks_meta
+        ]
+        all_vectors: list[list[float]] = []
+        for batch_texts in _iter_embedding_batches(texts):
+            emb_resp = await self.gateway.generate_embeddings(
+                EmbeddingRequest(
+                    site_id=site_id,
+                    plane=InferencePlane.CONTROL_PLANE,
+                    connection_id=connection_id,
+                    texts=batch_texts,
+                )
             )
-        )
+            all_vectors.extend(emb_resp.vectors)
         indexed: list[dict[str, Any]] = []
         writes: list[dict[str, Any]] = []
         now = datetime.now(UTC)
         remote = self.firestore.is_remote_enabled()
-        for meta, vector in zip(chunks_meta, emb_resp.vectors, strict=True):
+        for meta, vector in zip(chunks_meta, all_vectors, strict=True):
             doc = {
                 **meta,
                 "site_id": meta.get("site_id") or site_id,

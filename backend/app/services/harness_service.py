@@ -214,6 +214,7 @@ class _HarnessRunContext:
     # Step 6 artifacts
     rag_indexes: list[RagIndexConfig] = field(default_factory=list)
     rag_chunks: list[dict[str, Any]] = field(default_factory=list)
+    rag_chunks_persisted_remotely: bool = False
     rag_images_by_section: dict[str, list[MultimodalAttachment]] = field(
         default_factory=dict
     )
@@ -1045,9 +1046,15 @@ class HarnessService:
                 },
             }
         elif step_idx == 6:
+            remote_persisted = self.site_service.firestore.is_remote_enabled() and bool(
+                ctx.rag_chunks
+            )
+            ctx.rag_chunks_persisted_remotely = remote_persisted
             cp["step_6"] = {
                 "rag_indexes": [r.model_dump(mode="json") for r in ctx.rag_indexes],
-                "rag_chunks": ctx.rag_chunks,
+                "rag_chunks": [] if remote_persisted else ctx.rag_chunks,
+                "rag_chunks_persisted": remote_persisted,
+                "rag_chunk_count": len(ctx.rag_chunks),
                 "rag_images_by_section": {
                     k: [m.model_dump(mode="json") for m in v]
                     for k, v in ctx.rag_images_by_section.items()
@@ -1128,6 +1135,7 @@ class HarnessService:
                 RagIndexConfig.model_validate(r) for r in (s6.get("rag_indexes") or [])
             ]
             ctx.rag_chunks = list(s6.get("rag_chunks") or [])
+            ctx.rag_chunks_persisted_remotely = bool(s6.get("rag_chunks_persisted", False))
             ctx.rag_images_by_section = {
                 str(k): [MultimodalAttachment.model_validate(m) for m in v]
                 for k, v in (s6.get("rag_images_by_section") or {}).items()
@@ -2996,7 +3004,8 @@ class HarnessService:
             )
 
         # Save RAG chunks & sync source baselines before exposing live SiteSpec
-        self.site_service.registry.rag_chunks[bp.site_id] = list(ctx.rag_chunks)
+        if ctx.rag_chunks or not ctx.rag_chunks_persisted_remotely:
+            self.site_service.registry.rag_chunks[bp.site_id] = list(ctx.rag_chunks)
         fp_map = self.site_service.registry.source_fingerprints.setdefault(bp.site_id, {})
         for sid, res_dict in ctx.extracted_sources.items():
             sha = str(res_dict.get("content_sha256") or "")

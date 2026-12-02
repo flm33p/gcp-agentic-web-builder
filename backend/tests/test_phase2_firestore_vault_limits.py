@@ -638,3 +638,144 @@ def test_public_read_cache_control_headers_and_astro_index() -> None:
     )
     assert "public, max-age=30, s-maxage=60, stale-while-revalidate=30" in astro_src
     assert "no-store, no-cache, must-revalidate" in astro_src
+
+
+@pytest.mark.asyncio
+async def test_index_site_rag_chunks_batches_by_item_count_and_char_budget() -> None:
+    """Verify _index_site_rag_chunks splits >100 items, respects char budget, and handles oversized single chunks."""
+    settings = Settings(
+        gcp_project_id="batch-proj",
+        firestore_emulator_host=None,
+        gemini_api_key="batch-key",
+        creation_default_model="gemini-4-hydrogen",
+        rag_default_model="gemini-4-hydrogen",
+    )
+    gw = DualInferenceGateway(settings)
+    recorded_batches: list[list[str]] = []
+
+    async def _fake_embed_texts(
+        req: EmbeddingRequest,
+    ) -> tuple[GenerativeProvider, str, list[list[float]]]:
+        recorded_batches.append(list(req.texts))
+        return (
+            GenerativeProvider.GEMINI_AI_STUDIO,
+            "gemini-embedding-001",
+            [[float(len(t)), 1.0] for t in req.texts],
+        )
+
+    gw.generative_gateway.embed_texts = _fake_embed_texts  # type: ignore[method-assign]
+    site_service = SiteService(
+        settings=settings,
+        registry=InMemorySiteRegistry(),
+        gateway=gw,
+        telegram=TelegramNotifier(settings),
+        firestore=FirestoreRepository(settings),
+    )
+
+    # 1) 174 chunks -> batches <= 50 items (and <= 100), >= 4 calls, preserves order
+    chunks_174 = [
+        {
+            "chunk_id": f"c-{idx}",
+            "section_title": f"Section {idx}",
+            "text": f"Chunk body {idx}",
+            "content_sha256": f"sha-{idx}",
+        }
+        for idx in range(174)
+    ]
+    indexed_174 = await site_service._index_site_rag_chunks(
+        "large-rag-site",
+        chunks_174,
+        section_id="sec-rag",
+        rag_index_id="rag_docs",
+    )
+    assert len(indexed_174) == 174
+    assert len(recorded_batches) >= 4
+    assert all(1 <= len(b) <= 50 for b in recorded_batches)
+    assert [d["chunk_id"] for d in indexed_174] == [f"c-{idx}" for idx in range(174)]
+    assert [d["text"] for d in indexed_174] == [f"Chunk body {idx}" for idx in range(174)]
+    assert all(d["embedding"] == [float(len(d["text"])), 1.0] for d in indexed_174)
+
+    # 2) 30 chunks of 2,500 chars each (75,000 chars total <= 50 items) -> splits by char budget
+    recorded_batches.clear()
+    chunks_char_budget = [
+        {
+            "chunk_id": f"cb-{idx}",
+            "section_title": f"Long {idx}",
+            "text": f"{idx:02d}-" + ("x" * 2497),
+            "content_sha256": f"cb-sha-{idx}",
+        }
+        for idx in range(30)
+    ]
+    indexed_cb = await site_service._index_site_rag_chunks(
+        "char-budget-site",
+        chunks_char_budget,
+        section_id="sec-rag",
+        rag_index_id="rag_docs",
+    )
+    assert len(indexed_cb) == 30
+    assert len(recorded_batches) >= 2
+    assert all(sum(len(t) for t in b) <= 40_000 for b in recorded_batches)
+
+    # 3) Single chunk exceeding 40,000 chars (60,000 chars) -> commits in 1 batch without looping
+    recorded_batches.clear()
+    oversized = [
+        {
+            "chunk_id": "huge-0",
+            "section_title": "Huge",
+            "text": "y" * 60_000,
+            "content_sha256": "huge-sha",
+        }
+    ]
+    indexed_huge = await site_service._index_site_rag_chunks(
+        "huge-chunk-site",
+        oversized,
+        section_id="sec-rag",
+        rag_index_id="rag_docs",
+    )
+    assert len(indexed_huge) == 1
+    assert len(recorded_batches) == 1
+    assert len(recorded_batches[0]) == 1
+
+
+@pytest.mark.asyncio
+async def test_firestore_commit_writes_respects_byte_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify FirestoreRepository.commit_writes splits batches by serialized JSON byte cap."""
+    import app.services.site_service as site_service_mod
+
+    monkeypatch.setattr(site_service_mod, "_FIRESTORE_COMMIT_MAX_BYTES", 2000)
+
+    commit_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/documents:commit"):
+            commit_bodies.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json={"writeResults": []})
+        return httpx.Response(200, json={})
+
+    settings = Settings(
+        gcp_project_id="commit-proj",
+        firestore_emulator_host="127.0.0.1:8080",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as fs_client:
+        repo = FirestoreRepository(settings, http_client=fs_client)
+        writes = [
+            repo.build_update_write(f"sites/s/rag_chunks/c{i}", {"text": "a" * 600})
+            for i in range(6)
+        ]
+        # Add one single write larger than the 2000-byte cap
+        writes.append(
+            repo.build_update_write("sites/s/rag_chunks/oversized", {"text": "b" * 2400})
+        )
+        ok = await repo.commit_writes(writes)
+        assert ok is True
+
+    assert len(commit_bodies) >= 3
+    committed_writes = [w for body in commit_bodies for w in body["writes"]]
+    assert len(committed_writes) == 7
+    for body in commit_bodies:
+        if len(body["writes"]) > 1:
+            raw_size = len(json.dumps(body["writes"], separators=(",", ":")).encode("utf-8"))
+            assert raw_size <= 2000
+    assert commit_bodies[-1]["writes"][0]["update"]["name"].endswith("/oversized")

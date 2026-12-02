@@ -858,3 +858,139 @@ async def test_harness_hydrates_vault_before_resolving_connections(
 
     assert hydrated_calls == ["hydrated"]
 
+
+@pytest.mark.asyncio
+async def test_harness_step_6_large_rag_batches_and_omits_vectors_from_remote_checkpoint() -> None:
+    """Verify >100 RAG chunks batch safely, omit vectors from remote step-6 checkpoint, and keep step-7 resume safe."""
+    import httpx
+
+    from app.schemas.api import HarnessExecuteRequest
+    from app.schemas.inference import EmbeddingRequest
+    from app.services.harness_service import _HarnessRunContext
+
+    commit_paths: list[str] = []
+    saved_docs: dict[str, dict[str, Any]] = {}
+
+    def fs_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/documents:commit"):
+            body = json.loads(request.content.decode("utf-8"))
+            for w in body.get("writes", []):
+                upd = w.get("update")
+                if isinstance(upd, dict) and upd.get("name"):
+                    commit_paths.append(str(upd["name"]))
+            return httpx.Response(200, json={"writeResults": []})
+        if request.method == "PATCH":
+            saved_docs[str(request.url.path)] = json.loads(request.content.decode("utf-8"))
+            return httpx.Response(200, json={"fields": {}})
+        if request.method == "GET":
+            return httpx.Response(404, json={"error": "not found"})
+        return httpx.Response(200, json={})
+
+    settings = Settings(
+        app_env="test",
+        gcp_project_id="remote-harness-proj",
+        firestore_emulator_host="127.0.0.1:8080",
+        gemini_api_key="test-gemini-key",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        rag_default_model="gemini-4-hydrogen",
+        creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        creation_default_model="gemini-4-hydrogen",
+    )
+    app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
+
+    embedding_batch_sizes: list[int] = []
+
+    async def _fake_embed_texts(
+        req: EmbeddingRequest,
+    ) -> tuple[GenerativeProvider, str, list[list[float]]]:
+        embedding_batch_sizes.append(len(req.texts))
+        return (
+            GenerativeProvider.GEMINI_AI_STUDIO,
+            "gemini-embedding-001",
+            [[0.1, 0.2, 0.3] for _ in req.texts],
+        )
+
+    app.state.dual_gateway.generative_gateway.embed_texts = _fake_embed_texts  # type: ignore[method-assign]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fs_handler)) as fs_client:
+        app.state.firestore_repository._http_client = fs_client
+        harness = app.state.harness_service
+
+        # Build a markdown source with 174 distinct headings -> 174 chunks in step 6
+        large_markdown = "\n\n".join(
+            f"## Release Entry {idx}\nDetails for item {idx} in knowledge base."
+            for idx in range(174)
+        )
+        bp = _sample_v3_blueprint(
+            site_id="large-rag-harness",
+            blueprint_id="bp-large-rag-harness",
+        ).model_copy(
+            update={
+                "special_sections": [
+                    SpecialSectionSpec(
+                        section_id="sec-rag-large",
+                        kind=SpecialSectionKind.RAG,
+                        title="Knowledge Base",
+                        instructions="Answer using the knowledge base.",
+                        reference_sources=[
+                            ContextSource(
+                                source_id="kb-doc",
+                                source_type=SourceType.RAW_TEXT,
+                                uri_or_ref="inline://release-notes",
+                                title="Release Notes",
+                                metadata={"content": large_markdown},
+                            )
+                        ],
+                        rag_config=RagSectionConfig(
+                            rag_index_id="rag_kb",
+                            guardrail_system1_enabled=False,
+                        ),
+                    )
+                ]
+            }
+        )
+
+        events: list[dict[str, Any]] = []
+        async for chunk in harness.execute_stream(HarnessExecuteRequest(blueprint=bp)):
+            for line in chunk.splitlines():
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+
+        kinds = [e["kind"] for e in events]
+        assert HarnessEventKind.ERROR.value not in kinds
+        assert HarnessEventKind.RUN_COMPLETED.value in kinds
+        assert len(embedding_batch_sizes) >= 4
+        assert sum(embedding_batch_sizes) == 174
+        assert all(1 <= size <= 50 for size in embedding_batch_sizes)
+        assert any("/rag_chunks/" in path for path in commit_paths)
+
+        runs = await app.state.site_service.list_run_records(site_id=bp.site_id)
+        assert runs.runs
+        run_rec = runs.runs[0]
+        assert run_rec.status == HarnessRunStatus.COMPLETED
+        s6 = run_rec.checkpoint_state["step_6"]
+        assert s6["rag_chunks"] == []
+        assert s6["rag_chunks_persisted"] is True
+        assert s6["rag_chunk_count"] == 174
+
+        # Simulate step-7 resume from persisted checkpoint when registry already has chunks
+        existing_sentinel = [{"chunk_id": "existing-1", "text": "preserved"}]
+        app.state.site_service.registry.rag_chunks[bp.site_id] = list(existing_sentinel)
+        resumed_ctx = _HarnessRunContext(
+            run=run_rec,
+            blueprint=bp,
+            request=HarnessExecuteRequest(blueprint=bp),
+            started_mono=0.0,
+            queue=__import__("asyncio").Queue(),
+            special_sections=list(bp.special_sections),
+        )
+        harness._resolve_connections(resumed_ctx)
+        harness._hydrate_context_from_checkpoint(resumed_ctx, run_rec.checkpoint_state)
+        assert resumed_ctx.rag_chunks == []
+        assert resumed_ctx.rag_chunks_persisted_remotely is True
+        await harness._step_7_publish_and_version(resumed_ctx)
+        assert app.state.site_service.registry.rag_chunks[bp.site_id] == existing_sentinel
+
+
