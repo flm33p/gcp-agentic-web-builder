@@ -251,7 +251,8 @@ function renderStaticLocaleHtml(
           }
           if (blk.kind === "sandbox_iframe" && blk.sandbox_iframe?.enabled) {
             const srcDoc = escapeHtml(buildSandboxSrcDoc(blk.sandbox_iframe, spec.design_tokens));
-            return `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDoc}" style="width:100%;min-height:180px;border:0;border-radius:var(--awb-radius);"></iframe>`;
+            const hPx = Math.max(160, Math.min(900, blk.sandbox_iframe.height_px ?? 320));
+            return `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDoc}" style="width:100%;height:${hPx}px;border:0;border-radius:var(--awb-radius);"></iframe>`;
           }
           if (blk.kind === "special_slot" && blk.component) {
             const c = blk.component;
@@ -316,7 +317,7 @@ export function generateStaticSiteFiles(
     {
       path: "styles/awb-free-blocks.css",
       content:
-        ".awb-hero{background:var(--awb-surface);border:1px solid var(--awb-border);border-radius:var(--awb-radius);padding:2rem 1.75rem;}.awb-title{font-family:var(--awb-font-heading),system-ui,sans-serif;font-weight:700;color:var(--awb-text);}.awb-subtitle{color:var(--awb-muted);}.awb-grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));}.awb-card{background:var(--awb-surface);border:1px solid var(--awb-border);border-radius:var(--awb-radius);padding:1.25rem;}\n",
+        ".awb-hero{background:var(--awb-surface);border:1px solid var(--awb-border);border-radius:var(--awb-radius);padding:2.5rem 1.75rem;}.awb-eyebrow{display:inline-flex;padding:.25rem .75rem;font-size:.75rem;font-weight:700;text-transform:uppercase;border:1px solid var(--awb-border);border-radius:999px;}.awb-title{font-family:var(--awb-font-heading),system-ui,sans-serif;font-weight:800;color:var(--awb-text);}.awb-subtitle{color:var(--awb-muted);}.awb-actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.5rem;}.awb-grid,.awb-grid-2,.awb-grid-3,.awb-prompt-grid,.awb-bento,.awb-bento-1-2{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));}.awb-card,.awb-prompt-card,.awb-window,.awb-showcase-stage{background:var(--awb-surface);border:1px solid var(--awb-border);border-radius:var(--awb-radius);padding:1.25rem;}\n",
     },
     {
       path: "data/site-spec.json",

@@ -1091,6 +1091,105 @@
         "title": "ComparisonWinner",
         "type": "string"
       },
+      "CompileEvaluatorRubricRequest": {
+        "additionalProperties": false,
+        "description": "Request to compile an Evaluator rubric into editable criteria and input schema.",
+        "properties": {
+          "creation_connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creation Connection Id"
+          },
+          "decisions_prompt": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Decisions Prompt",
+            "type": "string"
+          },
+          "enable_url_fetch": {
+            "default": false,
+            "title": "Enable Url Fetch",
+            "type": "boolean"
+          },
+          "enable_web_search": {
+            "default": false,
+            "title": "Enable Web Search",
+            "type": "boolean"
+          },
+          "instructions": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "reference_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ContextSource"
+            },
+            "title": "Reference Sources",
+            "type": "array"
+          },
+          "rubric_markdown": {
+            "default": "",
+            "maxLength": 16000,
+            "title": "Rubric Markdown",
+            "type": "string"
+          },
+          "section_title": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Section Title",
+            "type": "string"
+          },
+          "supports_comparison": {
+            "default": false,
+            "title": "Supports Comparison",
+            "type": "boolean"
+          }
+        },
+        "title": "CompileEvaluatorRubricRequest",
+        "type": "object"
+      },
+      "CompileEvaluatorRubricResponse": {
+        "additionalProperties": false,
+        "description": "Compiled weighted criteria and adaptive input schema for Admin preview/editing.",
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluatorCriterionSpec"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "evaluator_input_schema": {
+            "$ref": "#/components/schemas/EvaluatorInputSchema"
+          },
+          "summary_en": {
+            "default": "",
+            "maxLength": 600,
+            "title": "Summary En",
+            "type": "string"
+          },
+          "summary_es": {
+            "default": "",
+            "maxLength": 600,
+            "title": "Summary Es",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluator_input_schema"
+        ],
+        "title": "CompileEvaluatorRubricResponse",
+        "type": "object"
+      },
       "ComponentSpec": {
         "additionalProperties": false,
         "description": "Validated React island or static Astro component specification.",
@@ -1627,6 +1726,16 @@
         "title": "DecisionAnswerResult",
         "type": "object"
       },
+      "DecisionCriterionRole": {
+        "description": "Semantic presentation role for each System 1 decision criterion.",
+        "enum": [
+          "component",
+          "alert",
+          "verdict"
+        ],
+        "title": "DecisionCriterionRole",
+        "type": "string"
+      },
       "DecisionEvaluationRequest": {
         "additionalProperties": false,
         "description": "Input payload for System 1 parallel decision evaluation.",
@@ -1895,6 +2004,11 @@
             ],
             "description": "Map of option_id -> rubric description (2..255 items) when type='choice'.",
             "title": "Choice Criteria"
+          },
+          "criterion_role": {
+            "$ref": "#/components/schemas/DecisionCriterionRole",
+            "default": "component",
+            "description": "Presentation role: component (scored), alert (warning flag), or verdict (overall tier)."
           },
           "instructions": {
             "maxLength": 4000,
@@ -2924,6 +3038,12 @@
             "title": "Pass Images At Runtime",
             "type": "boolean"
           },
+          "rubric_markdown": {
+            "default": "",
+            "maxLength": 16000,
+            "title": "Rubric Markdown",
+            "type": "string"
+          },
           "sample_input_en": {
             "default": "",
             "maxLength": 1000,
@@ -2946,6 +3066,9 @@
             "default": false,
             "title": "Supports Comparison",
             "type": "boolean"
+          },
+          "web_context_config": {
+            "$ref": "#/components/schemas/WebContextSubmodulesConfig"
           }
         },
         "title": "EvaluatorSectionConfig",
@@ -4182,6 +4305,9 @@
             "description": "Toggle between Vertex AI (true) and Google AI Studio Free Tier (false).",
             "title": "Use Vertex Ai",
             "type": "boolean"
+          },
+          "web_context_config": {
+            "$ref": "#/components/schemas/WebContextSubmodulesConfig"
           },
           "widget_id": {
             "maxLength": 128,
@@ -5611,6 +5737,9 @@
             "maxLength": 4000,
             "title": "Task Guardrail Instructions",
             "type": "string"
+          },
+          "web_context_config": {
+            "$ref": "#/components/schemas/WebContextSubmodulesConfig"
           }
         },
         "title": "RagSectionConfig",
@@ -5753,6 +5882,44 @@
         "title": "RestoreVersionResponse",
         "type": "object"
       },
+      "RetrievedWebSource": {
+        "additionalProperties": false,
+        "description": "Verified public web source fetched or grounded during a visitor action.",
+        "properties": {
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/WebSourceMode"
+          },
+          "snippet": {
+            "default": "",
+            "maxLength": 800,
+            "title": "Snippet",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "mode"
+        ],
+        "title": "RetrievedWebSource",
+        "type": "object"
+      },
       "SandboxIframeConfig": {
         "additionalProperties": false,
         "description": "Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.",
@@ -5761,6 +5928,18 @@
             "default": false,
             "title": "Enabled",
             "type": "boolean"
+          },
+          "frameless": {
+            "default": false,
+            "title": "Frameless",
+            "type": "boolean"
+          },
+          "height_px": {
+            "default": 320,
+            "maximum": 900.0,
+            "minimum": 160.0,
+            "title": "Height Px",
+            "type": "integer"
           },
           "html_content": {
             "default": "",
@@ -5773,6 +5952,30 @@
             },
             "title": "Sandbox Attributes",
             "type": "array"
+          },
+          "title_en": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title En"
+          },
+          "title_es": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Es"
           }
         },
         "title": "SandboxIframeConfig",
@@ -7078,7 +7281,8 @@
           "obsidian",
           "editorial",
           "swiss",
-          "nordic"
+          "nordic",
+          "showcase"
         ],
         "title": "StyleTheme",
         "type": "string"
@@ -7794,6 +7998,18 @@
             ],
             "title": "Comparison Decision Answers"
           },
+          "comparison_extracted_summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison Extracted Summary"
+          },
           "comparison_global_score": {
             "anyOf": [
               {
@@ -7803,6 +8019,13 @@
                 "type": "null"
               }
             ]
+          },
+          "comparison_retrieved_sources": {
+            "items": {
+              "$ref": "#/components/schemas/RetrievedWebSource"
+            },
+            "title": "Comparison Retrieved Sources",
+            "type": "array"
           },
           "comparison_winner": {
             "anyOf": [
@@ -7830,6 +8053,18 @@
           },
           "engine_used": {
             "$ref": "#/components/schemas/InferenceEngineType"
+          },
+          "extracted_summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted Summary"
           },
           "generated_text": {
             "anyOf": [
@@ -7913,9 +8148,21 @@
             ],
             "title": "Records"
           },
+          "retrieved_sources": {
+            "items": {
+              "$ref": "#/components/schemas/RetrievedWebSource"
+            },
+            "title": "Retrieved Sources",
+            "type": "array"
+          },
           "site_id": {
             "title": "Site Id",
             "type": "string"
+          },
+          "web_enrichment_used": {
+            "default": false,
+            "title": "Web Enrichment Used",
+            "type": "boolean"
           },
           "widget_id": {
             "title": "Widget Id",
@@ -7932,6 +8179,53 @@
         ],
         "title": "VisitorAIActionResponse",
         "type": "object"
+      },
+      "WebContextSubmodulesConfig": {
+        "additionalProperties": false,
+        "description": "Shared optional live web enrichment submodules for Evaluator and RAG sections.",
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 25,
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "cache_ttl_seconds": {
+            "default": 900,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Cache Ttl Seconds",
+            "type": "integer"
+          },
+          "completeness_check_enabled": {
+            "default": true,
+            "title": "Completeness Check Enabled",
+            "type": "boolean"
+          },
+          "enable_url_fetch": {
+            "default": false,
+            "title": "Enable Url Fetch",
+            "type": "boolean"
+          },
+          "enable_web_search": {
+            "default": false,
+            "title": "Enable Web Search",
+            "type": "boolean"
+          }
+        },
+        "title": "WebContextSubmodulesConfig",
+        "type": "object"
+      },
+      "WebSourceMode": {
+        "description": "Retrieval mode for shared live web context submodules.",
+        "enum": [
+          "url_fetch",
+          "web_search"
+        ],
+        "title": "WebSourceMode",
+        "type": "string"
       },
       "WidgetBlueprint": {
         "additionalProperties": false,
@@ -8205,6 +8499,53 @@
           }
         ],
         "summary": "Probe AI Endpoint, Discover Models & Supported Efforts",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/evaluators/compile-rubric": {
+      "post": {
+        "description": "Use Creation AI + SYSTEM1_RUBRIC skill to compile an evaluation rubric into editable cards.",
+        "operationId": "compile_evaluator_rubric_api_v1_admin_evaluators_compile_rubric_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompileEvaluatorRubricRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompileEvaluatorRubricResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Compile Evaluator Rubric into Editable Weighted Criteria & Input Schema",
         "tags": [
           "Control Plane (Admin)"
         ]

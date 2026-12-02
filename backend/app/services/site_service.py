@@ -203,6 +203,7 @@ _THEME_PALETTES: dict[StyleTheme, tuple[str, str, str, str]] = {
     StyleTheme.EDITORIAL: ("#9F1239", "#D97706", "#FAF7F2", "#FFFFFF"),
     StyleTheme.SWISS: ("#DC2626", "#111827", "#F5F5F4", "#FFFFFF"),
     StyleTheme.NORDIC: ("#0284C7", "#14B8A6", "#F1F5F9", "#FFFFFF"),
+    StyleTheme.SHOWCASE: ("#111111", "#2563EB", "#FFFFFF", "#F5F5F5"),
 }
 
 

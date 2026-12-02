@@ -152,6 +152,24 @@ THEME_PRESETS: dict[StyleTheme, DesignTokens] = {
         border_radius_px=14,
         color_scheme=ColorSchemeMode.LIGHT,
     ),
+    StyleTheme.SHOWCASE: DesignTokens(
+        theme=StyleTheme.SHOWCASE,
+        style_id="showcase",
+        style_name="Editorial Showcase",
+        primary_color="#111111",
+        accent_color="#2563EB",
+        background_color="#FFFFFF",
+        surface_color="#F5F5F5",
+        text_color="#111111",
+        muted_color="#52525B",
+        active_bg_color="#111111",
+        active_text_color="#FFFFFF",
+        border_color="rgba(17, 17, 17, 0.10)",
+        font_heading="Plus Jakarta Sans",
+        font_body="Inter",
+        border_radius_px=20,
+        color_scheme=ColorSchemeMode.LIGHT,
+    ),
 }
 
 _CSS_VAR_RE = re.compile(r"(--[a-zA-Z0-9_-]{2,64})\s*:\s*([^;\n}]+)")

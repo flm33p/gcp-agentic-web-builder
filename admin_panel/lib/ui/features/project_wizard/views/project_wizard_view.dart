@@ -7,6 +7,7 @@ import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_file_picker.dart';
 import '../../../core/widgets/admin_widgets.dart';
 import '../../../core/widgets/catalog_editor_panel.dart';
+import '../../../core/widgets/evaluator_rubric_editor.dart';
 import '../../../core/widgets/site_content_editor_dialog.dart';
 import '../../../core/widgets/theme_preview_card.dart';
 import '../view_models/project_wizard_view_model.dart';
@@ -1018,19 +1019,16 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        TextFormField(
-          initialValue: cfg.decisionsPrompt,
-          minLines: 2,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            labelText:
-                'Decisiones a realizar (genera scores individuales + Score Global)',
-          ),
-          onChanged: (String v) => vm.updateSpecialSection(
-            sec.copyWith(
-                evaluatorConfig: cfg.copyWith(decisionsPrompt: v)),
-          ),
+        EvaluatorRubricEditor(
+          sectionId: sec.sectionId,
+          config: cfg,
+          isCompiling: vm.isCompilingRubricFor(sec.sectionId),
+          onConfigChanged: (EvaluatorSectionConfig nextCfg) =>
+              vm.updateSpecialSection(sec.copyWith(evaluatorConfig: nextCfg)),
+          onCompileRubric: () =>
+              vm.compileEvaluatorRubricForSection(sec.sectionId),
         ),
+        const SizedBox(height: 6),
         Material(
           type: MaterialType.transparency,
           child: SwitchListTile.adaptive(
@@ -1063,6 +1061,16 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             title: const Text(
               'Comparador A vs B (evaluación dual con ganador y GlobalDecisionScore)',
               style: TextStyle(fontSize: 12),
+            ),
+          ),
+        ),
+        LiveWebSubmodulesExpansion(
+          sectionId: sec.sectionId,
+          config: cfg.webContextConfig,
+          onChanged: (WebContextSubmodulesConfig nextWeb) =>
+              vm.updateSpecialSection(
+            sec.copyWith(
+              evaluatorConfig: cfg.copyWith(webContextConfig: nextWeb),
             ),
           ),
         ),
@@ -1179,6 +1187,16 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               ),
             ),
           ],
+        ),
+        LiveWebSubmodulesExpansion(
+          sectionId: sec.sectionId,
+          config: cfg.webContextConfig,
+          onChanged: (WebContextSubmodulesConfig nextWeb) =>
+              vm.updateSpecialSection(
+            sec.copyWith(
+              ragConfig: cfg.copyWith(webContextConfig: nextWeb),
+            ),
+          ),
         ),
       ],
     );

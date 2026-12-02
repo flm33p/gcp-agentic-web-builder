@@ -123,6 +123,21 @@
   --awb-radius: 14px;
 }
 
+[data-awb-theme="showcase"] {
+  --awb-primary: #111111;
+  --awb-accent: #2563eb;
+  --awb-bg: #ffffff;
+  --awb-surface: #f5f5f5;
+  --awb-text: #111111;
+  --awb-muted: #52525b;
+  --awb-border: rgba(17, 17, 17, 0.1);
+  --awb-active-bg: #111111;
+  --awb-active-text: #ffffff;
+  --awb-font-heading: "Plus Jakarta Sans", system-ui, sans-serif;
+  --awb-font-body: "Inter", system-ui, sans-serif;
+  --awb-radius: 20px;
+}
+
 body {
   background-color: var(--awb-bg);
   color: var(--awb-text);
@@ -178,7 +193,17 @@ body {
   font-size: 0.85em;
 }
 
-[data-awb-theme="brutalist"] .awb-surface-card {
+[data-awb-theme="brutalist"] .awb-surface-card,
+[data-awb-theme="brutalist"] .awb-card,
+[data-awb-theme="brutalist"] .awb-hero {
   border-width: 2px;
+  border-color: var(--awb-border);
   box-shadow: 4px 4px 0px var(--awb-border);
+  border-radius: 0px;
+}
+
+[data-awb-theme="brutalist"] .awb-badge,
+[data-awb-theme="brutalist"] .awb-tag,
+[data-awb-theme="brutalist"] .awb-badge-accent {
+  border-radius: 0px;
 }

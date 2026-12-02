@@ -40,25 +40,26 @@ class SkillDefinition:
 _MODERN_UI_WEB_SKILL = SkillDefinition(
     skill_id=HarnessSkillId.MODERN_UI_WEB,
     title="Modern UI Web Hybrid Composition",
-    version="3.0.0",
-    description="Composes rich visual semantic HTML5/CSS hybrid sections with CSS Custom Properties, inline SVG illustrations, WCAG AA contrast, and declarative [data-awb-slot] mount points.",
+    version="3.1.0",
+    description="Composes editorial-grade semantic HTML5/CSS sections with Mobbin-style layouts, CSS Custom Properties, inline SVG diagrams, WCAG AA contrast, and declarative [data-awb-slot] mount points.",
     instructions=(
         "Skill: modern-ui-web\n"
-        "- Craft visually striking, editorial-grade semantic HTML5 sections (<section>, <header>, <article>, <aside>, <figure>) using the rich `.awb-*` component library: "
-        "`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, `.awb-subtitle`, `.awb-actions`, `.awb-bento`, `.awb-bento-wide`, `.awb-bento-tall`, "
-        "`.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, `.awb-card`, `.awb-glass`, `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, "
-        "`.awb-timeline`, `.awb-timeline-item`, `.awb-cta`, `.awb-cta-secondary`, `.awb-badge`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`.\n"
+        "- Craft editorial-grade semantic HTML5 sections (<section>, <header>, <article>, <aside>, <figure>, <details>/<summary>) using the `.awb-*` component library:\n"
+        "  * Hero & CTAs: `.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, `.awb-subtitle`, `.awb-actions`, `.awb-cta`, `.awb-cta-secondary`, `.awb-badge`, `.awb-step-badge`\n"
+        "  * Showcases & Windows: `.awb-showcase-stage`, `.awb-window`, `.awb-window-bar`, `.awb-window-dots`, `.awb-media-frame`, `.awb-doc-card`\n"
+        "  * Editorial Grids & Bento: `.awb-bento`, `.awb-bento-1-2`, `.awb-bento-wide`, `.awb-bento-tall`, `.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, `.awb-card`, `.awb-glass`, `.awb-logo-grid`\n"
+        "  * Metrics, Prompts, FAQ, Quotes: `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, `.awb-timeline`, `.awb-timeline-item`, `.awb-prompt-grid`, `.awb-prompt-card`, `.awb-copy-btn` (with `data-awb-copy=\"...\"`), `.awb-faq`, `.awb-quote`, `.awb-fade-up`\n"
+        "- Narrative Rhythm: build 6-8 cohesive blocks alternating centered editorial headings, wide showcases, asymmetric bento 1+2 with inline `<svg>` node/architecture diagrams, `special_slot` mounts, interactive `sandbox_iframe` (prefer `frameless: true` when seamless), copyable prompt cards, and `<details>` FAQ.\n"
         "- Always use mandatory CSS Custom Properties: "
         "var(--awb-primary), var(--awb-accent), var(--awb-bg), var(--awb-surface), var(--awb-text), var(--awb-muted), var(--awb-border), var(--awb-active-bg), var(--awb-active-text), var(--awb-radius), var(--awb-font-heading), var(--awb-font-body).\n"
-        "- Write rich `scoped_css` per block with subtle gradients (`color-mix(in srgb, var(--awb-primary) ...)`), layered shadows, hover micro-interactions, responsive grid layouts, and subtle `@keyframes` motion.\n"
-        "- Include crisp inline `<svg>` icons, geometric accents, or schematic illustrations where they elevate visual hierarchy.\n"
+        "- Write rich `scoped_css` per block with subtle hairline borders, layered depth, hover micro-interactions, responsive layouts, and `@keyframes` motion.\n"
         "- Maintain WCAG AA contrast (>= 4.5:1) between text and surface/background, and between active button text and active background.\n"
         "- Mount each interactive widget in its exact declarative slot container: <div data-awb-slot=\"SLOT_ID\"></div> (or `special_slot` block). Never duplicate or omit required slot IDs.\n"
-        "- Do NOT emit a redundant top header repeating the site title outside the hero block.\n"
-        "- Reference uploaded web media and documents (images, videos, PDFs like a CV) ONLY via `/api/sites/{site_id}/media/{asset_id}` or verified public URLs from the web media manifest (`<img>`, `<video controls><source ...>`, or `<a class=\"awb-cta\" href=\"/api/sites/{site_id}/media/{asset_id}\" download>`). Never invent URLs or emit raw storage.googleapis.com / gs:// links.\n"
-        "- Ephemeral reference images (marked as visual inspiration only) MUST NEVER be referenced in `<img>` tags or URLs — use them strictly as aesthetic/layout guidance.\n"
-        "- STRICT FORBIDDEN ELEMENTS in free_html: Never include <script>, <iframe>, <object>, <embed>, <base>, <meta http-equiv>, javascript: URLs, or inline on* event handlers (onclick, onload, onerror). Use `sandbox_iframe` blocks only when interactive JS adds genuine visual/functional value.\n"
-        "- ZERO INTERNAL TECHNICAL NOISE: Never expose internal badges, engine names, token counts, latency, model IDs, or labels such as '0 Tokens', 'zero_tokens_badge', 'Sandbox iframe', or 'Plano de Datos Aislado'."
+        "- Do NOT emit a redundant top navbar repeating the site title outside the hero block.\n"
+        "- Reference uploaded web media and documents ONLY via `/api/sites/{site_id}/media/{asset_id}` or verified public URLs from the web media manifest. Never invent URLs or emit raw storage.googleapis.com / gs:// links.\n"
+        "- Ephemeral reference images (marked as visual inspiration only) MUST NEVER be referenced in `<img>` tags or URLs.\n"
+        "- STRICT FORBIDDEN ELEMENTS in free_html: Never include <script>, <iframe>, <object>, <embed>, <base>, <meta http-equiv>, javascript: URLs, or inline on* event handlers. Use `sandbox_iframe` blocks only when interactive JS adds genuine visual/functional value.\n"
+        "- ZERO INTERNAL TECHNICAL NOISE: Never expose raw theme IDs (`BRUTALIST`, `BENTO`, `MINIMAL`, `SHOWCASE`, `OBSIDIAN`, `TERMINAL`, `SWISS`, `NORDIC`, `EDITORIAL`) as badges/tags, nor internal engine names, token counts, model IDs, or labels such as '0 Tokens', 'zero_tokens_badge', 'Sandbox iframe', or 'Plano de Datos Aislado'."
     ),
     output_contract=(
         'JSON object: {"html_template_es": "<section ...><div data-awb-slot=\\"...\\"></div></section>", '
@@ -69,18 +70,23 @@ _MODERN_UI_WEB_SKILL = SkillDefinition(
 _SYSTEM1_RUBRIC_SKILL = SkillDefinition(
     skill_id=HarnessSkillId.SYSTEM1_RUBRIC,
     title="System 1 Rubric & Adaptive Evaluator Schema",
-    version="3.0.0",
-    description="Designs domain-specific input fields, optional A/B comparison mode, and calibrated noul/choice/score criteria with human-localized titles.",
+    version="3.1.0",
+    description="Designs semantic criteria (component, alert, verdict), adaptive visitor inputs, optional A/B comparison mode, and calibrated noul/choice/score rubrics.",
     instructions=(
         "Skill: system1-rubric\n"
-        "- Analyze the section purpose and global/reference sources to design BOTH:\n"
-        "  1. `evaluator_input_schema`: adaptive visitor input fields tailored to the domain (field_type in ['text', 'textarea', 'number', 'select', 'boolean']) with bilingual labels, placeholders, units, optional min/max or select options, realistic ES/EN example inputs, bilingual submit button labels, and `supports_comparison` (true when comparing Option A vs Option B makes sense for the domain).\n"
+        "- Analyze the rubric, section purpose, and reference docs to design BOTH:\n"
+        "  1. `evaluator_input_schema`: adaptive visitor input fields tailored to the domain (field_type in ['text', 'textarea', 'number', 'select', 'boolean']) with bilingual labels, placeholders, units, optional min/max or select options, realistic ES/EN example inputs, bilingual submit button labels, and `supports_comparison`.\n"
+        "     * IMPORTANT: When live web URL fetch or web search enrichment is enabled, design a clean UNIFIED input schema: a primary textarea/text field (`item_or_url`) accepting a URL, product/model name, or pasted specs, plus at most 2 compact context fields (e.g. `price_eur` number and `usage_profile` select) rather than forcing 8+ separate spec fields.\n"
         "  2. `decision_questions`: calibrated System 1 criteria using 'noul' (boolean check), 'choice' (2..6 mutually exclusive options in choice_criteria), and 'score' (2..5 ordered rubric levels in score_criteria).\n"
-        "- Every question MUST include clean, human-readable localized titles (`title_es` and `title_en`) so the frontend never exposes internal snake_case question IDs.\n"
+        "     * Assign `criterion_role` to EVERY question:\n"
+        "       - `'component'` for individual scored dimensions (e.g. Procesador, GPU, RAM y Almacenamiento, Pantalla, Batería, Extras) with `type='score'` (e.g. `['Low: ...', 'Mid: ...', 'High: ...']`) and positive numeric `weight`.\n"
+        "       - `'alert'` for red-flag / hidden-cost checks (e.g. Sin cargador, Sin SO / FreeDOS, 8 GB RAM soldados, Pantalla TN) with `type='noul'` (`noul_true_description` = alert triggered/present, `noul_false_description` = ok/not triggered) and `weight=0.0` (so alerts don't distort the component average).\n"
+        "       - `'verdict'` for the final categorical decision (e.g. Chollo / Buena compra / Precio justo / Descartar) with `type='choice'`, `choice_criteria` describing each verdict tier grounded in price/value rules, and `weight=0.0`.\n"
+        "- Every question MUST include clean, human-readable localized titles (`title_es` and `title_en`) so the frontend never exposes internal snake_case IDs.\n"
         "- Keep criteria strictly objective, concise, and domain-grounded."
     ),
     output_contract=(
-        'JSON object: {"evaluator_input_schema": {...}, "decision_questions": [...]}'
+        'JSON object: {"evaluator_input_schema": {...}, "decision_questions": [...], "summary_es": "...", "summary_en": "..."}'
     ),
 )
 

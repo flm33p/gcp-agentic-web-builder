@@ -118,6 +118,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   final Map<WizardFeedbackBlock, BlockFeedback> _blockFeedback =
       <WizardFeedbackBlock, BlockFeedback>{};
+  final Set<String> _compilingRubricSections = <String>{};
   String? _statusMessage;
   String? _errorMessage;
   String? _runErrorMessage;
@@ -477,7 +478,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _preferredTheme = req.preferredTheme;
     _styleId = req.styleId ?? req.preferredTheme.value;
     _showThemeSelector = req.showThemeSelector;
-    _selectableStyleIds = <String>[];
+    _selectableStyleIds = List<String>.from(
+      PlanAndBuildUseCase.selectableStyleIdsForTemplate(template.id),
+    );
     final CustomStyleTheme? presetStyle = _repository.styleById(_styleId);
     _designTokens = presetStyle != null
         ? DesignTokens(
@@ -497,7 +500,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
             borderRadiusPx: presetStyle.borderRadiusPx,
           )
         : DesignTokens(theme: req.preferredTheme, styleId: _styleId);
-    _customDesignMd = '';
+    _customDesignMd = PlanAndBuildUseCase.customDesignMdForTemplate(template.id);
     _catalogItems = <CatalogItem>[];
     _deploymentTarget = req.deploymentTarget;
     _supportedLocales
@@ -1423,6 +1426,74 @@ class ProjectWizardViewModel extends ChangeNotifier {
     final SpecialSectionSpec item = _specialSections.removeAt(index);
     _specialSections.insert(target, item);
     notifyListeners();
+  }
+
+  bool isCompilingRubricFor(String sectionId) =>
+      _compilingRubricSections.contains(sectionId);
+
+  Future<void> compileEvaluatorRubricForSection(String sectionId) async {
+    final int idx = _specialSections.indexWhere(
+      (SpecialSectionSpec s) => s.sectionId == sectionId,
+    );
+    if (idx < 0 || _compilingRubricSections.contains(sectionId)) {
+      return;
+    }
+    final SpecialSectionSpec sec = _specialSections[idx];
+    if (sec.kind != SpecialSectionKind.evaluator) {
+      return;
+    }
+    final EvaluatorSectionConfig cfg =
+        sec.evaluatorConfig ?? const EvaluatorSectionConfig();
+    final String rubricText = cfg.rubricMarkdown.trim().isNotEmpty
+        ? cfg.rubricMarkdown.trim()
+        : cfg.decisionsPrompt.trim();
+    if (rubricText.isEmpty && sec.referenceSources.isEmpty) {
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        'Escribe o pega una rúbrica (o adjunta un documento) antes de compilar criterios.',
+        FeedbackSeverity.warning,
+      );
+      notifyListeners();
+      return;
+    }
+
+    _compilingRubricSections.add(sectionId);
+    notifyListeners();
+    try {
+      final CompileEvaluatorRubricResponse resp =
+          await _repository.compileEvaluatorRubric(
+        CompileEvaluatorRubricRequest(
+          sectionTitle: sec.title,
+          instructions: sec.instructions,
+          rubricMarkdown: rubricText,
+          decisionsPrompt: cfg.decisionsPrompt,
+          supportsComparison: cfg.supportsComparison,
+          enableUrlFetch: cfg.webContextConfig.enableUrlFetch,
+          enableWebSearch: cfg.webContextConfig.enableWebSearch,
+          referenceSources: sec.referenceSources,
+          creationConnectionId: _creationConnectionId,
+        ),
+      );
+      final EvaluatorSectionConfig nextCfg = cfg.copyWith(
+        criteria: resp.criteria,
+        evaluatorInputSchema: resp.evaluatorInputSchema,
+      );
+      _specialSections[idx] = sec.copyWith(evaluatorConfig: nextCfg);
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        'Rúbrica compilada: ${resp.criteria.length} criterio(s) editables listos en "${sec.title}".',
+        FeedbackSeverity.success,
+      );
+    } catch (err) {
+      _setFeedback(
+        WizardFeedbackBlock.block4SpecialSections,
+        'No se pudo compilar la rúbrica: $err',
+        FeedbackSeverity.error,
+      );
+    } finally {
+      _compilingRubricSections.remove(sectionId);
+      notifyListeners();
+    }
   }
 
   void updateSpecialSection(SpecialSectionSpec updated) {

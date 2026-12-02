@@ -21,6 +21,7 @@ from app.services.site_service import (
 )
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
+from app.services.web_context_service import SafeWebContextService
 
 __all__ = [
     "InMemorySiteRegistry",
@@ -39,6 +40,7 @@ __all__ = [
     "get_style_service",
     "get_sync_service",
     "get_telegram_notifier",
+    "get_web_context_service",
 ]
 
 
@@ -234,5 +236,21 @@ def get_endpoint_catalog_service(request: Request) -> EndpointCatalogService:
         if shared_client is not None:
             service.set_shared_http_client(shared_client)
         request.app.state.endpoint_catalog_service = service
+    return service
+
+
+def get_web_context_service(request: Request) -> SafeWebContextService:
+    """Retrieve shared SafeWebContextService singleton from app.state."""
+    service = getattr(request.app.state, "web_context_service", None)
+    if service is None:
+        service = SafeWebContextService(
+            get_app_settings(request),
+            gateway=get_dual_gateway(request),
+            vault_service=get_secret_vault_service(request),
+        )
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            service.set_shared_http_client(shared_client)
+        request.app.state.web_context_service = service
     return service
 

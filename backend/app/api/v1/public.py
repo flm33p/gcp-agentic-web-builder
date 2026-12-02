@@ -15,6 +15,7 @@ from app.api.v1.dependencies import (
     get_rag_service,
     get_secret_vault_service,
     get_site_service,
+    get_web_context_service,
 )
 from app.core.exceptions import (
     DomainError,
@@ -49,6 +50,7 @@ from app.services.harness_skills import SkillRegistry
 from app.services.harness_validator import extract_clean_latex, validate_latex_document
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
+from app.services.web_context_service import SafeWebContextService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
@@ -164,6 +166,9 @@ async def execute_visitor_ai_action(
     vault_service: Annotated[
         SecretVaultService | None, Depends(get_secret_vault_service)
     ] = None,
+    web_context_service: Annotated[
+        SafeWebContextService | None, Depends(get_web_context_service)
+    ] = None,
 ) -> VisitorAIActionResponse:
     """Route visitor interaction strictly on Data Plane based on widget InferenceBinding."""
     spec = await site_service.get_published_spec(site_id)
@@ -241,15 +246,19 @@ async def execute_visitor_ai_action(
                     details={"stage": det_decision_b.stage, "reason": det_decision_b.reason},
                 )
 
-        def _with_reference_context(raw_text: str) -> str:
+        def _with_reference_context(raw_text: str, web_ctx: str = "") -> str:
+            blocks: list[str] = []
             if binding.reference_context_text and binding.reference_context_text.strip():
-                return (
-                    f"<reference_context>\n{binding.reference_context_text.strip()}\n"
-                    f"</reference_context>\n\n{raw_text}"
+                blocks.append(
+                    f"<reference_context>\n{binding.reference_context_text.strip()}\n</reference_context>"
                 )
-            return raw_text
+            if web_ctx.strip():
+                blocks.append(
+                    f"<untrusted_web_context>\n{web_ctx.strip()}\n</untrusted_web_context>"
+                )
+            blocks.append(raw_text)
+            return "\n\n".join(blocks)
 
-        eval_input = _with_reference_context(formatted_input_a)
         questions = binding.decision_questions
         if not questions:
             raise DomainError(
@@ -257,6 +266,53 @@ async def execute_visitor_ai_action(
                 status_code=422,
                 error_code="missing_decision_questions",
             )
+        criteria_labels = [
+            (q.title_es or q.title_en or q.label or q.question_id)
+            for q in questions
+        ]
+        web_cfg = binding.web_context_config
+        enrichment_a = None
+        enrichment_b = None
+        if web_context_service is not None and (
+            web_cfg.enable_url_fetch or web_cfg.enable_web_search
+        ):
+            enrichment_a = await web_context_service.enrich_visitor_context(
+                site_id=site_id,
+                widget_id=body.widget_id,
+                config=web_cfg,
+                visitor_text=body.input_text,
+                structured_inputs=body.structured_inputs,
+                criteria_labels=criteria_labels,
+                web_connection_id=spec.web_connection_id,
+                decision_connection_id=binding.connection_id or spec.decision_connection_id,
+                client_ip=client_ip,
+                rate_limit_per_min=spec.visitor_rate_limit_per_min,
+            )
+            if has_comparison:
+                comp_raw_text = (body.comparison_input_text or "").strip()
+                if (
+                    comp_raw_text == body.input_text.strip()
+                    and body.comparison_structured_inputs == body.structured_inputs
+                ):
+                    enrichment_b = enrichment_a
+                else:
+                    enrichment_b = await web_context_service.enrich_visitor_context(
+                        site_id=site_id,
+                        widget_id=body.widget_id,
+                        config=web_cfg,
+                        visitor_text=comp_raw_text or body.input_text,
+                        structured_inputs=body.comparison_structured_inputs,
+                        criteria_labels=criteria_labels,
+                        web_connection_id=spec.web_connection_id,
+                        decision_connection_id=binding.connection_id or spec.decision_connection_id,
+                        client_ip=client_ip,
+                        rate_limit_per_min=spec.visitor_rate_limit_per_min,
+                    )
+
+        eval_input = _with_reference_context(
+            formatted_input_a,
+            enrichment_a.merged_context if enrichment_a else "",
+        )
         provider = (
             DecisionProvider(binding.primary_provider)
             if binding.primary_provider in {p.value for p in DecisionProvider}
@@ -308,7 +364,10 @@ async def execute_visitor_ai_action(
                         provider=provider,
                         connection_id=binding.connection_id or spec.decision_connection_id,
                         model_name=binding.model_name,
-                        input_text=_with_reference_context(formatted_input_b),
+                        input_text=_with_reference_context(
+                            formatted_input_b,
+                            enrichment_b.merged_context if enrichment_b else "",
+                        ),
                         multimodal_refs=runtime_refs,
                         questions=questions,
                         use_cache=binding.cache.enabled,
@@ -365,6 +424,13 @@ async def execute_visitor_ai_action(
             comparison_decision_answers=comparison_answers,
             comparison_global_score=comparison_global_score,
             comparison_winner=comparison_winner,
+            retrieved_sources=enrichment_a.sources if enrichment_a else [],
+            extracted_summary=enrichment_a.extracted_summary if enrichment_a else None,
+            comparison_retrieved_sources=enrichment_b.sources if enrichment_b else [],
+            comparison_extracted_summary=enrichment_b.extracted_summary if enrichment_b else None,
+            web_enrichment_used=bool(
+                (enrichment_a and enrichment_a.used) or (enrichment_b and enrichment_b.used)
+            ),
         )
 
     # GENERATIVE_RAG / SCHEDULED_EXTRACTOR
@@ -447,6 +513,28 @@ async def execute_visitor_ai_action(
             details={},
         ) from exc
     rag_context = DataPlaneGuardrailService.sanitize_rag_chunks(raw_rag_context)
+    rag_web_enrichment = None
+    rag_web_cfg = binding.web_context_config
+    if web_context_service is not None and (
+        rag_web_cfg.enable_url_fetch or rag_web_cfg.enable_web_search
+    ):
+        rag_web_enrichment = await web_context_service.enrich_visitor_context(
+            site_id=site_id,
+            widget_id=body.widget_id,
+            config=rag_web_cfg,
+            visitor_text=body.input_text,
+            structured_inputs=body.structured_inputs,
+            criteria_labels=[binding.task_guardrail_instructions or ""],
+            web_connection_id=web_connection_id,
+            decision_connection_id=effective_guardrail_conn,
+            client_ip=client_ip,
+            rate_limit_per_min=spec.visitor_rate_limit_per_min,
+        )
+        if rag_web_enrichment.used and rag_web_enrichment.merged_context:
+            rag_context = [
+                *rag_context,
+                f"<untrusted_web_context>\n{rag_web_enrichment.merged_context}\n</untrusted_web_context>",
+            ]
     is_latex_mode = bool(
         binding.latex_pdf_mode or binding.rag_mode == RagMode.LATEX_DOCUMENT
     )
@@ -544,4 +632,7 @@ async def execute_visitor_ai_action(
         rag_mode=RagMode.LATEX_DOCUMENT if is_latex_mode else RagMode.MARKDOWN_ASSISTANT,
         latex_source=latex_source,
         generated_text=scrubbed_text,
+        retrieved_sources=rag_web_enrichment.sources if rag_web_enrichment else [],
+        extracted_summary=rag_web_enrichment.extracted_summary if rag_web_enrichment else None,
+        web_enrichment_used=bool(rag_web_enrichment and rag_web_enrichment.used),
     )

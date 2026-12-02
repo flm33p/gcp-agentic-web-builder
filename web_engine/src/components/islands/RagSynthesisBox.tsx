@@ -26,6 +26,7 @@ export interface RagSynthesisBoxProps {
   spec: SiteSpec;
   component?: ComponentSpec;
   binding?: InferenceBinding;
+  prefillPrompt?: string;
 }
 
 function renderInlineNodes(text: string): ReactNode[] {
@@ -105,7 +106,7 @@ function renderMarkdownBlock(block: MarkdownBlock, key: number): ReactNode {
     return (
       <pre
         key={key}
-        className="overflow-x-auto border border-awb-border bg-black/30 p-3 font-mono text-xs text-awb-text"
+        className="overflow-x-auto border border-awb-border bg-black/25 p-3 font-mono text-xs text-awb-text"
         style={{ borderRadius: "var(--awb-radius)" }}
       >
         <code>{block.code}</code>
@@ -164,8 +165,10 @@ export function RagSynthesisBox({
   spec,
   component,
   binding,
+  prefillPrompt,
 }: RagSynthesisBoxProps) {
   const [prompt, setPrompt] = useState<string>("");
+  const [submittedPrompt, setSubmittedPrompt] = useState<string>("");
   const [result, setResult] = useState<VisitorAIActionResponse | null>(null);
   const [editedLatex, setEditedLatex] = useState<string>("");
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
@@ -174,6 +177,12 @@ export function RagSynthesisBox({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (prefillPrompt && prefillPrompt.trim()) {
+      setPrompt(prefillPrompt);
+    }
+  }, [prefillPrompt]);
+
   const isLatexMode = Boolean(
     component?.rag_mode === "latex_document" ||
       binding?.rag_mode === "latex_document" ||
@@ -181,6 +190,16 @@ export function RagSynthesisBox({
       binding?.latex_pdf_mode ||
       result?.rag_mode === "latex_document",
   );
+
+  const webCfg = binding?.web_context_config;
+  const webEnrichmentEnabled = Boolean(
+    webCfg?.enable_url_fetch || webCfg?.enable_web_search,
+  );
+
+  const rawSuggested = component?.props?.suggested_prompts;
+  const suggestedPrompts: string[] = Array.isArray(rawSuggested)
+    ? rawSuggested.map((p) => String(p)).filter((p) => p.trim().length > 0)
+    : [];
 
   useEffect(() => {
     return () => {
@@ -196,6 +215,7 @@ export function RagSynthesisBox({
     setSubmitting(true);
     setErrorMsg(null);
     setCopied(false);
+    setSubmittedPrompt(prompt.trim());
     try {
       const client = new DataPlaneClient({ baseUrl: "", allowFallback: false });
       const res = await client.runVisitorAIAction(siteId, {
@@ -278,7 +298,9 @@ export function RagSynthesisBox({
 
   const placeholderText = isLatexMode
     ? t(spec, locale, "latex_placeholder")
-    : t(spec, locale, "rag_placeholder");
+    : webEnrichmentEnabled
+      ? t(spec, locale, "smart_input_placeholder")
+      : t(spec, locale, "rag_placeholder");
   const submitCtaLabel = isLatexMode
     ? t(spec, locale, "latex_submit_cta")
     : t(spec, locale, "rag_submit_cta");
@@ -293,129 +315,216 @@ export function RagSynthesisBox({
       : [];
 
   return (
-    <div className="awb-surface-card space-y-4 p-6">
-      {title && <h3 className="text-lg font-semibold">{title}</h3>}
-
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
-        <textarea
-          rows={4}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder={placeholderText}
-          aria-label={title || submitCtaLabel}
-          className="w-full border border-awb-border bg-awb-bg p-3 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
-          style={{ borderRadius: "var(--awb-radius)" }}
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="submit"
-            disabled={submitting}
-            className="awb-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
-          >
-            {submitting ? t(spec, locale, "generating") : submitCtaLabel}
-          </button>
-
-          {!isLatexMode && result?.generated_text && (
-            <button
-              type="button"
-              onClick={() => void handleCopyMarkdown()}
-              className="border border-awb-border px-3 py-1.5 text-xs font-medium text-awb-text hover:opacity-80"
-              style={{ borderRadius: "var(--awb-radius)" }}
-            >
-              {copied
-                ? t(spec, locale, "copied_markdown")
-                : t(spec, locale, "copy_markdown")}
-            </button>
+    <div className="awb-window">
+      <div className="awb-window-bar">
+        <div className="flex items-center gap-3">
+          <div className="awb-window-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          {title && (
+            <h3 className="font-heading text-sm font-bold text-awb-text">
+              {title}
+            </h3>
           )}
         </div>
-      </form>
+        {webEnrichmentEnabled && (
+          <span className="awb-badge-accent px-2.5 py-0.5 text-[11px] font-medium">
+            {t(spec, locale, "web_enrichment_active")}
+          </span>
+        )}
+      </div>
 
-      {errorMsg && (
-        <p role="alert" className="text-sm text-rose-400">
-          {errorMsg}
-        </p>
-      )}
-
-      {!isLatexMode && markdownBlocks.length > 0 && (
-        <div
-          aria-live="polite"
-          className="awb-markdown space-y-2.5 border border-awb-border bg-awb-bg/70 p-4"
-          style={{ borderRadius: "var(--awb-radius)" }}
-        >
-          {markdownBlocks.map((block, idx) => renderMarkdownBlock(block, idx))}
-        </div>
-      )}
-
-      {isLatexMode && (result?.generated_text || editedLatex) && (
-        <div
-          aria-live="polite"
-          className="space-y-3 border border-awb-border bg-awb-bg/70 p-4"
-          style={{ borderRadius: "var(--awb-radius)" }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor={`${widgetId}-tex-editor`}
-              className="text-xs font-semibold text-awb-text"
-            >
-              {t(spec, locale, "latex_editor_label")} · {lineCount} lines
-            </label>
-
-            <div className="flex flex-wrap items-center gap-2">
+      <div className="space-y-4 p-5 sm:p-6">
+        {suggestedPrompts.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-awb-muted">
+              {t(spec, locale, "suggested_prompts_label")}:
+            </span>
+            {suggestedPrompts.slice(0, 4).map((sp) => (
               <button
+                key={sp}
                 type="button"
-                onClick={handleDownloadTex}
-                className="border border-awb-border px-3 py-1.5 text-xs font-semibold text-awb-text hover:opacity-80"
-                style={{ borderRadius: "var(--awb-radius)" }}
+                onClick={() => setPrompt(sp)}
+                className="rounded-full border border-awb-border bg-awb-surface px-3 py-1 text-xs font-medium text-awb-text transition hover:border-awb-primary"
               >
-                {t(spec, locale, "download_tex_cta")}
+                {sp}
               </button>
-              <button
-                type="button"
-                disabled={
-                  compilingPdf || Boolean(latexSafety && !latexSafety.safe)
-                }
-                onClick={() => void handleCompilePdf()}
-                className="awb-btn-primary px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
-              >
-                {compilingPdf
-                  ? t(spec, locale, "compiling_pdf")
-                  : t(spec, locale, "compile_pdf_cta")}
-              </button>
-            </div>
+            ))}
           </div>
+        )}
 
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
           <textarea
-            id={`${widgetId}-tex-editor`}
-            rows={14}
-            value={editedLatex}
-            onChange={(e) => setEditedLatex(e.target.value)}
-            spellCheck={false}
-            className="w-full border border-awb-border bg-black/30 p-3 font-mono text-xs leading-relaxed text-awb-text focus:outline-none focus:ring-2 focus:ring-awb-primary"
+            rows={4}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder={placeholderText}
+            aria-label={title || submitCtaLabel}
+            className="w-full border border-awb-border bg-awb-surface p-3.5 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
             style={{ borderRadius: "var(--awb-radius)" }}
           />
 
-          {latexSafety && !latexSafety.safe && (
-            <p role="alert" className="text-xs text-rose-400">
-              {latexSafety.errors.join(" ")}
-            </p>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="awb-btn-primary px-5 py-2 text-sm font-semibold disabled:opacity-60"
+            >
+              {submitting ? t(spec, locale, "generating") : submitCtaLabel}
+            </button>
 
-          {pdfPreviewUrl && (
-            <div className="space-y-2 pt-2">
-              <p className="text-xs font-semibold text-awb-accent">
-                {t(spec, locale, "pdf_ready_label")}
-              </p>
-              <iframe
-                title={`${siteId} PDF Preview`}
-                src={pdfPreviewUrl}
-                className="h-96 w-full border border-awb-border bg-white"
+            {!isLatexMode && result?.generated_text && (
+              <button
+                type="button"
+                onClick={() => void handleCopyMarkdown()}
+                className="border border-awb-border px-3 py-1.5 text-xs font-medium text-awb-text hover:opacity-80"
+                style={{ borderRadius: "var(--awb-radius)" }}
+              >
+                {copied
+                  ? t(spec, locale, "copied_markdown")
+                  : t(spec, locale, "copy_markdown")}
+              </button>
+            )}
+          </div>
+        </form>
+
+        {errorMsg && (
+          <p role="alert" className="text-sm text-rose-500">
+            {errorMsg}
+          </p>
+        )}
+
+        {submittedPrompt && result && (
+          <div className="flex justify-end">
+            <div
+              className="max-w-xl rounded-full px-4 py-2 text-xs font-semibold"
+              style={{
+                backgroundColor: "var(--awb-active-bg)",
+                color: "var(--awb-active-text)",
+              }}
+            >
+              {submittedPrompt}
+            </div>
+          </div>
+        )}
+
+        {!isLatexMode && markdownBlocks.length > 0 && (
+          <div
+            aria-live="polite"
+            className="awb-markdown space-y-2.5 border border-awb-border bg-awb-surface/70 p-4"
+            style={{ borderRadius: "var(--awb-radius)" }}
+          >
+            {markdownBlocks.map((block, idx) => renderMarkdownBlock(block, idx))}
+          </div>
+        )}
+
+        {result?.retrieved_sources && result.retrieved_sources.length > 0 && (
+          <details
+            className="border border-awb-border bg-awb-surface/60 p-3.5"
+            style={{ borderRadius: "var(--awb-radius)" }}
+          >
+            <summary className="cursor-pointer text-xs font-semibold text-awb-text">
+              {t(spec, locale, "sources_accordion_label")} ({result.retrieved_sources.length})
+            </summary>
+            <ul className="mt-2.5 space-y-1.5 text-xs">
+              {result.retrieved_sources
+                .filter((src) => src.url.startsWith("https://"))
+                .map((src) => (
+                <li
+                  key={`${src.mode}-${src.url}`}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="truncate font-medium text-awb-accent underline underline-offset-4"
+                  >
+                    {src.title || src.url}
+                  </a>
+                  <span className="shrink-0 rounded-full border border-awb-border px-2 py-0.5 text-[10px] uppercase text-awb-muted">
+                    {src.mode === "url_fetch" ? "URL" : "Search"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {isLatexMode && (result?.generated_text || editedLatex) && (
+          <div
+            aria-live="polite"
+            className="space-y-3 border border-awb-border bg-awb-surface/70 p-4"
+            style={{ borderRadius: "var(--awb-radius)" }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor={`${widgetId}-tex-editor`}
+                className="text-xs font-semibold text-awb-text"
+              >
+                {t(spec, locale, "latex_editor_label")} · {lineCount} lines
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadTex}
+                  className="border border-awb-border px-3 py-1.5 text-xs font-semibold text-awb-text hover:opacity-80"
+                  style={{ borderRadius: "var(--awb-radius)" }}
+                >
+                  {t(spec, locale, "download_tex_cta")}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    compilingPdf || Boolean(latexSafety && !latexSafety.safe)
+                  }
+                  onClick={() => void handleCompilePdf()}
+                  className="awb-btn-primary px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+                >
+                  {compilingPdf
+                    ? t(spec, locale, "compiling_pdf")
+                    : t(spec, locale, "compile_pdf_cta")}
+                </button>
+              </div>
+            </div>
+
+            <div className={pdfPreviewUrl ? "grid gap-4 lg:grid-cols-2" : ""}>
+              <textarea
+                id={`${widgetId}-tex-editor`}
+                rows={14}
+                value={editedLatex}
+                onChange={(e) => setEditedLatex(e.target.value)}
+                spellCheck={false}
+                className="w-full border border-awb-border bg-black/20 p-3 font-mono text-xs leading-relaxed text-awb-text focus:outline-none focus:ring-2 focus:ring-awb-primary"
                 style={{ borderRadius: "var(--awb-radius)" }}
               />
+
+              {latexSafety && !latexSafety.safe && (
+                <p role="alert" className="text-xs text-rose-500">
+                  {latexSafety.errors.join(" ")}
+                </p>
+              )}
+
+              {pdfPreviewUrl && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-awb-accent">
+                    {t(spec, locale, "pdf_ready_label")}
+                  </p>
+                  <iframe
+                    title={`${siteId} PDF Preview`}
+                    src={pdfPreviewUrl}
+                    className="h-96 w-full border border-awb-border bg-white"
+                    style={{ borderRadius: "var(--awb-radius)" }}
+                  />
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

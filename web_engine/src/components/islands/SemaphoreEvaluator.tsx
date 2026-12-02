@@ -1,12 +1,14 @@
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type {
   ComponentSpec,
   DecisionAnswerResult,
+  DecisionCriterionRole,
   DecisionQuestionSpec,
   EvaluatorInputField,
   GlobalDecisionScore,
   InferenceBinding,
   LocaleCode,
+  RetrievedWebSource,
   SemaphoreLevel,
   SiteSpec,
   VisitorAIActionResponse,
@@ -30,28 +32,77 @@ export interface SemaphoreEvaluatorProps {
   component?: ComponentSpec;
   binding?: InferenceBinding;
   sampleInput?: string;
+  prefillInput?: string;
 }
 
 const SEMAPHORE_STYLES: Record<
   SemaphoreLevel,
-  { dot: string; badgeClass: string; barClass: string }
+  { dot: string; badgeClass: string; barClass: string; strokeColor: string }
 > = {
   strong: {
     dot: "●",
-    badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/40",
+    badgeClass: "bg-emerald-500/15 text-emerald-500 border-emerald-500/40",
     barClass: "bg-emerald-500",
+    strokeColor: "#10b981",
   },
   medium: {
     dot: "●",
-    badgeClass: "bg-amber-500/15 text-amber-400 border-amber-500/40",
+    badgeClass: "bg-amber-500/15 text-amber-500 border-amber-500/40",
     barClass: "bg-amber-500",
+    strokeColor: "#f59e0b",
   },
   weak: {
     dot: "●",
-    badgeClass: "bg-rose-500/15 text-rose-400 border-rose-500/40",
+    badgeClass: "bg-rose-500/15 text-rose-500 border-rose-500/40",
     barClass: "bg-rose-500",
+    strokeColor: "#f43f5e",
   },
 };
+
+function RadialScoreGauge({
+  percentage,
+  semaphore,
+}: {
+  percentage: number;
+  semaphore: SemaphoreLevel;
+}) {
+  const clamped = Math.max(0, Math.min(100, Math.round(percentage)));
+  const radius = 32;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (clamped / 100) * circumference;
+  const stroke = SEMAPHORE_STYLES[semaphore].strokeColor;
+
+  return (
+    <div className="relative flex h-20 w-20 shrink-0 items-center justify-center">
+      <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80" aria-hidden="true">
+        <circle
+          cx="40"
+          cy="40"
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="6"
+          className="text-awb-border"
+        />
+        <circle
+          cx="40"
+          cy="40"
+          r={radius}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          style={{ transition: "stroke-dashoffset 0.5s ease" }}
+        />
+      </svg>
+      <span className="absolute text-base font-extrabold text-awb-text">
+        {clamped}%
+      </span>
+    </div>
+  );
+}
 
 export function SemaphoreEvaluator({
   siteId,
@@ -62,11 +113,16 @@ export function SemaphoreEvaluator({
   component,
   binding,
   sampleInput,
+  prefillInput,
 }: SemaphoreEvaluatorProps) {
   const schema =
     component?.evaluator_input_schema ?? binding?.evaluator_input_schema ?? null;
   const schemaFields = useMemo(() => schema?.fields ?? [], [schema]);
   const supportsComparison = Boolean(schema?.supports_comparison);
+  const webCfg = binding?.web_context_config;
+  const hasUrlFetch = Boolean(webCfg?.enable_url_fetch);
+  const hasWebSearch = Boolean(webCfg?.enable_web_search);
+  const webEnrichmentEnabled = hasUrlFetch || hasWebSearch;
 
   const [compareMode, setCompareMode] = useState<boolean>(false);
   const [valuesA, setValuesA] = useState<Record<string, string | number | boolean>>(
@@ -80,6 +136,25 @@ export function SemaphoreEvaluator({
   const [result, setResult] = useState<VisitorAIActionResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!prefillInput || !prefillInput.trim()) return;
+    if (schemaFields.length > 0) {
+      const targetField =
+        schemaFields.find(
+          (f) => f.field_type === "textarea" || f.field_type === "text",
+        ) ?? schemaFields[0];
+      if (
+        targetField &&
+        (targetField.field_type === "textarea" ||
+          targetField.field_type === "text")
+      ) {
+        setValuesA((prev) => ({ ...prev, [targetField.field_id]: prefillInput }));
+        return;
+      }
+    }
+    setFreeTextA(prefillInput);
+  }, [prefillInput, schemaFields]);
 
   const questionById = useMemo(() => {
     const map = new Map<string, DecisionQuestionSpec>();
@@ -338,7 +413,12 @@ export function SemaphoreEvaluator({
           rows={3}
           value={freeText}
           onChange={(e) => setFreeText(e.target.value)}
-          placeholder={exampleText || t(spec, locale, "decision_placeholder")}
+          placeholder={
+            exampleText ||
+            (webEnrichmentEnabled
+              ? t(spec, locale, "smart_input_placeholder")
+              : t(spec, locale, "decision_placeholder"))
+          }
           aria-label={title || t(spec, locale, "decision_placeholder")}
           className="w-full border border-awb-border bg-awb-bg p-3 text-sm text-awb-text placeholder:text-awb-muted focus:outline-none focus:ring-2 focus:ring-awb-primary"
           style={{ borderRadius: "var(--awb-radius)" }}
@@ -358,37 +438,52 @@ export function SemaphoreEvaluator({
   const renderGlobalScoreCard = (
     globalScore: GlobalDecisionScore,
     headingLabel: string,
+    verdictAns?: DecisionAnswerResult,
+    verdictQuestion?: DecisionQuestionSpec,
   ) => {
     const globalStyle = SEMAPHORE_STYLES[globalScore.semaphore];
+    const topVerdictOpt = verdictAns?.probabilities?.[0];
+    const verdictLabel = verdictAns
+      ? (topVerdictOpt
+          ? formatOptionLabel(topVerdictOpt, verdictQuestion, locale)
+          : verdictAns.winning_option)
+      : null;
+
     return (
       <div
-        className="border border-awb-border bg-awb-bg p-4"
+        className="flex flex-wrap items-center justify-between gap-4 border border-awb-border bg-awb-bg p-5"
         style={{ borderRadius: "var(--awb-radius)" }}
       >
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-awb-muted">
+        <div className="flex items-center gap-4">
+          <RadialScoreGauge
+            percentage={globalScore.percentage}
+            semaphore={globalScore.semaphore}
+          />
+          <div className="space-y-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-awb-muted">
               {headingLabel}
             </p>
-            <p className="text-2xl font-bold text-awb-primary">
-              {Math.round(globalScore.percentage)}%
+            {verdictLabel ? (
+              <p className="font-heading text-xl font-extrabold text-awb-text">
+                {verdictLabel}
+              </p>
+            ) : (
+              <p className="font-heading text-xl font-extrabold text-awb-text">
+                {semaphoreLabel(globalScore.semaphore, locale)}
+              </p>
+            )}
+            <p className="text-xs text-awb-muted">
+              {globalScore.criteria_count}{" "}
+              {locale === "es" ? "criterios evaluados" : "criteria scored"}
             </p>
           </div>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${globalStyle.badgeClass}`}
-          >
-            <span>{globalStyle.dot}</span>
-            <span>{semaphoreLabel(globalScore.semaphore, locale)}</span>
-          </span>
         </div>
-        <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/20">
-          <div
-            className={`h-full transition-all duration-300 ${globalStyle.barClass}`}
-            style={{
-              width: `${Math.max(4, Math.min(100, globalScore.percentage))}%`,
-            }}
-          />
-        </div>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${globalStyle.badgeClass}`}
+        >
+          <span>{globalStyle.dot}</span>
+          <span>{semaphoreLabel(globalScore.semaphore, locale)}</span>
+        </span>
       </div>
     );
   };
@@ -412,7 +507,7 @@ export function SemaphoreEvaluator({
         </div>
 
         <div
-          className="h-2 w-full overflow-hidden bg-black/20"
+          className="h-2 w-full overflow-hidden bg-black/15"
           style={{ borderRadius: "var(--awb-radius)" }}
         >
           <div
@@ -442,6 +537,56 @@ export function SemaphoreEvaluator({
     );
   };
 
+  const renderSourcesAccordion = (
+    summary: string | null | undefined,
+    sources: RetrievedWebSource[] | undefined,
+    headingPrefix = "",
+  ) => {
+    if (!summary && (!sources || sources.length === 0)) return null;
+    return (
+      <details
+        className="border border-awb-border bg-awb-bg/70 p-3.5"
+        style={{ borderRadius: "var(--awb-radius)" }}
+      >
+        <summary className="cursor-pointer text-xs font-semibold text-awb-text">
+          {headingPrefix ? `${headingPrefix} · ` : ""}
+          {t(spec, locale, "sources_accordion_label")} ({sources?.length ?? 0})
+        </summary>
+        <div className="mt-3 space-y-2.5 text-xs text-awb-muted">
+          {summary && (
+            <p className="whitespace-pre-line rounded-lg border border-awb-border bg-awb-surface p-2.5 text-awb-text/90">
+              {summary}
+            </p>
+          )}
+          {sources && sources.length > 0 && (
+            <ul className="space-y-1.5">
+              {sources
+                .filter((src) => src.url.startsWith("https://"))
+                .map((src) => (
+                <li key={`${src.mode}-${src.url}`} className="flex items-center justify-between gap-2">
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="truncate font-medium text-awb-accent underline underline-offset-4"
+                  >
+                    {src.title || src.url}
+                  </a>
+                  <span className="shrink-0 rounded-full border border-awb-border px-2 py-0.5 text-[10px] uppercase">
+                    {src.mode === "url_fetch" ? "URL" : "Search"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
+    );
+  };
+
+  const roleOf = (qid: string): DecisionCriterionRole =>
+    questionById.get(qid)?.criterion_role ?? "component";
+
   const hasComparisonAnswers = Boolean(
     result?.comparison_decision_answers &&
       Object.keys(result.comparison_decision_answers).length > 0,
@@ -455,10 +600,41 @@ export function SemaphoreEvaluator({
       computeAverageNormalizedScore(result?.comparison_decision_answers) * 100,
   );
 
+  const answersList = Object.values(result?.decision_answers ?? {});
+  const verdictAnswerA = answersList.find((a) => roleOf(a.question_id) === "verdict");
+  const verdictAnswerB = hasComparisonAnswers
+    ? Object.values(result?.comparison_decision_answers ?? {}).find(
+        (a) => roleOf(a.question_id) === "verdict",
+      )
+    : undefined;
+  const alertAnswers = answersList.filter((a) => roleOf(a.question_id) === "alert");
+  const triggeredAlertsA = alertAnswers.filter(
+    (a) => a.winning_option.toLowerCase() === "true",
+  );
+  const componentAnswers = answersList.filter(
+    (a) => roleOf(a.question_id) === "component",
+  );
+
   return (
-    <div className="awb-surface-card space-y-4 p-6">
+    <div className="awb-surface-card space-y-5 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {title ? <h3 className="text-lg font-semibold">{title}</h3> : <div />}
+        <div className="space-y-1">
+          {title && <h3 className="font-heading text-xl font-bold">{title}</h3>}
+          {webEnrichmentEnabled && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {hasUrlFetch && (
+                <span className="awb-badge-accent px-2 py-0.5 text-[11px] font-medium">
+                  {t(spec, locale, "url_fetch_badge")}
+                </span>
+              )}
+              {hasWebSearch && (
+                <span className="awb-badge-accent px-2 py-0.5 text-[11px] font-medium">
+                  {t(spec, locale, "web_search_badge")}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
 
         {supportsComparison && (
           <div
@@ -566,7 +742,7 @@ export function SemaphoreEvaluator({
       </form>
 
       {errorMsg && (
-        <p role="alert" className="text-sm text-rose-400">
+        <p role="alert" className="text-sm text-rose-500">
           {errorMsg}
         </p>
       )}
@@ -601,12 +777,16 @@ export function SemaphoreEvaluator({
                   {result.global_score &&
                     renderGlobalScoreCard(
                       result.global_score,
-                      `${labelA} · ${locale === "es" ? "Score Ponderado" : "Weighted Score"}`,
+                      `${labelA} · ${t(spec, locale, "verdict_label")}`,
+                      verdictAnswerA,
+                      verdictAnswerA ? questionById.get(verdictAnswerA.question_id) : undefined,
                     )}
                   {result.comparison_global_score &&
                     renderGlobalScoreCard(
                       result.comparison_global_score,
-                      `${labelB} · ${locale === "es" ? "Score Ponderado" : "Weighted Score"}`,
+                      `${labelB} · ${t(spec, locale, "verdict_label")}`,
+                      verdictAnswerB,
+                      verdictAnswerB ? questionById.get(verdictAnswerB.question_id) : undefined,
                     )}
                 </div>
               )}
@@ -615,50 +795,104 @@ export function SemaphoreEvaluator({
             result.global_score &&
             renderGlobalScoreCard(
               result.global_score,
-              locale === "es" ? "Score Global Ponderado" : "Weighted Global Score",
+              verdictAnswerA
+                ? t(spec, locale, "verdict_label")
+                : locale === "es"
+                  ? "Score Global Ponderado"
+                  : "Weighted Global Score",
+              verdictAnswerA,
+              verdictAnswerA ? questionById.get(verdictAnswerA.question_id) : undefined,
             )
           )}
 
-          <div className="grid gap-4 md:grid-cols-2">
-            {Object.values(result.decision_answers).map((ansA) => {
-              const question = questionById.get(ansA.question_id);
-              const criterionTitle = formatCriterionLabel(
-                ansA.question_id,
-                question,
-                locale,
-              );
-              const ansB = result.comparison_decision_answers?.[ansA.question_id];
+          {alertAnswers.length > 0 && (
+            <div
+              className="space-y-2 border border-awb-border bg-awb-bg/50 p-4"
+              style={{ borderRadius: "var(--awb-radius)" }}
+            >
+              <p className="text-xs font-bold uppercase tracking-wider text-awb-muted">
+                {t(spec, locale, "alerts_label")}
+              </p>
+              {triggeredAlertsA.length === 0 ? (
+                <p className="text-xs font-medium text-emerald-500">
+                  ✓ {t(spec, locale, "no_alerts_detected")}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {triggeredAlertsA.map((al) => (
+                    <span
+                      key={al.question_id}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1 text-xs font-semibold text-rose-500"
+                    >
+                      ⚠ {formatCriterionLabel(al.question_id, questionById.get(al.question_id), locale)}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-              return (
-                <article
-                  key={ansA.question_id}
-                  className="space-y-3 border border-awb-border bg-awb-bg/60 p-4"
-                  style={{ borderRadius: "var(--awb-radius)" }}
-                >
-                  <h4 className="text-sm font-semibold">{criterionTitle}</h4>
+          {componentAnswers.length > 0 && (
+            <div className="space-y-2.5">
+              {alertAnswers.length > 0 || verdictAnswerA ? (
+                <p className="text-xs font-bold uppercase tracking-wider text-awb-muted">
+                  {t(spec, locale, "components_label")}
+                </p>
+              ) : null}
+              <div className="grid gap-4 md:grid-cols-2">
+                {componentAnswers.map((ansA) => {
+                  const question = questionById.get(ansA.question_id);
+                  const criterionTitle = formatCriterionLabel(
+                    ansA.question_id,
+                    question,
+                    locale,
+                  );
+                  const ansB = result.comparison_decision_answers?.[ansA.question_id];
 
-                  {ansB ? (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="space-y-2 border-t border-awb-border/60 pt-2">
-                        <p className="text-xs font-bold text-awb-accent">
-                          {labelA}
-                        </p>
-                        {renderCriterionBody(ansA, question)}
-                      </div>
-                      <div className="space-y-2 border-t border-awb-border/60 pt-2">
-                        <p className="text-xs font-bold text-awb-primary">
-                          {labelB}
-                        </p>
-                        {renderCriterionBody(ansB, question)}
-                      </div>
-                    </div>
-                  ) : (
-                    renderCriterionBody(ansA, question)
-                  )}
-                </article>
-              );
-            })}
-          </div>
+                  return (
+                    <article
+                      key={ansA.question_id}
+                      className="space-y-3 border border-awb-border bg-awb-bg/60 p-4"
+                      style={{ borderRadius: "var(--awb-radius)" }}
+                    >
+                      <h4 className="text-sm font-semibold">{criterionTitle}</h4>
+
+                      {ansB ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-2 border-t border-awb-border/60 pt-2">
+                            <p className="text-xs font-bold text-awb-accent">
+                              {labelA}
+                            </p>
+                            {renderCriterionBody(ansA, question)}
+                          </div>
+                          <div className="space-y-2 border-t border-awb-border/60 pt-2">
+                            <p className="text-xs font-bold text-awb-primary">
+                              {labelB}
+                            </p>
+                            {renderCriterionBody(ansB, question)}
+                          </div>
+                        </div>
+                      ) : (
+                        renderCriterionBody(ansA, question)
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {renderSourcesAccordion(
+            result.extracted_summary,
+            result.retrieved_sources,
+            hasComparisonAnswers ? labelA : "",
+          )}
+          {hasComparisonAnswers &&
+            renderSourcesAccordion(
+              result.comparison_extracted_summary,
+              result.comparison_retrieved_sources,
+              labelB,
+            )}
         </div>
       )}
     </div>

@@ -65,6 +65,10 @@ class SandboxIframeConfig(StrictBaseModel):
     enabled: bool = Field(default=False)
     html_content: str = Field(default="")
     sandbox_attributes: list[str] = Field(default_factory=lambda: ["allow-scripts"])
+    title_es: str | None = Field(default=None, max_length=200)
+    title_en: str | None = Field(default=None, max_length=200)
+    frameless: bool = Field(default=False)
+    height_px: int = Field(default=320, ge=160, le=900)
 
 
 class ComponentSpec(StrictBaseModel):
