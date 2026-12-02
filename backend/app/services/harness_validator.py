@@ -47,6 +47,13 @@ _INTERNAL_TECHNICAL_NOISE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("noise_internal_decision_model", re.compile(r"\bgemini-decision-1\b", re.IGNORECASE)),
     ("noise_calibrated_fallback", re.compile(r"\bcalibrated_fallback\b", re.IGNORECASE)),
     ("noise_sha256_prefix", re.compile(r"\bsha256:[0-9a-f]{6,}\b", re.IGNORECASE)),
+    (
+        "noise_raw_theme_badge",
+        re.compile(
+            r"""class\s*=\s*["'][^"']*\bawb-badge\b[^"']*["'][^>]*>\s*(?:BRUTALIST|BENTO|MINIMAL|TERMINAL|OBSIDIAN|EDITORIAL|SWISS|NORDIC|SHOWCASE)\s*<""",
+            re.IGNORECASE,
+        ),
+    ),
 )
 
 _FORBIDDEN_LATEX_PRIMITIVES: tuple[tuple[str, re.Pattern[str]], ...] = (

@@ -1,10 +1,13 @@
 """Inference configuration and Dual Gateway execution contracts (System 1 & System 2)."""
 
+import ipaddress
+import re
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.schemas.common import (
+    DecisionCriterionRole,
     DecisionProvider,
     DecisionQuestionType,
     EvaluatorInputFieldType,
@@ -18,6 +21,7 @@ from app.schemas.common import (
     ReasoningEffort,
     SemaphoreLevel,
     StrictBaseModel,
+    WebSourceMode,
 )
 
 
@@ -238,6 +242,64 @@ class EvaluatorInputSchema(StrictBaseModel):
     example_comparison_en: str | None = Field(default=None, max_length=1500)
 
 
+_ALLOWED_DOMAIN_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+_BLOCKED_DOMAIN_SUFFIXES = (".local", ".internal", ".localhost", ".arpa", ".lan", ".home")
+
+
+class WebContextSubmodulesConfig(StrictBaseModel):
+    """Shared optional live web enrichment submodules for Evaluator and RAG sections."""
+
+    enable_url_fetch: bool = Field(default=False)
+    enable_web_search: bool = Field(default=False)
+    completeness_check_enabled: bool = Field(default=True)
+    allowed_domains: list[str] = Field(default_factory=list, max_length=25)
+    cache_ttl_seconds: int = Field(default=900, ge=60, le=86400)
+
+    @field_validator("allowed_domains", mode="before")
+    @classmethod
+    def _validate_allowed_domains(cls, raw_domains: object) -> list[str]:
+        if raw_domains is None:
+            return []
+        if not isinstance(raw_domains, list):
+            raise ValueError("allowed_domains must be a list of domain strings.")
+        normalized: list[str] = []
+        for entry in raw_domains:
+            item = str(entry or "").strip().lower()
+            if not item:
+                continue
+            item = re.sub(r"^https?://", "", item)
+            item = item.split("/", 1)[0].split("?", 1)[0].split(":", 1)[0].strip(".")
+            if not item:
+                continue
+            try:
+                ipaddress.ip_address(item)
+            except ValueError:
+                pass
+            else:
+                raise ValueError(f"IP literals are not allowed in allowed_domains: '{item}'.")
+            if (
+                item in {"localhost", "metadata", "metadata.google.internal"}
+                or any(item.endswith(sfx) for sfx in _BLOCKED_DOMAIN_SUFFIXES)
+                or not _ALLOWED_DOMAIN_RE.match(item)
+            ):
+                raise ValueError(f"Invalid or unsafe public domain in allowed_domains: '{item}'.")
+            if item not in normalized:
+                normalized.append(item)
+        return normalized
+
+
+class RetrievedWebSource(StrictBaseModel):
+    """Verified public web source fetched or grounded during a visitor action."""
+
+    url: str = Field(..., min_length=8, max_length=2048)
+    title: str = Field(default="", max_length=256)
+    mode: WebSourceMode
+    snippet: str = Field(default="", max_length=800)
+    cached: bool = Field(default=False)
+
+
 class DecisionQuestionSpec(StrictBaseModel):
     """Structured decision question compatible with gemini-decision-1, Clef, and Jev."""
 
@@ -250,6 +312,10 @@ class DecisionQuestionSpec(StrictBaseModel):
     type: DecisionQuestionType = Field(
         ...,
         description="Question mode: noul (boolean), choice (single-select), score (rubric).",
+    )
+    criterion_role: DecisionCriterionRole = Field(
+        default=DecisionCriterionRole.COMPONENT,
+        description="Presentation role: component (scored), alert (warning flag), or verdict (overall tier).",
     )
     instructions: str = Field(..., min_length=1, max_length=4000)
     label: str | None = Field(default=None, max_length=200)
@@ -328,6 +394,9 @@ class InferenceBinding(StrictBaseModel):
     guardrail_connection_id: str | None = Field(default=None, max_length=128)
     guardrail_failure_policy: GuardrailFailurePolicy = Field(
         default=GuardrailFailurePolicy.FAIL_OPEN
+    )
+    web_context_config: WebContextSubmodulesConfig = Field(
+        default_factory=WebContextSubmodulesConfig
     )
     rag_collection: str | None = Field(default=None, max_length=128)
     top_k: int = Field(default=4, ge=1, le=20)

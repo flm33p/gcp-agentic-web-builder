@@ -138,6 +138,27 @@ enum ConnectionRole {
   }
 }
 
+/// Semantic presentation role for each System 1 decision criterion.
+enum DecisionCriterionRole {
+  component('component'),
+  alert('alert'),
+  verdict('verdict');
+
+  const DecisionCriterionRole(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static DecisionCriterionRole fromJson(String raw) {
+    for (final DecisionCriterionRole item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'DecisionCriterionRole', 'Unknown DecisionCriterionRole value: $raw');
+  }
+}
+
 /// Supported System 1 decision model providers (0 output tokens).
 enum DecisionProvider {
   geminiDecisions('gemini_decisions'),
@@ -718,7 +739,8 @@ enum StyleTheme {
   obsidian('obsidian'),
   editorial('editorial'),
   swiss('swiss'),
-  nordic('nordic');
+  nordic('nordic'),
+  showcase('showcase');
 
   const StyleTheme(this.value);
   final String value;
@@ -755,6 +777,26 @@ enum SyncInterval {
       }
     }
     throw ArgumentError.value(raw, 'SyncInterval', 'Unknown SyncInterval value: $raw');
+  }
+}
+
+/// Retrieval mode for shared live web context submodules.
+enum WebSourceMode {
+  urlFetch('url_fetch'),
+  webSearch('web_search');
+
+  const WebSourceMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static WebSourceMode fromJson(String raw) {
+    for (final WebSourceMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'WebSourceMode', 'Unknown WebSourceMode value: $raw');
   }
 }
 
@@ -966,7 +1008,7 @@ class AdminSettingsPayload {
     this.demoPanelIsolatedNetwork = true,
     this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
     this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
-    this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic],
+    this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase],
     this.jevApiUrl = '',
     this.ollamaBaseUrl = '',
     this.ollamaDefaultModel = '',
@@ -1011,7 +1053,7 @@ class AdminSettingsPayload {
       demoPanelIsolatedNetwork: json['demo_panel_isolated_network'] as bool? ?? true,
       enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
-      enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
+      enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
       jevApiUrl: json['jev_api_url'] as String? ?? '',
       ollamaBaseUrl: json['ollama_base_url'] as String? ?? '',
       ollamaDefaultModel: json['ollama_default_model'] as String? ?? '',
@@ -2212,6 +2254,130 @@ class CollectionQueryResponse {
   }
 }
 
+/// Request to compile an Evaluator rubric into editable criteria and input schema.
+class CompileEvaluatorRubricRequest {
+  const CompileEvaluatorRubricRequest({
+    this.creationConnectionId,
+    this.decisionsPrompt = '',
+    this.enableUrlFetch = false,
+    this.enableWebSearch = false,
+    this.instructions = '',
+    this.referenceSources = const <ContextSource>[],
+    this.rubricMarkdown = '',
+    this.sectionTitle = '',
+    this.supportsComparison = false,
+  });
+
+  final String? creationConnectionId;
+  final String decisionsPrompt;
+  final bool enableUrlFetch;
+  final bool enableWebSearch;
+  final String instructions;
+  final List<ContextSource> referenceSources;
+  final String rubricMarkdown;
+  final String sectionTitle;
+  final bool supportsComparison;
+
+  factory CompileEvaluatorRubricRequest.fromJson(Map<String, dynamic> json) {
+    return CompileEvaluatorRubricRequest(
+      creationConnectionId: json['creation_connection_id'] as String?,
+      decisionsPrompt: json['decisions_prompt'] as String? ?? '',
+      enableUrlFetch: json['enable_url_fetch'] as bool? ?? false,
+      enableWebSearch: json['enable_web_search'] as bool? ?? false,
+      instructions: json['instructions'] as String? ?? '',
+      referenceSources: json['reference_sources'] == null ? const <ContextSource>[] : (json['reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      rubricMarkdown: json['rubric_markdown'] as String? ?? '',
+      sectionTitle: json['section_title'] as String? ?? '',
+      supportsComparison: json['supports_comparison'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (creationConnectionId case final v?) 'creation_connection_id': v,
+      'decisions_prompt': decisionsPrompt,
+      'enable_url_fetch': enableUrlFetch,
+      'enable_web_search': enableWebSearch,
+      'instructions': instructions,
+      'reference_sources': referenceSources.map((ContextSource e) => e.toJson()).toList(),
+      'rubric_markdown': rubricMarkdown,
+      'section_title': sectionTitle,
+      'supports_comparison': supportsComparison,
+    };
+  }
+
+  CompileEvaluatorRubricRequest copyWith({
+    Object? creationConnectionId = _unset,
+    String? decisionsPrompt,
+    bool? enableUrlFetch,
+    bool? enableWebSearch,
+    String? instructions,
+    List<ContextSource>? referenceSources,
+    String? rubricMarkdown,
+    String? sectionTitle,
+    bool? supportsComparison,
+  }) {
+    return CompileEvaluatorRubricRequest(
+      creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
+      decisionsPrompt: decisionsPrompt ?? this.decisionsPrompt,
+      enableUrlFetch: enableUrlFetch ?? this.enableUrlFetch,
+      enableWebSearch: enableWebSearch ?? this.enableWebSearch,
+      instructions: instructions ?? this.instructions,
+      referenceSources: referenceSources ?? this.referenceSources,
+      rubricMarkdown: rubricMarkdown ?? this.rubricMarkdown,
+      sectionTitle: sectionTitle ?? this.sectionTitle,
+      supportsComparison: supportsComparison ?? this.supportsComparison,
+    );
+  }
+}
+
+/// Compiled weighted criteria and adaptive input schema for Admin preview/editing.
+class CompileEvaluatorRubricResponse {
+  const CompileEvaluatorRubricResponse({
+    this.criteria = const <EvaluatorCriterionSpec>[],
+    required this.evaluatorInputSchema,
+    this.summaryEn = '',
+    this.summaryEs = '',
+  });
+
+  final List<EvaluatorCriterionSpec> criteria;
+  final EvaluatorInputSchema evaluatorInputSchema;
+  final String summaryEn;
+  final String summaryEs;
+
+  factory CompileEvaluatorRubricResponse.fromJson(Map<String, dynamic> json) {
+    return CompileEvaluatorRubricResponse(
+      criteria: json['criteria'] == null ? const <EvaluatorCriterionSpec>[] : (json['criteria'] as List<dynamic>).map<EvaluatorCriterionSpec>((dynamic e) => EvaluatorCriterionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      evaluatorInputSchema: EvaluatorInputSchema.fromJson(Map<String, dynamic>.from(json['evaluator_input_schema'] as Map<dynamic, dynamic>)),
+      summaryEn: json['summary_en'] as String? ?? '',
+      summaryEs: json['summary_es'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'criteria': criteria.map((EvaluatorCriterionSpec e) => e.toJson()).toList(),
+      'evaluator_input_schema': evaluatorInputSchema.toJson(),
+      'summary_en': summaryEn,
+      'summary_es': summaryEs,
+    };
+  }
+
+  CompileEvaluatorRubricResponse copyWith({
+    List<EvaluatorCriterionSpec>? criteria,
+    EvaluatorInputSchema? evaluatorInputSchema,
+    String? summaryEn,
+    String? summaryEs,
+  }) {
+    return CompileEvaluatorRubricResponse(
+      criteria: criteria ?? this.criteria,
+      evaluatorInputSchema: evaluatorInputSchema ?? this.evaluatorInputSchema,
+      summaryEn: summaryEn ?? this.summaryEn,
+      summaryEs: summaryEs ?? this.summaryEs,
+    );
+  }
+}
+
 /// Validated React island or static Astro component specification.
 class ComponentSpec {
   const ComponentSpec({
@@ -2970,6 +3136,7 @@ class DecisionOptionProbability {
 class DecisionQuestionSpec {
   const DecisionQuestionSpec({
     this.choiceCriteria,
+    this.criterionRole = DecisionCriterionRole.component,
     required this.instructions,
     this.label,
     this.noulFalseDescription,
@@ -2983,6 +3150,7 @@ class DecisionQuestionSpec {
   });
 
   final Map<String, String>? choiceCriteria;
+  final DecisionCriterionRole criterionRole;
   final String instructions;
   final String? label;
   final String? noulFalseDescription;
@@ -2997,6 +3165,7 @@ class DecisionQuestionSpec {
   factory DecisionQuestionSpec.fromJson(Map<String, dynamic> json) {
     return DecisionQuestionSpec(
       choiceCriteria: json['choice_criteria'] == null ? null : (json['choice_criteria'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      criterionRole: json['criterion_role'] == null ? DecisionCriterionRole.component : DecisionCriterionRole.fromJson(json['criterion_role'] as String),
       instructions: json['instructions'] as String,
       label: json['label'] as String?,
       noulFalseDescription: json['noul_false_description'] as String?,
@@ -3013,6 +3182,7 @@ class DecisionQuestionSpec {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       if (choiceCriteria case final v?) 'choice_criteria': v,
+      'criterion_role': criterionRole.toJson(),
       'instructions': instructions,
       if (label case final v?) 'label': v,
       if (noulFalseDescription case final v?) 'noul_false_description': v,
@@ -3028,6 +3198,7 @@ class DecisionQuestionSpec {
 
   DecisionQuestionSpec copyWith({
     Object? choiceCriteria = _unset,
+    DecisionCriterionRole? criterionRole,
     String? instructions,
     Object? label = _unset,
     Object? noulFalseDescription = _unset,
@@ -3041,6 +3212,7 @@ class DecisionQuestionSpec {
   }) {
     return DecisionQuestionSpec(
       choiceCriteria: identical(choiceCriteria, _unset) ? this.choiceCriteria : choiceCriteria as Map<String, String>?,
+      criterionRole: criterionRole ?? this.criterionRole,
       instructions: instructions ?? this.instructions,
       label: identical(label, _unset) ? this.label : label as String?,
       noulFalseDescription: identical(noulFalseDescription, _unset) ? this.noulFalseDescription : noulFalseDescription as String?,
@@ -3914,20 +4086,24 @@ class EvaluatorSectionConfig {
     this.decisionsPrompt = '',
     this.evaluatorInputSchema,
     this.passImagesAtRuntime = false,
+    this.rubricMarkdown = '',
     this.sampleInputEn = '',
     this.sampleInputEs = '',
     this.storedReferenceSummary = '',
     this.supportsComparison = false,
+    this.webContextConfig = const WebContextSubmodulesConfig(),
   });
 
   final List<EvaluatorCriterionSpec> criteria;
   final String decisionsPrompt;
   final EvaluatorInputSchema? evaluatorInputSchema;
   final bool passImagesAtRuntime;
+  final String rubricMarkdown;
   final String sampleInputEn;
   final String sampleInputEs;
   final String storedReferenceSummary;
   final bool supportsComparison;
+  final WebContextSubmodulesConfig webContextConfig;
 
   factory EvaluatorSectionConfig.fromJson(Map<String, dynamic> json) {
     return EvaluatorSectionConfig(
@@ -3935,10 +4111,12 @@ class EvaluatorSectionConfig {
       decisionsPrompt: json['decisions_prompt'] as String? ?? '',
       evaluatorInputSchema: json['evaluator_input_schema'] == null ? null : EvaluatorInputSchema.fromJson(Map<String, dynamic>.from(json['evaluator_input_schema'] as Map<dynamic, dynamic>)),
       passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
+      rubricMarkdown: json['rubric_markdown'] as String? ?? '',
       sampleInputEn: json['sample_input_en'] as String? ?? '',
       sampleInputEs: json['sample_input_es'] as String? ?? '',
       storedReferenceSummary: json['stored_reference_summary'] as String? ?? '',
       supportsComparison: json['supports_comparison'] as bool? ?? false,
+      webContextConfig: json['web_context_config'] == null ? const WebContextSubmodulesConfig() : WebContextSubmodulesConfig.fromJson(Map<String, dynamic>.from(json['web_context_config'] as Map<dynamic, dynamic>)),
     );
   }
 
@@ -3948,10 +4126,12 @@ class EvaluatorSectionConfig {
       'decisions_prompt': decisionsPrompt,
       if (evaluatorInputSchema case final v?) 'evaluator_input_schema': v.toJson(),
       'pass_images_at_runtime': passImagesAtRuntime,
+      'rubric_markdown': rubricMarkdown,
       'sample_input_en': sampleInputEn,
       'sample_input_es': sampleInputEs,
       'stored_reference_summary': storedReferenceSummary,
       'supports_comparison': supportsComparison,
+      'web_context_config': webContextConfig.toJson(),
     };
   }
 
@@ -3960,20 +4140,24 @@ class EvaluatorSectionConfig {
     String? decisionsPrompt,
     Object? evaluatorInputSchema = _unset,
     bool? passImagesAtRuntime,
+    String? rubricMarkdown,
     String? sampleInputEn,
     String? sampleInputEs,
     String? storedReferenceSummary,
     bool? supportsComparison,
+    WebContextSubmodulesConfig? webContextConfig,
   }) {
     return EvaluatorSectionConfig(
       criteria: criteria ?? this.criteria,
       decisionsPrompt: decisionsPrompt ?? this.decisionsPrompt,
       evaluatorInputSchema: identical(evaluatorInputSchema, _unset) ? this.evaluatorInputSchema : evaluatorInputSchema as EvaluatorInputSchema?,
       passImagesAtRuntime: passImagesAtRuntime ?? this.passImagesAtRuntime,
+      rubricMarkdown: rubricMarkdown ?? this.rubricMarkdown,
       sampleInputEn: sampleInputEn ?? this.sampleInputEn,
       sampleInputEs: sampleInputEs ?? this.sampleInputEs,
       storedReferenceSummary: storedReferenceSummary ?? this.storedReferenceSummary,
       supportsComparison: supportsComparison ?? this.supportsComparison,
+      webContextConfig: webContextConfig ?? this.webContextConfig,
     );
   }
 }
@@ -5051,6 +5235,7 @@ class InferenceBinding {
     this.temperature = 0.2,
     this.topK = 4,
     this.useVertexAi = false,
+    this.webContextConfig = const WebContextSubmodulesConfig(),
     required this.widgetId,
   });
 
@@ -5084,6 +5269,7 @@ class InferenceBinding {
   final double temperature;
   final int topK;
   final bool useVertexAi;
+  final WebContextSubmodulesConfig webContextConfig;
   final String widgetId;
 
   factory InferenceBinding.fromJson(Map<String, dynamic> json) {
@@ -5118,6 +5304,7 @@ class InferenceBinding {
       temperature: (json['temperature'] as num?)?.toDouble() ?? 0.2,
       topK: (json['top_k'] as num?)?.toInt() ?? 4,
       useVertexAi: json['use_vertex_ai'] as bool? ?? false,
+      webContextConfig: json['web_context_config'] == null ? const WebContextSubmodulesConfig() : WebContextSubmodulesConfig.fromJson(Map<String, dynamic>.from(json['web_context_config'] as Map<dynamic, dynamic>)),
       widgetId: json['widget_id'] as String,
     );
   }
@@ -5154,6 +5341,7 @@ class InferenceBinding {
       'temperature': temperature,
       'top_k': topK,
       'use_vertex_ai': useVertexAi,
+      'web_context_config': webContextConfig.toJson(),
       'widget_id': widgetId,
     };
   }
@@ -5189,6 +5377,7 @@ class InferenceBinding {
     double? temperature,
     int? topK,
     bool? useVertexAi,
+    WebContextSubmodulesConfig? webContextConfig,
     String? widgetId,
   }) {
     return InferenceBinding(
@@ -5222,6 +5411,7 @@ class InferenceBinding {
       temperature: temperature ?? this.temperature,
       topK: topK ?? this.topK,
       useVertexAi: useVertexAi ?? this.useVertexAi,
+      webContextConfig: webContextConfig ?? this.webContextConfig,
       widgetId: widgetId ?? this.widgetId,
     );
   }
@@ -6597,6 +6787,7 @@ class RagSectionConfig {
     this.ragIndexId = '',
     this.ragMode = RagMode.markdownAssistant,
     this.taskGuardrailInstructions = '',
+    this.webContextConfig = const WebContextSubmodulesConfig(),
   });
 
   final String? guardrailConnectionId;
@@ -6608,6 +6799,7 @@ class RagSectionConfig {
   final String ragIndexId;
   final RagMode ragMode;
   final String taskGuardrailInstructions;
+  final WebContextSubmodulesConfig webContextConfig;
 
   factory RagSectionConfig.fromJson(Map<String, dynamic> json) {
     return RagSectionConfig(
@@ -6620,6 +6812,7 @@ class RagSectionConfig {
       ragIndexId: json['rag_index_id'] as String? ?? '',
       ragMode: json['rag_mode'] == null ? RagMode.markdownAssistant : RagMode.fromJson(json['rag_mode'] as String),
       taskGuardrailInstructions: json['task_guardrail_instructions'] as String? ?? '',
+      webContextConfig: json['web_context_config'] == null ? const WebContextSubmodulesConfig() : WebContextSubmodulesConfig.fromJson(Map<String, dynamic>.from(json['web_context_config'] as Map<dynamic, dynamic>)),
     );
   }
 
@@ -6634,6 +6827,7 @@ class RagSectionConfig {
       'rag_index_id': ragIndexId,
       'rag_mode': ragMode.toJson(),
       'task_guardrail_instructions': taskGuardrailInstructions,
+      'web_context_config': webContextConfig.toJson(),
     };
   }
 
@@ -6647,6 +6841,7 @@ class RagSectionConfig {
     String? ragIndexId,
     RagMode? ragMode,
     String? taskGuardrailInstructions,
+    WebContextSubmodulesConfig? webContextConfig,
   }) {
     return RagSectionConfig(
       guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
@@ -6658,6 +6853,7 @@ class RagSectionConfig {
       ragIndexId: ragIndexId ?? this.ragIndexId,
       ragMode: ragMode ?? this.ragMode,
       taskGuardrailInstructions: taskGuardrailInstructions ?? this.taskGuardrailInstructions,
+      webContextConfig: webContextConfig ?? this.webContextConfig,
     );
   }
 }
@@ -6815,43 +7011,120 @@ class RestoreVersionResponse {
   }
 }
 
+/// Verified public web source fetched or grounded during a visitor action.
+class RetrievedWebSource {
+  const RetrievedWebSource({
+    this.cached = false,
+    required this.mode,
+    this.snippet = '',
+    this.title = '',
+    required this.url,
+  });
+
+  final bool cached;
+  final WebSourceMode mode;
+  final String snippet;
+  final String title;
+  final String url;
+
+  factory RetrievedWebSource.fromJson(Map<String, dynamic> json) {
+    return RetrievedWebSource(
+      cached: json['cached'] as bool? ?? false,
+      mode: WebSourceMode.fromJson(json['mode'] as String),
+      snippet: json['snippet'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      url: json['url'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'cached': cached,
+      'mode': mode.toJson(),
+      'snippet': snippet,
+      'title': title,
+      'url': url,
+    };
+  }
+
+  RetrievedWebSource copyWith({
+    bool? cached,
+    WebSourceMode? mode,
+    String? snippet,
+    String? title,
+    String? url,
+  }) {
+    return RetrievedWebSource(
+      cached: cached ?? this.cached,
+      mode: mode ?? this.mode,
+      snippet: snippet ?? this.snippet,
+      title: title ?? this.title,
+      url: url ?? this.url,
+    );
+  }
+}
+
 /// Isolated sandboxed iframe settings for arbitrary user-approved HTML blocks.
 class SandboxIframeConfig {
   const SandboxIframeConfig({
     this.enabled = false,
+    this.frameless = false,
+    this.heightPx = 320,
     this.htmlContent = '',
     this.sandboxAttributes = const <String>['allow-scripts'],
+    this.titleEn,
+    this.titleEs,
   });
 
   final bool enabled;
+  final bool frameless;
+  final int heightPx;
   final String htmlContent;
   final List<String> sandboxAttributes;
+  final String? titleEn;
+  final String? titleEs;
 
   factory SandboxIframeConfig.fromJson(Map<String, dynamic> json) {
     return SandboxIframeConfig(
       enabled: json['enabled'] as bool? ?? false,
+      frameless: json['frameless'] as bool? ?? false,
+      heightPx: (json['height_px'] as num?)?.toInt() ?? 320,
       htmlContent: json['html_content'] as String? ?? '',
       sandboxAttributes: json['sandbox_attributes'] == null ? const <String>['allow-scripts'] : (json['sandbox_attributes'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      titleEn: json['title_en'] as String?,
+      titleEs: json['title_es'] as String?,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'enabled': enabled,
+      'frameless': frameless,
+      'height_px': heightPx,
       'html_content': htmlContent,
       'sandbox_attributes': sandboxAttributes,
+      if (titleEn case final v?) 'title_en': v,
+      if (titleEs case final v?) 'title_es': v,
     };
   }
 
   SandboxIframeConfig copyWith({
     bool? enabled,
+    bool? frameless,
+    int? heightPx,
     String? htmlContent,
     List<String>? sandboxAttributes,
+    Object? titleEn = _unset,
+    Object? titleEs = _unset,
   }) {
     return SandboxIframeConfig(
       enabled: enabled ?? this.enabled,
+      frameless: frameless ?? this.frameless,
+      heightPx: heightPx ?? this.heightPx,
       htmlContent: htmlContent ?? this.htmlContent,
       sandboxAttributes: sandboxAttributes ?? this.sandboxAttributes,
+      titleEn: identical(titleEn, _unset) ? this.titleEn : titleEn as String?,
+      titleEs: identical(titleEs, _unset) ? this.titleEs : titleEs as String?,
     );
   }
 }
@@ -8777,10 +9050,13 @@ class VisitorAIActionResponse {
   const VisitorAIActionResponse({
     this.cached = false,
     this.comparisonDecisionAnswers,
+    this.comparisonExtractedSummary,
     this.comparisonGlobalScore,
+    this.comparisonRetrievedSources = const <RetrievedWebSource>[],
     this.comparisonWinner,
     this.decisionAnswers,
     required this.engineUsed,
+    this.extractedSummary,
     this.generatedText,
     this.globalScore,
     this.inputTokens = 0,
@@ -8791,16 +9067,21 @@ class VisitorAIActionResponse {
     required this.providerUsed,
     this.ragMode,
     this.records,
+    this.retrievedSources = const <RetrievedWebSource>[],
     required this.siteId,
+    this.webEnrichmentUsed = false,
     required this.widgetId,
   });
 
   final bool cached;
   final Map<String, DecisionAnswerResult>? comparisonDecisionAnswers;
+  final String? comparisonExtractedSummary;
   final GlobalDecisionScore? comparisonGlobalScore;
+  final List<RetrievedWebSource> comparisonRetrievedSources;
   final ComparisonWinner? comparisonWinner;
   final Map<String, DecisionAnswerResult>? decisionAnswers;
   final InferenceEngineType engineUsed;
+  final String? extractedSummary;
   final String? generatedText;
   final GlobalDecisionScore? globalScore;
   final int inputTokens;
@@ -8811,17 +9092,22 @@ class VisitorAIActionResponse {
   final String providerUsed;
   final RagMode? ragMode;
   final List<Map<String, dynamic>>? records;
+  final List<RetrievedWebSource> retrievedSources;
   final String siteId;
+  final bool webEnrichmentUsed;
   final String widgetId;
 
   factory VisitorAIActionResponse.fromJson(Map<String, dynamic> json) {
     return VisitorAIActionResponse(
       cached: json['cached'] as bool? ?? false,
       comparisonDecisionAnswers: json['comparison_decision_answers'] == null ? null : (json['comparison_decision_answers'] as Map<dynamic, dynamic>).map<String, DecisionAnswerResult>((dynamic k, dynamic v) => MapEntry<String, DecisionAnswerResult>(k as String, DecisionAnswerResult.fromJson(Map<String, dynamic>.from(v as Map<dynamic, dynamic>)))),
+      comparisonExtractedSummary: json['comparison_extracted_summary'] as String?,
       comparisonGlobalScore: json['comparison_global_score'] == null ? null : GlobalDecisionScore.fromJson(Map<String, dynamic>.from(json['comparison_global_score'] as Map<dynamic, dynamic>)),
+      comparisonRetrievedSources: json['comparison_retrieved_sources'] == null ? const <RetrievedWebSource>[] : (json['comparison_retrieved_sources'] as List<dynamic>).map<RetrievedWebSource>((dynamic e) => RetrievedWebSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       comparisonWinner: json['comparison_winner'] == null ? null : ComparisonWinner.fromJson(json['comparison_winner'] as String),
       decisionAnswers: json['decision_answers'] == null ? null : (json['decision_answers'] as Map<dynamic, dynamic>).map<String, DecisionAnswerResult>((dynamic k, dynamic v) => MapEntry<String, DecisionAnswerResult>(k as String, DecisionAnswerResult.fromJson(Map<String, dynamic>.from(v as Map<dynamic, dynamic>)))),
       engineUsed: InferenceEngineType.fromJson(json['engine_used'] as String),
+      extractedSummary: json['extracted_summary'] as String?,
       generatedText: json['generated_text'] as String?,
       globalScore: json['global_score'] == null ? null : GlobalDecisionScore.fromJson(Map<String, dynamic>.from(json['global_score'] as Map<dynamic, dynamic>)),
       inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
@@ -8832,7 +9118,9 @@ class VisitorAIActionResponse {
       providerUsed: json['provider_used'] as String,
       ragMode: json['rag_mode'] == null ? null : RagMode.fromJson(json['rag_mode'] as String),
       records: json['records'] == null ? null : (json['records'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
+      retrievedSources: json['retrieved_sources'] == null ? const <RetrievedWebSource>[] : (json['retrieved_sources'] as List<dynamic>).map<RetrievedWebSource>((dynamic e) => RetrievedWebSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       siteId: json['site_id'] as String,
+      webEnrichmentUsed: json['web_enrichment_used'] as bool? ?? false,
       widgetId: json['widget_id'] as String,
     );
   }
@@ -8841,10 +9129,13 @@ class VisitorAIActionResponse {
     return <String, dynamic>{
       'cached': cached,
       if (comparisonDecisionAnswers case final v?) 'comparison_decision_answers': v.map<String, dynamic>((String k, DecisionAnswerResult item) => MapEntry<String, dynamic>(k, item.toJson())),
+      if (comparisonExtractedSummary case final v?) 'comparison_extracted_summary': v,
       if (comparisonGlobalScore case final v?) 'comparison_global_score': v.toJson(),
+      'comparison_retrieved_sources': comparisonRetrievedSources.map((RetrievedWebSource e) => e.toJson()).toList(),
       if (comparisonWinner case final v?) 'comparison_winner': v.toJson(),
       if (decisionAnswers case final v?) 'decision_answers': v.map<String, dynamic>((String k, DecisionAnswerResult item) => MapEntry<String, dynamic>(k, item.toJson())),
       'engine_used': engineUsed.toJson(),
+      if (extractedSummary case final v?) 'extracted_summary': v,
       if (generatedText case final v?) 'generated_text': v,
       if (globalScore case final v?) 'global_score': v.toJson(),
       'input_tokens': inputTokens,
@@ -8855,7 +9146,9 @@ class VisitorAIActionResponse {
       'provider_used': providerUsed,
       if (ragMode case final v?) 'rag_mode': v.toJson(),
       if (records case final v?) 'records': v,
+      'retrieved_sources': retrievedSources.map((RetrievedWebSource e) => e.toJson()).toList(),
       'site_id': siteId,
+      'web_enrichment_used': webEnrichmentUsed,
       'widget_id': widgetId,
     };
   }
@@ -8863,10 +9156,13 @@ class VisitorAIActionResponse {
   VisitorAIActionResponse copyWith({
     bool? cached,
     Object? comparisonDecisionAnswers = _unset,
+    Object? comparisonExtractedSummary = _unset,
     Object? comparisonGlobalScore = _unset,
+    List<RetrievedWebSource>? comparisonRetrievedSources,
     Object? comparisonWinner = _unset,
     Object? decisionAnswers = _unset,
     InferenceEngineType? engineUsed,
+    Object? extractedSummary = _unset,
     Object? generatedText = _unset,
     Object? globalScore = _unset,
     int? inputTokens,
@@ -8877,16 +9173,21 @@ class VisitorAIActionResponse {
     String? providerUsed,
     Object? ragMode = _unset,
     Object? records = _unset,
+    List<RetrievedWebSource>? retrievedSources,
     String? siteId,
+    bool? webEnrichmentUsed,
     String? widgetId,
   }) {
     return VisitorAIActionResponse(
       cached: cached ?? this.cached,
       comparisonDecisionAnswers: identical(comparisonDecisionAnswers, _unset) ? this.comparisonDecisionAnswers : comparisonDecisionAnswers as Map<String, DecisionAnswerResult>?,
+      comparisonExtractedSummary: identical(comparisonExtractedSummary, _unset) ? this.comparisonExtractedSummary : comparisonExtractedSummary as String?,
       comparisonGlobalScore: identical(comparisonGlobalScore, _unset) ? this.comparisonGlobalScore : comparisonGlobalScore as GlobalDecisionScore?,
+      comparisonRetrievedSources: comparisonRetrievedSources ?? this.comparisonRetrievedSources,
       comparisonWinner: identical(comparisonWinner, _unset) ? this.comparisonWinner : comparisonWinner as ComparisonWinner?,
       decisionAnswers: identical(decisionAnswers, _unset) ? this.decisionAnswers : decisionAnswers as Map<String, DecisionAnswerResult>?,
       engineUsed: engineUsed ?? this.engineUsed,
+      extractedSummary: identical(extractedSummary, _unset) ? this.extractedSummary : extractedSummary as String?,
       generatedText: identical(generatedText, _unset) ? this.generatedText : generatedText as String?,
       globalScore: identical(globalScore, _unset) ? this.globalScore : globalScore as GlobalDecisionScore?,
       inputTokens: inputTokens ?? this.inputTokens,
@@ -8897,8 +9198,63 @@ class VisitorAIActionResponse {
       providerUsed: providerUsed ?? this.providerUsed,
       ragMode: identical(ragMode, _unset) ? this.ragMode : ragMode as RagMode?,
       records: identical(records, _unset) ? this.records : records as List<Map<String, dynamic>>?,
+      retrievedSources: retrievedSources ?? this.retrievedSources,
       siteId: siteId ?? this.siteId,
+      webEnrichmentUsed: webEnrichmentUsed ?? this.webEnrichmentUsed,
       widgetId: widgetId ?? this.widgetId,
+    );
+  }
+}
+
+/// Shared optional live web enrichment submodules for Evaluator and RAG sections.
+class WebContextSubmodulesConfig {
+  const WebContextSubmodulesConfig({
+    this.allowedDomains = const <String>[],
+    this.cacheTtlSeconds = 900,
+    this.completenessCheckEnabled = true,
+    this.enableUrlFetch = false,
+    this.enableWebSearch = false,
+  });
+
+  final List<String> allowedDomains;
+  final int cacheTtlSeconds;
+  final bool completenessCheckEnabled;
+  final bool enableUrlFetch;
+  final bool enableWebSearch;
+
+  factory WebContextSubmodulesConfig.fromJson(Map<String, dynamic> json) {
+    return WebContextSubmodulesConfig(
+      allowedDomains: json['allowed_domains'] == null ? const <String>[] : (json['allowed_domains'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      cacheTtlSeconds: (json['cache_ttl_seconds'] as num?)?.toInt() ?? 900,
+      completenessCheckEnabled: json['completeness_check_enabled'] as bool? ?? true,
+      enableUrlFetch: json['enable_url_fetch'] as bool? ?? false,
+      enableWebSearch: json['enable_web_search'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'allowed_domains': allowedDomains,
+      'cache_ttl_seconds': cacheTtlSeconds,
+      'completeness_check_enabled': completenessCheckEnabled,
+      'enable_url_fetch': enableUrlFetch,
+      'enable_web_search': enableWebSearch,
+    };
+  }
+
+  WebContextSubmodulesConfig copyWith({
+    List<String>? allowedDomains,
+    int? cacheTtlSeconds,
+    bool? completenessCheckEnabled,
+    bool? enableUrlFetch,
+    bool? enableWebSearch,
+  }) {
+    return WebContextSubmodulesConfig(
+      allowedDomains: allowedDomains ?? this.allowedDomains,
+      cacheTtlSeconds: cacheTtlSeconds ?? this.cacheTtlSeconds,
+      completenessCheckEnabled: completenessCheckEnabled ?? this.completenessCheckEnabled,
+      enableUrlFetch: enableUrlFetch ?? this.enableUrlFetch,
+      enableWebSearch: enableWebSearch ?? this.enableWebSearch,
     );
   }
 }

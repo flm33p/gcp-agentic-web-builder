@@ -13,7 +13,8 @@ export type StyleTheme =
   | "obsidian"
   | "editorial"
   | "swiss"
-  | "nordic";
+  | "nordic"
+  | "showcase";
 
 export type ColorSchemeMode = "light" | "dark";
 
@@ -52,6 +53,26 @@ export type ModelTier = "low" | "mid" | "high";
 export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh";
 
 export type DecisionQuestionType = "noul" | "choice" | "score";
+
+export type DecisionCriterionRole = "component" | "alert" | "verdict";
+
+export type WebSourceMode = "url_fetch" | "web_search";
+
+export interface WebContextSubmodulesConfig {
+  enable_url_fetch: boolean;
+  enable_web_search: boolean;
+  completeness_check_enabled: boolean;
+  allowed_domains: string[];
+  cache_ttl_seconds: number;
+}
+
+export interface RetrievedWebSource {
+  url: string;
+  title: string;
+  mode: WebSourceMode;
+  snippet: string;
+  cached: boolean;
+}
 
 export type SemaphoreLevel = "strong" | "medium" | "weak";
 
@@ -168,6 +189,10 @@ export interface SandboxIframeConfig {
   enabled: boolean;
   html_content: string;
   sandbox_attributes: string[];
+  title_es?: string | null;
+  title_en?: string | null;
+  frameless?: boolean;
+  height_px?: number;
 }
 
 export interface EvaluatorInputField {
@@ -325,6 +350,7 @@ export interface GlobalDecisionScore {
 export interface DecisionQuestionSpec {
   question_id: string;
   type: DecisionQuestionType;
+  criterion_role?: DecisionCriterionRole;
   instructions: string;
   title_es?: string;
   title_en?: string;
@@ -379,6 +405,7 @@ export interface InferenceBinding {
   guardrail_system1_enabled?: boolean;
   guardrail_connection_id?: string | null;
   guardrail_failure_policy?: GuardrailFailurePolicy;
+  web_context_config?: WebContextSubmodulesConfig;
   rag_collection: string | null;
   top_k: number;
   temperature: number;
@@ -475,6 +502,11 @@ export interface VisitorAIActionResponse {
   latex_source?: string | null;
   generated_text: string | null;
   records: Record<string, unknown>[] | null;
+  retrieved_sources?: RetrievedWebSource[];
+  extracted_summary?: string | null;
+  comparison_retrieved_sources?: RetrievedWebSource[];
+  comparison_extracted_summary?: string | null;
+  web_enrichment_used?: boolean;
 }
 
 export type HarnessRunStatus =

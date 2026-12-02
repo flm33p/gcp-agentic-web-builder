@@ -34,6 +34,7 @@ class StyleTheme(StrEnum):
     EDITORIAL = "editorial"
     SWISS = "swiss"
     NORDIC = "nordic"
+    SHOWCASE = "showcase"
 
 
 class ColorSchemeMode(StrEnum):
@@ -141,6 +142,21 @@ class DecisionQuestionType(StrEnum):
     NOUL = "noul"
     CHOICE = "choice"
     SCORE = "score"
+
+
+class DecisionCriterionRole(StrEnum):
+    """Semantic presentation role for each System 1 decision criterion."""
+
+    COMPONENT = "component"
+    ALERT = "alert"
+    VERDICT = "verdict"
+
+
+class WebSourceMode(StrEnum):
+    """Retrieval mode for shared live web context submodules."""
+
+    URL_FETCH = "url_fetch"
+    WEB_SEARCH = "web_search"
 
 
 class SemaphoreLevel(StrEnum):

@@ -24,7 +24,8 @@ void main() {
       }
       expect(SyncInterval.v6h.toJson(), equals('6h'));
       expect(SyncInterval.fromJson('24h'), equals(SyncInterval.v24h));
-      expect(StyleTheme.values.length, equals(8));
+      expect(StyleTheme.values.length, equals(9));
+      expect(StyleTheme.showcase.toJson(), equals('showcase'));
       expect(
         () => StyleTheme.fromJson('unknown_theme'),
         throwsArgumentError,

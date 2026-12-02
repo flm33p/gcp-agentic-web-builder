@@ -37,6 +37,8 @@ from app.schemas.api import (
     CatalogItemsListResponse,
     ChaosTriggerRequest,
     ChaosTriggerResponse,
+    CompileEvaluatorRubricRequest,
+    CompileEvaluatorRubricResponse,
     CreateStyleRequest,
     DeleteResourceResponse,
     DispatchSyncResponse,
@@ -771,6 +773,22 @@ async def probe_endpoint(
     """Test endpoint reachability, fetch available models, and optionally smoke-test inference."""
     await vault_service.purge_expired_secrets()
     return await catalog_service.probe_endpoint(body)
+
+
+@router.post(
+    "/evaluators/compile-rubric",
+    response_model=CompileEvaluatorRubricResponse,
+    summary="Compile Evaluator Rubric into Editable Weighted Criteria & Input Schema",
+)
+async def compile_evaluator_rubric(
+    body: CompileEvaluatorRubricRequest,
+    harness_service: Annotated[HarnessService, Depends(get_harness_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> CompileEvaluatorRubricResponse:
+    """Use Creation AI + SYSTEM1_RUBRIC skill to compile an evaluation rubric into editable cards."""
+    await vault_service.purge_expired_secrets()
+    await vault_service.ensure_hydrated()
+    return await harness_service.compile_evaluator_rubric(body)
 
 
 @router.post(

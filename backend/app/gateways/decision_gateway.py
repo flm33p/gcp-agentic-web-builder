@@ -24,6 +24,7 @@ from app.gateways.generative_gateway import (
     resolve_image_attachments,
 )
 from app.schemas.common import (
+    DecisionCriterionRole,
     DecisionProvider,
     DecisionQuestionType,
     SecretProviderKey,
@@ -86,21 +87,35 @@ def compute_global_decision_score(
     questions: list[DecisionQuestionSpec],
     answers: dict[str, DecisionAnswerResult],
 ) -> GlobalDecisionScore | None:
-    """Compute weighted average global score and calibrated semaphore across all answered criteria."""
+    """Compute weighted average global score and calibrated semaphore across scored criteria.
+
+    When any answered criterion carries `criterion_role == COMPONENT` alongside `ALERT` or
+    `VERDICT`, the weighted percentage aggregates only the `COMPONENT` criteria so alerts
+    and categorical verdict questions do not distort the component fit percentage.
+    """
     if not answers:
         return None
+    role_by_id = {q.question_id: q.criterion_role for q in questions}
+    component_ids = [
+        qid
+        for qid in answers
+        if role_by_id.get(qid, DecisionCriterionRole.COMPONENT)
+        == DecisionCriterionRole.COMPONENT
+    ]
+    target_ids = component_ids if component_ids else list(answers.keys())
+
     weight_by_id = {q.question_id: max(0.0, float(q.weight)) for q in questions}
-    raw_weights = [weight_by_id.get(qid, 1.0) for qid in answers]
+    raw_weights = [weight_by_id.get(qid, 1.0) for qid in target_ids]
     total_weight = sum(raw_weights)
     if total_weight <= 0.0:
-        effective_weights = [1.0] * len(answers)
-        total_weight = float(len(answers))
+        effective_weights = [1.0] * len(target_ids)
+        total_weight = float(len(target_ids))
     else:
         effective_weights = raw_weights
 
     weighted_sum = sum(
-        ans.normalized_score * w
-        for ans, w in zip(answers.values(), effective_weights, strict=True)
+        answers[qid].normalized_score * w
+        for qid, w in zip(target_ids, effective_weights, strict=True)
     )
     weighted_score = max(0.0, min(1.0, weighted_sum / total_weight))
     return GlobalDecisionScore(
@@ -108,7 +123,7 @@ def compute_global_decision_score(
         percentage=round(weighted_score * 100),
         semaphore=score_to_semaphore(weighted_score),
         total_weight=round(total_weight, 4),
-        criteria_count=len(answers),
+        criteria_count=len(target_ids),
     )
 
 

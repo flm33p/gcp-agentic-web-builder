@@ -199,6 +199,24 @@ class AdminRepository {
       fontBody: 'Inter',
       borderRadiusPx: 14,
     ),
+    CustomStyleTheme(
+      styleId: 'showcase',
+      name: 'Editorial Showcase',
+      description: 'High-contrast studio editorial canvas.',
+      isBuiltin: true,
+      basePreset: StyleTheme.showcase,
+      primaryColor: '#111111',
+      accentColor: '#2563EB',
+      backgroundColor: '#FFFFFF',
+      surfaceColor: '#F5F5F5',
+      textColor: '#111111',
+      mutedTextColor: '#52525B',
+      activeBgColor: '#111111',
+      activeTextColor: '#FFFFFF',
+      fontHeading: 'Plus Jakarta Sans',
+      fontBody: 'Inter',
+      borderRadiusPx: 20,
+    ),
   ];
 
   static bool hasCatalogItemContent({
@@ -3203,6 +3221,107 @@ class AdminRepository {
         rawMarkdown: rawMarkdown,
         baseTheme: baseTheme,
       ),
+    );
+  }
+
+  Future<CompileEvaluatorRubricResponse> compileEvaluatorRubric(
+    CompileEvaluatorRubricRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final bool webEnabled = request.enableUrlFetch || request.enableWebSearch;
+      final List<EvaluatorCriterionSpec> demoCriteria = <EvaluatorCriterionSpec>[
+        const EvaluatorCriterionSpec(
+          question: DecisionQuestionSpec(
+            questionId: 'component_quality',
+            type: DecisionQuestionType.score,
+            criterionRole: DecisionCriterionRole.component,
+            label: 'Calidad técnica',
+            titleEs: 'Calidad técnica y prestaciones',
+            titleEn: 'Technical quality & specs',
+            weight: 1.5,
+            instructions: 'Evaluar especificaciones clave frente a la rúbrica.',
+            scoreCriteria: <String>['Low', 'Mid', 'High'],
+          ),
+          weight: 1.5,
+        ),
+        const EvaluatorCriterionSpec(
+          question: DecisionQuestionSpec(
+            questionId: 'hidden_cost_alert',
+            type: DecisionQuestionType.noul,
+            criterionRole: DecisionCriterionRole.alert,
+            label: 'Alerta crítica',
+            titleEs: 'Coste oculto o limitación grave',
+            titleEn: 'Hidden cost or critical limitation',
+            weight: 0.0,
+            instructions: 'Detectar carencias o sobrecostes ocultos de la rúbrica.',
+            noulTrueDescription: 'Alerta detectada en el candidato',
+            noulFalseDescription: 'Sin alertas críticas',
+          ),
+          weight: 0.0,
+        ),
+        const EvaluatorCriterionSpec(
+          question: DecisionQuestionSpec(
+            questionId: 'final_verdict',
+            type: DecisionQuestionType.choice,
+            criterionRole: DecisionCriterionRole.verdict,
+            label: 'Veredicto final',
+            titleEs: 'Veredicto global',
+            titleEn: 'Final verdict',
+            weight: 0.0,
+            instructions: 'Clasificar el veredicto global según calidad y precio.',
+            choiceCriteria: <String, String>{
+              'chollo': 'Chollo',
+              'buena_compra': 'Buena compra',
+              'precio_justo': 'Precio justo',
+              'descartar': 'Descartar',
+            },
+          ),
+          weight: 0.0,
+        ),
+      ];
+      final EvaluatorInputSchema demoSchema = EvaluatorInputSchema(
+        supportsComparison: request.supportsComparison,
+        fields: webEnabled
+            ? const <EvaluatorInputField>[
+                EvaluatorInputField(
+                  fieldId: 'item_or_url',
+                  fieldType: EvaluatorInputFieldType.textarea,
+                  labelEs: 'Enlace, modelo o especificaciones',
+                  labelEn: 'Link, model, or specs',
+                  placeholderEs: 'Pega URL https://... o describe el candidato',
+                  placeholderEn: 'Paste https://... URL or describe item',
+                  required: true,
+                ),
+                EvaluatorInputField(
+                  fieldId: 'price_eur',
+                  fieldType: EvaluatorInputFieldType.number,
+                  labelEs: 'Precio (€)',
+                  labelEn: 'Price (€)',
+                  unit: '€',
+                ),
+              ]
+            : const <EvaluatorInputField>[
+                EvaluatorInputField(
+                  fieldId: 'details',
+                  fieldType: EvaluatorInputFieldType.textarea,
+                  labelEs: 'Detalles del candidato',
+                  labelEn: 'Candidate details',
+                  required: true,
+                ),
+              ],
+      );
+      return CompileEvaluatorRubricResponse(
+        criteria: demoCriteria,
+        evaluatorInputSchema: demoSchema,
+        summaryEs: '${demoCriteria.length} criterios compilados en modo demo.',
+        summaryEn: '${demoCriteria.length} criteria compiled in demo mode.',
+      );
+    }
+    return _apiClient.compileEvaluatorRubric(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      request: request,
     );
   }
 

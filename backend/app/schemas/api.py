@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.blueprint import (
     CatalogItem,
     ContextSource,
+    EvaluatorCriterionSpec,
     HarnessRunRecord,
     SiteBlueprint,
 )
@@ -37,8 +38,10 @@ from app.schemas.common import (
 )
 from app.schemas.inference import (
     DecisionAnswerResult,
+    EvaluatorInputSchema,
     GlobalDecisionScore,
     MultimodalAttachment,
+    RetrievedWebSource,
     validate_model_and_effort,
 )
 from app.schemas.site_spec import CustomStyleTheme, PageBlockSpec, SiteSpec, SiteVersionSummary
@@ -596,6 +599,7 @@ class AdminSettingsPayload(StrictBaseModel):
             StyleTheme.EDITORIAL,
             StyleTheme.SWISS,
             StyleTheme.NORDIC,
+            StyleTheme.SHOWCASE,
         ]
     )
     data_plane_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
@@ -687,6 +691,34 @@ class VisitorAIActionResponse(StrictBaseModel):
     latex_source: str | None = None
     generated_text: str | None = None
     records: list[dict[str, Any]] | None = None
+    retrieved_sources: list[RetrievedWebSource] = Field(default_factory=list)
+    extracted_summary: str | None = Field(default=None, max_length=4000)
+    comparison_retrieved_sources: list[RetrievedWebSource] = Field(default_factory=list)
+    comparison_extracted_summary: str | None = Field(default=None, max_length=4000)
+    web_enrichment_used: bool = Field(default=False)
+
+
+class CompileEvaluatorRubricRequest(StrictBaseModel):
+    """Request to compile an Evaluator rubric into editable criteria and input schema."""
+
+    section_title: str = Field(default="", max_length=200)
+    instructions: str = Field(default="", max_length=4000)
+    rubric_markdown: str = Field(default="", max_length=16000)
+    decisions_prompt: str = Field(default="", max_length=4000)
+    supports_comparison: bool = Field(default=False)
+    enable_url_fetch: bool = Field(default=False)
+    enable_web_search: bool = Field(default=False)
+    reference_sources: list[ContextSource] = Field(default_factory=list)
+    creation_connection_id: str | None = Field(default=None, max_length=128)
+
+
+class CompileEvaluatorRubricResponse(StrictBaseModel):
+    """Compiled weighted criteria and adaptive input schema for Admin preview/editing."""
+
+    criteria: list[EvaluatorCriterionSpec] = Field(default_factory=list)
+    evaluator_input_schema: EvaluatorInputSchema
+    summary_es: str = Field(default="", max_length=600)
+    summary_en: str = Field(default="", max_length=600)
 
 
 class SaveDraftRequest(StrictBaseModel):

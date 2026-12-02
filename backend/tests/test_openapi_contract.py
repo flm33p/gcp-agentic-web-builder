@@ -95,10 +95,17 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "SiteStateUpdateResponse",
         "DeleteResourceResponse",
         "ResolveSiteResponse",
+        "WebContextSubmodulesConfig",
+        "RetrievedWebSource",
+        "DecisionCriterionRole",
+        "WebSourceMode",
+        "CompileEvaluatorRubricRequest",
+        "CompileEvaluatorRubricResponse",
     }
     missing_schemas = required_schemas - set(components.keys())
     assert not missing_schemas, f"Missing schemas in openapi.json: {missing_schemas}"
     assert "ollama_local" in components["DecisionProvider"]["enum"]
+    assert "showcase" in components["StyleTheme"]["enum"]
     assert components["SecretStorageTarget"]["enum"] == ["firestore_aes256_gcm"]
 
     required_paths = {
@@ -125,6 +132,7 @@ def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
         "/api/v1/admin/runs/{run_id}",
         "/api/v1/admin/runs/{run_id}/cancel",
         "/api/v1/admin/design-tokens/parse",
+        "/api/v1/admin/evaluators/compile-rubric",
         "/api/v1/admin/sites/{site_id}/versions",
         "/api/v1/admin/sites/{site_id}/versions/{version}/restore",
         "/api/v1/admin/chaos/trigger-500",

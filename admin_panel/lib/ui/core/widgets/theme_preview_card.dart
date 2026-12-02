@@ -192,6 +192,22 @@ class DesignThemePresetTokens {
           isDark: false,
           fontLabel: 'Manrope · Clean',
         ),
+      StyleTheme.showcase => const DesignThemePresetTokens(
+          label: 'Showcase',
+          subtitle: 'Editorial de alto contraste',
+          background: Color(0xFFFFFFFF),
+          surface: Color(0xFFF5F5F5),
+          primary: Color(0xFF111111),
+          accent: Color(0xFF2563EB),
+          text: Color(0xFF111111),
+          muted: Color(0xFF52525B),
+          border: Color(0xFFE4E4E7),
+          activeBg: Color(0xFF111111),
+          activeText: Color(0xFFFFFFFF),
+          radius: 20,
+          isDark: false,
+          fontLabel: 'Plus Jakarta · Studio',
+        ),
     };
   }
 }

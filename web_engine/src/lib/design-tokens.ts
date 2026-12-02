@@ -188,6 +188,26 @@ export const DESIGN_THEME_PRESETS: Record<StyleTheme, DesignThemePreset> = {
     border_radius_px: 14,
     color_scheme: "light",
   },
+  showcase: {
+    theme: "showcase",
+    style_id: "showcase",
+    label: "Editorial Showcase",
+    descriptionEs: "Editorial de alto contraste estilo estudio",
+    descriptionEn: "High-contrast studio editorial",
+    primary_color: "#111111",
+    accent_color: "#2563EB",
+    background_color: "#FFFFFF",
+    surface_color: "#F5F5F5",
+    text_color: "#111111",
+    muted_color: "#52525B",
+    border_color: "rgba(17, 17, 17, 0.10)",
+    active_bg_color: "#111111",
+    active_text_color: "#FFFFFF",
+    font_heading: "Plus Jakarta Sans",
+    font_body: "Inter",
+    border_radius_px: 20,
+    color_scheme: "light",
+  },
 };
 
 export const ALL_STYLE_THEMES: StyleTheme[] = [
@@ -199,6 +219,7 @@ export const ALL_STYLE_THEMES: StyleTheme[] = [
   "editorial",
   "swiss",
   "nordic",
+  "showcase",
 ];
 
 /**

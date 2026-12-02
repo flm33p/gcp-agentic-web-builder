@@ -29,6 +29,7 @@ from app.services.site_service import (
 )
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
+from app.services.web_context_service import SafeWebContextService
 
 _DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
@@ -58,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.dual_gateway.set_shared_http_client(shared_client)
         application.state.ingestion_service.set_shared_http_client(shared_client)
         application.state.endpoint_catalog_service.set_shared_http_client(shared_client)
+        application.state.web_context_service.set_shared_http_client(shared_client)
         if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
             application.state.oidc_verifier.set_shared_http_client(shared_client)
         try:
@@ -69,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             application.state.dual_gateway.set_shared_http_client(None)
             application.state.ingestion_service.set_shared_http_client(None)
             application.state.endpoint_catalog_service.set_shared_http_client(None)
+            application.state.web_context_service.set_shared_http_client(None)
             if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
                 application.state.oidc_verifier.set_shared_http_client(None)
             application.state.shared_http_client = None
@@ -117,6 +120,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         resolved_settings,
         vault_service=secret_vault_service,
     )
+    web_context_service = SafeWebContextService(
+        resolved_settings,
+        gateway=dual_gateway,
+        vault_service=secret_vault_service,
+    )
     site_service = SiteService(
         settings=resolved_settings,
         registry=site_registry,
@@ -162,6 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.secret_vault_service = secret_vault_service
     application.state.ingestion_service = ingestion_service
     application.state.endpoint_catalog_service = endpoint_catalog_service
+    application.state.web_context_service = web_context_service
     application.state.style_service = style_service
     application.state.site_service = site_service
     application.state.rag_service = rag_service

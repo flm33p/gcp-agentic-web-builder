@@ -25,12 +25,15 @@ from app.gateways.dual_gateway import DualInferenceGateway
 from app.gateways.generative_gateway import StreamProgressUpdate
 from app.schemas.api import (
     CancelRunResponse,
+    CompileEvaluatorRubricRequest,
+    CompileEvaluatorRubricResponse,
     HarnessExecuteRequest,
 )
 from app.schemas.blueprint import (
     CatalogSectionConfig,
     CollectionFieldSpec,
     ContextSource,
+    EvaluatorCriterionSpec,
     EvaluatorSectionConfig,
     HarnessRunRecord,
     HarnessTraceEvent,
@@ -42,6 +45,7 @@ from app.schemas.blueprint import (
 from app.schemas.common import (
     CatalogMode,
     ConnectionRole,
+    DecisionCriterionRole,
     DecisionProvider,
     DecisionQuestionType,
     DeploymentTarget,
@@ -1489,14 +1493,14 @@ class HarnessService:
             "html_i18n": {
                 "es": (
                     "<header class=\"awb-hero\">"
-                    f"<span class=\"awb-badge\">{html.escape(bp.recommended_theme.value.upper())}</span>"
+                    f"<span class=\"awb-eyebrow\">{html.escape(bp.site_title)}</span>"
                     f"<h1 class=\"awb-title\">{hero_h_es}</h1>"
                     f"<p class=\"awb-subtitle\">{hero_s_es}</p>"
                     "</header>"
                 ),
                 "en": (
                     "<header class=\"awb-hero\">"
-                    f"<span class=\"awb-badge\">{html.escape(bp.recommended_theme.value.upper())}</span>"
+                    f"<span class=\"awb-eyebrow\">{html.escape(bp.site_title)}</span>"
                     f"<h1 class=\"awb-title\">{hero_h_en}</h1>"
                     f"<p class=\"awb-subtitle\">{hero_s_en}</p>"
                     "</header>"
@@ -1597,12 +1601,21 @@ class HarnessService:
                 safe_html = self.site_service._sanitize_sandbox_html(raw_html)
                 if not safe_html.strip():
                     continue
+                try:
+                    height_px = int(entry.get("height_px") or 340)
+                except (TypeError, ValueError):
+                    height_px = 340
+                height_px = max(160, min(900, height_px))
                 seen_ids.add(block_id)
                 normalized.append(
                     {
                         "block_id": block_id,
                         "kind": PageBlockKind.SANDBOX_IFRAME.value,
                         "html_content": safe_html,
+                        "title_es": str(entry.get("title_es") or "").strip()[:200] or None,
+                        "title_en": str(entry.get("title_en") or "").strip()[:200] or None,
+                        "frameless": bool(entry.get("frameless", True)),
+                        "height_px": height_px,
                     }
                 )
             else:
@@ -1706,14 +1719,17 @@ class HarnessService:
         )
 
         design_prompt = (
-            "Design a visually impressive, cohesive, modern web layout using sanitized HTML5 blocks with rich semantic `.awb-*` classes "
-            "(`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, `.awb-subtitle`, `.awb-actions`, `.awb-bento`, `.awb-bento-wide`, `.awb-bento-tall`, "
+            "Design a cohesive, Mobbin-inspired modern editorial web layout with 6-8 narrative blocks using sanitized HTML5 `.awb-*` classes "
+            "(`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, `.awb-subtitle`, `.awb-actions`, `.awb-showcase-stage`, "
+            "`.awb-window`, `.awb-window-bar`, `.awb-window-dots`, `.awb-bento`, `.awb-bento-1-2`, `.awb-bento-wide`, `.awb-bento-tall`, "
             "`.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, `.awb-card`, `.awb-glass`, `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, "
-            "`.awb-timeline`, `.awb-timeline-item`, `.awb-badge`, `.awb-cta`, `.awb-cta-secondary`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`), "
-            "crisp inline `<svg>` accents/diagrams, CSS custom properties `--awb-primary`, `--awb-accent`, `--awb-bg`, `--awb-surface`, `--awb-text`, "
-            "`--awb-muted`, `--awb-border`, `--awb-radius`, plus ordered `special_slot` placements for EVERY "
-            "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks when interactive JS/Canvas visualization genuinely helps.\n"
-            "Write expressive `scoped_css` with subtle gradients, layered shadows, hover states, and `@keyframes` animations. Do NOT use `<script>` inside `free_html`.\n"
+            "`.awb-timeline`, `.awb-timeline-item`, `.awb-prompt-grid`, `.awb-prompt-card`, `.awb-copy-btn`, `.awb-faq`, `.awb-quote`, "
+            "`.awb-logo-grid`, `.awb-badge`, `.awb-cta`, `.awb-cta-secondary`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`), "
+            "crisp inline `<svg>` node diagrams/accents, CSS custom properties `--awb-primary`, `--awb-accent`, `--awb-bg`, `--awb-surface`, `--awb-text`, "
+            "`--awb-muted`, `--awb-border`, `--awb-radius`, ordered `special_slot` placements for EVERY "
+            "catalog/evaluator/rag section_id below, and optional `sandbox_iframe` blocks (`frameless: true`, `height_px: 340`, localized `title_es`/`title_en`) when interactive JS/Canvas genuinely helps.\n"
+            "Write expressive `scoped_css` with subtle hairline borders, layered depth, hover states, and `@keyframes` animations. Do NOT use `<script>` inside `free_html`.\n"
+            "Never output raw theme names (BRUTALIST, BENTO, MINIMAL, SHOWCASE, etc.) as badges.\n"
             "Tag any `free_html` block summarizing an entry of kind='sync_sources' with `source_section_id` equal to that sync section's `section_id`.\n"
             f"{ephemeral_guidance}"
             f"{media_guidance}"
@@ -1724,7 +1740,7 @@ class HarnessService:
             '  "blocks": [\n'
             '    {"block_id": "hero", "kind": "free_html", "source_section_id": null, "html_i18n": {"es": "...", "en": "..."}, "scoped_css": "..."},\n'
             '    {"block_id": "slot-1", "kind": "special_slot", "slot_section_id": "<exact section_id>"},\n'
-            '    {"block_id": "widget-1", "kind": "sandbox_iframe", "html_content": "<div>...</div>"}\n'
+            '    {"block_id": "widget-1", "kind": "sandbox_iframe", "title_es": "...", "title_en": "...", "frameless": true, "height_px": 340, "html_content": "<div>...</div>"}\n'
             "  ]\n"
             "}\n\n"
             f"site_id={bp.site_id} | title={bp.site_title} | theme={bp.recommended_theme.value}\n"
@@ -2095,6 +2111,207 @@ class HarnessService:
             ),
         )
 
+    @staticmethod
+    def _parse_compiled_evaluator_payload(
+        data: dict[str, Any],
+        *,
+        section_title: str,
+        fallback_prompt: str,
+        supports_comparison: bool,
+        explicit_criteria: list[EvaluatorCriterionSpec],
+    ) -> tuple[list[DecisionQuestionSpec], EvaluatorInputSchema | None, str, str]:
+        compiled: list[DecisionQuestionSpec] = []
+        seen_qids: set[str] = set()
+        raw_qs = data.get("decision_questions") if isinstance(data, dict) else []
+        if isinstance(raw_qs, list):
+            for idx, item in enumerate(raw_qs[:15]):
+                if not isinstance(item, dict):
+                    continue
+                qid = _snake_id(str(item.get("question_id") or f"q_{idx + 1}"), f"q_{idx + 1}")
+                if qid in seen_qids:
+                    qid = f"{qid}_{idx + 1}"
+                seen_qids.add(qid)
+                raw_role = str(item.get("criterion_role") or "component").strip().lower()
+                if raw_role not in {r.value for r in DecisionCriterionRole}:
+                    raw_role = DecisionCriterionRole.COMPONENT.value
+                q_type = str(item.get("type") or "score").strip().lower()
+                default_weight = 0.0 if raw_role in {"alert", "verdict"} else 1.0
+                weight_val = item.get("weight")
+                if weight_val is None and idx < len(explicit_criteria):
+                    weight_val = explicit_criteria[idx].weight
+                try:
+                    weight = max(0.0, float(weight_val if weight_val is not None else default_weight))
+                except (TypeError, ValueError):
+                    weight = default_weight
+                if raw_role == DecisionCriterionRole.COMPONENT.value and weight <= 0.0:
+                    weight = 1.0
+                cand = {
+                    "question_id": qid,
+                    "type": q_type,
+                    "criterion_role": raw_role,
+                    "label": str(item.get("label") or item.get("title_es") or item.get("instructions") or qid)[:120],
+                    "title_es": str(item.get("title_es") or item.get("label") or qid)[:120],
+                    "title_en": str(item.get("title_en") or item.get("label") or qid)[:120],
+                    "weight": weight,
+                    "instructions": str(item.get("instructions") or fallback_prompt or section_title)[:4000],
+                    "noul_true_description": item.get("noul_true_description"),
+                    "noul_false_description": item.get("noul_false_description"),
+                    "choice_criteria": item.get("choice_criteria"),
+                    "score_criteria": item.get("score_criteria"),
+                }
+                try:
+                    compiled.append(DecisionQuestionSpec.model_validate(cand))
+                except ValidationError:
+                    continue
+
+        parsed_schema: EvaluatorInputSchema | None = None
+        if isinstance(data, dict) and isinstance(data.get("evaluator_input_schema"), dict):
+            try:
+                raw_schema = dict(data["evaluator_input_schema"])
+                if supports_comparison:
+                    raw_schema["supports_comparison"] = True
+                parsed_schema = EvaluatorInputSchema.model_validate(raw_schema)
+            except ValidationError as exc:
+                logger.debug("Skipping invalid evaluator_input_schema for %s: %s", section_title, exc)
+
+        summary_es = str(data.get("summary_es") or "").strip()[:600] if isinstance(data, dict) else ""
+        summary_en = str(data.get("summary_en") or "").strip()[:600] if isinstance(data, dict) else ""
+        return compiled, parsed_schema, summary_es, summary_en
+
+    async def compile_evaluator_rubric(
+        self,
+        body: CompileEvaluatorRubricRequest,
+    ) -> CompileEvaluatorRubricResponse:
+        """Compile an admin rubric/instructions into editable weighted criteria and input schema."""
+        creation_conn = self._resolve_optional_connection(
+            body.creation_connection_id, ConnectionRole.CREATION
+        )
+        if creation_conn is not None:
+            provider = GenerativeProvider(creation_conn.provider)
+            model_name = creation_conn.model_name
+            effort = creation_conn.reasoning_effort
+            ok, miss = check_connection_ready(
+                creation_conn.provider,
+                endpoint_url=creation_conn.endpoint_url,
+                model_name=model_name,
+                api_key=creation_conn.api_key,
+                cloudflare_account_id=creation_conn.cloudflare_account_id,
+                gcp_project_id=creation_conn.gcp_project_id,
+                settings=self.settings,
+            )
+        else:
+            provider = self.settings.creation_default_provider
+            model_name = (
+                self.settings.creation_default_model.strip()
+                or self.gateway.generative_gateway.default_model_for(
+                    provider, InferencePlane.CONTROL_PLANE, ModelTier.HIGH
+                )
+            )
+            effort = self.settings.creation_default_effort
+            ok, miss = check_generative_provider_ready(
+                self.settings, provider, vault_service=self.vault_service
+            )
+            if not model_name.strip():
+                ok = False
+                if "MODEL_NAME" not in miss:
+                    miss.append("MODEL_NAME")
+        if not ok:
+            raise DomainError(
+                f"Motor de Creación ({provider.value}) no configurado: faltan {', '.join(miss)}.",
+                status_code=422,
+                error_code="missing_prerequisites",
+                details={"missing": miss},
+            )
+        allowed_c = supported_efforts_for_model(
+            model_name, ModelTier.HIGH, provider=provider.value
+        )
+        if not allowed_c:
+            effort = None
+        elif effort is not None and effort not in allowed_c:
+            effort = allowed_c[0]
+
+        ref_parts: list[str] = []
+        for src in body.reference_sources[:6]:
+            try:
+                res = await self.site_service.ingestion_service.extract_source(src)
+                if res.cleaned_markdown.strip():
+                    ref_parts.append(f"[{src.title or src.source_id}]\n{res.cleaned_markdown[:2500]}")
+            except (DomainError, ProviderExecutionError, ValueError, OSError):
+                continue
+        combined_rubric = "\n\n".join(
+            part
+            for part in (
+                body.rubric_markdown.strip(),
+                *ref_parts,
+            )
+            if part
+        )[:8000]
+
+        web_mode_hint = (
+            "Live web URL fetch / search enrichment is ENABLED: design a clean UNIFIED input schema "
+            "(1 main `item_or_url` textarea/text field accepting URL, model name, or specs + at most 2 compact context fields like price/profile)."
+            if (body.enable_url_fetch or body.enable_web_search)
+            else "Design domain-tailored visitor input fields matching the rubric."
+        )
+        prompt = (
+            "Compile weighted System 1 decision criteria and adaptive visitor input schema from this evaluation rubric.\n"
+            f"{web_mode_hint}\n"
+            "Classify every criterion with `criterion_role` in ['component', 'alert', 'verdict'].\n"
+            "Return ONLY valid JSON matching the expected output contract.\n\n"
+            f"Section title: {body.section_title}\n"
+            f"Instructions: {body.instructions}\n"
+            f"Decisions summary: {body.decisions_prompt}\n"
+            f"Supports A vs B comparison: {body.supports_comparison}\n"
+            f"Rubric and references:\n{ControlPlaneStructuredHarness.wrap_untrusted_source('rubric', combined_rubric)}"
+        )
+        req = GenerativeSynthesisRequest(
+            site_id="compile-rubric",
+            widget_id="compile-rubric",
+            plane=InferencePlane.CONTROL_PLANE,
+            connection_id=creation_conn.connection_id if creation_conn else body.creation_connection_id,
+            provider=provider,
+            model_name=model_name,
+            model_tier=ModelTier.HIGH,
+            reasoning_effort=effort,
+            use_vertex_ai=(provider == GenerativeProvider.VERTEX_AI),
+            system_instruction=ControlPlaneStructuredHarness.hardened_json_system_instruction(
+                self.skills.build_system_instruction(
+                    HarnessSkillId.SYSTEM1_RUBRIC,
+                    base_instruction="Design weighted calibrated System 1 decision questions with criterion_role and adaptive input schema. Output strict JSON only.",
+                    include_output_contract=True,
+                )
+            ),
+            prompt=prompt,
+            temperature=0.15,
+            max_output_tokens=6144,
+            fallback_providers=[],
+            use_cache=False,
+        )
+        parsed, _ = await ControlPlaneStructuredHarness.invoke_json_with_repair(
+            self.gateway,
+            req,
+            max_repair_attempts=1,
+        )
+        compiled_qs, eval_schema, summary_es, summary_en = self._parse_compiled_evaluator_payload(
+            parsed,
+            section_title=body.section_title or "Evaluador",
+            fallback_prompt=body.decisions_prompt or body.instructions,
+            supports_comparison=body.supports_comparison,
+            explicit_criteria=[],
+        )
+        if eval_schema is None:
+            eval_schema = EvaluatorInputSchema(supports_comparison=body.supports_comparison)
+        criteria = [
+            EvaluatorCriterionSpec(question=q, weight=q.weight)
+            for q in compiled_qs
+        ]
+        return CompileEvaluatorRubricResponse(
+            criteria=criteria,
+            evaluator_input_schema=eval_schema,
+            summary_es=summary_es or f"{len(criteria)} criterios compilados.",
+            summary_en=summary_en or f"{len(criteria)} compiled criteria.",
+        )
+
     async def _step_5_compile_evaluators(self, ctx: _HarnessRunContext) -> None:
         bp = ctx.blueprint
         q_by_sec: dict[str, list[DecisionQuestionSpec]] = {}
@@ -2132,8 +2349,10 @@ class HarnessService:
                     and prev_binding is not None
                     and prev_sec.instructions.strip() == sec.instructions.strip()
                     and (prev_cfg.decisions_prompt.strip() if prev_cfg else "") == cfg.decisions_prompt.strip()
+                    and (prev_cfg.rubric_markdown.strip() if prev_cfg else "") == cfg.rubric_markdown.strip()
                     and [r.source_id for r in prev_sec.reference_sources] == [r.source_id for r in sec.reference_sources]
                     and (prev_cfg.supports_comparison if prev_cfg else False) == cfg.supports_comparison
+                    and (prev_cfg.criteria if prev_cfg else []) == cfg.criteria
                 )
                 if unchanged and prev_binding is not None:
                     q_by_sec[sec.section_id] = list(prev_binding.decision_questions)
@@ -2150,25 +2369,44 @@ class HarnessService:
                 for s, r in extracted_docs
                 if r.cleaned_markdown.strip()
             )
-            summary_text = (ref_text or cfg.stored_reference_summary or "").strip()[:3500]
+            combined_ref = "\n\n".join(
+                p for p in (cfg.rubric_markdown.strip(), ref_text, cfg.stored_reference_summary.strip()) if p
+            )
+            summary_text = combined_ref[:6000]
             sum_by_sec[sec.section_id] = summary_text
             img_by_sec[sec.section_id] = eval_images[:4]
 
-            explicit_criteria = [
-                {"question": c.question.model_dump(mode="json"), "weight": c.weight}
-                for c in cfg.criteria
-            ]
+            # Preserve explicit admin-authored/compiled criteria when present!
+            if cfg.criteria:
+                preserved_qs: list[DecisionQuestionSpec] = []
+                for crit in cfg.criteria:
+                    q = crit.question.model_copy(update={"weight": crit.weight})
+                    preserved_qs.append(q)
+                q_by_sec[sec.section_id] = preserved_qs
+                if cfg.evaluator_input_schema is not None:
+                    eval_schema = cfg.evaluator_input_schema
+                    if cfg.supports_comparison and not eval_schema.supports_comparison:
+                        eval_schema = eval_schema.model_copy(update={"supports_comparison": True})
+                    ctx.evaluator_schemas_by_section[sec.section_id] = eval_schema
+                continue
+
+            web_cfg = cfg.web_context_config
+            web_mode_hint = (
+                "Live web URL fetch / search enrichment is ENABLED: keep `evaluator_input_schema` unified "
+                "(1 main `item_or_url` field + max 2 short context fields)."
+                if (web_cfg.enable_url_fetch or web_cfg.enable_web_search)
+                else ""
+            )
             prompt = (
                 "Compile weighted System 1 decision criteria for the public evaluator widget. "
-                "Include typed questions ('noul', 'choice', 'score') with positive numeric `weight` values so individual scores "
-                "and a weighted global percentage score can be calculated.\n"
+                "Classify every criterion with `criterion_role` ('component', 'alert', or 'verdict'). "
+                f"{web_mode_hint}\n"
                 "Return ONLY valid JSON:\n"
-                '{"decision_questions": [{"question_id": "fit_score", "type": "score", "label": "Global Fit", "weight": 2.0, "instructions": "...", "noul_true_description": null, "noul_false_description": null, "choice_criteria": null, "score_criteria": ["Weak", "Medium", "Strong"]}]}\n\n'
+                '{"decision_questions": [{"question_id": "fit_score", "type": "score", "criterion_role": "component", "label": "Global Fit", "title_es": "...", "title_en": "...", "weight": 2.0, "instructions": "...", "noul_true_description": null, "noul_false_description": null, "choice_criteria": null, "score_criteria": ["Weak", "Medium", "Strong"]}]}\n\n'
                 f"Section title: {sec.title}\n"
                 f"Instructions: {sec.instructions}\n"
                 f"Decisions to perform: {cfg.decisions_prompt}\n"
-                f"Optional weighted hints: {json.dumps(explicit_criteria, ensure_ascii=False)}\n"
-                f"Reference docs:\n{ControlPlaneStructuredHarness.wrap_untrusted_source('eval_refs', summary_text[:4000])}"
+                f"Reference docs & rubric:\n{ControlPlaneStructuredHarness.wrap_untrusted_source('eval_refs', summary_text[:5000])}"
             )
             data = await self._invoke_creation_json(
                 ctx,
@@ -2181,71 +2419,34 @@ class HarnessService:
                 ),
                 prompt=prompt,
                 multimodal_refs=eval_images[:3],
-                max_output_tokens=4096,
+                max_output_tokens=6144,
             )
-            compiled: list[DecisionQuestionSpec] = []
-            seen_qids: set[str] = set()
-            raw_qs = data.get("decision_questions") if isinstance(data, dict) else []
-            if isinstance(raw_qs, list):
-                for idx, item in enumerate(raw_qs[:12]):
-                    if not isinstance(item, dict):
-                        continue
-                    qid = _snake_id(str(item.get("question_id") or f"q_{idx + 1}"), f"q_{idx + 1}")
-                    if qid in seen_qids:
-                        qid = f"{qid}_{idx + 1}"
-                    seen_qids.add(qid)
-                    weight_val = item.get("weight")
-                    if weight_val is None and idx < len(cfg.criteria):
-                        weight_val = cfg.criteria[idx].weight
-                    try:
-                        weight = max(0.1, float(weight_val if weight_val is not None else 1.0))
-                    except (TypeError, ValueError):
-                        weight = 1.0
-                    cand = {
-                        "question_id": qid,
-                        "type": str(item.get("type") or "score").strip().lower(),
-                        "label": str(item.get("label") or item.get("title_es") or item.get("instructions") or qid)[:120],
-                        "title_es": str(item.get("title_es") or item.get("label") or qid)[:120],
-                        "title_en": str(item.get("title_en") or item.get("label") or qid)[:120],
-                        "weight": weight,
-                        "instructions": str(item.get("instructions") or cfg.decisions_prompt or sec.instructions or sec.title)[:4000],
-                        "noul_true_description": item.get("noul_true_description"),
-                        "noul_false_description": item.get("noul_false_description"),
-                        "choice_criteria": item.get("choice_criteria"),
-                        "score_criteria": item.get("score_criteria"),
-                    }
-                    try:
-                        compiled.append(DecisionQuestionSpec.model_validate(cand))
-                    except ValidationError:
-                        continue
-            if isinstance(data, dict) and isinstance(data.get("evaluator_input_schema"), dict):
-                try:
-                    raw_schema = dict(data["evaluator_input_schema"])
-                    if cfg.supports_comparison:
-                        raw_schema["supports_comparison"] = True
-                    ctx.evaluator_schemas_by_section[sec.section_id] = EvaluatorInputSchema.model_validate(raw_schema)
-                except ValidationError as exc:
-                    logger.debug("Skipping invalid evaluator_input_schema for %s: %s", sec.section_id, exc)
+            compiled, parsed_schema, _, _ = self._parse_compiled_evaluator_payload(
+                data,
+                section_title=sec.title,
+                fallback_prompt=cfg.decisions_prompt or sec.instructions,
+                supports_comparison=cfg.supports_comparison,
+                explicit_criteria=cfg.criteria,
+            )
+            if parsed_schema is not None:
+                ctx.evaluator_schemas_by_section[sec.section_id] = parsed_schema
             if sec.section_id not in ctx.evaluator_schemas_by_section and cfg.evaluator_input_schema is not None:
                 ctx.evaluator_schemas_by_section[sec.section_id] = cfg.evaluator_input_schema
 
             if not compiled:
-                if cfg.criteria:
-                    for crit in cfg.criteria:
-                        compiled.append(
-                            crit.question.model_copy(update={"weight": crit.weight})
-                        )
-                else:
-                    compiled.append(
-                        DecisionQuestionSpec(
-                            question_id="overall_alignment",
-                            type=DecisionQuestionType.SCORE,
-                            label=sec.title[:120],
-                            weight=1.0,
-                            instructions=cfg.decisions_prompt or sec.instructions or bp.site_title,
-                            score_criteria=["Weak", "Medium", "Strong"],
-                        )
+                compiled.append(
+                    DecisionQuestionSpec(
+                        question_id="overall_alignment",
+                        type=DecisionQuestionType.SCORE,
+                        criterion_role=DecisionCriterionRole.COMPONENT,
+                        label=sec.title[:120],
+                        title_es=sec.title[:120],
+                        title_en=sec.title[:120],
+                        weight=1.0,
+                        instructions=cfg.decisions_prompt or sec.instructions or bp.site_title,
+                        score_criteria=["Weak", "Medium", "Strong"],
                     )
+                )
             q_by_sec[sec.section_id] = compiled
 
         ctx.evaluator_questions_by_section = q_by_sec
@@ -2494,6 +2695,7 @@ class HarnessService:
                         reference_context_text=ref_summary or None,
                         reference_images=eval_imgs,
                         pass_images_at_runtime=cfg.pass_images_at_runtime,
+                        web_context_config=cfg.web_context_config,
                         rate_limit=RateLimitPolicy(
                             requests_per_minute=bp.visitor_rate_limit_per_min,
                             requests_per_day=max(bp.visitor_rate_limit_per_min * 60, 1000),
@@ -2568,6 +2770,7 @@ class HarnessService:
                         guardrail_system1_enabled=cfg.guardrail_system1_enabled,
                         guardrail_connection_id=(cfg.guardrail_connection_id or bp.guardrail_connection_id),
                         guardrail_failure_policy=cfg.guardrail_failure_policy,
+                        web_context_config=cfg.web_context_config,
                         rag_collection=rag_id,
                         rate_limit=RateLimitPolicy(
                             requests_per_minute=bp.visitor_rate_limit_per_min,
@@ -2649,6 +2852,10 @@ class HarnessService:
                 sb_cfg = SandboxIframeConfig(
                     enabled=True,
                     html_content=str(raw_blk.get("html_content") or ""),
+                    title_es=raw_blk.get("title_es"),
+                    title_en=raw_blk.get("title_en"),
+                    frameless=bool(raw_blk.get("frameless", False)),
+                    height_px=int(raw_blk.get("height_px") or 320),
                 )
                 page_blocks.append(
                     PageBlockSpec(

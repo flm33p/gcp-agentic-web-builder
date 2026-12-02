@@ -5,7 +5,7 @@ import type {
   PageBlockSpec,
   SiteSpec,
 } from "../../types/openapi.ts";
-import { pickLocalizedText } from "../../lib/i18n.ts";
+import { pickLocalizedText, t } from "../../lib/i18n.ts";
 import {
   buildGoogleFontsHref,
   designTokensToCssVars,
@@ -36,6 +36,9 @@ export function SiteExperience({
     spec.design_tokens.style_id ?? spec.design_tokens.theme,
   );
   const [locale, setLocale] = useState<LocaleCode>(initialLocale);
+  const [scrolledPastHero, setScrolledPastHero] = useState<boolean>(false);
+  const [prefillEvaluatorText, setPrefillEvaluatorText] = useState<string>("");
+  const [prefillRagPrompt, setPrefillRagPrompt] = useState<string>("");
 
   const activeTokens = useMemo(
     () =>
@@ -76,6 +79,38 @@ export function SiteExperience({
     document.head.appendChild(link);
   }, [activeTokens.font_heading, activeTokens.font_body]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onScroll = () => {
+      setScrolledPastHero(window.scrollY > 360);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onDelegatedClick = (event: MouseEvent) => {
+      const target = (event.target as HTMLElement | null)?.closest(
+        "[data-awb-copy]",
+      ) as HTMLElement | null;
+      if (!target) return;
+      const value = target.getAttribute("data-awb-copy") ?? "";
+      if (!value || typeof navigator === "undefined" || !navigator.clipboard) {
+        return;
+      }
+      void navigator.clipboard.writeText(value).then(() => {
+        target.setAttribute("data-awb-copied", "true");
+        window.setTimeout(() => {
+          target.removeAttribute("data-awb-copied");
+        }, 2000);
+      });
+    };
+    document.addEventListener("click", onDelegatedClick);
+    return () => document.removeEventListener("click", onDelegatedClick);
+  }, []);
+
   const activePage = spec.pages[0];
   const pageTitle = activePage
     ? pickLocalizedText(activePage.title_i18n, locale, spec.subdomain)
@@ -87,6 +122,29 @@ export function SiteExperience({
   const bindingById = useMemo(() => {
     return new Map(spec.inference_bindings.map((b) => [b.binding_id, b]));
   }, [spec.inference_bindings]);
+
+  const hasEvaluatorIsland = useMemo(
+    () =>
+      spec.inference_bindings.some((b) => b.engine_type === "DECISION_MODEL"),
+    [spec.inference_bindings],
+  );
+  const hasRagIsland = useMemo(
+    () =>
+      spec.inference_bindings.some((b) => b.engine_type === "GENERATIVE_RAG"),
+    [spec.inference_bindings],
+  );
+
+  const scrollToSlotKind = (kind: "evaluator" | "rag") => {
+    if (typeof document === "undefined") return;
+    const selector =
+      kind === "evaluator"
+        ? '[data-awb-island="evaluator"]'
+        : '[data-awb-island="rag"]';
+    const el = document.querySelector(selector);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const renderComponent = (comp: ComponentSpec) => {
     const compTitle = String(
@@ -105,15 +163,32 @@ export function SiteExperience({
           ? comp.props.collection_name
           : "items");
       return (
-        <CatalogIsland
-          key={comp.component_id}
-          siteId={spec.site_id}
-          collectionName={colName}
-          title={compTitle}
-          locale={locale}
-          spec={spec}
-          items={initialCollections[colName] ?? []}
-        />
+        <div key={comp.component_id} data-awb-island="catalog">
+          <CatalogIsland
+            siteId={spec.site_id}
+            collectionName={colName}
+            title={compTitle}
+            locale={locale}
+            spec={spec}
+            items={initialCollections[colName] ?? []}
+            onEvaluateCard={
+              hasEvaluatorIsland
+                ? (summary) => {
+                    setPrefillEvaluatorText(summary);
+                    scrollToSlotKind("evaluator");
+                  }
+                : undefined
+            }
+            onAskRagCard={
+              hasRagIsland
+                ? (summary) => {
+                    setPrefillRagPrompt(summary);
+                    scrollToSlotKind("rag");
+                  }
+                : undefined
+            }
+          />
+        </div>
       );
     }
 
@@ -123,15 +198,32 @@ export function SiteExperience({
       comp.collection_name
     ) {
       return (
-        <FilterableCardGrid
-          key={comp.component_id}
-          siteId={spec.site_id}
-          collectionName={comp.collection_name}
-          title={compTitle}
-          locale={locale}
-          spec={spec}
-          initialItems={initialCollections[comp.collection_name] ?? []}
-        />
+        <div key={comp.component_id} data-awb-island="catalog">
+          <FilterableCardGrid
+            siteId={spec.site_id}
+            collectionName={comp.collection_name}
+            title={compTitle}
+            locale={locale}
+            spec={spec}
+            initialItems={initialCollections[comp.collection_name] ?? []}
+            onEvaluateCard={
+              hasEvaluatorIsland
+                ? (summary) => {
+                    setPrefillEvaluatorText(summary);
+                    scrollToSlotKind("evaluator");
+                  }
+                : undefined
+            }
+            onAskRagCard={
+              hasRagIsland
+                ? (summary) => {
+                    setPrefillRagPrompt(summary);
+                    scrollToSlotKind("rag");
+                  }
+                : undefined
+            }
+          />
+        </div>
       );
     }
 
@@ -144,17 +236,19 @@ export function SiteExperience({
           ? String(comp.props[`sample_input_${locale}`])
           : undefined;
       return (
-        <SemaphoreEvaluator
-          key={comp.component_id}
-          siteId={spec.site_id}
-          widgetId={comp.widget_id}
-          title={compTitle}
-          locale={locale}
-          spec={spec}
-          component={comp}
-          binding={binding}
-          sampleInput={sampleInput}
-        />
+        <div key={comp.component_id} data-awb-island="evaluator">
+          <SemaphoreEvaluator
+            siteId={spec.site_id}
+            widgetId={comp.widget_id}
+            title={compTitle}
+            locale={locale}
+            spec={spec}
+            component={comp}
+            binding={binding}
+            sampleInput={sampleInput}
+            prefillInput={prefillEvaluatorText}
+          />
+        </div>
       );
     }
 
@@ -183,16 +277,18 @@ export function SiteExperience({
     }
 
     return (
-      <RagSynthesisBox
-        key={comp.component_id}
-        siteId={spec.site_id}
-        widgetId={comp.widget_id}
-        title={compTitle}
-        locale={locale}
-        spec={spec}
-        component={comp}
-        binding={binding}
-      />
+      <div key={comp.component_id} data-awb-island="rag">
+        <RagSynthesisBox
+          siteId={spec.site_id}
+          widgetId={comp.widget_id}
+          title={compTitle}
+          locale={locale}
+          spec={spec}
+          component={comp}
+          binding={binding}
+          prefillPrompt={prefillRagPrompt}
+        />
+      </div>
     );
   };
 
@@ -207,6 +303,7 @@ export function SiteExperience({
       return (
         <section
           key={block.block_id}
+          id={`blk-${block.block_id}`}
           data-awb-block={block.block_id}
           className="space-y-4"
         >
@@ -222,6 +319,7 @@ export function SiteExperience({
       return (
         <div
           key={block.block_id}
+          id={`slot-${block.slot_section_id ?? block.block_id}`}
           data-awb-slot={block.slot_section_id ?? block.block_id}
         >
           {renderComponent(block.component)}
@@ -231,14 +329,15 @@ export function SiteExperience({
 
     if (block.kind === "sandbox_iframe" && block.sandbox_iframe?.enabled) {
       return (
-        <SandboxIframeBlock
-          key={block.block_id}
-          title={block.block_id}
-          config={block.sandbox_iframe}
-          tokens={activeTokens}
-          spec={spec}
-          locale={locale}
-        />
+        <div key={block.block_id} id={`blk-${block.block_id}`}>
+          <SandboxIframeBlock
+            title={block.block_id}
+            config={block.sandbox_iframe}
+            tokens={activeTokens}
+            spec={spec}
+            locale={locale}
+          />
+        </div>
       );
     }
 
@@ -260,6 +359,37 @@ export function SiteExperience({
       : (["es", "en"] as LocaleCode[]);
   const showLocales = effectiveLocales.length > 1;
 
+  const navLinks = useMemo(() => {
+    if (blocks.length > 0) {
+      const links: Array<{ href: string; label: string }> = [];
+      for (const blk of blocks) {
+        if (blk.kind === "special_slot" && blk.component) {
+          const rawLabel = String(
+            blk.component.props[`title_${locale}`] ??
+              blk.component.props.title ??
+              blk.slot_section_id ??
+              blk.block_id,
+          );
+          links.push({
+            href: `#slot-${blk.slot_section_id ?? blk.block_id}`,
+            label: rawLabel.slice(0, 26),
+          });
+        }
+        if (links.length >= 4) break;
+      }
+      return links;
+    }
+    return legacySections.slice(0, 4).map((s) => ({
+      href: `#${s.section_id}`,
+      label: pickLocalizedText(s.title_i18n, locale, s.section_id).slice(0, 26),
+    }));
+  }, [blocks, legacySections, locale]);
+
+  const initials = (pageTitle || spec.subdomain || "A")
+    .trim()
+    .charAt(0)
+    .toUpperCase();
+
   return (
     <div
       data-awb-theme={activeTokens.theme}
@@ -267,59 +397,43 @@ export function SiteExperience({
       style={cssVars as CSSProperties}
       className="min-h-screen bg-awb-bg text-awb-text transition-colors duration-200"
     >
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        {blocks.length === 0 ? (
-          <header className="mb-8 space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0 flex-1 space-y-2">
-                <h1 className="font-heading text-3xl font-bold tracking-tight sm:text-4xl">
-                  {pageTitle}
-                </h1>
-                {pageDesc && (
-                  <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
-                    {pageDesc}
-                  </p>
-                )}
-              </div>
-              {!showThemes && showLocales && (
-                <ThemeLocaleToolbar
-                  spec={spec}
-                  styles={selectableStyles}
-                  activeStyleId={activeStyleId}
-                  locale={locale}
-                  onStyleChange={setActiveStyleId}
-                  onLocaleChange={setLocale}
-                  compact
-                />
-              )}
-            </div>
+      {/* Sticky Minimalist Editorial Navbar */}
+      <nav
+        aria-label="Site navigation"
+        className="sticky top-0 z-30 border-b border-awb-border/80 bg-awb-bg/85 backdrop-blur-md"
+      >
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+          <a
+            href="#"
+            className="flex min-w-0 items-center gap-2.5 text-sm font-bold tracking-tight text-awb-text"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold"
+              style={{
+                backgroundColor: "var(--awb-active-bg)",
+                color: "var(--awb-active-text)",
+              }}
+            >
+              {initials}
+            </span>
+            <span className="truncate font-heading">{pageTitle}</span>
+          </a>
 
-            {legacySections.length > 1 && (
-              <nav
-                aria-label="Sections"
-                className="flex flex-wrap items-center gap-2 pt-1"
+          <div className="hidden items-center gap-5 md:flex">
+            {navLinks.map((lnk) => (
+              <a
+                key={lnk.href}
+                href={lnk.href}
+                className="text-xs font-medium text-awb-muted transition hover:text-awb-text"
               >
-                {legacySections.map((section) => (
-                  <a
-                    key={section.section_id}
-                    href={`#${section.section_id}`}
-                    className="border border-awb-border px-3 py-1 text-xs font-medium text-awb-text transition hover:opacity-80"
-                    style={{ borderRadius: "var(--awb-radius)" }}
-                  >
-                    {pickLocalizedText(
-                      section.title_i18n,
-                      locale,
-                      section.section_id,
-                    )}
-                  </a>
-                ))}
-              </nav>
-            )}
-          </header>
-        ) : (
-          !showThemes &&
-          showLocales && (
-            <div className="mb-4 flex justify-end">
+                {lnk.label}
+              </a>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {showLocales && (
               <ThemeLocaleToolbar
                 spec={spec}
                 styles={selectableStyles}
@@ -329,22 +443,44 @@ export function SiteExperience({
                 onLocaleChange={setLocale}
                 compact
               />
+            )}
+            {navLinks[0] && (
+              <a
+                href={navLinks[0].href}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ${
+                  scrolledPastHero
+                    ? "opacity-100 translate-y-0"
+                    : "pointer-events-none opacity-0 -translate-y-1 sm:pointer-events-auto"
+                }`}
+                style={{
+                  backgroundColor: "var(--awb-active-bg)",
+                  color: "var(--awb-active-text)",
+                }}
+              >
+                {t(spec, locale, "explore_cta")}
+              </a>
+            )}
+          </div>
+        </div>
+      </nav>
+
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+        {blocks.length === 0 && (
+          <header className="mb-10 space-y-4">
+            <div className="min-w-0 flex-1 space-y-2">
+              <h1 className="font-heading text-3xl font-extrabold tracking-tight sm:text-5xl">
+                {pageTitle}
+              </h1>
+              {pageDesc && (
+                <p className="max-w-3xl text-sm text-awb-muted sm:text-base">
+                  {pageDesc}
+                </p>
+              )}
             </div>
-          )
+          </header>
         )}
 
-        {showThemes && (
-          <ThemeLocaleToolbar
-            spec={spec}
-            styles={selectableStyles}
-            activeStyleId={activeStyleId}
-            locale={locale}
-            onStyleChange={setActiveStyleId}
-            onLocaleChange={setLocale}
-          />
-        )}
-
-        <main className="space-y-10">
+        <main className="space-y-12">
           {blocks.length > 0
             ? blocks.map((blk) => renderBlock(blk))
             : legacySections.map((section) => {
@@ -372,6 +508,55 @@ export function SiteExperience({
               })}
         </main>
       </div>
+
+      {/* Editorial Dark Footer */}
+      <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
+        <div className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-start justify-between gap-6">
+            <div className="max-w-md space-y-2">
+              <p className="font-heading text-base font-bold text-white">
+                {pageTitle}
+              </p>
+              {pageDesc && (
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  {pageDesc}
+                </p>
+              )}
+            </div>
+
+            {navLinks.length > 0 && (
+              <div className="flex flex-wrap gap-4 text-xs">
+                {navLinks.map((lnk) => (
+                  <a
+                    key={lnk.href}
+                    href={lnk.href}
+                    className="text-zinc-400 transition hover:text-white"
+                  >
+                    {lnk.label}
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-500">
+            <span>{spec.subdomain}</span>
+            <span>{t(spec, locale, "footer_powered")}</span>
+          </div>
+        </div>
+      </footer>
+
+      {showThemes && (
+        <ThemeLocaleToolbar
+          spec={spec}
+          styles={selectableStyles}
+          activeStyleId={activeStyleId}
+          locale={locale}
+          onStyleChange={setActiveStyleId}
+          onLocaleChange={setLocale}
+          floatingPopover
+        />
+      )}
     </div>
   );
 }

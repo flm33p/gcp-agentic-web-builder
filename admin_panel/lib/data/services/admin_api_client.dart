@@ -1129,6 +1129,23 @@ class AdminApiClient {
     return ParseDesignMdResponse.fromJson(_decodeObject(response));
   }
 
+  /// POST /api/v1/admin/evaluators/compile-rubric — Compile evaluation rubric into editable criteria.
+  Future<CompileEvaluatorRubricResponse> compileEvaluatorRubric({
+    required String baseUrl,
+    String? googleIdToken,
+    required CompileEvaluatorRubricRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse('$baseUrl/api/v1/admin/evaluators/compile-rubric'),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return CompileEvaluatorRubricResponse.fromJson(_decodeObject(response));
+  }
+
   /// GET /api/v1/admin/sites/{site_id}/versions — List published SiteSpec version snapshots.
   Future<ListSiteVersionsResponse> listSiteVersions({
     required String baseUrl,

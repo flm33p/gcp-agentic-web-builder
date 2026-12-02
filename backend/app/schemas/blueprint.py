@@ -24,7 +24,12 @@ from app.schemas.common import (
     StyleTheme,
     SyncInterval,
 )
-from app.schemas.inference import DecisionQuestionSpec, EvaluatorInputSchema, InferenceBinding
+from app.schemas.inference import (
+    DecisionQuestionSpec,
+    EvaluatorInputSchema,
+    InferenceBinding,
+    WebContextSubmodulesConfig,
+)
 
 
 class ContextSource(StrictBaseModel):
@@ -145,6 +150,7 @@ class EvaluatorSectionConfig(StrictBaseModel):
     """System 1 Decision Evaluator configuration with stored context and global score."""
 
     decisions_prompt: str = Field(default="", max_length=4000)
+    rubric_markdown: str = Field(default="", max_length=16000)
     criteria: list[EvaluatorCriterionSpec] = Field(default_factory=list)
     evaluator_input_schema: EvaluatorInputSchema | None = Field(default=None)
     supports_comparison: bool = Field(default=False)
@@ -152,6 +158,9 @@ class EvaluatorSectionConfig(StrictBaseModel):
     pass_images_at_runtime: bool = Field(default=False)
     sample_input_es: str = Field(default="", max_length=1000)
     sample_input_en: str = Field(default="", max_length=1000)
+    web_context_config: WebContextSubmodulesConfig = Field(
+        default_factory=WebContextSubmodulesConfig
+    )
 
 
 class RagSectionConfig(StrictBaseModel):
@@ -168,6 +177,9 @@ class RagSectionConfig(StrictBaseModel):
         default=GuardrailFailurePolicy.FAIL_OPEN
     )
     pass_images_at_runtime: bool = Field(default=False)
+    web_context_config: WebContextSubmodulesConfig = Field(
+        default_factory=WebContextSubmodulesConfig
+    )
 
     @model_validator(mode="after")
     def sync_rag_mode(self) -> "RagSectionConfig":

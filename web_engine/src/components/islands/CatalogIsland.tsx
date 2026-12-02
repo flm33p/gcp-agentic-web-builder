@@ -8,6 +8,8 @@ export interface CatalogIslandProps {
   locale: LocaleCode;
   spec: SiteSpec;
   items: Record<string, unknown>[];
+  onEvaluateCard?: (cardSummary: string) => void;
+  onAskRagCard?: (cardSummary: string) => void;
 }
 
 export function CatalogIsland({
@@ -17,6 +19,8 @@ export function CatalogIsland({
   locale,
   spec,
   items,
+  onEvaluateCard,
+  onAskRagCard,
 }: CatalogIslandProps) {
   return (
     <FilterableCardGrid
@@ -26,6 +30,8 @@ export function CatalogIsland({
       locale={locale}
       spec={spec}
       initialItems={items}
+      onEvaluateCard={onEvaluateCard}
+      onAskRagCard={onAskRagCard}
     />
   );
 }

@@ -224,7 +224,7 @@ Deno.test("Multisite tenant resolution handles wildcard subdomains, studio/build
   }
 });
 
-Deno.test("Design tokens and CSS custom property generation across 8 themes", () => {
+Deno.test("Design tokens and CSS custom property generation across 9 themes", () => {
   const base = FALLBACK_SITE_SPECS.portfolio.design_tokens;
   for (const theme of ALL_STYLE_THEMES) {
     const resolved = resolveDesignTokens(base, theme);
@@ -857,8 +857,10 @@ Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-wid
   const expSrc = await Deno.readTextFile(
     "src/components/islands/SiteExperience.tsx",
   );
-  assert.ok(expSrc.includes("!showThemes && showLocales"));
+  assert.ok(expSrc.includes("{showLocales && ("));
+  assert.ok(expSrc.includes("{showThemes && ("));
   assert.ok(expSrc.includes("compact"));
+  assert.ok(expSrc.includes("floatingPopover"));
 });
 
 Deno.test("buildGoogleFontsHref builds stylesheet for custom fonts and ignores system stacks", () => {

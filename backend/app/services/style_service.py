@@ -201,6 +201,25 @@ _BUILTIN_STYLES: tuple[CustomStyleTheme, ...] = (
         border_radius_px=14,
         color_scheme=ColorSchemeMode.LIGHT,
     ),
+    CustomStyleTheme(
+        style_id="showcase",
+        name="Editorial Showcase",
+        description="High-contrast studio editorial canvas inspired by modern product showcases.",
+        is_builtin=True,
+        base_preset=StyleTheme.SHOWCASE,
+        primary_color="#111111",
+        accent_color="#2563EB",
+        background_color="#FFFFFF",
+        surface_color="#F5F5F5",
+        text_color="#111111",
+        muted_text_color="#52525B",
+        active_bg_color="#111111",
+        active_text_color="#FFFFFF",
+        font_heading="Plus Jakarta Sans",
+        font_body="Inter",
+        border_radius_px=20,
+        color_scheme=ColorSchemeMode.LIGHT,
+    ),
 )
 
 _BUILTIN_STYLE_IDS: frozenset[str] = frozenset(s.style_id for s in _BUILTIN_STYLES)
