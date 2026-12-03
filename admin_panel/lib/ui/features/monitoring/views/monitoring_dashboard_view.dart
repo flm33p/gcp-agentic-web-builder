@@ -390,6 +390,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                 child: DropdownButtonFormField<String?>(
                   key: const Key('telemetry_site_filter'),
                   value: vm.selectedSiteId,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Filtrar por sitio',
                     isDense: true,
@@ -397,12 +398,18 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                   items: <DropdownMenuItem<String?>>[
                     const DropdownMenuItem<String?>(
                       value: null,
-                      child: Text('Todos los sitios'),
+                      child: Text(
+                        'Todos los sitios',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     ...vm.sites.map(
                       (SiteSummary s) => DropdownMenuItem<String?>(
                         value: s.siteId,
-                        child: Text(s.siteId),
+                        child: Text(
+                          s.siteId,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ],
@@ -417,34 +424,53 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                 child: DropdownButtonFormField<TelemetryEventType?>(
                   key: const Key('telemetry_type_filter'),
                   value: vm.selectedEventType,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Tipo de evento',
                     isDense: true,
                   ),
-                  items: <DropdownMenuItem<TelemetryEventType?>>[
-                    const DropdownMenuItem<TelemetryEventType?>(
+                  items: const <DropdownMenuItem<TelemetryEventType?>>[
+                    DropdownMenuItem<TelemetryEventType?>(
                       value: null,
-                      child: Text('Todos los eventos'),
+                      child: Text(
+                        'Todos los eventos',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const DropdownMenuItem<TelemetryEventType?>(
+                    DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.aiAction,
-                      child: Text('Uso de IA (Prompts)'),
+                      child: Text(
+                        'Uso de IA (Prompts)',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const DropdownMenuItem<TelemetryEventType?>(
+                    DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.download,
-                      child: Text('Descargas'),
+                      child: Text(
+                        'Descargas',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const DropdownMenuItem<TelemetryEventType?>(
+                    DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.guardrailBlocked,
-                      child: Text('Guardrails'),
+                      child: Text(
+                        'Guardrails',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const DropdownMenuItem<TelemetryEventType?>(
+                    DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.rateLimited,
-                      child: Text('Rate Limit 429'),
+                      child: Text(
+                        'Rate Limit 429',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const DropdownMenuItem<TelemetryEventType?>(
+                    DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.providerError,
-                      child: Text('Errores IA'),
+                      child: Text(
+                        'Errores IA',
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                   onChanged: (TelemetryEventType? val) => vm.setFilters(
@@ -604,15 +630,40 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                   value: <int>{30, 120, 300, 600}.contains(cooldown)
                       ? cooldown
                       : 120,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Cooldown anti-spam',
                     isDense: true,
                   ),
                   items: const <DropdownMenuItem<int>>[
-                    DropdownMenuItem<int>(value: 30, child: Text('30 segundos')),
-                    DropdownMenuItem<int>(value: 120, child: Text('2 minutos')),
-                    DropdownMenuItem<int>(value: 300, child: Text('5 minutos')),
-                    DropdownMenuItem<int>(value: 600, child: Text('10 minutos')),
+                    DropdownMenuItem<int>(
+                      value: 30,
+                      child: Text(
+                        '30 segundos',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    DropdownMenuItem<int>(
+                      value: 120,
+                      child: Text(
+                        '2 minutos',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    DropdownMenuItem<int>(
+                      value: 300,
+                      child: Text(
+                        '5 minutos',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    DropdownMenuItem<int>(
+                      value: 600,
+                      child: Text(
+                        '10 minutos',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ],
                   onChanged: (int? val) {
                     if (val != null) {

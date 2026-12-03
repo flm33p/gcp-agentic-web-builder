@@ -220,7 +220,9 @@ void main() {
             return http.Response(
               '$sse\n\n',
               200,
-              headers: <String, String>{'content-type': 'text/event-stream'},
+              headers: <String, String>{
+                'content-type': 'text/event-stream; charset=utf-8',
+              },
             );
           }
 
@@ -261,7 +263,9 @@ void main() {
           return http.Response(
             '$sse2\n\n',
             200,
-            headers: <String, String>{'content-type': 'text/event-stream'},
+            headers: <String, String>{
+              'content-type': 'text/event-stream; charset=utf-8',
+            },
           );
         }
         return http.Response('Not found', 404);
