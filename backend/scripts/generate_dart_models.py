@@ -539,7 +539,7 @@ def _resolve_field(
     return FieldInfo(
         json_key=prop_key,
         dart_name=dart_name,
-        dart_type=f"{base_type}?" if (nullable and not has_explicit_default) or (has_null and default_expr is None) else base_type,
+        dart_type=f"{base_type}?" if nullable else base_type,
         base_type=base_type,
         nullable=nullable,
         required_param=req_param,

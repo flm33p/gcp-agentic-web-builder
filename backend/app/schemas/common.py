@@ -332,6 +332,7 @@ class HarnessEventKind(StrEnum):
     CHECKPOINT_SAVED = "checkpoint_saved"
     REPAIR_ATTEMPT = "repair_attempt"
     HEARTBEAT = "heartbeat"
+    HANDOFF = "handoff"
     WARNING = "warning"
     ERROR = "error"
     RUN_COMPLETED = "run_completed"

@@ -17,6 +17,13 @@
             "title": "Byok Openai Base Url",
             "type": "string"
           },
+          "control_plane_stream_inactivity_timeout_seconds": {
+            "default": 180.0,
+            "maximum": 900.0,
+            "minimum": 15.0,
+            "title": "Control Plane Stream Inactivity Timeout Seconds",
+            "type": "number"
+          },
           "data_plane_rate_limit_per_min": {
             "default": 30,
             "maximum": 600.0,
@@ -104,6 +111,48 @@
             "title": "Enabled Themes",
             "type": "array"
           },
+          "harness_max_duration_seconds": {
+            "default": 1200,
+            "maximum": 3600.0,
+            "minimum": 30.0,
+            "title": "Harness Max Duration Seconds",
+            "type": "integer"
+          },
+          "harness_max_output_tokens": {
+            "anyOf": [
+              {
+                "maximum": 65536.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 16384,
+            "title": "Harness Max Output Tokens"
+          },
+          "harness_max_repair_attempts": {
+            "default": 2,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Harness Max Repair Attempts",
+            "type": "integer"
+          },
+          "harness_max_total_tokens": {
+            "default": 180000,
+            "maximum": 2000000.0,
+            "minimum": 4000.0,
+            "title": "Harness Max Total Tokens",
+            "type": "integer"
+          },
+          "harness_stream_slice_max_seconds": {
+            "default": 480,
+            "maximum": 1500.0,
+            "minimum": 60.0,
+            "title": "Harness Stream Slice Max Seconds",
+            "type": "integer"
+          },
           "jev_api_url": {
             "default": "",
             "maxLength": 512,
@@ -121,6 +170,13 @@
             "maxLength": 128,
             "title": "Ollama Default Model",
             "type": "string"
+          },
+          "request_timeout_seconds": {
+            "default": 50.0,
+            "maximum": 600.0,
+            "minimum": 5.0,
+            "title": "Request Timeout Seconds",
+            "type": "number"
           },
           "use_vertex_ai": {
             "default": false,
@@ -3338,7 +3394,7 @@
           },
           "max_output_tokens": {
             "default": 1024,
-            "maximum": 32768.0,
+            "maximum": 65536.0,
             "minimum": 1.0,
             "title": "Max Output Tokens",
             "type": "integer"
@@ -3636,10 +3692,23 @@
         "properties": {
           "max_duration_seconds": {
             "default": 600,
-            "maximum": 840.0,
+            "maximum": 3600.0,
             "minimum": 30.0,
             "title": "Max Duration Seconds",
             "type": "integer"
+          },
+          "max_output_tokens_per_call": {
+            "anyOf": [
+              {
+                "maximum": 65536.0,
+                "minimum": 1024.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens Per Call"
           },
           "max_repair_attempts": {
             "default": 2,
@@ -3657,9 +3726,16 @@
           },
           "max_total_tokens": {
             "default": 120000,
-            "maximum": 1000000.0,
+            "maximum": 2000000.0,
             "minimum": 4000.0,
             "title": "Max Total Tokens",
+            "type": "integer"
+          },
+          "stream_slice_max_seconds": {
+            "default": 480,
+            "maximum": 1500.0,
+            "minimum": 60.0,
+            "title": "Stream Slice Max Seconds",
             "type": "integer"
           }
         },
@@ -3677,6 +3753,7 @@
           "checkpoint_saved",
           "repair_attempt",
           "heartbeat",
+          "handoff",
           "warning",
           "error",
           "run_completed"

@@ -158,6 +158,7 @@ class _HarnessRunContext:
     request: HarnessExecuteRequest
     started_mono: float
     queue: asyncio.Queue[HarnessTraceEvent | None]
+    prior_elapsed_seconds: float = 0.0
     emit_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     seq_counter: int = 0
     is_disconnected: Callable[[], Awaitable[bool]] | None = None
@@ -537,6 +538,14 @@ class HarnessService:
         if ctx.is_disconnected is not None and await ctx.is_disconnected():
             raise _HarnessInterrupted("Cliente SSE desconectado durante la ejecución.")
 
+    @staticmethod
+    def _slice_elapsed_seconds(ctx: _HarnessRunContext) -> float:
+        return max(0.0, time.monotonic() - ctx.started_mono)
+
+    @staticmethod
+    def _total_elapsed_seconds(ctx: _HarnessRunContext) -> float:
+        return max(0.0, ctx.prior_elapsed_seconds + (time.monotonic() - ctx.started_mono))
+
     def _check_budget(self, ctx: _HarnessRunContext, step_index: int) -> None:
         limits = ctx.blueprint.harness_limits
         if step_index > limits.max_steps:
@@ -548,7 +557,7 @@ class HarnessService:
             raise _HarnessBudgetExceeded(
                 f"Presupuesto de tokens superado ({used_tokens} > {limits.max_total_tokens})."
             )
-        elapsed = time.monotonic() - ctx.started_mono
+        elapsed = self._total_elapsed_seconds(ctx)
         if elapsed > limits.max_duration_seconds:
             raise _HarnessBudgetExceeded(
                 f"Tiempo máximo de ejecución superado ({int(elapsed)}s > {limits.max_duration_seconds}s)."
@@ -618,6 +627,13 @@ class HarnessService:
         effective_effort = (
             self._resolve_mechanical_effort(ctx) if mechanical else ctx.creation_effort
         )
+        configured_override = (
+            ctx.blueprint.harness_limits.max_output_tokens_per_call
+            or self.settings.harness_max_output_tokens
+        )
+        effective_max_output_tokens = (
+            configured_override if configured_override is not None else max_output_tokens
+        )
 
         await self._emit(
             ctx,
@@ -644,14 +660,14 @@ class HarnessService:
             prompt=prompt,
             multimodal_refs=list(multimodal_refs or []),
             temperature=temperature,
-            max_output_tokens=max_output_tokens,
+            max_output_tokens=effective_max_output_tokens,
             fallback_providers=[],
             use_cache=False,
         )
         remaining_budget = max(
             0.0,
             ctx.blueprint.harness_limits.max_duration_seconds
-            - (time.monotonic() - ctx.started_mono),
+            - self._total_elapsed_seconds(ctx),
         )
 
         async def _on_stream_progress(update: StreamProgressUpdate) -> None:
@@ -709,7 +725,7 @@ class HarnessService:
             }
         )
         is_truncated = self._is_truncated_response(
-            resp.finish_reason, resp.output_tokens, max_output_tokens
+            resp.finish_reason, resp.output_tokens, effective_max_output_tokens
         )
         await self._emit(
             ctx,
@@ -735,7 +751,7 @@ class HarnessService:
                 message=(
                     f"Salida de {widget_id} truncada por límite de tokens "
                     f"(finish_reason={resp.finish_reason or 'length'}, "
-                    f"{resp.output_tokens}/{max_output_tokens} tok)."
+                    f"{resp.output_tokens}/{effective_max_output_tokens} tok)."
                 ),
                 provider=resp.provider_used.value,
                 model_name=resp.model_used,
@@ -743,7 +759,7 @@ class HarnessService:
                     "widget_id": widget_id,
                     "finish_reason": resp.finish_reason,
                     "output_tokens": resp.output_tokens,
-                    "max_output_tokens": max_output_tokens,
+                    "max_output_tokens": effective_max_output_tokens,
                 },
             )
         self._check_budget(ctx, step_index)
@@ -760,6 +776,7 @@ class HarnessService:
         checkpoint: dict[str, Any] = {}
         prior_input_tokens = 0
         prior_output_tokens = 0
+        prior_elapsed_seconds = 0.0
 
         if body.resume_from_run_id:
             prior = await self.site_service.get_run_record(body.resume_from_run_id)
@@ -772,6 +789,12 @@ class HarnessService:
             start_step = max(1, min(_TOTAL_STEPS, start_step))
             prior_input_tokens = prior.total_input_tokens
             prior_output_tokens = prior.total_output_tokens
+            try:
+                prior_elapsed_seconds = max(
+                    0.0, float(checkpoint.get("_meta_elapsed_seconds", 0.0) or 0.0)
+                )
+            except (TypeError, ValueError):
+                prior_elapsed_seconds = 0.0
 
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         prior_bp = self.site_service.registry.blueprints.get(body.blueprint.site_id) or (
@@ -824,6 +847,7 @@ class HarnessService:
             request=body,
             started_mono=time.monotonic(),
             queue=asyncio.Queue(),
+            prior_elapsed_seconds=prior_elapsed_seconds,
             is_disconnected=is_disconnected,
             is_iteration=is_iteration,
             existing_spec=existing_spec,
@@ -963,6 +987,56 @@ class HarnessService:
                 await handler(ctx)
                 await self._save_step_checkpoint(ctx, step_idx)
 
+                effective_total = min(_TOTAL_STEPS, ctx.blueprint.harness_limits.max_steps)
+                if step_idx < effective_total:
+                    slice_elapsed = self._slice_elapsed_seconds(ctx)
+                    slice_limit = ctx.blueprint.harness_limits.stream_slice_max_seconds
+                    remaining_total = (
+                        ctx.blueprint.harness_limits.max_duration_seconds
+                        - self._total_elapsed_seconds(ctx)
+                    )
+                    if slice_elapsed >= slice_limit and remaining_total > 15.0:
+                        next_step = min(_TOTAL_STEPS, step_idx + 1)
+                        now = datetime.now(UTC)
+                        ctx.run = ctx.run.model_copy(
+                            update={
+                                "status": HarnessRunStatus.INTERRUPTED,
+                                "resumable_from_step": next_step,
+                                "error_message": None,
+                                "updated_at": now,
+                                "finished_at": now,
+                            }
+                        )
+                        await self.site_service.save_run_record(ctx.run)
+                        await self.site_service.save_draft(
+                            ctx.blueprint.model_copy(
+                                update={
+                                    "last_run_id": ctx.run.run_id,
+                                    "last_run_status": HarnessRunStatus.INTERRUPTED,
+                                    "last_run_error": None,
+                                }
+                            )
+                        )
+                        await self._emit(
+                            ctx,
+                            kind=HarnessEventKind.HANDOFF,
+                            step_index=step_idx,
+                            message=(
+                                f"Tramo SSE completado ({int(slice_elapsed)}s / {slice_limit}s); "
+                                f"reanudando automáticamente desde paso {next_step}/{effective_total}."
+                            ),
+                            details={
+                                "resume_from_run_id": ctx.run.run_id,
+                                "resume_from_step": next_step,
+                                "slice_elapsed_seconds": round(slice_elapsed, 1),
+                                "total_elapsed_seconds": round(
+                                    self._total_elapsed_seconds(ctx), 1
+                                ),
+                                "auto_resume": True,
+                            },
+                        )
+                        return
+
         except _HarnessCancelled as exc:
             ctx.run = ctx.run.model_copy(
                 update={
@@ -1071,6 +1145,7 @@ class HarnessService:
 
     async def _save_step_checkpoint(self, ctx: _HarnessRunContext, step_idx: int) -> None:
         cp = dict(ctx.run.checkpoint_state)
+        cp["_meta_elapsed_seconds"] = round(self._total_elapsed_seconds(ctx), 2)
         if step_idx == 1:
             cp["step_1"] = {"validated": True}
         elif step_idx == 2:
@@ -1969,7 +2044,7 @@ class HarnessService:
                     system_instruction=system_instruction,
                     prompt=batch_prompt,
                     multimodal_refs=(combined_refs if batch_num == 0 else None),
-                    max_output_tokens=12288,
+                    max_output_tokens=16384,
                     temperature=0.25,
                 )
                 returned = batch_resp.get("blocks")
@@ -2164,7 +2239,7 @@ class HarnessService:
                     widget_id="harness-design-i18n",
                     system_instruction=sys_inst,
                     prompt=prompt,
-                    max_output_tokens=12288,
+                    max_output_tokens=16384,
                     temperature=0.1,
                     mechanical=True,
                 )
@@ -2497,7 +2572,7 @@ class HarnessService:
                     widget_id="harness-repair-layout",
                     system_instruction=system_instruction,
                     prompt=repair_prompt,
-                    max_output_tokens=12288,
+                    max_output_tokens=16384,
                     temperature=0.1,
                     mechanical=True,
                 )

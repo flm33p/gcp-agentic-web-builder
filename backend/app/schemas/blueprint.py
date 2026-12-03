@@ -260,9 +260,11 @@ class HarnessBudgetLimits(StrictBaseModel):
     """Hard execution limits preventing runaway multi-call loops or timeouts."""
 
     max_steps: int = Field(default=12, ge=2, le=30)
-    max_total_tokens: int = Field(default=120000, ge=4000, le=1000000)
-    max_duration_seconds: int = Field(default=600, ge=30, le=840)
+    max_total_tokens: int = Field(default=120000, ge=4000, le=2000000)
+    max_duration_seconds: int = Field(default=600, ge=30, le=3600)
     max_repair_attempts: int = Field(default=2, ge=0, le=5)
+    max_output_tokens_per_call: int | None = Field(default=None, ge=1024, le=65536)
+    stream_slice_max_seconds: int = Field(default=480, ge=60, le=1500)
 
 
 class HarnessTraceEvent(StrictBaseModel):

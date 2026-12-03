@@ -579,58 +579,181 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: Text(
-              'Presupuesto Creación (max ${vm.harnessLimits.maxTotalTokens} tokens · ${vm.harnessLimits.maxRepairAttempts} reparaciones)',
+              'Presupuesto Creación (max ${vm.harnessLimits.maxTotalTokens} tok · salida ${vm.harnessLimits.maxOutputTokensPerCall?.toString() ?? 'Auto'} · ${vm.harnessLimits.maxDurationSeconds}s · tramo ${vm.harnessLimits.streamSliceMaxSeconds}s · ${vm.harnessLimits.maxRepairAttempts} rep.)',
               style:
                   const TextStyle(fontSize: 12, color: AdminColors.textMuted),
             ),
             children: <Widget>[
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: <Widget>[
-                  SizedBox(
-                    width: 180,
-                    child: DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      value: vm.harnessLimits.maxTotalTokens,
-                      decoration: const InputDecoration(
-                          isDense: true, labelText: 'Máx. Tokens'),
-                      items: const <int>[40000, 120000, 180000, 300000]
-                          .map((int v) => DropdownMenuItem<int>(
-                                value: v,
-                                child: Text(
-                                  '$v',
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                ),
-                              ))
-                          .toList(),
-                      onChanged: (int? v) =>
-                          vm.updateHarnessLimits(maxTotalTokens: v),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 160,
-                    child: DropdownButtonFormField<int>(
-                      isExpanded: true,
-                      value: vm.harnessLimits.maxRepairAttempts,
-                      decoration: const InputDecoration(
-                          isDense: true, labelText: 'Reparaciones'),
-                      items: const <int>[0, 1, 2, 3, 5]
-                          .map((int v) => DropdownMenuItem<int>(
-                                value: v,
-                                child: Text(
-                                  '$v',
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                ),
-                              ))
-                          .toList(),
-                      onChanged: (int? v) =>
-                          vm.updateHarnessLimits(maxRepairAttempts: v),
-                    ),
-                  ),
-                ],
+              Builder(
+                builder: (BuildContext context) {
+                  final List<int> maxTokensOptions = <int>{
+                    40000,
+                    120000,
+                    180000,
+                    300000,
+                    600000,
+                    1000000,
+                    2000000,
+                    vm.harnessLimits.maxTotalTokens,
+                  }.toList()
+                    ..sort();
+                  final List<int> nonNullOutputOptions = <int>{
+                    8192,
+                    16384,
+                    24576,
+                    32768,
+                    65536,
+                    if (vm.harnessLimits.maxOutputTokensPerCall != null)
+                      vm.harnessLimits.maxOutputTokensPerCall!,
+                  }.toList()
+                    ..sort();
+                  final List<int?> outputTokensOptions = <int?>[
+                    null,
+                    ...nonNullOutputOptions,
+                  ];
+                  final List<int> durationOptions = <int>{
+                    300,
+                    600,
+                    900,
+                    1200,
+                    1800,
+                    3600,
+                    vm.harnessLimits.maxDurationSeconds,
+                  }.toList()
+                    ..sort();
+                  final List<int> sliceOptions = <int>{
+                    300,
+                    480,
+                    600,
+                    900,
+                    1200,
+                    vm.harnessLimits.streamSliceMaxSeconds,
+                  }.toList()
+                    ..sort();
+                  final List<int> repairOptions = <int>{
+                    0,
+                    1,
+                    2,
+                    3,
+                    5,
+                    vm.harnessLimits.maxRepairAttempts,
+                  }.toList()
+                    ..sort();
+
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      SizedBox(
+                        width: 170,
+                        child: DropdownButtonFormField<int>(
+                          isExpanded: true,
+                          value: vm.harnessLimits.maxTotalTokens,
+                          decoration: const InputDecoration(
+                              isDense: true, labelText: 'Máx. Tokens'),
+                          items: maxTokensOptions
+                              .map((int v) => DropdownMenuItem<int>(
+                                    value: v,
+                                    child: Text(
+                                      '$v',
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ))
+                              .toList(),
+                          onChanged: (int? v) =>
+                              vm.updateHarnessLimits(maxTotalTokens: v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 170,
+                        child: DropdownButtonFormField<int?>(
+                          isExpanded: true,
+                          value: vm.harnessLimits.maxOutputTokensPerCall,
+                          decoration: const InputDecoration(
+                              isDense: true, labelText: 'Salida máx./llamada'),
+                          items: outputTokensOptions
+                              .map((int? v) => DropdownMenuItem<int?>(
+                                    value: v,
+                                    child: Text(
+                                      v == null ? 'Auto (por paso)' : '$v',
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ))
+                              .toList(),
+                          onChanged: (int? v) => vm.updateHarnessLimits(
+                            maxOutputTokensPerCall: v,
+                            clearMaxOutputTokensPerCall: v == null,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 155,
+                        child: DropdownButtonFormField<int>(
+                          isExpanded: true,
+                          value: vm.harnessLimits.maxDurationSeconds,
+                          decoration: const InputDecoration(
+                              isDense: true, labelText: 'Duración máx. (s)'),
+                          items: durationOptions
+                              .map((int v) => DropdownMenuItem<int>(
+                                    value: v,
+                                    child: Text(
+                                      '${v}s',
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ))
+                              .toList(),
+                          onChanged: (int? v) =>
+                              vm.updateHarnessLimits(maxDurationSeconds: v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 155,
+                        child: DropdownButtonFormField<int>(
+                          isExpanded: true,
+                          value: vm.harnessLimits.streamSliceMaxSeconds,
+                          decoration: const InputDecoration(
+                              isDense: true, labelText: 'Tramo SSE (s)'),
+                          items: sliceOptions
+                              .map((int v) => DropdownMenuItem<int>(
+                                    value: v,
+                                    child: Text(
+                                      '${v}s',
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ))
+                              .toList(),
+                          onChanged: (int? v) =>
+                              vm.updateHarnessLimits(streamSliceMaxSeconds: v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 135,
+                        child: DropdownButtonFormField<int>(
+                          isExpanded: true,
+                          value: vm.harnessLimits.maxRepairAttempts,
+                          decoration: const InputDecoration(
+                              isDense: true, labelText: 'Reparaciones'),
+                          items: repairOptions
+                              .map((int v) => DropdownMenuItem<int>(
+                                    value: v,
+                                    child: Text(
+                                      '$v',
+                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 1,
+                                    ),
+                                  ))
+                              .toList(),
+                          onChanged: (int? v) =>
+                              vm.updateHarnessLimits(maxRepairAttempts: v),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 8),
             ],

@@ -74,7 +74,7 @@ resource "google_cloud_run_v2_service" "backend" {
   template {
     service_account                  = var.backend_sa_email
     max_instance_request_concurrency = 80
-    timeout                          = "900s"
+    timeout                          = "1800s"
 
     scaling {
       min_instance_count = 0
@@ -336,7 +336,7 @@ resource "google_cloud_run_v2_service" "admin_panel" {
   template {
     service_account                  = var.admin_panel_sa_email
     max_instance_request_concurrency = 40
-    timeout                          = "900s"
+    timeout                          = "1800s"
 
     scaling {
       min_instance_count = 0

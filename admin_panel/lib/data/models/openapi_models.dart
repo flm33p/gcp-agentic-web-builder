@@ -298,6 +298,7 @@ enum HarnessEventKind {
   checkpointSaved('checkpoint_saved'),
   repairAttempt('repair_attempt'),
   heartbeat('heartbeat'),
+  handoff('handoff'),
   warning('warning'),
   error('error'),
   runCompleted('run_completed');
@@ -995,6 +996,7 @@ class AdminSettingsPayload {
   const AdminSettingsPayload({
     this.byokDefaultModel = '',
     this.byokOpenaiBaseUrl = '',
+    this.controlPlaneStreamInactivityTimeoutSeconds = 180.0,
     this.dataPlaneRateLimitPerMin = 30,
     this.defaultCreationEffort,
     this.defaultCreationModel = '',
@@ -1009,14 +1011,21 @@ class AdminSettingsPayload {
     this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
     this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
     this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase],
+    this.harnessMaxDurationSeconds = 1200,
+    this.harnessMaxOutputTokens = 16384,
+    this.harnessMaxRepairAttempts = 2,
+    this.harnessMaxTotalTokens = 180000,
+    this.harnessStreamSliceMaxSeconds = 480,
     this.jevApiUrl = '',
     this.ollamaBaseUrl = '',
     this.ollamaDefaultModel = '',
+    this.requestTimeoutSeconds = 50.0,
     this.useVertexAi = false,
   });
 
   final String byokDefaultModel;
   final String byokOpenaiBaseUrl;
+  final double controlPlaneStreamInactivityTimeoutSeconds;
   final int dataPlaneRateLimitPerMin;
   final ReasoningEffort? defaultCreationEffort;
   final String defaultCreationModel;
@@ -1031,15 +1040,22 @@ class AdminSettingsPayload {
   final List<DecisionProvider> enabledDecisionProviders;
   final List<GenerativeProvider> enabledGenerativeProviders;
   final List<StyleTheme> enabledThemes;
+  final int harnessMaxDurationSeconds;
+  final int? harnessMaxOutputTokens;
+  final int harnessMaxRepairAttempts;
+  final int harnessMaxTotalTokens;
+  final int harnessStreamSliceMaxSeconds;
   final String jevApiUrl;
   final String ollamaBaseUrl;
   final String ollamaDefaultModel;
+  final double requestTimeoutSeconds;
   final bool useVertexAi;
 
   factory AdminSettingsPayload.fromJson(Map<String, dynamic> json) {
     return AdminSettingsPayload(
       byokDefaultModel: json['byok_default_model'] as String? ?? '',
       byokOpenaiBaseUrl: json['byok_openai_base_url'] as String? ?? '',
+      controlPlaneStreamInactivityTimeoutSeconds: (json['control_plane_stream_inactivity_timeout_seconds'] as num?)?.toDouble() ?? 180.0,
       dataPlaneRateLimitPerMin: (json['data_plane_rate_limit_per_min'] as num?)?.toInt() ?? 30,
       defaultCreationEffort: json['default_creation_effort'] == null ? null : ReasoningEffort.fromJson(json['default_creation_effort'] as String),
       defaultCreationModel: json['default_creation_model'] as String? ?? '',
@@ -1054,9 +1070,15 @@ class AdminSettingsPayload {
       enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
       enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
+      harnessMaxDurationSeconds: (json['harness_max_duration_seconds'] as num?)?.toInt() ?? 1200,
+      harnessMaxOutputTokens: (json['harness_max_output_tokens'] as num?)?.toInt(),
+      harnessMaxRepairAttempts: (json['harness_max_repair_attempts'] as num?)?.toInt() ?? 2,
+      harnessMaxTotalTokens: (json['harness_max_total_tokens'] as num?)?.toInt() ?? 180000,
+      harnessStreamSliceMaxSeconds: (json['harness_stream_slice_max_seconds'] as num?)?.toInt() ?? 480,
       jevApiUrl: json['jev_api_url'] as String? ?? '',
       ollamaBaseUrl: json['ollama_base_url'] as String? ?? '',
       ollamaDefaultModel: json['ollama_default_model'] as String? ?? '',
+      requestTimeoutSeconds: (json['request_timeout_seconds'] as num?)?.toDouble() ?? 50.0,
       useVertexAi: json['use_vertex_ai'] as bool? ?? false,
     );
   }
@@ -1065,6 +1087,7 @@ class AdminSettingsPayload {
     return <String, dynamic>{
       'byok_default_model': byokDefaultModel,
       'byok_openai_base_url': byokOpenaiBaseUrl,
+      'control_plane_stream_inactivity_timeout_seconds': controlPlaneStreamInactivityTimeoutSeconds,
       'data_plane_rate_limit_per_min': dataPlaneRateLimitPerMin,
       if (defaultCreationEffort case final v?) 'default_creation_effort': v.toJson(),
       'default_creation_model': defaultCreationModel,
@@ -1079,9 +1102,15 @@ class AdminSettingsPayload {
       'enabled_decision_providers': enabledDecisionProviders.map((DecisionProvider e) => e.toJson()).toList(),
       'enabled_generative_providers': enabledGenerativeProviders.map((GenerativeProvider e) => e.toJson()).toList(),
       'enabled_themes': enabledThemes.map((StyleTheme e) => e.toJson()).toList(),
+      'harness_max_duration_seconds': harnessMaxDurationSeconds,
+      if (harnessMaxOutputTokens case final v?) 'harness_max_output_tokens': v,
+      'harness_max_repair_attempts': harnessMaxRepairAttempts,
+      'harness_max_total_tokens': harnessMaxTotalTokens,
+      'harness_stream_slice_max_seconds': harnessStreamSliceMaxSeconds,
       'jev_api_url': jevApiUrl,
       'ollama_base_url': ollamaBaseUrl,
       'ollama_default_model': ollamaDefaultModel,
+      'request_timeout_seconds': requestTimeoutSeconds,
       'use_vertex_ai': useVertexAi,
     };
   }
@@ -1089,6 +1118,7 @@ class AdminSettingsPayload {
   AdminSettingsPayload copyWith({
     String? byokDefaultModel,
     String? byokOpenaiBaseUrl,
+    double? controlPlaneStreamInactivityTimeoutSeconds,
     int? dataPlaneRateLimitPerMin,
     Object? defaultCreationEffort = _unset,
     String? defaultCreationModel,
@@ -1103,14 +1133,21 @@ class AdminSettingsPayload {
     List<DecisionProvider>? enabledDecisionProviders,
     List<GenerativeProvider>? enabledGenerativeProviders,
     List<StyleTheme>? enabledThemes,
+    int? harnessMaxDurationSeconds,
+    Object? harnessMaxOutputTokens = _unset,
+    int? harnessMaxRepairAttempts,
+    int? harnessMaxTotalTokens,
+    int? harnessStreamSliceMaxSeconds,
     String? jevApiUrl,
     String? ollamaBaseUrl,
     String? ollamaDefaultModel,
+    double? requestTimeoutSeconds,
     bool? useVertexAi,
   }) {
     return AdminSettingsPayload(
       byokDefaultModel: byokDefaultModel ?? this.byokDefaultModel,
       byokOpenaiBaseUrl: byokOpenaiBaseUrl ?? this.byokOpenaiBaseUrl,
+      controlPlaneStreamInactivityTimeoutSeconds: controlPlaneStreamInactivityTimeoutSeconds ?? this.controlPlaneStreamInactivityTimeoutSeconds,
       dataPlaneRateLimitPerMin: dataPlaneRateLimitPerMin ?? this.dataPlaneRateLimitPerMin,
       defaultCreationEffort: identical(defaultCreationEffort, _unset) ? this.defaultCreationEffort : defaultCreationEffort as ReasoningEffort?,
       defaultCreationModel: defaultCreationModel ?? this.defaultCreationModel,
@@ -1125,9 +1162,15 @@ class AdminSettingsPayload {
       enabledDecisionProviders: enabledDecisionProviders ?? this.enabledDecisionProviders,
       enabledGenerativeProviders: enabledGenerativeProviders ?? this.enabledGenerativeProviders,
       enabledThemes: enabledThemes ?? this.enabledThemes,
+      harnessMaxDurationSeconds: harnessMaxDurationSeconds ?? this.harnessMaxDurationSeconds,
+      harnessMaxOutputTokens: identical(harnessMaxOutputTokens, _unset) ? this.harnessMaxOutputTokens : harnessMaxOutputTokens as int?,
+      harnessMaxRepairAttempts: harnessMaxRepairAttempts ?? this.harnessMaxRepairAttempts,
+      harnessMaxTotalTokens: harnessMaxTotalTokens ?? this.harnessMaxTotalTokens,
+      harnessStreamSliceMaxSeconds: harnessStreamSliceMaxSeconds ?? this.harnessStreamSliceMaxSeconds,
       jevApiUrl: jevApiUrl ?? this.jevApiUrl,
       ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
       ollamaDefaultModel: ollamaDefaultModel ?? this.ollamaDefaultModel,
+      requestTimeoutSeconds: requestTimeoutSeconds ?? this.requestTimeoutSeconds,
       useVertexAi: useVertexAi ?? this.useVertexAi,
     );
   }
@@ -4762,45 +4805,57 @@ class HTTPValidationError {
 class HarnessBudgetLimits {
   const HarnessBudgetLimits({
     this.maxDurationSeconds = 600,
+    this.maxOutputTokensPerCall,
     this.maxRepairAttempts = 2,
     this.maxSteps = 12,
     this.maxTotalTokens = 120000,
+    this.streamSliceMaxSeconds = 480,
   });
 
   final int maxDurationSeconds;
+  final int? maxOutputTokensPerCall;
   final int maxRepairAttempts;
   final int maxSteps;
   final int maxTotalTokens;
+  final int streamSliceMaxSeconds;
 
   factory HarnessBudgetLimits.fromJson(Map<String, dynamic> json) {
     return HarnessBudgetLimits(
       maxDurationSeconds: (json['max_duration_seconds'] as num?)?.toInt() ?? 600,
+      maxOutputTokensPerCall: (json['max_output_tokens_per_call'] as num?)?.toInt(),
       maxRepairAttempts: (json['max_repair_attempts'] as num?)?.toInt() ?? 2,
       maxSteps: (json['max_steps'] as num?)?.toInt() ?? 12,
       maxTotalTokens: (json['max_total_tokens'] as num?)?.toInt() ?? 120000,
+      streamSliceMaxSeconds: (json['stream_slice_max_seconds'] as num?)?.toInt() ?? 480,
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'max_duration_seconds': maxDurationSeconds,
+      if (maxOutputTokensPerCall case final v?) 'max_output_tokens_per_call': v,
       'max_repair_attempts': maxRepairAttempts,
       'max_steps': maxSteps,
       'max_total_tokens': maxTotalTokens,
+      'stream_slice_max_seconds': streamSliceMaxSeconds,
     };
   }
 
   HarnessBudgetLimits copyWith({
     int? maxDurationSeconds,
+    Object? maxOutputTokensPerCall = _unset,
     int? maxRepairAttempts,
     int? maxSteps,
     int? maxTotalTokens,
+    int? streamSliceMaxSeconds,
   }) {
     return HarnessBudgetLimits(
       maxDurationSeconds: maxDurationSeconds ?? this.maxDurationSeconds,
+      maxOutputTokensPerCall: identical(maxOutputTokensPerCall, _unset) ? this.maxOutputTokensPerCall : maxOutputTokensPerCall as int?,
       maxRepairAttempts: maxRepairAttempts ?? this.maxRepairAttempts,
       maxSteps: maxSteps ?? this.maxSteps,
       maxTotalTokens: maxTotalTokens ?? this.maxTotalTokens,
+      streamSliceMaxSeconds: streamSliceMaxSeconds ?? this.streamSliceMaxSeconds,
     );
   }
 }

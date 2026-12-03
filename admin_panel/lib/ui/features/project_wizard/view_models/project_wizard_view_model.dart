@@ -33,9 +33,22 @@ class ProjectWizardViewModel extends ChangeNotifier {
   ProjectWizardViewModel({
     required AdminRepository repository,
   }) : _repository = repository {
+    _harnessLimits = _defaultLimitsFromSettings(_repository.cachedSettings);
     _repository.settingsVersion.addListener(_onRepositorySettingsChanged);
     _repository.stylesVersion.addListener(_onRepositoryStylesChanged);
     applyTemplate(PlanAndBuildUseCase.prdTemplates.first);
+  }
+
+  static HarnessBudgetLimits _defaultLimitsFromSettings(
+    AdminSettingsPayload s,
+  ) {
+    return HarnessBudgetLimits(
+      maxTotalTokens: s.harnessMaxTotalTokens,
+      maxDurationSeconds: s.harnessMaxDurationSeconds,
+      maxRepairAttempts: s.harnessMaxRepairAttempts,
+      maxOutputTokensPerCall: s.harnessMaxOutputTokens,
+      streamSliceMaxSeconds: s.harnessStreamSliceMaxSeconds,
+    );
   }
 
   final AdminRepository _repository;
@@ -79,6 +92,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   ReasoningEffort? _plannerEffort;
   ReasoningEffort? _ragEffort;
   HarnessBudgetLimits _harnessLimits = const HarnessBudgetLimits();
+  bool _hasCustomHarnessLimits = false;
 
   // Block 4: Repeatable Special Sections (0..N) & Draft Catalog Items
   final List<SpecialSectionSpec> _specialSections = <SpecialSectionSpec>[];
@@ -205,6 +219,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void _onRepositorySettingsChanged() {
     _reconcileSelectedConnections();
+    if (!_hasCustomHarnessLimits && !_isRunningHarness) {
+      _harnessLimits = _defaultLimitsFromSettings(_repository.cachedSettings);
+    }
     notifyListeners();
   }
 
@@ -522,6 +539,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
     if (req.visitorRateLimitPerMin != null) {
       _visitorRateLimitPerMin = req.visitorRateLimitPerMin!;
     }
+    _harnessLimits = _defaultLimitsFromSettings(_repository.cachedSettings);
+    _hasCustomHarnessLimits = false;
     _stopElapsedTimer();
     _resetLiveTelemetry();
     _elapsedSeconds = 0;
@@ -583,6 +602,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _guardrailConnectionId = bp.guardrailConnectionId;
     _visitorRateLimitPerMin = bp.visitorRateLimitPerMin;
     _harnessLimits = bp.harnessLimits;
+    _hasCustomHarnessLimits = true;
 
     _sources
       ..clear()
@@ -1168,12 +1188,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
     int? maxTotalTokens,
     int? maxDurationSeconds,
     int? maxRepairAttempts,
+    int? maxOutputTokensPerCall,
+    bool clearMaxOutputTokensPerCall = false,
+    int? streamSliceMaxSeconds,
   }) {
+    _hasCustomHarnessLimits = true;
     _harnessLimits = _harnessLimits.copyWith(
       maxSteps: maxSteps,
       maxTotalTokens: maxTotalTokens,
       maxDurationSeconds: maxDurationSeconds,
       maxRepairAttempts: maxRepairAttempts,
+      maxOutputTokensPerCall: clearMaxOutputTokensPerCall
+          ? null
+          : (maxOutputTokensPerCall ?? _harnessLimits.maxOutputTokensPerCall),
+      streamSliceMaxSeconds: streamSliceMaxSeconds,
     );
     notifyListeners();
   }
@@ -1874,9 +1902,13 @@ class ProjectWizardViewModel extends ChangeNotifier {
     int? resumeFromStep,
     HarnessRunMode? iterationModeOverride,
     VoidCallback? onSitePublished,
+    int handoffDepth = 0,
+    bool isAutoHandoff = false,
   }) async {
-    _clearFeedback(WizardFeedbackBlock.actions);
-    _requiresAiRegenerationPrompt = false;
+    if (!isAutoHandoff) {
+      _clearFeedback(WizardFeedbackBlock.actions);
+      _requiresAiRegenerationPrompt = false;
+    }
 
     if (isBlockedByConfig) {
       _setFeedback(
@@ -1903,16 +1935,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _runErrorMessage = null;
     _currentStep = resumeFromStep ?? 1;
     _totalSteps = _harnessLimits.maxSteps.clamp(1, 7);
-    _resetLiveTelemetry();
-    _startElapsedTimer();
-    if (resumeFromRunId == null) {
-      _traceEvents.clear();
-      _inputTokens = 0;
-      _outputTokens = 0;
+    if (!isAutoHandoff) {
+      _resetLiveTelemetry();
+      _startElapsedTimer();
+      if (resumeFromRunId == null) {
+        _traceEvents.clear();
+        _inputTokens = 0;
+        _outputTokens = 0;
+      }
     }
     notifyListeners();
 
     final Completer<SiteSpec?> completer = Completer<SiteSpec?>();
+    String? pendingHandoffRunId;
+    int? pendingHandoffStep;
     final HarnessRunMode effectiveMode = iterationModeOverride ??
         (_hasPublishedSite ? HarnessRunMode.iterate : HarnessRunMode.auto);
     final HarnessExecuteRequest req = HarnessExecuteRequest(
@@ -1981,6 +2017,20 @@ class ProjectWizardViewModel extends ChangeNotifier {
           _liveStreamOutputTokens = 0;
           _liveStreamThinkingTokens = 0;
           _liveStreamTokPerSec = 0.0;
+        } else if (event.kind == HarnessEventKind.handoff) {
+          pendingHandoffRunId =
+              event.details['resume_from_run_id']?.toString() ?? _activeRunId;
+          final Object? rs = event.details['resume_from_step'];
+          if (rs is num) {
+            pendingHandoffStep = rs.toInt();
+            _resumableFromStep = pendingHandoffStep;
+          }
+          _liveStreamPhase = null;
+          _setFeedback(
+            WizardFeedbackBlock.actions,
+            event.message,
+            FeedbackSeverity.info,
+          );
         }
 
         if (event.kind == HarnessEventKind.error) {
@@ -2047,6 +2097,29 @@ class ProjectWizardViewModel extends ChangeNotifier {
         }
       },
       onDone: () {
+        if (pendingHandoffRunId != null &&
+            _runStatus == HarnessRunStatus.running &&
+            handoffDepth < 20) {
+          unawaited(
+            runHarness(
+              resumeFromRunId: pendingHandoffRunId,
+              resumeFromStep: pendingHandoffStep,
+              iterationModeOverride: iterationModeOverride,
+              onSitePublished: onSitePublished,
+              handoffDepth: handoffDepth + 1,
+              isAutoHandoff: true,
+            ).then((SiteSpec? spec) {
+              if (!completer.isCompleted) {
+                completer.complete(spec);
+              }
+            }).catchError((Object err) {
+              if (!completer.isCompleted) {
+                completer.completeError(err);
+              }
+            }),
+          );
+          return;
+        }
         _isRunningHarness = false;
         _liveStreamPhase = null;
         _stopElapsedTimer();

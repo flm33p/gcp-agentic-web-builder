@@ -506,10 +506,7 @@ _FieldInfo _resolveField(
     toExpr = "if ($dartName case final v?) '$propKey': v,";
   }
 
-  final String dartType =
-      ((nullable && !hasExplicitDefault) || (hasNull && defaultExpr == null))
-          ? '$baseType?'
-          : baseType;
+  final String dartType = nullable ? '$baseType?' : baseType;
   return _FieldInfo(
     jsonKey: propKey,
     dartName: dartName,

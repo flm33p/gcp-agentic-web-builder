@@ -120,7 +120,7 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "demo_vpc" in cloud_run_tf
     assert "demo_deny_egress" in cloud_run_tf
     assert "vpc_access" in cloud_run_tf
-    assert 'timeout                          = "900s"' in backend_section
+    assert 'timeout                          = "1800s"' in backend_section
 
     firestore_tf = (INFRA_DIR / "modules" / "gcp_firestore" / "main.tf").read_text(encoding="utf-8")
     assert 'field_path = "section_id"' in firestore_tf

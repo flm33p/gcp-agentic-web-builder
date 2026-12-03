@@ -603,6 +603,15 @@ class AdminSettingsPayload(StrictBaseModel):
         ]
     )
     data_plane_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
+    harness_max_total_tokens: int = Field(default=180000, ge=4000, le=2000000)
+    harness_max_output_tokens: int | None = Field(default=16384, ge=1024, le=65536)
+    harness_max_duration_seconds: int = Field(default=1200, ge=30, le=3600)
+    harness_stream_slice_max_seconds: int = Field(default=480, ge=60, le=1500)
+    harness_max_repair_attempts: int = Field(default=2, ge=0, le=5)
+    request_timeout_seconds: float = Field(default=50.0, ge=5.0, le=600.0)
+    control_plane_stream_inactivity_timeout_seconds: float = Field(
+        default=180.0, ge=15.0, le=900.0
+    )
     ollama_base_url: str = Field(default="", max_length=512)
     ollama_default_model: str = Field(default="", max_length=128)
     byok_openai_base_url: str = Field(default="", max_length=512)
