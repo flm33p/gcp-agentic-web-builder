@@ -868,13 +868,9 @@ Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-wid
   assert.ok(expSrc.includes("floatingPopover"));
 });
 
-Deno.test("buildGoogleFontsHref builds stylesheet for custom fonts and ignores system stacks", () => {
-  const url = buildGoogleFontsHref("Space Grotesk", "Inter, sans-serif");
-  assert.ok(url !== null && url.includes("Space+Grotesk:wght@") && url.includes("Inter:wght@"));
-
-  const deduped = buildGoogleFontsHref("JetBrains Mono", "JetBrains Mono");
-  assert.ok(deduped !== null && deduped.split("JetBrains+Mono").length === 2);
-
+Deno.test("buildGoogleFontsHref returns null (self-hosted fonts, no external CDN)", () => {
+  assert.equal(buildGoogleFontsHref("Space Grotesk", "Inter, sans-serif"), null);
+  assert.equal(buildGoogleFontsHref("JetBrains Mono", "JetBrains Mono"), null);
   assert.equal(buildGoogleFontsHref("system-ui", "Arial"), null);
 });
 
@@ -1256,21 +1252,25 @@ Deno.test("Cloudflare hybrid_lb caches public GET responses via caches.default a
   };
 
   const cacheStore = new Map<string, Response>();
-  const originalCaches = (globalThis as { caches?: unknown }).caches;
   const originalFetch = globalThis.fetch;
   let originCalls = 0;
 
-  (globalThis as { caches?: unknown }).caches = {
-    default: {
-      match: async (req: Request) => {
-        const hit = cacheStore.get(req.url);
-        return hit ? hit.clone() : undefined;
-      },
-      put: async (req: Request, resp: Response) => {
-        cacheStore.set(req.url, resp.clone());
+  const originalCachesDesc = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  Object.defineProperty(globalThis, "caches", {
+    configurable: true,
+    writable: true,
+    value: {
+      default: {
+        match: async (req: Request) => {
+          const hit = cacheStore.get(req.url);
+          return hit ? hit.clone() : undefined;
+        },
+        put: async (req: Request, resp: Response) => {
+          cacheStore.set(req.url, resp.clone());
+        },
       },
     },
-  };
+  });
 
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     originCalls += 1;
@@ -1342,7 +1342,12 @@ Deno.test("Cloudflare hybrid_lb caches public GET responses via caches.default a
     assert.equal(rMaint.headers.get("X-AWB-Edge-Cache"), "BYPASS");
   } finally {
     globalThis.fetch = originalFetch;
-    (globalThis as { caches?: unknown }).caches = originalCaches;
+    if (originalCachesDesc) {
+      Object.defineProperty(globalThis, "caches", originalCachesDesc);
+    } else {
+      // @ts-expect-error restore missing caches
+      delete globalThis.caches;
+    }
   }
 });
 

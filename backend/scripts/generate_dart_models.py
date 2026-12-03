@@ -145,7 +145,6 @@ def _resolve_field(
 ) -> FieldInfo:
     dart_name = snake_to_camel(prop_key)
     unwrapped, has_null = _unwrap_nullable(prop_schema)
-    has_explicit_default = "default" in prop_schema or "default" in unwrapped
 
     # Check inline synthetic enum first
     if (schema_name, prop_key) in INLINE_ENUM_NAMES:
