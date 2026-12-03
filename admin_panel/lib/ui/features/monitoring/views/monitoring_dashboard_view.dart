@@ -428,23 +428,23 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                     ),
                     const DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.aiAction,
-                      child: const Text('Uso de IA (Prompts)'),
+                      child: Text('Uso de IA (Prompts)'),
                     ),
                     const DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.download,
-                      child: const Text('Descargas'),
+                      child: Text('Descargas'),
                     ),
                     const DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.guardrailBlocked,
-                      child: const Text('Guardrails'),
+                      child: Text('Guardrails'),
                     ),
                     const DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.rateLimited,
-                      child: const Text('Rate Limit 429'),
+                      child: Text('Rate Limit 429'),
                     ),
                     const DropdownMenuItem<TelemetryEventType?>(
                       value: TelemetryEventType.providerError,
-                      child: const Text('Errores IA'),
+                      child: Text('Errores IA'),
                     ),
                   ],
                   onChanged: (TelemetryEventType? val) => vm.setFilters(
