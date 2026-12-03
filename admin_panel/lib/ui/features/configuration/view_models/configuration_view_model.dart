@@ -14,6 +14,8 @@ enum ConfigFeedbackSection {
   web,
   decision,
   integrations,
+  limits,
+  legalObservability,
   passkeys,
 }
 
@@ -36,6 +38,7 @@ class RoleProviderOption {
 class ConfigurationViewModel extends ChangeNotifier {
   ConfigurationViewModel({required AdminRepository repository})
       : _repository = repository {
+    settings = _repository.cachedSettings;
     connections = List<InferenceConnectionItem>.from(
       _repository.cachedConnections,
     );
@@ -103,6 +106,7 @@ class ConfigurationViewModel extends ChangeNotifier {
     statusBanner = null;
   }
 
+  AdminSettingsPayload settings = const AdminSettingsPayload();
   List<InferenceConnectionItem> connections = <InferenceConnectionItem>[];
   List<SecretStatusItem> secrets = <SecretStatusItem>[];
   List<PasskeyItem> passkeys = <PasskeyItem>[];
@@ -227,6 +231,7 @@ class ConfigurationViewModel extends ChangeNotifier {
   }
 
   void _applyResponse(AdminSettingsResponse resp) {
+    settings = resp.settings;
     connections = List<InferenceConnectionItem>.from(resp.connections);
     secrets = List<SecretStatusItem>.from(resp.secrets);
     readiness = resp.readiness;
@@ -514,6 +519,155 @@ class ConfigurationViewModel extends ChangeNotifier {
         e.toString(),
         FeedbackSeverity.error,
       );
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveRuntimeLimits({
+    required int harnessMaxTotalTokens,
+    required int? harnessMaxOutputTokens,
+    required int harnessMaxDurationSeconds,
+    required int harnessStreamSliceMaxSeconds,
+    required int harnessMaxRepairAttempts,
+    required double requestTimeoutSeconds,
+    required double streamInactivityTimeoutSeconds,
+  }) async {
+    String? validationError;
+    if (harnessMaxTotalTokens < 4000 || harnessMaxTotalTokens > 2000000) {
+      validationError =
+          'El presupuesto máximo de tokens debe estar entre 4.000 y 2.000.000.';
+    } else if (harnessMaxOutputTokens != null &&
+        (harnessMaxOutputTokens < 1024 || harnessMaxOutputTokens > 65536)) {
+      validationError =
+          'El límite de salida por llamada debe ser vacío (Auto) o estar entre 1.024 y 65.536.';
+    } else if (harnessMaxDurationSeconds < 30 ||
+        harnessMaxDurationSeconds > 3600) {
+      validationError =
+          'La duración máxima del Harness debe estar entre 30 s y 3.600 s.';
+    } else if (harnessStreamSliceMaxSeconds < 60 ||
+        harnessStreamSliceMaxSeconds > 1500) {
+      validationError =
+          'La ventana de tramo SSE (auto-resume) debe estar entre 60 s y 1.500 s.';
+    } else if (harnessMaxRepairAttempts < 0 || harnessMaxRepairAttempts > 5) {
+      validationError =
+          'Los intentos máximos de reparación deben estar entre 0 y 5.';
+    } else if (requestTimeoutSeconds < 5.0 || requestTimeoutSeconds > 600.0) {
+      validationError =
+          'El timeout HTTP general debe estar entre 5 s y 600 s.';
+    } else if (streamInactivityTimeoutSeconds < 15.0 ||
+        streamInactivityTimeoutSeconds > 900.0) {
+      validationError =
+          'El timeout de inactividad en streaming debe estar entre 15 s y 900 s.';
+    }
+
+    if (validationError != null) {
+      _setFeedback(
+        ConfigFeedbackSection.limits,
+        validationError,
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return false;
+    }
+
+    isLoading = true;
+    _clearFeedback(ConfigFeedbackSection.limits);
+    notifyListeners();
+    try {
+      final AdminSettingsPayload updatedPayload = settings.copyWith(
+        harnessMaxTotalTokens: harnessMaxTotalTokens,
+        harnessMaxOutputTokens: harnessMaxOutputTokens,
+        harnessMaxDurationSeconds: harnessMaxDurationSeconds,
+        harnessStreamSliceMaxSeconds: harnessStreamSliceMaxSeconds,
+        harnessMaxRepairAttempts: harnessMaxRepairAttempts,
+        requestTimeoutSeconds: requestTimeoutSeconds,
+        controlPlaneStreamInactivityTimeoutSeconds:
+            streamInactivityTimeoutSeconds,
+      );
+      final AdminSettingsResponse resp =
+          await _repository.updateAdminSettings(updatedPayload);
+      _applyResponse(resp);
+      _setFeedback(
+        ConfigFeedbackSection.limits,
+        'Límites de tokens y tiempos guardados en Firestore y aplicados en vivo.',
+        FeedbackSeverity.success,
+      );
+      return true;
+    } catch (e) {
+      _setFeedback(
+        ConfigFeedbackSection.limits,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
+      return false;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveLegalAndObservability({
+    required String legalOwnerName,
+    required String legalContactEmail,
+    required String grafanaDashboardUrl,
+    required String gcpLogsExplorerUrl,
+  }) async {
+    final String owner = legalOwnerName.trim();
+    final String email = legalContactEmail.trim();
+    final String grafana = grafanaDashboardUrl.trim();
+    final String gcpLogs = gcpLogsExplorerUrl.trim();
+
+    if (grafana.isNotEmpty &&
+        !grafana.startsWith('https://') &&
+        !grafana.startsWith('http://')) {
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        'La URL de Grafana debe empezar por https:// o http://.',
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return false;
+    }
+    if (gcpLogs.isNotEmpty &&
+        !gcpLogs.startsWith('https://') &&
+        !gcpLogs.startsWith('http://')) {
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        'La URL de GCP Cloud Logging debe empezar por https:// o http://.',
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return false;
+    }
+
+    isLoading = true;
+    _clearFeedback(ConfigFeedbackSection.legalObservability);
+    notifyListeners();
+    try {
+      final AdminSettingsPayload updatedPayload = settings.copyWith(
+        legalOwnerName: owner,
+        legalContactEmail: email,
+        grafanaDashboardUrl: grafana,
+        gcpLogsExplorerUrl: gcpLogs,
+      );
+      final AdminSettingsResponse resp =
+          await _repository.updateAdminSettings(updatedPayload);
+      _applyResponse(resp);
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        'Aviso legal y enlaces de observabilidad guardados en Firestore.',
+        FeedbackSeverity.success,
+      );
+      return true;
+    } catch (e) {
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
+      return false;
     } finally {
       isLoading = false;
       notifyListeners();

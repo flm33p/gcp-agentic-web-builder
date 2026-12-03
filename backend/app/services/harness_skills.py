@@ -41,7 +41,7 @@ _MODERN_UI_WEB_SKILL = SkillDefinition(
     skill_id=HarnessSkillId.MODERN_UI_WEB,
     title="Modern UI Web Hybrid Composition",
     version="3.1.0",
-    description="Composes editorial-grade semantic HTML5/CSS sections with Mobbin-style layouts, CSS Custom Properties, inline SVG diagrams, WCAG AA contrast, and declarative [data-awb-slot] mount points.",
+    description="Composes editorial-grade semantic HTML5/CSS sections with modern editorial layouts, CSS Custom Properties, inline SVG diagrams, WCAG AA contrast, and declarative [data-awb-slot] mount points.",
     instructions=(
         "Skill: modern-ui-web\n"
         "- Craft editorial-grade semantic HTML5 sections (<section>, <header>, <article>, <aside>, <figure>, <details>/<summary>) using the `.awb-*` component library:\n"

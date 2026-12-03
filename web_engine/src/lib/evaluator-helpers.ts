@@ -82,6 +82,44 @@ export function formatOptionLabel(
   return humanizeIdentifier(optId);
 }
 
+export function getSelectOptions(field: EvaluatorInputField): string[] {
+  if (Array.isArray(field.options) && field.options.length > 0) {
+    return field.options;
+  }
+  if (Array.isArray(field.options_es) && field.options_es.length > 0) {
+    return field.options_es;
+  }
+  if (Array.isArray(field.options_en) && field.options_en.length > 0) {
+    return field.options_en;
+  }
+  return [];
+}
+
+export function getSelectOptionLabel(
+  field: EvaluatorInputField,
+  optionValue: string,
+  index: number,
+  locale: LocaleCode,
+): string {
+  const localizedList = locale === "en" ? field.options_en : field.options_es;
+  const localized = localizedList?.[index]?.trim();
+  if (localized) {
+    return localized;
+  }
+  const fallbackList = locale === "en" ? field.options_es : field.options_en;
+  const fallbackLocalized = fallbackList?.[index]?.trim();
+  if (fallbackLocalized && !optionValue.trim()) {
+    return fallbackLocalized;
+  }
+  if (optionValue.includes("|")) {
+    const parts = optionValue.split("|").map((p) => p.trim());
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return locale === "en" ? parts[1] : parts[0];
+    }
+  }
+  return optionValue;
+}
+
 export function buildInitialFieldValues(
   fields: EvaluatorInputField[],
 ): Record<string, string | number | boolean> {
@@ -90,7 +128,7 @@ export function buildInitialFieldValues(
     if (field.field_type === "boolean") {
       initial[field.field_id] = false;
     } else if (field.field_type === "select") {
-      initial[field.field_id] = field.options[0] ?? "";
+      initial[field.field_id] = getSelectOptions(field)[0] ?? "";
     } else {
       initial[field.field_id] = "";
     }

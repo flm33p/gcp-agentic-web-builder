@@ -636,7 +636,7 @@ def test_public_read_cache_control_headers_and_astro_index() -> None:
     astro_src = (REPO_ROOT / "web_engine" / "src" / "pages" / "index.astro").read_text(
         encoding="utf-8"
     )
-    assert "public, max-age=30, s-maxage=60, stale-while-revalidate=30" in astro_src
+    assert "public, max-age=60, s-maxage=300, stale-while-revalidate=120" in astro_src
     assert "no-store, no-cache, must-revalidate" in astro_src
 
 

@@ -34,12 +34,58 @@ class _ConfigurationViewState extends State<ConfigurationView> {
   final TextEditingController _passkeyLabelController =
       TextEditingController();
 
+  final TextEditingController _maxTotalTokensController =
+      TextEditingController();
+  final TextEditingController _maxOutputTokensController =
+      TextEditingController();
+  final TextEditingController _maxDurationSecondsController =
+      TextEditingController();
+  final TextEditingController _streamSliceMaxSecondsController =
+      TextEditingController();
+  final TextEditingController _maxRepairAttemptsController =
+      TextEditingController();
+  final TextEditingController _requestTimeoutSecondsController =
+      TextEditingController();
+  final TextEditingController _streamInactivityTimeoutSecondsController =
+      TextEditingController();
+  final TextEditingController _legalOwnerNameController =
+      TextEditingController();
+  final TextEditingController _legalContactEmailController =
+      TextEditingController();
+  final TextEditingController _grafanaDashboardUrlController =
+      TextEditingController();
+  final TextEditingController _gcpLogsExplorerUrlController =
+      TextEditingController();
+  AdminSettingsPayload? _lastSyncedSettings;
+
   @override
   void initState() {
     super.initState();
+    _syncLimitControllers(widget.viewModel.settings);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.viewModel.loadSettings();
     });
+  }
+
+  void _syncLimitControllers(AdminSettingsPayload s) {
+    if (identical(_lastSyncedSettings, s)) {
+      return;
+    }
+    _lastSyncedSettings = s;
+    _maxTotalTokensController.text = '${s.harnessMaxTotalTokens}';
+    _maxOutputTokensController.text =
+        s.harnessMaxOutputTokens == null ? '' : '${s.harnessMaxOutputTokens}';
+    _maxDurationSecondsController.text = '${s.harnessMaxDurationSeconds}';
+    _streamSliceMaxSecondsController.text = '${s.harnessStreamSliceMaxSeconds}';
+    _maxRepairAttemptsController.text = '${s.harnessMaxRepairAttempts}';
+    _requestTimeoutSecondsController.text =
+        s.requestTimeoutSeconds.toStringAsFixed(0);
+    _streamInactivityTimeoutSecondsController.text =
+        s.controlPlaneStreamInactivityTimeoutSeconds.toStringAsFixed(0);
+    _legalOwnerNameController.text = s.legalOwnerName;
+    _legalContactEmailController.text = s.legalContactEmail;
+    _grafanaDashboardUrlController.text = s.grafanaDashboardUrl;
+    _gcpLogsExplorerUrlController.text = s.gcpLogsExplorerUrl;
   }
 
   @override
@@ -48,6 +94,17 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     _telegramBotTokenController.dispose();
     _telegramChatIdController.dispose();
     _passkeyLabelController.dispose();
+    _maxTotalTokensController.dispose();
+    _maxOutputTokensController.dispose();
+    _maxDurationSecondsController.dispose();
+    _streamSliceMaxSecondsController.dispose();
+    _maxRepairAttemptsController.dispose();
+    _requestTimeoutSecondsController.dispose();
+    _streamInactivityTimeoutSecondsController.dispose();
+    _legalOwnerNameController.dispose();
+    _legalContactEmailController.dispose();
+    _grafanaDashboardUrlController.dispose();
+    _gcpLogsExplorerUrlController.dispose();
     super.dispose();
   }
 
@@ -110,12 +167,74 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     }
   }
 
+  Future<void> _saveRuntimeLimits() async {
+    final int? maxTotalTokens =
+        int.tryParse(_maxTotalTokensController.text.trim());
+    final String rawMaxOutput = _maxOutputTokensController.text.trim();
+    final int? maxOutputTokens =
+        rawMaxOutput.isEmpty ? null : int.tryParse(rawMaxOutput);
+    final int? maxDuration =
+        int.tryParse(_maxDurationSecondsController.text.trim());
+    final int? sliceMax =
+        int.tryParse(_streamSliceMaxSecondsController.text.trim());
+    final int? maxRepairs =
+        int.tryParse(_maxRepairAttemptsController.text.trim());
+    final double? reqTimeout = double.tryParse(
+        _requestTimeoutSecondsController.text.trim().replaceAll(',', '.'));
+    final double? inactivityTimeout = double.tryParse(
+        _streamInactivityTimeoutSecondsController.text
+            .trim()
+            .replaceAll(',', '.'));
+
+    if (maxTotalTokens == null ||
+        (rawMaxOutput.isNotEmpty && maxOutputTokens == null) ||
+        maxDuration == null ||
+        sliceMax == null ||
+        maxRepairs == null ||
+        reqTimeout == null ||
+        inactivityTimeout == null) {
+      await widget.viewModel.saveRuntimeLimits(
+        harnessMaxTotalTokens: maxTotalTokens ?? -1,
+        harnessMaxOutputTokens:
+            rawMaxOutput.isNotEmpty && maxOutputTokens == null
+                ? -1
+                : maxOutputTokens,
+        harnessMaxDurationSeconds: maxDuration ?? -1,
+        harnessStreamSliceMaxSeconds: sliceMax ?? -1,
+        harnessMaxRepairAttempts: maxRepairs ?? -1,
+        requestTimeoutSeconds: reqTimeout ?? -1,
+        streamInactivityTimeoutSeconds: inactivityTimeout ?? -1,
+      );
+      return;
+    }
+
+    await widget.viewModel.saveRuntimeLimits(
+      harnessMaxTotalTokens: maxTotalTokens,
+      harnessMaxOutputTokens: maxOutputTokens,
+      harnessMaxDurationSeconds: maxDuration,
+      harnessStreamSliceMaxSeconds: sliceMax,
+      harnessMaxRepairAttempts: maxRepairs,
+      requestTimeoutSeconds: reqTimeout,
+      streamInactivityTimeoutSeconds: inactivityTimeout,
+    );
+  }
+
+  Future<void> _saveLegalAndObservability() async {
+    await widget.viewModel.saveLegalAndObservability(
+      legalOwnerName: _legalOwnerNameController.text,
+      legalContactEmail: _legalContactEmailController.text,
+      grafanaDashboardUrl: _grafanaDashboardUrlController.text,
+      gcpLogsExplorerUrl: _gcpLogsExplorerUrlController.text,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.viewModel,
       builder: (BuildContext context, _) {
         final ConfigurationViewModel vm = widget.viewModel;
+        _syncLimitControllers(vm.settings);
         final CapabilityReadiness r = vm.readiness;
 
         return SingleChildScrollView(
@@ -208,6 +327,22 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     vm,
                     ConfigFeedbackSection.integrations,
                     key: const Key('config_feedback_integrations'),
+                    topSpacing: 10,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildRuntimeLimitsCard(vm),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.limits,
+                    key: const Key('config_feedback_limits'),
+                    topSpacing: 10,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildLegalAndObservabilityCard(vm),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.legalObservability,
+                    key: const Key('config_feedback_legal_observability'),
                     topSpacing: 10,
                   ),
                   const SizedBox(height: 16),
@@ -758,10 +893,215 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     );
   }
 
+  Widget _buildRuntimeLimitsCard(ConfigurationViewModel vm) {
+    return AdminSectionCard(
+      key: const Key('config_runtime_limits_card'),
+      title: '5. Límites de Tokens y Tiempos',
+      subtitle:
+          'Variables globales del Harness y Gateways aplicadas al instante en Firestore (sin redeploy). Cloud Run soporta hasta 1.800s por petición y el auto-resume por tramos SSE enlaza ejecuciones más largas automáticamente.',
+      icon: Icons.tune_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
+            spacing: 14,
+            runSpacing: 14,
+            children: <Widget>[
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_max_total_tokens_input'),
+                  controller: _maxTotalTokensController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Máx. tokens totales (Harness)',
+                    helperText: '4.000 – 2.000.000 tokens acumulados',
+                    prefixIcon: Icon(Icons.token_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_max_output_tokens_input'),
+                  controller: _maxOutputTokensController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Máx. tokens salida / llamada',
+                    hintText: 'Vacío = Auto por paso',
+                    helperText: 'Vacío o 1.024 – 65.536 (ej. 16384 / 32768)',
+                    prefixIcon: Icon(Icons.output_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_max_duration_seconds_input'),
+                  controller: _maxDurationSecondsController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Duración máxima total (s)',
+                    helperText: '30 – 3.600 s (acumulada entre tramos)',
+                    prefixIcon: Icon(Icons.timer_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_stream_slice_seconds_input'),
+                  controller: _streamSliceMaxSecondsController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Ventana tramo SSE / auto-resume (s)',
+                    helperText: '60 – 1.500 s antes de relevo limpio',
+                    prefixIcon: Icon(Icons.sync_alt),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_max_repair_attempts_input'),
+                  controller: _maxRepairAttemptsController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Reparaciones JSON máx.',
+                    helperText: '0 – 5 reintentos por llamada',
+                    prefixIcon: Icon(Icons.healing_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_request_timeout_input'),
+                  controller: _requestTimeoutSecondsController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Timeout HTTP general (s)',
+                    helperText: '5 – 600 s para peticiones síncronas',
+                    prefixIcon: Icon(Icons.http_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 240,
+                child: TextField(
+                  key: const Key('limits_stream_inactivity_timeout_input'),
+                  controller: _streamInactivityTimeoutSecondsController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Timeout inactividad stream (s)',
+                    helperText: '15 – 900 s esperando tokens/thinking',
+                    prefixIcon: Icon(Icons.hourglass_bottom_outlined),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              key: const Key('save_runtime_limits_button'),
+              onPressed: vm.isLoading ? null : _saveRuntimeLimits,
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Guardar Límites'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegalAndObservabilityCard(ConfigurationViewModel vm) {
+    return AdminSectionCard(
+      key: const Key('config_legal_observability_card'),
+      title: '6. Privacidad, Aviso Legal y Observabilidad',
+      subtitle:
+          'Titular/contacto opcional mostrado en el modal de Privacidad de tus webs públicas y enlaces directos a Grafana Cloud / GCP Cloud Logging en Monitor.',
+      icon: Icons.gavel_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: <Widget>[
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  key: const Key('config_legal_owner_input'),
+                  controller: _legalOwnerNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Titular / Alias público (opcional)',
+                    hintText: 'Ej. Nombre o portfolio',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  key: const Key('config_legal_email_input'),
+                  controller: _legalContactEmailController,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Email de contacto RGPD (opcional)',
+                    hintText: 'contacto@tudominio.com',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 340,
+                child: TextField(
+                  key: const Key('config_grafana_url_input'),
+                  controller: _grafanaDashboardUrlController,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL Dashboard Grafana Cloud (opcional)',
+                    hintText: 'https://tu-org.grafana.net/d/...',
+                    prefixIcon: Icon(Icons.bar_chart_rounded),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 340,
+                child: TextField(
+                  key: const Key('config_gcp_logs_url_input'),
+                  controller: _gcpLogsExplorerUrlController,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL GCP Logs Explorer (opcional)',
+                    hintText: 'https://console.cloud.google.com/logs/query...',
+                    prefixIcon: Icon(Icons.cloud_outlined),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              key: const Key('save_legal_observability_button'),
+              onPressed: vm.isLoading ? null : _saveLegalAndObservability,
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Guardar Privacidad y Observabilidad'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPasskeysCard(ConfigurationViewModel vm) {
     return AdminSectionCard(
       key: const Key('config_passkeys_card'),
-      title: '5. Acceso con Passkeys',
+      title: '7. Acceso con Passkeys',
       subtitle:
           'Inicia sesión en studio sin depender de Google usando huella, Face ID o llave de seguridad.',
       icon: Icons.fingerprint,

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     environment: str = Field(default="development")
     port: int = Field(default=8080, ge=1, le=65535)
     log_level: str = Field(default="INFO")
+    structured_json_logging: bool = Field(default=False)
     secret_vault_key: str = Field(default="dev-secret-vault-master-key", repr=False)
 
     # Google Cloud Platform (Free Tier / Serverless)
@@ -140,9 +141,24 @@ class Settings(BaseSettings):
     github_token: str | None = Field(default=None, repr=False)
     markdown_new_base_url: str = Field(default="https://markdown.new")
 
-    request_timeout_seconds: float = Field(default=50.0, ge=1.0, le=300.0)
+    request_timeout_seconds: float = Field(default=50.0, ge=5.0, le=600.0)
     control_plane_stream_inactivity_timeout_seconds: float = Field(
-        default=120.0, ge=5.0, le=600.0
+        default=120.0, ge=15.0, le=900.0
+    )
+    harness_default_max_total_tokens: int = Field(
+        default=120000, ge=4000, le=2000000
+    )
+    harness_default_max_duration_seconds: int = Field(
+        default=600, ge=30, le=3600
+    )
+    harness_stream_slice_max_seconds: int = Field(
+        default=480, ge=60, le=1500
+    )
+    harness_default_max_repair_attempts: int = Field(
+        default=2, ge=0, le=5
+    )
+    harness_max_output_tokens: int | None = Field(
+        default=None, ge=1024, le=65536
     )
 
     @property

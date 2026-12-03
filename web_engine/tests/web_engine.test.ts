@@ -30,6 +30,8 @@ import {
   isProductionRuntime,
   resolveMediaCdnUrl,
   resolveMediaProxyUrl,
+  sanitizePublicAIActionPayload,
+  sanitizePublicAIActionResponse,
 } from "../src/lib/api-client.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
 import {
@@ -44,6 +46,7 @@ import {
   getSelectableStyles,
   resolveDesignTokens,
   resolveStyleById,
+  SELF_HOSTED_FONTS,
 } from "../src/lib/design-tokens.ts";
 import {
   collectAvailableCategories,
@@ -54,6 +57,8 @@ import {
 import {
   buildEvaluationPayloadText,
   computeAverageNormalizedScore,
+  getSelectOptionLabel,
+  getSelectOptions,
 } from "../src/lib/evaluator-helpers.ts";
 import {
   compileLatexToPdf,
@@ -863,13 +868,9 @@ Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-wid
   assert.ok(expSrc.includes("floatingPopover"));
 });
 
-Deno.test("buildGoogleFontsHref builds stylesheet for custom fonts and ignores system stacks", () => {
-  const url = buildGoogleFontsHref("Space Grotesk", "Inter, sans-serif");
-  assert.ok(url !== null && url.includes("Space+Grotesk:wght@") && url.includes("Inter:wght@"));
-
-  const deduped = buildGoogleFontsHref("JetBrains Mono", "JetBrains Mono");
-  assert.ok(deduped !== null && deduped.split("JetBrains+Mono").length === 2);
-
+Deno.test("buildGoogleFontsHref returns null (self-hosted fonts, no external CDN)", () => {
+  assert.equal(buildGoogleFontsHref("Space Grotesk", "Inter, sans-serif"), null);
+  assert.equal(buildGoogleFontsHref("JetBrains Mono", "JetBrains Mono"), null);
   assert.equal(buildGoogleFontsHref("system-ui", "Arial"), null);
 });
 
@@ -1065,4 +1066,290 @@ Deno.test("DataPlaneClient binds globalThis.fetch safely without Illegal invocat
     globalThis.fetch = originalFetch;
   }
 });
+
+Deno.test("Self-hosted fonts disable Google Fonts CDN and legal i18n keys exist", async () => {
+  assert.equal(buildGoogleFontsHref("Space Grotesk", "Inter"), null);
+  assert.ok(SELF_HOSTED_FONTS.length >= 12);
+  for (const requiredFont of [
+    "Inter",
+    "Space Grotesk",
+    "JetBrains Mono",
+    "DM Sans",
+    "Outfit",
+    "Fira Code",
+    "Playfair Display",
+    "Lora",
+    "IBM Plex Sans",
+  ]) {
+    assert.ok(
+      SELF_HOSTED_FONTS.includes(requiredFont),
+      `Missing self-hosted font '${requiredFont}'`,
+    );
+  }
+  assert.ok(t(null, "es", "footer_legal_link").length > 0);
+  assert.ok(t(null, "en", "footer_legal_link").length > 0);
+  assert.ok(t(null, "es", "ai_inline_notice").length > 0);
+  assert.ok(t(null, "en", "ai_inline_notice").length > 0);
+
+  const layoutAstro = await Deno.readTextFile(
+    new URL("../src/layouts/SiteLayout.astro", import.meta.url),
+  );
+  assert.equal(layoutAstro.includes("fonts.googleapis.com"), false);
+  assert.equal(layoutAstro.includes("fonts.gstatic.com"), false);
+  assert.ok(layoutAstro.includes("fonts.css"));
+});
+
+Deno.test("Cloudflare hybrid_lb resolves extended timeout for ai-action and surfaces clear 504 message", async () => {
+  const workerUrl = new URL(
+    "../../infra/modules/cloudflare_edge/worker/hybrid_lb.js",
+    import.meta.url,
+  ).href;
+  const workerMod = (await import(workerUrl)) as {
+    resolveProxyTimeoutMs: (pathname: string) => number;
+  };
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/sites/ai-flagship-studio/ai-action"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/sites/demo/ai-action"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/admin/projects/run"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/"), 20000);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          error: "origin_timeout",
+          served_by: "gcp-cloud-run",
+          strategy: "wildcard-subdomain",
+        }),
+        { status: 504, headers: { "Content-Type": "application/json" } },
+      ),
+    )) as typeof fetch;
+
+  try {
+    const client = new DataPlaneClient({
+      baseUrl: "https://api.example.test",
+      allowFallback: false,
+    });
+    let errText = "";
+    try {
+      await client.runVisitorAIAction("demo", {
+        widget_id: "rag-1",
+        locale: "es",
+        input_text: "test",
+      });
+    } catch (err) {
+      errText = err instanceof Error ? err.message : String(err);
+    }
+    assert.ok(errText.includes("504"));
+    assert.ok(errText.toLowerCase().includes("timed out"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("getSelectOptionLabel localizes options_es/options_en and SiteExperience deduplicates embedded footer", async () => {
+  const field = {
+    field_id: "budget",
+    field_type: "select" as const,
+    label_es: "Objetivo de presupuesto",
+    label_en: "Budget target",
+    placeholder_es: "",
+    placeholder_en: "",
+    required: false,
+    options: ["$0/mes Free Tier", "Bajo consumo (<20€/mes)", "Escala empresarial"],
+    options_es: ["$0/mes Free Tier", "Bajo consumo (<20€/mes)", "Escala empresarial"],
+    options_en: ["$0/mo Free Tier", "Low cost (<€20/mo)", "Enterprise scale"],
+  };
+  assert.deepEqual(getSelectOptions(field), field.options);
+  assert.equal(getSelectOptionLabel(field, field.options[1], 1, "es"), "Bajo consumo (<20€/mes)");
+  assert.equal(getSelectOptionLabel(field, field.options[1], 1, "en"), "Low cost (<€20/mo)");
+
+  const dualField = {
+    ...field,
+    options: ["Gratis | Free"],
+    options_es: [],
+    options_en: [],
+  };
+  assert.equal(getSelectOptionLabel(dualField, "Gratis | Free", 0, "en"), "Free");
+  assert.equal(getSelectOptionLabel(dualField, "Gratis | Free", 0, "es"), "Gratis");
+
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  assert.ok(expSrc.includes("hasEmbeddedFooter"));
+  assert.ok(expSrc.includes("document.title = pageTitle"));
+  assert.ok(expSrc.includes('id="awb-mobile-nav"'));
+});
+
+Deno.test("sanitizePublicAIActionResponse strips internal provider/model/token telemetry from 200 JSON", async () => {
+  const rawPayload = {
+    site_id: "ai-flagship-studio",
+    widget_id: "rag-copilot",
+    engine_used: "GENERATIVE_RAG",
+    provider_used: "byok_openai_compatible",
+    model_used: "stepfun-ai/step-5-preview",
+    cached: true,
+    latency_ms: 0.0,
+    input_tokens: 120,
+    output_tokens: 45,
+    decision_answers: null,
+    global_score: null,
+    rag_mode: "markdown_assistant",
+    latex_source: null,
+    generated_text: "Respuesta verificada",
+    retrieved_sources: [{ url: "https://example.com", title: "Docs", mode: "url_fetch" }],
+    web_enrichment_used: false,
+  };
+  const stripped = sanitizePublicAIActionPayload(rawPayload) as Record<string, unknown>;
+  for (const hidden of [
+    "provider_used",
+    "model_used",
+    "cached",
+    "latency_ms",
+    "input_tokens",
+    "output_tokens",
+  ]) {
+    assert.equal(hidden in stripped, false);
+  }
+  assert.equal(stripped.generated_text, "Respuesta verificada");
+  assert.equal(stripped.rag_mode, "markdown_assistant");
+
+  const okResp = await sanitizePublicAIActionResponse(
+    new Response(JSON.stringify(rawPayload), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Content-Length": "999" },
+    }),
+  );
+  assert.equal(okResp.status, 200);
+  assert.equal(okResp.headers.get("content-length"), null);
+  const okBody = (await okResp.json()) as Record<string, unknown>;
+  assert.equal("model_used" in okBody, false);
+  assert.equal("provider_used" in okBody, false);
+  assert.equal(okBody.generated_text, "Respuesta verificada");
+
+  const errResp = await sanitizePublicAIActionResponse(
+    new Response(JSON.stringify({ error: "rate_limited", detail: "Too many requests" }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  assert.equal(errResp.status, 429);
+  const errBody = (await errResp.json()) as Record<string, unknown>;
+  assert.equal(errBody.error, "rate_limited");
+});
+
+Deno.test("Cloudflare hybrid_lb caches public GET responses via caches.default and bypasses studio/builder/POST/503", async () => {
+  const workerUrl = new URL(
+    "../../infra/modules/cloudflare_edge/worker/hybrid_lb.js",
+    import.meta.url,
+  ).href;
+  const workerMod = (await import(workerUrl)) as {
+    default: {
+      fetch: (
+        request: Request,
+        env: Record<string, string>,
+        ctx?: { waitUntil: (p: Promise<unknown>) => void },
+      ) => Promise<Response>;
+    };
+  };
+
+  const cacheStore = new Map<string, Response>();
+  const originalFetch = globalThis.fetch;
+  let originCalls = 0;
+
+  const originalCachesDesc = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  Object.defineProperty(globalThis, "caches", {
+    configurable: true,
+    writable: true,
+    value: {
+      default: {
+        match: async (req: Request) => {
+          const hit = cacheStore.get(req.url);
+          return hit ? hit.clone() : undefined;
+        },
+        put: async (req: Request, resp: Response) => {
+          cacheStore.set(req.url, resp.clone());
+        },
+      },
+    },
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    originCalls += 1;
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/maintenance")) {
+      return new Response("Maintenance", {
+        status: 503,
+        headers: {
+          "Content-Type": "text/html",
+          "Cache-Control": "no-store",
+          "X-AWB-Maintenance": "true",
+        },
+      });
+    }
+    return new Response(`<html>origin-${originCalls}</html>`, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html",
+        "Cache-Control": "public, max-age=60, s-maxage=300",
+      },
+    });
+  }) as typeof fetch;
+
+  const env: Record<string, string> = {
+    PUBLIC_BASE_DOMAIN: "flm33p.com",
+    GCP_ORIGIN: "https://awb-web-engine.run.app",
+    ADMIN_PANEL_ORIGIN: "https://awb-admin-panel.run.app",
+    DEMO_PANEL_ORIGIN: "https://awb-demo-admin-panel.run.app",
+  };
+
+  try {
+    const r1 = await workerMod.default.fetch(
+      new Request("https://flm33p.com/", { headers: { "Accept-Language": "es-ES,es;q=0.9" } }),
+      env,
+    );
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get("X-AWB-Edge-Cache"), "MISS");
+    assert.equal(originCalls, 1);
+
+    // Same normalized locale hits cache without calling origin
+    const r2 = await workerMod.default.fetch(
+      new Request("https://flm33p.com/", { headers: { "Accept-Language": "es-MX,es;q=0.8" } }),
+      env,
+    );
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get("X-AWB-Edge-Cache"), "HIT");
+    assert.equal(originCalls, 1);
+
+    // Different locale ('en') misses and caches separately
+    const r3 = await workerMod.default.fetch(
+      new Request("https://flm33p.com/", { headers: { "Accept-Language": "en-US,en;q=0.9" } }),
+      env,
+    );
+    assert.equal(r3.headers.get("X-AWB-Edge-Cache"), "MISS");
+    assert.equal(originCalls, 2);
+
+    // Admin studio., Demo builder., POST ai-action, and 503 maintenance always BYPASS cache
+    const rStudio = await workerMod.default.fetch(new Request("https://studio.flm33p.com/"), env);
+    assert.equal(rStudio.headers.get("X-AWB-Edge-Cache"), "BYPASS");
+
+    const rPost = await workerMod.default.fetch(
+      new Request("https://flm33p.com/api/sites/s1/ai-action", { method: "POST" }),
+      env,
+    );
+    assert.equal(rPost.headers.get("X-AWB-Edge-Cache"), "BYPASS");
+
+    const rMaint = await workerMod.default.fetch(new Request("https://flm33p.com/maintenance"), env);
+    assert.equal(rMaint.status, 503);
+    assert.equal(rMaint.headers.get("X-AWB-Edge-Cache"), "BYPASS");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCachesDesc) {
+      Object.defineProperty(globalThis, "caches", originalCachesDesc);
+    } else {
+      // @ts-expect-error restore missing caches
+      delete globalThis.caches;
+    }
+  }
+});
+
+
 

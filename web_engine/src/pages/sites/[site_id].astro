@@ -50,13 +50,20 @@ const spec =
 
 const initialCollections: Record<string, Record<string, unknown>[]> = {};
 if (spec) {
-  for (const col of spec.collections) {
-    const colRes = await client.fetchSiteCollection(
-      spec.site_id,
-      col.collection_name,
-      { limit: 50 },
-    );
-    initialCollections[col.collection_name] = colRes.items;
+  Astro.response.headers.set(
+    "Cache-Control",
+    "public, max-age=60, s-maxage=300, stale-while-revalidate=120",
+  );
+  Astro.response.headers.set("Vary", "Accept-Language");
+  const colResults = await Promise.all(
+    spec.collections.map((col) =>
+      client
+        .fetchSiteCollection(spec.site_id, col.collection_name, { limit: 50 })
+        .then((colRes) => [col.collection_name, colRes.items] as const),
+    ),
+  );
+  for (const [colName, items] of colResults) {
+    initialCollections[colName] = items;
   }
 } else {
   Astro.response.status = 503;
@@ -111,6 +118,7 @@ const hostLabel =
       spec={spec}
       initialCollections={initialCollections}
       initialLocale={tenant.locale}
+      legal={resolution.legal}
     />
   ) : (
     <MaintenanceScreen

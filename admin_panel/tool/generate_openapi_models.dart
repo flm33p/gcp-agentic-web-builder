@@ -152,8 +152,6 @@ _FieldInfo _resolveField(
 ) {
   final String dartName = snakeToCamel(propKey);
   final (Map<String, dynamic> unwrapped, bool hasNull) = _unwrapNullable(propSchema);
-  final bool hasExplicitDefault =
-      propSchema.containsKey('default') || unwrapped.containsKey('default');
   final String compoundKey = '$schemaName.$propKey';
 
   if (_inlineEnumNames.containsKey(compoundKey)) {
@@ -506,10 +504,7 @@ _FieldInfo _resolveField(
     toExpr = "if ($dartName case final v?) '$propKey': v,";
   }
 
-  final String dartType =
-      ((nullable && !hasExplicitDefault) || (hasNull && defaultExpr == null))
-          ? '$baseType?'
-          : baseType;
+  final String dartType = nullable ? '$baseType?' : baseType;
   return _FieldInfo(
     jsonKey: propKey,
     dartName: dartName,

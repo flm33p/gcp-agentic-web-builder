@@ -935,6 +935,56 @@ class AdminApiClient {
     _throwHttpError(response);
   }
 
+  /// GET /api/v1/admin/telemetry/summary — Persistent cookieless KPI summary.
+  Future<TelemetrySummaryResponse> getTelemetrySummary({
+    required String baseUrl,
+    String? googleIdToken,
+    String? siteId,
+    int days = 7,
+  }) async {
+    final Map<String, String> qp = <String, String>{'days': '$days'};
+    if (siteId != null && siteId.trim().isNotEmpty) {
+      qp['site_id'] = siteId.trim();
+    }
+    final Uri uri = Uri.parse('$baseUrl/api/v1/admin/telemetry/summary')
+        .replace(queryParameters: qp);
+    final http.Response response = await _httpClient.get(
+      uri,
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return TelemetrySummaryResponse.fromJson(_decodeObject(response));
+  }
+
+  /// GET /api/v1/admin/telemetry/events — Recent anonymized telemetry events.
+  Future<TelemetryEventsResponse> getTelemetryEvents({
+    required String baseUrl,
+    String? googleIdToken,
+    String? siteId,
+    TelemetryEventType? eventType,
+    int limit = 50,
+  }) async {
+    final Map<String, String> qp = <String, String>{'limit': '$limit'};
+    if (siteId != null && siteId.trim().isNotEmpty) {
+      qp['site_id'] = siteId.trim();
+    }
+    if (eventType != null) {
+      qp['event_type'] = eventType.toJson();
+    }
+    final Uri uri = Uri.parse('$baseUrl/api/v1/admin/telemetry/events')
+        .replace(queryParameters: qp);
+    final http.Response response = await _httpClient.get(
+      uri,
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return TelemetryEventsResponse.fromJson(_decodeObject(response));
+  }
+
   /// GET /api/v1/sites/{site_id}/spec — Fetch published immutable SiteSpec.
   Future<SiteSpec> getPublishedSiteSpec({
     required String baseUrl,

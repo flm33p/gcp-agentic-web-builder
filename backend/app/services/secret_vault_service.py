@@ -144,6 +144,15 @@ class SecretVaultService:
             default_secret_storage=SecretStorageTarget.FIRESTORE_AES256_GCM,
             use_vertex_ai=settings.use_vertex_ai,
             data_plane_rate_limit_per_min=settings.data_plane_rate_limit_per_min,
+            harness_max_total_tokens=settings.harness_default_max_total_tokens,
+            harness_max_output_tokens=settings.harness_max_output_tokens,
+            harness_max_duration_seconds=settings.harness_default_max_duration_seconds,
+            harness_stream_slice_max_seconds=settings.harness_stream_slice_max_seconds,
+            harness_max_repair_attempts=settings.harness_default_max_repair_attempts,
+            request_timeout_seconds=settings.request_timeout_seconds,
+            control_plane_stream_inactivity_timeout_seconds=(
+                settings.control_plane_stream_inactivity_timeout_seconds
+            ),
         )
         self._updated_at = datetime.now(UTC)
         self._seed_from_initial_settings()
@@ -228,6 +237,21 @@ class SecretVaultService:
         if payload.default_decision_model.strip():
             self.settings.decision_default_model = payload.default_decision_model.strip()
         self.settings.data_plane_rate_limit_per_min = payload.data_plane_rate_limit_per_min
+        self.settings.harness_default_max_total_tokens = payload.harness_max_total_tokens
+        self.settings.harness_max_output_tokens = payload.harness_max_output_tokens
+        self.settings.harness_default_max_duration_seconds = (
+            payload.harness_max_duration_seconds
+        )
+        self.settings.harness_stream_slice_max_seconds = (
+            payload.harness_stream_slice_max_seconds
+        )
+        self.settings.harness_default_max_repair_attempts = (
+            payload.harness_max_repair_attempts
+        )
+        self.settings.request_timeout_seconds = payload.request_timeout_seconds
+        self.settings.control_plane_stream_inactivity_timeout_seconds = (
+            payload.control_plane_stream_inactivity_timeout_seconds
+        )
         if payload.ollama_base_url.strip():
             self.settings.ollama_base_url = payload.ollama_base_url.strip()
         if payload.ollama_default_model.strip():
@@ -1100,3 +1124,7 @@ class SecretVaultService:
             if key not in purged:
                 purged.append(key)
         return await self._build_admin_settings_response(already_purged=purged)
+
+    def get_settings_payload(self) -> AdminSettingsPayload:
+        """Return the current hydrated AdminSettingsPayload synchronously."""
+        return self._admin_payload

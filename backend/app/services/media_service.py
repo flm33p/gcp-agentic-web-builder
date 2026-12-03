@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime
 from functools import lru_cache
 from urllib.parse import quote, urlparse
@@ -88,6 +90,8 @@ class MediaService:
             self._private_key = loaded
         else:
             self._private_key = _default_local_rsa_key()
+        self._signed_get_cache: OrderedDict[tuple[str, int], tuple[float, str]] = OrderedDict()
+        self._signed_get_cache_maxsize = 512
 
     def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
         """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
@@ -328,32 +332,53 @@ class MediaService:
         now: datetime | None = None,
     ) -> str:
         """Generate a renewable V4 Signed GET URL (supports keyless IAM signBlob on Cloud Run)."""
+        cache_key = (object_path.lstrip("/"), int(expires_in_seconds))
+        use_cache = now is None
+        if use_cache:
+            now_mono = time.monotonic()
+            cached_entry = self._signed_get_cache.get(cache_key)
+            if cached_entry is not None:
+                expires_mono, cached_url = cached_entry
+                if now_mono < expires_mono:
+                    self._signed_get_cache.move_to_end(cache_key)
+                    return cached_url
+                self._signed_get_cache.pop(cache_key, None)
+
         if not self._should_use_iam_sign_blob():
-            return self.generate_signed_get_url(
+            signed_url = self.generate_signed_get_url(
                 object_path,
                 expires_in_seconds=expires_in_seconds,
                 now=now,
             )
-
-        base_origin, canonical_uri, canonical_query, string_to_sign = (
-            self._build_v4_get_signing_context(
-                bucket=self._settings.gcs_media_bucket,
-                object_path=object_path,
-                expires_in_seconds=expires_in_seconds,
-                now=now,
+        else:
+            base_origin, canonical_uri, canonical_query, string_to_sign = (
+                self._build_v4_get_signing_context(
+                    bucket=self._settings.gcs_media_bucket,
+                    object_path=object_path,
+                    expires_in_seconds=expires_in_seconds,
+                    now=now,
+                )
             )
-        )
-        access_token = await self._token_provider.get_access_token()
-        signature_bytes = await sign_blob_via_iam_credentials(
-            service_account_email=self._settings.gcs_signing_service_account_email,
-            payload_bytes=string_to_sign.encode("utf-8"),
-            access_token=access_token,
-            iam_credentials_base_url=self._settings.iam_credentials_base_url,
-            timeout_seconds=self._settings.request_timeout_seconds,
-            http_client=self._http_client or self._shared_http_client,
-        )
-        signature = signature_bytes.hex()
-        return f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
+            access_token = await self._token_provider.get_access_token()
+            signature_bytes = await sign_blob_via_iam_credentials(
+                service_account_email=self._settings.gcs_signing_service_account_email,
+                payload_bytes=string_to_sign.encode("utf-8"),
+                access_token=access_token,
+                iam_credentials_base_url=self._settings.iam_credentials_base_url,
+                timeout_seconds=self._settings.request_timeout_seconds,
+                http_client=self._http_client or self._shared_http_client,
+            )
+            signature = signature_bytes.hex()
+            signed_url = f"{base_origin}{canonical_uri}?{canonical_query}&X-Goog-Signature={signature}"
+
+        if use_cache:
+            ttl_seconds = max(60.0, float(expires_in_seconds) * 0.75)
+            self._signed_get_cache[cache_key] = (time.monotonic() + ttl_seconds, signed_url)
+            self._signed_get_cache.move_to_end(cache_key)
+            while len(self._signed_get_cache) > self._signed_get_cache_maxsize:
+                self._signed_get_cache.popitem(last=False)
+
+        return signed_url
 
     async def find_object_path_by_asset_id_async(
         self,

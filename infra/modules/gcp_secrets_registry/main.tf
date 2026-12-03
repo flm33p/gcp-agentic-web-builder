@@ -8,19 +8,28 @@ resource "google_artifact_registry_repository" "containers" {
   cleanup_policy_dry_run = false
 
   cleanup_policies {
-    id     = "delete-untagged-after-7d"
+    id     = "delete-untagged-fast"
     action = "DELETE"
     condition {
       tag_state  = "UNTAGGED"
-      older_than = "604800s"
+      older_than = "3600s"
     }
   }
 
   cleanup_policies {
-    id     = "keep-3-most-recent"
+    id     = "delete-old-tagged-versions"
+    action = "DELETE"
+    condition {
+      tag_state  = "ANY"
+      older_than = "86400s"
+    }
+  }
+
+  cleanup_policies {
+    id     = "keep-2-most-recent"
     action = "KEEP"
     most_recent_versions {
-      keep_count = 3
+      keep_count = 2
     }
   }
 }

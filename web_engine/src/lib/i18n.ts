@@ -4,7 +4,8 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
   es: {
     theme_label: "Estilo",
     locale_label: "Idioma",
-    search_placeholder: "Buscar por título, resumen, categoría o etiqueta...",
+    menu_toggle_label: "Abrir navegación",
+    search_placeholder: "Buscar por título, categoría o etiqueta...",
     all_categories: "Todas las categorías",
     category_label: "Categoría",
     all_tags: "Todas",
@@ -64,11 +65,32 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     suggested_prompts_label: "Pruebas sugeridas",
     explore_cta: "Explorar",
     footer_powered: "Motor editorial modular",
+    footer_legal_link: "Privacidad y Aviso Legal",
+    ai_inline_notice:
+      "Asistente IA: las consultas y respuestas se registran de forma anónima durante 30 días por seguridad y calidad. Evita introducir datos sensibles.",
+    legal_modal_title: "Privacidad y Aviso Legal",
+    legal_modal_subtitle: "Transparencia de datos, analítica sin cookies y uso de IA",
+    legal_owner_heading: "Titular y Contacto",
+    legal_owner_label: "Titular",
+    legal_contact_label: "Contacto RGPD",
+    legal_cookies_heading: "1. Política de Cookies (0 Cookies de Rastreo)",
+    legal_cookies_body:
+      "Este sitio web no utiliza cookies publicitarias, de analítica ni almacenamiento local persistente para rastreo. Solo pueden intervenir cookies estrictamente técnicas y necesarias de infraestructura/seguridad (como mitigación anti-bot de Cloudflare).",
+    legal_telemetry_heading: "2. Telemetría Sin Cookies y Retención ({days} días)",
+    legal_telemetry_body:
+      "Se registran métricas agregadas de visitas, descargas de documentos y eventos técnicos de seguridad usando un identificador hash diario anonimizado (sin almacenar direcciones IP en texto plano) y país aproximado. Los registros se eliminan automáticamente a los {days} días.",
+    legal_ai_heading: "3. Transparencia en Funciones de Inteligencia Artificial",
+    legal_ai_body:
+      "Los widgets interactivos generan respuestas o evaluaciones automatizadas mediante modelos de IA (Google Gemini / Vertex AI, Cloudflare Workers AI u Ollama). Las consultas enviadas y las respuestas generadas se registran de forma anonimizada durante 30 días para monitorización operativa y prevención de abusos. No introduzcas datos personales sensibles ni confidenciales.",
+    legal_rights_heading: "4. Derechos (RGPD)",
+    legal_rights_body:
+      "Puedes solicitar información o la supresión anticipada de una consulta concreta contactando a través del medio indicado arriba",
   },
   en: {
     theme_label: "Style",
     locale_label: "Locale",
-    search_placeholder: "Search by title, summary, category, or tag...",
+    menu_toggle_label: "Toggle navigation",
+    search_placeholder: "Search title, category, or tag...",
     all_categories: "All categories",
     category_label: "Category",
     all_tags: "All",
@@ -128,6 +150,26 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     suggested_prompts_label: "Suggested prompts",
     explore_cta: "Explore",
     footer_powered: "Modular editorial engine",
+    footer_legal_link: "Privacy & Legal Notice",
+    ai_inline_notice:
+      "AI-powered feature: prompts and responses are logged anonymously for 30 days for security and monitoring. Do not submit sensitive personal data.",
+    legal_modal_title: "Privacy & Legal Notice",
+    legal_modal_subtitle: "Data transparency, cookieless analytics, and AI disclosure",
+    legal_owner_heading: "Owner & Contact",
+    legal_owner_label: "Owner",
+    legal_contact_label: "Privacy Contact",
+    legal_cookies_heading: "1. Cookie Policy (Zero Tracking Cookies)",
+    legal_cookies_body:
+      "This website does not set advertising, analytics, or cross-site tracking cookies. Only strictly necessary technical security cookies from infrastructure providers (such as Cloudflare bot mitigation) may apply.",
+    legal_telemetry_heading: "2. Cookieless Telemetry & {days}-Day Retention",
+    legal_telemetry_body:
+      "Page views, document downloads, and security events are logged using a daily rotating anonymized hash (no plaintext IP addresses are stored) and approximate country code. Records expire automatically after {days} days.",
+    legal_ai_heading: "3. AI Transparency Disclosure",
+    legal_ai_body:
+      "Interactive assistants and evaluators generate automated outputs using AI models (Google Gemini / Vertex AI, Cloudflare Workers AI, or Ollama). Submitted prompts and generated outputs are retained anonymously for 30 days for quality and abuse prevention. Please avoid entering sensitive personal information.",
+    legal_rights_heading: "4. Your Rights (GDPR)",
+    legal_rights_body:
+      "You may request information or early deletion of a specific submission using the contact details above",
   },
 };
 

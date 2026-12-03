@@ -38,8 +38,8 @@ resource "google_compute_subnetwork" "demo_subnet" {
 
   log_config {
     aggregation_interval = "INTERVAL_15_MIN"
-    flow_sampling        = 0.5
-    metadata             = "INCLUDE_ALL_METADATA"
+    flow_sampling        = 0.1
+    metadata             = "EXCLUDE_ALL_METADATA"
   }
 }
 
@@ -56,7 +56,7 @@ resource "google_compute_firewall" "demo_deny_egress" {
   }
 
   log_config {
-    metadata = "INCLUDE_ALL_METADATA"
+    metadata = "EXCLUDE_ALL_METADATA"
   }
 }
 
@@ -74,7 +74,7 @@ resource "google_cloud_run_v2_service" "backend" {
   template {
     service_account                  = var.backend_sa_email
     max_instance_request_concurrency = 80
-    timeout                          = "900s"
+    timeout                          = "1800s"
 
     scaling {
       min_instance_count = 0
@@ -335,8 +335,8 @@ resource "google_cloud_run_v2_service" "admin_panel" {
 
   template {
     service_account                  = var.admin_panel_sa_email
-    max_instance_request_concurrency = 40
-    timeout                          = "900s"
+    max_instance_request_concurrency = 80
+    timeout                          = "1800s"
 
     scaling {
       min_instance_count = 0

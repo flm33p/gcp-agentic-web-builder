@@ -21,6 +21,7 @@ from app.api.v1.dependencies import (
     get_style_service,
     get_sync_service,
     get_telegram_notifier,
+    get_telemetry_service,
 )
 from app.core.config import Settings
 from app.core.exceptions import UnauthorizedAdminError
@@ -82,6 +83,8 @@ from app.schemas.api import (
     SiteStateUpdateResponse,
     SyncSiteRequest,
     SyncSiteResponse,
+    TelemetryEventsResponse,
+    TelemetrySummaryResponse,
     UpdateSiteContentRequest,
     UpdateSiteContentResponse,
     UpdateSiteSourcesRequest,
@@ -92,7 +95,7 @@ from app.schemas.api import (
     UpsertTelegramRequest,
 )
 from app.schemas.blueprint import CatalogItem, HarnessRunRecord, SiteBlueprint
-from app.schemas.common import SecretProviderKey
+from app.schemas.common import SecretProviderKey, TelemetryEventType
 from app.schemas.site_spec import CustomStyleTheme
 from app.services.design_tokens_service import parse_design_md_tokens
 from app.services.endpoint_catalog_service import EndpointCatalogService
@@ -105,6 +108,7 @@ from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import SiteService, SyncService
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
+from app.services.telemetry_service import TelemetryService
 
 router = APIRouter(
     prefix="/admin",
@@ -804,6 +808,39 @@ async def compile_evaluator_rubric(
     await vault_service.purge_expired_secrets()
     await vault_service.ensure_hydrated()
     return await harness_service.compile_evaluator_rubric(body)
+
+
+@router.get(
+    "/telemetry/summary",
+    response_model=TelemetrySummaryResponse,
+    summary="Get Persistent Cookieless Telemetry KPIs Across Sites",
+)
+async def get_telemetry_summary(
+    telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
+    site_id: Annotated[str | None, Query(max_length=128)] = None,
+    days: Annotated[int, Query(ge=1, le=30)] = 7,
+) -> TelemetrySummaryResponse:
+    """Return persistent KPI counters (pageviews, downloads, AI usage, tokens, security)."""
+    return await telemetry_service.get_summary(site_id=site_id, days=days)
+
+
+@router.get(
+    "/telemetry/events",
+    response_model=TelemetryEventsResponse,
+    summary="List Recent Anonymized Telemetry Events (Prompts, Responses, Downloads, Security)",
+)
+async def list_telemetry_events(
+    telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
+    site_id: Annotated[str | None, Query(max_length=128)] = None,
+    event_type: Annotated[TelemetryEventType | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> TelemetryEventsResponse:
+    """Return recent 30-day TTL telemetry events for Admin Monitor inspection."""
+    return await telemetry_service.list_events(
+        site_id=site_id,
+        event_type=event_type,
+        limit=limit,
+    )
 
 
 @router.post(

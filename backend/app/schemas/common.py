@@ -332,6 +332,7 @@ class HarnessEventKind(StrEnum):
     CHECKPOINT_SAVED = "checkpoint_saved"
     REPAIR_ATTEMPT = "repair_attempt"
     HEARTBEAT = "heartbeat"
+    HANDOFF = "handoff"
     WARNING = "warning"
     ERROR = "error"
     RUN_COMPLETED = "run_completed"
@@ -343,4 +344,22 @@ class PageBlockKind(StrEnum):
     FREE_HTML = "free_html"
     SPECIAL_SLOT = "special_slot"
     SANDBOX_IFRAME = "sandbox_iframe"
+
+
+class TelemetryEventType(StrEnum):
+    """Unified event types tracked across Cloud Logging and Monitor."""
+
+    PAGEVIEW = "pageview"
+    DOWNLOAD = "download"
+    AI_ACTION = "ai_action"
+    GUARDRAIL_BLOCKED = "guardrail_blocked"
+    RATE_LIMITED = "rate_limited"
+    PROVIDER_ERROR = "provider_error"
+
+
+class VisitorEventType(StrEnum):
+    """Client-side visitor beacon event types accepted by /sites/{id}/events."""
+
+    PAGEVIEW = "pageview"
+    DOWNLOAD = "download"
 

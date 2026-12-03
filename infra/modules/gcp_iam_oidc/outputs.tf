@@ -29,3 +29,7 @@ output "github_cd_sa_email" {
 output "workload_identity_provider_name" {
   value = google_iam_workload_identity_pool_provider.github_oidc.name
 }
+
+output "grafana_reader_sa_email" {
+  value = google_service_account.grafana_reader.email
+}

@@ -205,6 +205,8 @@ export interface EvaluatorInputField {
   placeholder_en: string;
   required: boolean;
   options: string[];
+  options_es?: string[];
+  options_en?: string[];
   min_value?: number | null;
   max_value?: number | null;
   unit?: string | null;
@@ -219,6 +221,8 @@ export interface EvaluatorInputSchema {
   comparison_label_b_en: string;
   example_input_es: string;
   example_input_en: string;
+  example_comparison_es?: string | null;
+  example_comparison_en?: string | null;
   submit_label_es: string;
   submit_label_en: string;
 }
@@ -454,6 +458,13 @@ export interface SiteSpec {
   published_at: string;
 }
 
+export interface PublicLegalConfig {
+  owner_name: string;
+  contact_email: string;
+  retention_days: number;
+  ai_logging_enabled: boolean;
+}
+
 export interface ResolveSiteResponse {
   found: boolean;
   maintenance_mode: boolean;
@@ -463,6 +474,23 @@ export interface ResolveSiteResponse {
   subdomain: string | null;
   site_title: string | null;
   site_spec: SiteSpec | null;
+  legal?: PublicLegalConfig;
+}
+
+export type VisitorEventType = "pageview" | "download";
+
+export interface VisitorEventRequest {
+  event_type: VisitorEventType;
+  path?: string;
+  asset_id?: string | null;
+  asset_kind?: string | null;
+  widget_id?: string | null;
+  locale?: LocaleCode | null;
+}
+
+export interface VisitorEventResponse {
+  accepted: boolean;
+  event_id: string;
 }
 
 export interface CollectionQueryResponse {
@@ -488,12 +516,12 @@ export interface VisitorAIActionResponse {
   site_id: string;
   widget_id: string;
   engine_used: InferenceEngineType;
-  provider_used: string;
-  model_used: string;
-  cached: boolean;
-  latency_ms: number;
-  input_tokens: number;
-  output_tokens: number;
+  provider_used?: string;
+  model_used?: string;
+  cached?: boolean;
+  latency_ms?: number;
+  input_tokens?: number;
+  output_tokens?: number;
   decision_answers: Record<string, DecisionAnswerResult> | null;
   global_score?: GlobalDecisionScore | null;
   comparison_decision_answers?: Record<string, DecisionAnswerResult> | null;

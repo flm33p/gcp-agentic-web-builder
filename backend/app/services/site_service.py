@@ -11,6 +11,7 @@ import logging
 import math
 import os
 import re
+import time
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -1108,6 +1109,12 @@ class SiteService:
         self.vault_service = vault_service
         self.style_service = style_service
         self.media_service = media_service
+        self._sites_hydration_ttl_seconds: float = 60.0
+        self._last_all_sites_hydrated_mono: float | None = None
+
+    def invalidate_sites_hydration_cache(self) -> None:
+        """Force the next full-site hydration to read fresh metadata from Firestore."""
+        self._last_all_sites_hydrated_mono = None
 
     def _ingest_site_document(self, doc: dict[str, Any]) -> str | None:
         site_id = doc.get("site_id")
@@ -1241,12 +1248,21 @@ class SiteService:
             return False
         return self._ingest_site_document(doc) is not None
 
-    async def _hydrate_all_sites_from_firestore(self) -> None:
+    async def _hydrate_all_sites_from_firestore(self, *, force: bool = False) -> None:
         if not self.firestore.is_remote_enabled():
+            return
+        now_mono = time.monotonic()
+        if (
+            not force
+            and self._last_all_sites_hydrated_mono is not None
+            and (now_mono - self._last_all_sites_hydrated_mono)
+            < self._sites_hydration_ttl_seconds
+        ):
             return
         docs = await self.firestore.list_documents("sites")
         for doc in docs:
             self._ingest_site_document(doc)
+        self._last_all_sites_hydrated_mono = time.monotonic()
 
     async def _hydrate_plans_from_firestore(self) -> None:
         if not self.firestore.is_remote_enabled():
@@ -1296,6 +1312,7 @@ class SiteService:
         }
 
     async def _persist_site_state(self, site_id: str) -> bool:
+        self.invalidate_sites_hydration_cache()
         if not self.firestore.is_remote_enabled():
             return False
         payload = self._build_site_state_payload(site_id)
@@ -1310,6 +1327,7 @@ class SiteService:
         collection_schemas: list[Any] | None = None,
     ) -> None:
         """Atomically record a SiteSpec version and persist site state, specs, and schemas."""
+        self.invalidate_sites_hydration_cache()
         stale_versions = self._record_in_memory_site_version(spec, change_summary=change_summary)
         if not self.firestore.is_remote_enabled():
             return
@@ -2021,6 +2039,7 @@ class SiteService:
         self.registry.source_fingerprints.pop(site_id, None)
         self.registry.source_last_modified.pop(site_id, None)
         self.registry.source_spec_signatures.pop(site_id, None)
+        self.invalidate_sites_hydration_cache()
 
         if self.firestore.is_remote_enabled():
             await self.firestore.delete_document(f"sites/{site_id}")

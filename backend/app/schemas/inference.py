@@ -220,6 +220,8 @@ class EvaluatorInputField(StrictBaseModel):
     placeholder_en: str = Field(default="", max_length=300)
     required: bool = Field(default=False)
     options: list[str] = Field(default_factory=list)
+    options_es: list[str] = Field(default_factory=list)
+    options_en: list[str] = Field(default_factory=list)
     min_value: float | None = None
     max_value: float | None = None
     unit: str | None = Field(default=None, max_length=32)
@@ -532,7 +534,7 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     rag_context: list[str] = Field(default_factory=list)
     response_locale: LocaleCode = Field(default=LocaleCode.ES)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
-    max_output_tokens: int = Field(default=1024, ge=1, le=32768)
+    max_output_tokens: int = Field(default=1024, ge=1, le=65536)
     response_mime_type: str | None = Field(default=None, max_length=64)
     byok_api_key: str | None = Field(
         default=None,

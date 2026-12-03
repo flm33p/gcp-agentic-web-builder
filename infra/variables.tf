@@ -140,9 +140,9 @@ variable "scheduler_sync_site_ids" {
 }
 
 variable "scheduler_cron" {
-  description = "Hourly cron expression for the single $0/month sync_dispatcher job (< 3 Always Free Cloud Scheduler jobs/month)."
+  description = "Every-6h cron expression for the single $0/month sync_dispatcher job matching SyncInterval.EVERY_6H (< 3 Always Free Cloud Scheduler jobs/month)."
   type        = string
-  default     = "0 * * * *"
+  default     = "0 */6 * * *"
 }
 
 variable "enable_billing_budget" {
@@ -160,7 +160,7 @@ variable "billing_account_id" {
 variable "monthly_budget_amount_usd" {
   description = "Monthly budget cap in USD for GCP billing notifications."
   type        = number
-  default     = 5
+  default     = 2
 }
 
 variable "telegram_webhook_url" {

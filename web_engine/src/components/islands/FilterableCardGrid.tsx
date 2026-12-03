@@ -158,7 +158,7 @@ export function FilterableCardGrid({
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <div className="relative flex-1 sm:w-80 sm:flex-initial">
+          <div className="relative min-w-[14rem] flex-1 sm:w-80 sm:flex-initial md:w-96">
             <span
               aria-hidden="true"
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-awb-muted"

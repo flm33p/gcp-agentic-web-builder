@@ -99,6 +99,7 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
       HarnessEventKind.checkpointSaved => Icons.bookmark_added_outlined,
       HarnessEventKind.repairAttempt => Icons.healing_outlined,
       HarnessEventKind.heartbeat => Icons.favorite_outline,
+      HarnessEventKind.handoff => Icons.sync_alt,
       HarnessEventKind.warning => Icons.warning_amber_outlined,
       HarnessEventKind.error => Icons.error_outline,
       HarnessEventKind.runCompleted => Icons.verified_outlined,
@@ -109,7 +110,8 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
     return switch (kind) {
       HarnessEventKind.runCompleted ||
       HarnessEventKind.checkpointSaved ||
-      HarnessEventKind.toolResult =>
+      HarnessEventKind.toolResult ||
+      HarnessEventKind.handoff =>
         AdminColors.accent,
       HarnessEventKind.error => AdminColors.danger,
       HarnessEventKind.warning ||

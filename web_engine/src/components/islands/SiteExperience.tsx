@@ -3,17 +3,19 @@ import type {
   ComponentSpec,
   LocaleCode,
   PageBlockSpec,
+  PublicLegalConfig,
   SiteSpec,
 } from "../../types/openapi.ts";
+import { sendVisitorEvent } from "../../lib/api-client.ts";
 import { pickLocalizedText, t } from "../../lib/i18n.ts";
 import {
-  buildGoogleFontsHref,
   designTokensToCssVars,
   getSelectableStyles,
   resolveStyleById,
 } from "../../lib/design-tokens.ts";
 import { CatalogIsland } from "./CatalogIsland.tsx";
 import { FilterableCardGrid } from "./FilterableCardGrid.tsx";
+import { LegalPrivacyModal } from "./LegalPrivacyModal.tsx";
 import { MediaGalleryIsland } from "./MediaGalleryIsland.tsx";
 import { RagSynthesisBox } from "./RagSynthesisBox.tsx";
 import { SandboxIframeBlock } from "./SandboxIframeBlock.tsx";
@@ -24,12 +26,14 @@ export interface SiteExperienceProps {
   spec: SiteSpec;
   initialCollections: Record<string, Record<string, unknown>[]>;
   initialLocale: LocaleCode;
+  legal?: PublicLegalConfig | null;
 }
 
 export function SiteExperience({
   spec,
   initialCollections,
   initialLocale,
+  legal,
 }: SiteExperienceProps) {
   const selectableStyles = useMemo(() => getSelectableStyles(spec), [spec]);
   const [activeStyleId, setActiveStyleId] = useState<string>(
@@ -39,6 +43,9 @@ export function SiteExperience({
   const [scrolledPastHero, setScrolledPastHero] = useState<boolean>(false);
   const [prefillEvaluatorText, setPrefillEvaluatorText] = useState<string>("");
   const [prefillRagPrompt, setPrefillRagPrompt] = useState<string>("");
+  const [legalModalOpen, setLegalModalOpen] = useState<boolean>(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const pageviewSentRef = useRef<boolean>(false);
 
   const activeTokens = useMemo(
     () =>
@@ -74,29 +81,14 @@ export function SiteExperience({
   }, [activeTokens.theme, cssVars, locale]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    const href = buildGoogleFontsHref(
-      activeTokens.font_heading,
-      activeTokens.font_body,
-    );
-    const existing = document.getElementById(
-      "awb-google-fonts",
-    ) as HTMLLinkElement | null;
-    if (!href) {
-      return;
-    }
-    if (existing) {
-      if (existing.getAttribute("href") !== href) {
-        existing.setAttribute("href", href);
-      }
-      return;
-    }
-    const link = document.createElement("link");
-    link.id = "awb-google-fonts";
-    link.rel = "stylesheet";
-    link.href = href;
-    document.head.appendChild(link);
-  }, [activeTokens.font_heading, activeTokens.font_body]);
+    if (typeof window === "undefined" || pageviewSentRef.current) return;
+    pageviewSentRef.current = true;
+    sendVisitorEvent(spec.site_id, {
+      event_type: "pageview",
+      path: window.location.pathname || "/",
+      locale,
+    });
+  }, [spec.site_id, locale]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -111,9 +103,26 @@ export function SiteExperience({
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onDelegatedClick = (event: MouseEvent) => {
-      const target = (event.target as HTMLElement | null)?.closest(
-        "[data-awb-copy]",
-      ) as HTMLElement | null;
+      const eventEl = event.target as HTMLElement | null;
+      const downloadAnchor = eventEl?.closest(
+        "a[download], a[href$='.pdf'], a[href*='.pdf?']",
+      ) as HTMLAnchorElement | null;
+      if (downloadAnchor) {
+        const href = downloadAnchor.getAttribute("href") ?? "";
+        const assetName =
+          downloadAnchor.getAttribute("download") ||
+          href.split("/").pop()?.split("?")[0] ||
+          "download";
+        sendVisitorEvent(spec.site_id, {
+          event_type: "download",
+          path: typeof window !== "undefined" ? window.location.pathname : "/",
+          asset_id: assetName.slice(0, 180),
+          asset_kind: "link_download",
+          locale,
+        });
+      }
+
+      const target = eventEl?.closest("[data-awb-copy]") as HTMLElement | null;
       if (!target) return;
       const value = target.getAttribute("data-awb-copy") ?? "";
       if (!value || typeof navigator === "undefined" || !navigator.clipboard) {
@@ -128,7 +137,7 @@ export function SiteExperience({
     };
     document.addEventListener("click", onDelegatedClick);
     return () => document.removeEventListener("click", onDelegatedClick);
-  }, []);
+  }, [spec.site_id, locale]);
 
   const activePage = spec.pages[0];
   const pageTitle = activePage
@@ -137,6 +146,27 @@ export function SiteExperience({
   const pageDesc = activePage
     ? pickLocalizedText(activePage.meta_description_i18n, locale, "")
     : "";
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = pageTitle;
+    if (pageDesc) {
+      document
+        .querySelector('meta[name="description"]')
+        ?.setAttribute("content", pageDesc);
+    }
+  }, [pageTitle, pageDesc]);
+
+  useEffect(() => {
+    if (!mobileNavOpen || typeof document === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileNavOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
 
   const bindingById = useMemo(() => {
     return new Map(spec.inference_bindings.map((b) => [b.binding_id, b]));
@@ -266,6 +296,7 @@ export function SiteExperience({
             binding={binding}
             sampleInput={sampleInput}
             prefillInput={prefillEvaluatorText}
+            onOpenLegal={() => setLegalModalOpen(true)}
           />
         </div>
       );
@@ -306,6 +337,7 @@ export function SiteExperience({
           component={comp}
           binding={binding}
           prefillPrompt={prefillRagPrompt}
+          onOpenLegal={() => setLegalModalOpen(true)}
         />
       </div>
     );
@@ -370,6 +402,22 @@ export function SiteExperience({
     (a, b) => a.order - b.order,
   );
 
+  const hasEmbeddedFooter = useMemo(
+    () =>
+      blocks.some(
+        (blk) =>
+          blk.kind === "free_html" &&
+          /<footer\b/i.test(
+            pickLocalizedText(
+              blk.html_i18n,
+              locale,
+              blk.html_i18n[spec.default_locale] ?? "",
+            ),
+          ),
+      ),
+    [blocks, locale, spec.default_locale],
+  );
+
   const showThemes =
     spec.show_theme_selector === true && selectableStyles.length > 0;
   const effectiveLocales =
@@ -414,17 +462,17 @@ export function SiteExperience({
       data-awb-theme={activeTokens.theme}
       data-style-id={activeTokens.style_id ?? activeTokens.theme}
       style={cssVars as CSSProperties}
-      className="min-h-screen bg-awb-bg text-awb-text transition-colors duration-200"
+      className="min-h-screen overflow-x-clip bg-awb-bg text-awb-text transition-colors duration-200"
     >
       {/* Sticky Minimalist Editorial Navbar */}
       <nav
         aria-label="Site navigation"
         className="awb-sticky-nav sticky top-0 z-30"
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <a
             href="#"
-            className="flex min-w-0 items-center gap-2.5 text-sm font-bold tracking-tight text-awb-text"
+            className="flex min-w-0 shrink-0 max-w-[12rem] items-center gap-2.5 text-sm font-bold tracking-tight text-awb-text sm:max-w-[15rem] lg:max-w-[16rem]"
           >
             <span
               aria-hidden="true"
@@ -439,20 +487,22 @@ export function SiteExperience({
             <span className="truncate font-heading">{pageTitle}</span>
           </a>
 
-          <div className="hidden items-center gap-5 md:flex">
-            {navLinks.map((lnk) => (
-              <a
-                key={lnk.href}
-                href={lnk.href}
-                title={lnk.label}
-                className="max-w-[14rem] truncate text-xs font-medium text-awb-muted transition hover:text-awb-text"
-              >
-                {lnk.label}
-              </a>
-            ))}
-          </div>
+          {navLinks.length > 0 && (
+            <div className="hidden min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden lg:flex">
+              {navLinks.map((lnk) => (
+                <a
+                  key={lnk.href}
+                  href={lnk.href}
+                  title={lnk.label}
+                  className="min-w-0 max-w-[11rem] truncate text-xs font-medium text-awb-muted transition hover:text-awb-text xl:max-w-[12.5rem]"
+                >
+                  {lnk.label}
+                </a>
+              ))}
+            </div>
+          )}
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             {showLocales && (
               <ThemeLocaleToolbar
                 spec={spec}
@@ -467,7 +517,7 @@ export function SiteExperience({
             {navLinks[0] && (
               <a
                 href={navLinks[0].href}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ${
+                className={`hidden whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 sm:inline-flex ${
                   scrolledPastHero
                     ? "opacity-100 translate-y-0"
                     : "pointer-events-none opacity-0 -translate-y-1 sm:pointer-events-auto"
@@ -480,8 +530,42 @@ export function SiteExperience({
                 {t(spec, locale, "explore_cta")}
               </a>
             )}
+            {navLinks.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={mobileNavOpen}
+                aria-controls="awb-mobile-nav"
+                aria-label={t(spec, locale, "menu_toggle_label")}
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-awb-border bg-awb-surface text-awb-text transition hover:opacity-85 lg:hidden"
+              >
+                <span aria-hidden="true" className="text-sm leading-none">
+                  {mobileNavOpen ? "✕" : "☰"}
+                </span>
+              </button>
+            )}
           </div>
         </div>
+
+        {mobileNavOpen && navLinks.length > 0 && (
+          <div
+            id="awb-mobile-nav"
+            className="border-t border-awb-border bg-awb-bg/95 px-4 py-3 backdrop-blur-md lg:hidden"
+          >
+            <div className="mx-auto flex max-w-6xl flex-col gap-1">
+              {navLinks.map((lnk) => (
+                <a
+                  key={lnk.href}
+                  href={lnk.href}
+                  onClick={() => setMobileNavOpen(false)}
+                  className="rounded-lg px-3 py-2 text-sm font-medium text-awb-text transition hover:bg-awb-surface"
+                >
+                  {lnk.label}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </nav>
 
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
@@ -529,46 +613,89 @@ export function SiteExperience({
         </main>
       </div>
 
-      {/* Editorial Dark Footer */}
-      <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
+      {/* Editorial Dark Footer (or slim legal bar if free_html already embeds a <footer>) */}
+      {hasEmbeddedFooter ? (
         <div
-          className={`mx-auto max-w-6xl space-y-8 px-4 sm:px-6 lg:px-8 ${
-            showThemes ? "pt-12 pb-20" : "py-12"
-          }`}
+          role="region"
+          aria-label={t(spec, locale, "footer_legal_link")}
+          className="mt-8 border-t border-awb-border/70 bg-awb-surface/50 text-awb-muted"
         >
-          <div className="flex flex-wrap items-start justify-between gap-6">
-            <div className="max-w-md space-y-2">
-              <p className="font-heading text-base font-bold text-white">
-                {pageTitle}
-              </p>
-              {pageDesc && (
-                <p className="text-xs leading-relaxed text-zinc-400">
-                  {pageDesc}
+          <div
+            className={`mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-[11px] sm:px-6 lg:px-8 ${
+              showThemes ? "pt-5 pb-20" : "py-5"
+            }`}
+          >
+            <span>{spec.subdomain}</span>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setLegalModalOpen(true)}
+                className="text-awb-text underline underline-offset-4 transition hover:opacity-80"
+              >
+                {t(spec, locale, "footer_legal_link")}
+              </button>
+              <span>{t(spec, locale, "footer_powered")}</span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
+          <div
+            className={`mx-auto max-w-6xl space-y-8 px-4 sm:px-6 lg:px-8 ${
+              showThemes ? "pt-12 pb-20" : "py-12"
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-6">
+              <div className="max-w-md space-y-2">
+                <p className="font-heading text-base font-bold text-white">
+                  {pageTitle}
                 </p>
+                {pageDesc && (
+                  <p className="text-xs leading-relaxed text-zinc-400">
+                    {pageDesc}
+                  </p>
+                )}
+              </div>
+
+              {navLinks.length > 0 && (
+                <div className="flex flex-wrap gap-4 text-xs">
+                  {navLinks.map((lnk) => (
+                    <a
+                      key={lnk.href}
+                      href={lnk.href}
+                      className="text-zinc-400 transition hover:text-white"
+                    >
+                      {lnk.label}
+                    </a>
+                  ))}
+                </div>
               )}
             </div>
 
-            {navLinks.length > 0 && (
-              <div className="flex flex-wrap gap-4 text-xs">
-                {navLinks.map((lnk) => (
-                  <a
-                    key={lnk.href}
-                    href={lnk.href}
-                    className="text-zinc-400 transition hover:text-white"
-                  >
-                    {lnk.label}
-                  </a>
-                ))}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-500">
+              <span>{spec.subdomain}</span>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setLegalModalOpen(true)}
+                  className="text-zinc-400 underline underline-offset-4 transition hover:text-white"
+                >
+                  {t(spec, locale, "footer_legal_link")}
+                </button>
+                <span>{t(spec, locale, "footer_powered")}</span>
               </div>
-            )}
+            </div>
           </div>
+        </footer>
+      )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-500">
-            <span>{spec.subdomain}</span>
-            <span>{t(spec, locale, "footer_powered")}</span>
-          </div>
-        </div>
-      </footer>
+      <LegalPrivacyModal
+        open={legalModalOpen}
+        onClose={() => setLegalModalOpen(false)}
+        spec={spec}
+        locale={locale}
+        legal={legal}
+      />
 
       {showThemes && (
         <ThemeLocaleToolbar

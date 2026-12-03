@@ -6,7 +6,7 @@ import type {
   SiteSpec,
   VisitorAIActionResponse,
 } from "../../types/openapi.ts";
-import { DataPlaneClient } from "../../lib/api-client.ts";
+import { DataPlaneClient, sendVisitorEvent } from "../../lib/api-client.ts";
 import { t } from "../../lib/i18n.ts";
 import {
   compileLatexToPdf,
@@ -27,6 +27,7 @@ export interface RagSynthesisBoxProps {
   component?: ComponentSpec;
   binding?: InferenceBinding;
   prefillPrompt?: string;
+  onOpenLegal?: () => void;
 }
 
 function renderInlineNodes(text: string): ReactNode[] {
@@ -166,6 +167,7 @@ export function RagSynthesisBox({
   component,
   binding,
   prefillPrompt,
+  onOpenLegal,
 }: RagSynthesisBoxProps) {
   const [prompt, setPrompt] = useState<string>("");
   const [submittedPrompt, setSubmittedPrompt] = useState<string>("");
@@ -260,6 +262,14 @@ export function RagSynthesisBox({
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+    sendVisitorEvent(siteId, {
+      event_type: "download",
+      path: typeof window !== "undefined" ? window.location.pathname : "/",
+      asset_id: `${siteId}-document.tex`,
+      asset_kind: "tex_source",
+      widget_id: widgetId,
+      locale,
+    });
   };
 
   const handleCompilePdf = async () => {
@@ -289,6 +299,14 @@ export function RagSynthesisBox({
       document.body.appendChild(link);
       link.click();
       link.remove();
+      sendVisitorEvent(siteId, {
+        event_type: "download",
+        path: typeof window !== "undefined" ? window.location.pathname : "/",
+        asset_id: `${siteId}-document.pdf`,
+        asset_kind: "pdf_cv",
+        widget_id: widgetId,
+        locale,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "PDF compilation failed");
     } finally {
@@ -388,6 +406,18 @@ export function RagSynthesisBox({
               </button>
             )}
           </div>
+          <p className="text-[11px] leading-relaxed text-awb-muted">
+            {t(spec, locale, "ai_inline_notice")}{" "}
+            {onOpenLegal && (
+              <button
+                type="button"
+                onClick={onOpenLegal}
+                className="text-awb-accent underline underline-offset-4 hover:opacity-80"
+              >
+                {t(spec, locale, "footer_legal_link")}
+              </button>
+            )}
+          </p>
         </form>
 
         {errorMsg && (
