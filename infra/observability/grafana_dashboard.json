@@ -1,0 +1,185 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_GCP_MONITORING",
+      "label": "Google Cloud Monitoring",
+      "description": "Google Cloud Monitoring data source connected via grafana-ro-sa",
+      "type": "datasource",
+      "pluginId": "stackdriver",
+      "pluginName": "Google Cloud Monitoring"
+    },
+    {
+      "name": "DS_GCP_LOGGING",
+      "label": "Google Cloud Logging",
+      "description": "Google Cloud Logging data source connected via grafana-ro-sa",
+      "type": "datasource",
+      "pluginId": "googlecloud-logging-datasource",
+      "pluginName": "Google Cloud Logging"
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "description": "Hybrid $0/month Observability Dashboard for AI Web & Portfolio Engine (GCP Cloud Monitoring + Cloud Logging).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "title": "AI Actions & Visitor Downloads (rate/min)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "${DS_GCP_MONITORING}"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "filters": [
+              "metric.type=\"logging.googleapis.com/user/awb_ai_actions_count\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        },
+        {
+          "refId": "B",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "filters": [
+              "metric.type=\"logging.googleapis.com/user/awb_downloads_count\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Security & Resilience: HTTP 5xx, 429 & Guardrail Blocks",
+      "type": "timeseries",
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "${DS_GCP_MONITORING}"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "filters": [
+              "metric.type=\"logging.googleapis.com/user/awb_backend_http_500_count\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        },
+        {
+          "refId": "B",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "filters": [
+              "metric.type=\"logging.googleapis.com/user/awb_rate_limit_429_count\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        },
+        {
+          "refId": "C",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "filters": [
+              "metric.type=\"logging.googleapis.com/user/awb_guardrail_blocks_count\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "AI Action Latency p95 (ms)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "${DS_GCP_MONITORING}"
+      },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_PERCENTILE_95",
+            "filters": [
+              "metric.type=\"logging.googleapis.com/user/awb_ai_action_latency_ms\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Cloud Run Request Latency & Container Count",
+      "type": "timeseries",
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "${DS_GCP_MONITORING}"
+      },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "timeSeriesList",
+          "timeSeriesList": {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_PERCENTILE_95",
+            "filters": [
+              "metric.type=\"run.googleapis.com/request_latencies\"",
+              "resource.type=\"cloud_run_revision\""
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Structured Logs: AI Prompts, Downloads & Guardrails (30d Retention)",
+      "type": "logs",
+      "datasource": {
+        "type": "googlecloud-logging-datasource",
+        "uid": "${DS_GCP_LOGGING}"
+      },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 15 },
+      "targets": [
+        {
+          "refId": "A",
+          "queryText": "resource.type=\"cloud_run_revision\" AND jsonPayload.event_type=(\"ai_action\" OR \"download\" OR \"guardrail_blocked\" OR \"rate_limited\" OR \"provider_error\")"
+        }
+      ]
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": ["awb", "gcp", "finops", "free-tier"],
+  "templating": { "list": [] },
+  "time": { "from": "now-24h", "to": "now" },
+  "title": "AI Web & Portfolio Engine — Hybrid GCP Observability",
+  "version": 1
+}

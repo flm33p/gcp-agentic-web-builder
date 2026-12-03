@@ -33,6 +33,7 @@ export interface SemaphoreEvaluatorProps {
   binding?: InferenceBinding;
   sampleInput?: string;
   prefillInput?: string;
+  onOpenLegal?: () => void;
 }
 
 const SEMAPHORE_STYLES: Record<
@@ -114,6 +115,7 @@ export function SemaphoreEvaluator({
   binding,
   sampleInput,
   prefillInput,
+  onOpenLegal,
 }: SemaphoreEvaluatorProps) {
   const schema =
     component?.evaluator_input_schema ?? binding?.evaluator_input_schema ?? null;
@@ -752,6 +754,18 @@ export function SemaphoreEvaluator({
             )}
           </div>
         </div>
+        <p className="text-[11px] leading-relaxed text-awb-muted">
+          {t(spec, locale, "ai_inline_notice")}{" "}
+          {onOpenLegal && (
+            <button
+              type="button"
+              onClick={onOpenLegal}
+              className="text-awb-accent underline underline-offset-4 hover:opacity-80"
+            >
+              {t(spec, locale, "footer_legal_link")}
+            </button>
+          )}
+        </p>
       </form>
 
       {errorMsg && (

@@ -154,3 +154,268 @@ resource "google_billing_budget" "free_tier_guardrail" {
     disable_default_iam_recipients = false
   }
 }
+
+# ------------------------------------------------------------------------------
+# Log-Based Metrics (Cookieless Telemetry & SRE Signals — $0/month Free Tier)
+# ------------------------------------------------------------------------------
+
+resource "google_logging_metric" "ai_actions_count" {
+  project     = var.project_id
+  name        = "${var.project_prefix}_ai_actions_count"
+  description = "Counts public Data Plane AI actions emitted via structured JSON logs."
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.backend_service_name}\" AND jsonPayload.event_type=\"ai_action\""
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    unit        = "1"
+  }
+}
+
+resource "google_logging_metric" "downloads_count" {
+  project     = var.project_id
+  name        = "${var.project_prefix}_downloads_count"
+  description = "Counts visitor downloads (PDF, .tex, media assets) emitted via structured JSON logs."
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.backend_service_name}\" AND jsonPayload.event_type=\"download\""
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    unit        = "1"
+  }
+}
+
+resource "google_logging_metric" "guardrail_blocks_count" {
+  project     = var.project_id
+  name        = "${var.project_prefix}_guardrail_blocks_count"
+  description = "Counts Data Plane prompt-injection and scope guardrail blocks."
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.backend_service_name}\" AND jsonPayload.event_type=\"guardrail_blocked\""
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    unit        = "1"
+  }
+}
+
+resource "google_logging_metric" "rate_limit_429_count" {
+  project     = var.project_id
+  name        = "${var.project_prefix}_rate_limit_429_count"
+  description = "Counts HTTP 429 rate-limit blocks across Cloud Run backend."
+  filter      = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.backend_service_name}\" AND (httpRequest.status=429 OR jsonPayload.event_type=\"rate_limited\")"
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    unit        = "1"
+  }
+}
+
+resource "google_logging_metric" "ai_action_latency_ms" {
+  project         = var.project_id
+  name            = "${var.project_prefix}_ai_action_latency_ms"
+  description     = "Distribution of AI action latencies in milliseconds."
+  filter          = "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${var.backend_service_name}\" AND jsonPayload.event_type=\"ai_action\" AND jsonPayload.latency_ms>=0"
+  value_extractor = "EXTRACT(jsonPayload.latency_ms)"
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "DISTRIBUTION"
+    unit        = "ms"
+  }
+
+  bucket_options {
+    exponential_buckets {
+      num_finite_buckets = 16
+      growth_factor      = 2.0
+      scale              = 25.0
+    }
+  }
+}
+
+# ------------------------------------------------------------------------------
+# SRE Alert Policies (429 Rate Limit Spikes & AI Latency -> Pub/Sub -> Telegram)
+# ------------------------------------------------------------------------------
+
+resource "google_monitoring_alert_policy" "backend_429_alert" {
+  project      = var.project_id
+  display_name = "${var.project_prefix} Backend HTTP 429 Rate Limit Spike"
+  combiner     = "OR"
+  enabled      = true
+
+  conditions {
+    display_name = "Cloud Run Backend 429 rate-limit spike"
+    condition_threshold {
+      filter          = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.rate_limit_429_count.name}\" AND resource.type=\"cloud_run_revision\""
+      duration        = var.alert_429_duration
+      comparison      = "COMPARISON_GT"
+      threshold_value = var.alert_429_threshold
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_DELTA"
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.pubsub_alerts.id]
+
+  alert_strategy {
+    auto_close = "1800s"
+  }
+}
+
+resource "google_monitoring_alert_policy" "ai_latency_alert" {
+  project      = var.project_id
+  display_name = "${var.project_prefix} AI Action High p95 Latency"
+  combiner     = "OR"
+  enabled      = true
+
+  conditions {
+    display_name = "AI action p95 latency exceeded"
+    condition_threshold {
+      filter          = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.ai_action_latency_ms.name}\" AND resource.type=\"cloud_run_revision\""
+      duration        = var.alert_ai_latency_duration
+      comparison      = "COMPARISON_GT"
+      threshold_value = var.alert_ai_latency_ms
+
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_PERCENTILE_95"
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.pubsub_alerts.id]
+
+  alert_strategy {
+    auto_close = "1800s"
+  }
+}
+
+# ------------------------------------------------------------------------------
+# Native Cloud Monitoring Dashboard ($0/month)
+# ------------------------------------------------------------------------------
+
+resource "google_monitoring_dashboard" "awb_observability" {
+  project = var.project_id
+  dashboard_json = jsonencode({
+    displayName = "${var.project_prefix} Observability & AI Telemetry ($0/mo)"
+    mosaicLayout = {
+      columns = 12
+      tiles = [
+        {
+          xPos   = 0
+          yPos   = 0
+          width  = 6
+          height = 4
+          widget = {
+            title = "AI Actions & Downloads (Log-based)"
+            xyChart = {
+              dataSets = [
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.ai_actions_count.name}\" resource.type=\"cloud_run_revision\""
+                      aggregation = {
+                        alignmentPeriod  = "60s"
+                        perSeriesAligner = "ALIGN_RATE"
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                },
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.downloads_count.name}\" resource.type=\"cloud_run_revision\""
+                      aggregation = {
+                        alignmentPeriod  = "60s"
+                        perSeriesAligner = "ALIGN_RATE"
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          xPos   = 6
+          yPos   = 0
+          width  = 6
+          height = 4
+          widget = {
+            title = "Security Signals: HTTP 5xx, 429 & Guardrails"
+            xyChart = {
+              dataSets = [
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.backend_http_500.name}\" resource.type=\"cloud_run_revision\""
+                      aggregation = {
+                        alignmentPeriod  = "60s"
+                        perSeriesAligner = "ALIGN_RATE"
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                },
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.rate_limit_429_count.name}\" resource.type=\"cloud_run_revision\""
+                      aggregation = {
+                        alignmentPeriod  = "60s"
+                        perSeriesAligner = "ALIGN_RATE"
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                },
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.guardrail_blocks_count.name}\" resource.type=\"cloud_run_revision\""
+                      aggregation = {
+                        alignmentPeriod  = "60s"
+                        perSeriesAligner = "ALIGN_RATE"
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          xPos   = 0
+          yPos   = 4
+          width  = 12
+          height = 4
+          widget = {
+            title = "AI Action Latency p95 (ms)"
+            xyChart = {
+              dataSets = [
+                {
+                  timeSeriesQuery = {
+                    timeSeriesFilter = {
+                      filter = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.ai_action_latency_ms.name}\" resource.type=\"cloud_run_revision\""
+                      aggregation = {
+                        alignmentPeriod  = "60s"
+                        perSeriesAligner = "ALIGN_PERCENTILE_95"
+                      }
+                    }
+                  }
+                  plotType = "LINE"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  })
+}

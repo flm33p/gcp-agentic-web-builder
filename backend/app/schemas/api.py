@@ -35,6 +35,8 @@ from app.schemas.common import (
     SiteStatus,
     StrictBaseModel,
     StyleTheme,
+    TelemetryEventType,
+    VisitorEventType,
 )
 from app.schemas.inference import (
     DecisionAnswerResult,
@@ -196,6 +198,15 @@ class DeleteResourceResponse(StrictBaseModel):
     message: str = Field(default="Resource deleted successfully.")
 
 
+class PublicLegalConfig(StrictBaseModel):
+    """Global legal owner & privacy transparency metadata served to public websites."""
+
+    owner_name: str = Field(default="", max_length=160)
+    contact_email: str = Field(default="", max_length=254)
+    retention_days: int = Field(default=30, ge=1, le=365)
+    ai_logging_enabled: bool = Field(default=True)
+
+
 class ResolveSiteResponse(StrictBaseModel):
     """Public tenant resolution payload for Astro web_engine (root or subdomain)."""
 
@@ -207,6 +218,7 @@ class ResolveSiteResponse(StrictBaseModel):
     subdomain: str | None = None
     site_title: str | None = None
     site_spec: SiteSpec | None = None
+    legal: PublicLegalConfig = Field(default_factory=PublicLegalConfig)
 
 
 class PlanSiteRequest(StrictBaseModel):
@@ -617,6 +629,14 @@ class AdminSettingsPayload(StrictBaseModel):
     byok_openai_base_url: str = Field(default="", max_length=512)
     byok_default_model: str = Field(default="", max_length=128)
     jev_api_url: str = Field(default="", max_length=512)
+    legal_owner_name: str = Field(default="", max_length=160)
+    legal_contact_email: str = Field(default="", max_length=254)
+    grafana_dashboard_url: str = Field(default="", max_length=512)
+    gcp_logs_explorer_url: str = Field(default="", max_length=512)
+    notify_telegram_on_download: bool = Field(default=True)
+    notify_telegram_on_guardrail: bool = Field(default=True)
+    notify_telegram_on_ai_action: bool = Field(default=False)
+    telegram_alert_cooldown_seconds: int = Field(default=120, ge=10, le=3600)
 
     @field_validator("demo_panel_isolated_network", mode="before")
     @classmethod
@@ -1111,6 +1131,93 @@ class PasskeyLoginVerifyResponse(StrictBaseModel):
     email: str
     expires_in: int
     passkey_id: str
+
+
+class VisitorEventRequest(StrictBaseModel):
+    """Lightweight cookieless beacon event sent by public websites (pageview or download)."""
+
+    event_type: VisitorEventType
+    path: str = Field(default="/", max_length=300)
+    asset_id: str | None = Field(default=None, max_length=200)
+    asset_kind: str | None = Field(default=None, max_length=64)
+    widget_id: str | None = Field(default=None, max_length=128)
+    locale: str | None = Field(default=None, max_length=8)
+
+
+class VisitorEventResponse(StrictBaseModel):
+    """Confirmation payload after accepting a cookieless visitor event."""
+
+    accepted: bool = Field(default=True)
+    event_id: str
+
+
+class TelemetryEventItem(StrictBaseModel):
+    """Structured telemetry event stored with 30-day TTL and anonymized visitor hash."""
+
+    event_id: str
+    event_type: TelemetryEventType
+    site_id: str
+    timestamp: datetime
+    visitor_hash: str
+    country: str = Field(default="")
+    device_type: str = Field(default="unknown")
+    path: str = Field(default="")
+    widget_id: str | None = None
+    asset_id: str | None = None
+    asset_kind: str | None = None
+    engine_used: str | None = None
+    provider_used: str | None = None
+    model_used: str | None = None
+    cached: bool = Field(default=False)
+    latency_ms: float | None = None
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    prompt_text: str | None = None
+    response_text: str | None = None
+    status_code: int | None = None
+    detail: str | None = None
+
+
+class TelemetrySiteCounters(StrictBaseModel):
+    """Aggregated telemetry counters per site."""
+
+    site_id: str
+    pageviews: int = Field(default=0, ge=0)
+    downloads: int = Field(default=0, ge=0)
+    ai_actions: int = Field(default=0, ge=0)
+    guardrail_blocks: int = Field(default=0, ge=0)
+    rate_limited: int = Field(default=0, ge=0)
+    provider_errors: int = Field(default=0, ge=0)
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cache_hits: int = Field(default=0, ge=0)
+
+
+class TelemetrySummaryResponse(StrictBaseModel):
+    """Persistent operational KPIs across sites for the Admin Monitor tab."""
+
+    window_days: int = Field(default=7, ge=1, le=30)
+    total_pageviews: int = Field(default=0, ge=0)
+    total_downloads: int = Field(default=0, ge=0)
+    total_ai_actions: int = Field(default=0, ge=0)
+    total_guardrail_blocks: int = Field(default=0, ge=0)
+    total_rate_limited: int = Field(default=0, ge=0)
+    total_provider_errors: int = Field(default=0, ge=0)
+    total_input_tokens: int = Field(default=0, ge=0)
+    total_output_tokens: int = Field(default=0, ge=0)
+    cache_hit_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    unique_visitors_estimate: int = Field(default=0, ge=0)
+    by_site: list[TelemetrySiteCounters] = Field(default_factory=list)
+    grafana_dashboard_url: str = Field(default="")
+    gcp_logs_explorer_url: str = Field(default="")
+
+
+class TelemetryEventsResponse(StrictBaseModel):
+    """Filtered list of recent telemetry events (AI prompts/responses, downloads, security)."""
+
+    events: list[TelemetryEventItem] = Field(default_factory=list)
+    total: int = Field(default=0, ge=0)
+
 
 
 

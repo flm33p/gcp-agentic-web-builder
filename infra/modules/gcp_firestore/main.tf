@@ -10,7 +10,7 @@ resource "google_firestore_database" "default" {
 }
 
 resource "google_firestore_field" "ttl_expire_at" {
-  for_each   = toset(["_admin_runs", "_admin_vault", "_admin_connections", "_admin_passkey_challenges"])
+  for_each   = toset(["_admin_runs", "_admin_vault", "_admin_connections", "_admin_passkey_challenges", "_telemetry_events", "_telemetry_daily"])
   project    = var.project_id
   database   = google_firestore_database.default.name
   collection = each.value

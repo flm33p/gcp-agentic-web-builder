@@ -1124,3 +1124,7 @@ class SecretVaultService:
             if key not in purged:
                 purged.append(key)
         return await self._build_admin_settings_response(already_purged=purged)
+
+    def get_settings_payload(self) -> AdminSettingsPayload:
+        """Return the current hydrated AdminSettingsPayload synchronously."""
+        return self._admin_payload

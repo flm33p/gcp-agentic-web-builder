@@ -781,6 +781,50 @@ enum SyncInterval {
   }
 }
 
+/// Unified event types tracked across Cloud Logging and Monitor.
+enum TelemetryEventType {
+  pageview('pageview'),
+  download('download'),
+  aiAction('ai_action'),
+  guardrailBlocked('guardrail_blocked'),
+  rateLimited('rate_limited'),
+  providerError('provider_error');
+
+  const TelemetryEventType(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static TelemetryEventType fromJson(String raw) {
+    for (final TelemetryEventType item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'TelemetryEventType', 'Unknown TelemetryEventType value: $raw');
+  }
+}
+
+/// Client-side visitor beacon event types accepted by /sites/{id}/events.
+enum VisitorEventType {
+  pageview('pageview'),
+  download('download');
+
+  const VisitorEventType(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static VisitorEventType fromJson(String raw) {
+    for (final VisitorEventType item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'VisitorEventType', 'Unknown VisitorEventType value: $raw');
+  }
+}
+
 /// Retrieval mode for shared live web context submodules.
 enum WebSourceMode {
   urlFetch('url_fetch'),
@@ -1011,15 +1055,23 @@ class AdminSettingsPayload {
     this.enabledDecisionProviders = const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback],
     this.enabledGenerativeProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible],
     this.enabledThemes = const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase],
+    this.gcpLogsExplorerUrl = '',
+    this.grafanaDashboardUrl = '',
     this.harnessMaxDurationSeconds = 1200,
     this.harnessMaxOutputTokens = 16384,
     this.harnessMaxRepairAttempts = 2,
     this.harnessMaxTotalTokens = 180000,
     this.harnessStreamSliceMaxSeconds = 480,
     this.jevApiUrl = '',
+    this.legalContactEmail = '',
+    this.legalOwnerName = '',
+    this.notifyTelegramOnAiAction = false,
+    this.notifyTelegramOnDownload = true,
+    this.notifyTelegramOnGuardrail = true,
     this.ollamaBaseUrl = '',
     this.ollamaDefaultModel = '',
     this.requestTimeoutSeconds = 50.0,
+    this.telegramAlertCooldownSeconds = 120,
     this.useVertexAi = false,
   });
 
@@ -1040,15 +1092,23 @@ class AdminSettingsPayload {
   final List<DecisionProvider> enabledDecisionProviders;
   final List<GenerativeProvider> enabledGenerativeProviders;
   final List<StyleTheme> enabledThemes;
+  final String gcpLogsExplorerUrl;
+  final String grafanaDashboardUrl;
   final int harnessMaxDurationSeconds;
   final int? harnessMaxOutputTokens;
   final int harnessMaxRepairAttempts;
   final int harnessMaxTotalTokens;
   final int harnessStreamSliceMaxSeconds;
   final String jevApiUrl;
+  final String legalContactEmail;
+  final String legalOwnerName;
+  final bool notifyTelegramOnAiAction;
+  final bool notifyTelegramOnDownload;
+  final bool notifyTelegramOnGuardrail;
   final String ollamaBaseUrl;
   final String ollamaDefaultModel;
   final double requestTimeoutSeconds;
+  final int telegramAlertCooldownSeconds;
   final bool useVertexAi;
 
   factory AdminSettingsPayload.fromJson(Map<String, dynamic> json) {
@@ -1070,15 +1130,23 @@ class AdminSettingsPayload {
       enabledDecisionProviders: json['enabled_decision_providers'] == null ? const <DecisionProvider>[DecisionProvider.geminiDecisions, DecisionProvider.cloudflareClef, DecisionProvider.jevApi, DecisionProvider.ollamaLocal, DecisionProvider.calibratedFallback] : (json['enabled_decision_providers'] as List<dynamic>).map<DecisionProvider>((dynamic e) => DecisionProvider.fromJson(e as String)).toList(),
       enabledGenerativeProviders: json['enabled_generative_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.vertexAi, GenerativeProvider.ollamaLocal, GenerativeProvider.byokOpenaiCompatible] : (json['enabled_generative_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
       enabledThemes: json['enabled_themes'] == null ? const <StyleTheme>[StyleTheme.minimal, StyleTheme.terminal, StyleTheme.bento, StyleTheme.brutalist, StyleTheme.obsidian, StyleTheme.editorial, StyleTheme.swiss, StyleTheme.nordic, StyleTheme.showcase] : (json['enabled_themes'] as List<dynamic>).map<StyleTheme>((dynamic e) => StyleTheme.fromJson(e as String)).toList(),
+      gcpLogsExplorerUrl: json['gcp_logs_explorer_url'] as String? ?? '',
+      grafanaDashboardUrl: json['grafana_dashboard_url'] as String? ?? '',
       harnessMaxDurationSeconds: (json['harness_max_duration_seconds'] as num?)?.toInt() ?? 1200,
       harnessMaxOutputTokens: (json['harness_max_output_tokens'] as num?)?.toInt(),
       harnessMaxRepairAttempts: (json['harness_max_repair_attempts'] as num?)?.toInt() ?? 2,
       harnessMaxTotalTokens: (json['harness_max_total_tokens'] as num?)?.toInt() ?? 180000,
       harnessStreamSliceMaxSeconds: (json['harness_stream_slice_max_seconds'] as num?)?.toInt() ?? 480,
       jevApiUrl: json['jev_api_url'] as String? ?? '',
+      legalContactEmail: json['legal_contact_email'] as String? ?? '',
+      legalOwnerName: json['legal_owner_name'] as String? ?? '',
+      notifyTelegramOnAiAction: json['notify_telegram_on_ai_action'] as bool? ?? false,
+      notifyTelegramOnDownload: json['notify_telegram_on_download'] as bool? ?? true,
+      notifyTelegramOnGuardrail: json['notify_telegram_on_guardrail'] as bool? ?? true,
       ollamaBaseUrl: json['ollama_base_url'] as String? ?? '',
       ollamaDefaultModel: json['ollama_default_model'] as String? ?? '',
       requestTimeoutSeconds: (json['request_timeout_seconds'] as num?)?.toDouble() ?? 50.0,
+      telegramAlertCooldownSeconds: (json['telegram_alert_cooldown_seconds'] as num?)?.toInt() ?? 120,
       useVertexAi: json['use_vertex_ai'] as bool? ?? false,
     );
   }
@@ -1102,15 +1170,23 @@ class AdminSettingsPayload {
       'enabled_decision_providers': enabledDecisionProviders.map((DecisionProvider e) => e.toJson()).toList(),
       'enabled_generative_providers': enabledGenerativeProviders.map((GenerativeProvider e) => e.toJson()).toList(),
       'enabled_themes': enabledThemes.map((StyleTheme e) => e.toJson()).toList(),
+      'gcp_logs_explorer_url': gcpLogsExplorerUrl,
+      'grafana_dashboard_url': grafanaDashboardUrl,
       'harness_max_duration_seconds': harnessMaxDurationSeconds,
       if (harnessMaxOutputTokens case final v?) 'harness_max_output_tokens': v,
       'harness_max_repair_attempts': harnessMaxRepairAttempts,
       'harness_max_total_tokens': harnessMaxTotalTokens,
       'harness_stream_slice_max_seconds': harnessStreamSliceMaxSeconds,
       'jev_api_url': jevApiUrl,
+      'legal_contact_email': legalContactEmail,
+      'legal_owner_name': legalOwnerName,
+      'notify_telegram_on_ai_action': notifyTelegramOnAiAction,
+      'notify_telegram_on_download': notifyTelegramOnDownload,
+      'notify_telegram_on_guardrail': notifyTelegramOnGuardrail,
       'ollama_base_url': ollamaBaseUrl,
       'ollama_default_model': ollamaDefaultModel,
       'request_timeout_seconds': requestTimeoutSeconds,
+      'telegram_alert_cooldown_seconds': telegramAlertCooldownSeconds,
       'use_vertex_ai': useVertexAi,
     };
   }
@@ -1133,15 +1209,23 @@ class AdminSettingsPayload {
     List<DecisionProvider>? enabledDecisionProviders,
     List<GenerativeProvider>? enabledGenerativeProviders,
     List<StyleTheme>? enabledThemes,
+    String? gcpLogsExplorerUrl,
+    String? grafanaDashboardUrl,
     int? harnessMaxDurationSeconds,
     Object? harnessMaxOutputTokens = _unset,
     int? harnessMaxRepairAttempts,
     int? harnessMaxTotalTokens,
     int? harnessStreamSliceMaxSeconds,
     String? jevApiUrl,
+    String? legalContactEmail,
+    String? legalOwnerName,
+    bool? notifyTelegramOnAiAction,
+    bool? notifyTelegramOnDownload,
+    bool? notifyTelegramOnGuardrail,
     String? ollamaBaseUrl,
     String? ollamaDefaultModel,
     double? requestTimeoutSeconds,
+    int? telegramAlertCooldownSeconds,
     bool? useVertexAi,
   }) {
     return AdminSettingsPayload(
@@ -1162,15 +1246,23 @@ class AdminSettingsPayload {
       enabledDecisionProviders: enabledDecisionProviders ?? this.enabledDecisionProviders,
       enabledGenerativeProviders: enabledGenerativeProviders ?? this.enabledGenerativeProviders,
       enabledThemes: enabledThemes ?? this.enabledThemes,
+      gcpLogsExplorerUrl: gcpLogsExplorerUrl ?? this.gcpLogsExplorerUrl,
+      grafanaDashboardUrl: grafanaDashboardUrl ?? this.grafanaDashboardUrl,
       harnessMaxDurationSeconds: harnessMaxDurationSeconds ?? this.harnessMaxDurationSeconds,
       harnessMaxOutputTokens: identical(harnessMaxOutputTokens, _unset) ? this.harnessMaxOutputTokens : harnessMaxOutputTokens as int?,
       harnessMaxRepairAttempts: harnessMaxRepairAttempts ?? this.harnessMaxRepairAttempts,
       harnessMaxTotalTokens: harnessMaxTotalTokens ?? this.harnessMaxTotalTokens,
       harnessStreamSliceMaxSeconds: harnessStreamSliceMaxSeconds ?? this.harnessStreamSliceMaxSeconds,
       jevApiUrl: jevApiUrl ?? this.jevApiUrl,
+      legalContactEmail: legalContactEmail ?? this.legalContactEmail,
+      legalOwnerName: legalOwnerName ?? this.legalOwnerName,
+      notifyTelegramOnAiAction: notifyTelegramOnAiAction ?? this.notifyTelegramOnAiAction,
+      notifyTelegramOnDownload: notifyTelegramOnDownload ?? this.notifyTelegramOnDownload,
+      notifyTelegramOnGuardrail: notifyTelegramOnGuardrail ?? this.notifyTelegramOnGuardrail,
       ollamaBaseUrl: ollamaBaseUrl ?? this.ollamaBaseUrl,
       ollamaDefaultModel: ollamaDefaultModel ?? this.ollamaDefaultModel,
       requestTimeoutSeconds: requestTimeoutSeconds ?? this.requestTimeoutSeconds,
+      telegramAlertCooldownSeconds: telegramAlertCooldownSeconds ?? this.telegramAlertCooldownSeconds,
       useVertexAi: useVertexAi ?? this.useVertexAi,
     );
   }
@@ -7230,6 +7322,53 @@ class PubSubPushMessage {
   }
 }
 
+/// Global legal owner & privacy transparency metadata served to public websites.
+class PublicLegalConfig {
+  const PublicLegalConfig({
+    this.aiLoggingEnabled = true,
+    this.contactEmail = '',
+    this.ownerName = '',
+    this.retentionDays = 30,
+  });
+
+  final bool aiLoggingEnabled;
+  final String contactEmail;
+  final String ownerName;
+  final int retentionDays;
+
+  factory PublicLegalConfig.fromJson(Map<String, dynamic> json) {
+    return PublicLegalConfig(
+      aiLoggingEnabled: json['ai_logging_enabled'] as bool? ?? true,
+      contactEmail: json['contact_email'] as String? ?? '',
+      ownerName: json['owner_name'] as String? ?? '',
+      retentionDays: (json['retention_days'] as num?)?.toInt() ?? 30,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'ai_logging_enabled': aiLoggingEnabled,
+      'contact_email': contactEmail,
+      'owner_name': ownerName,
+      'retention_days': retentionDays,
+    };
+  }
+
+  PublicLegalConfig copyWith({
+    bool? aiLoggingEnabled,
+    String? contactEmail,
+    String? ownerName,
+    int? retentionDays,
+  }) {
+    return PublicLegalConfig(
+      aiLoggingEnabled: aiLoggingEnabled ?? this.aiLoggingEnabled,
+      contactEmail: contactEmail ?? this.contactEmail,
+      ownerName: ownerName ?? this.ownerName,
+      retentionDays: retentionDays ?? this.retentionDays,
+    );
+  }
+}
+
 /// Isolated usage counters per execution plane.
 class QuotaPlaneSnapshot {
   const QuotaPlaneSnapshot({
@@ -7489,6 +7628,7 @@ class ResolveSiteResponse {
   const ResolveSiteResponse({
     this.found = false,
     this.isRootPortfolio = false,
+    this.legal = const PublicLegalConfig(),
     this.maintenanceMode = false,
     this.reason = 'ok',
     this.siteId,
@@ -7499,6 +7639,7 @@ class ResolveSiteResponse {
 
   final bool found;
   final bool isRootPortfolio;
+  final PublicLegalConfig legal;
   final bool maintenanceMode;
   final String reason;
   final String? siteId;
@@ -7510,6 +7651,7 @@ class ResolveSiteResponse {
     return ResolveSiteResponse(
       found: json['found'] as bool? ?? false,
       isRootPortfolio: json['is_root_portfolio'] as bool? ?? false,
+      legal: json['legal'] == null ? const PublicLegalConfig() : PublicLegalConfig.fromJson(Map<String, dynamic>.from(json['legal'] as Map<dynamic, dynamic>)),
       maintenanceMode: json['maintenance_mode'] as bool? ?? false,
       reason: json['reason'] as String? ?? 'ok',
       siteId: json['site_id'] as String?,
@@ -7523,6 +7665,7 @@ class ResolveSiteResponse {
     return <String, dynamic>{
       'found': found,
       'is_root_portfolio': isRootPortfolio,
+      'legal': legal.toJson(),
       'maintenance_mode': maintenanceMode,
       'reason': reason,
       if (siteId case final v?) 'site_id': v,
@@ -7535,6 +7678,7 @@ class ResolveSiteResponse {
   ResolveSiteResponse copyWith({
     bool? found,
     bool? isRootPortfolio,
+    PublicLegalConfig? legal,
     bool? maintenanceMode,
     String? reason,
     Object? siteId = _unset,
@@ -7545,6 +7689,7 @@ class ResolveSiteResponse {
     return ResolveSiteResponse(
       found: found ?? this.found,
       isRootPortfolio: isRootPortfolio ?? this.isRootPortfolio,
+      legal: legal ?? this.legal,
       maintenanceMode: maintenanceMode ?? this.maintenanceMode,
       reason: reason ?? this.reason,
       siteId: identical(siteId, _unset) ? this.siteId : siteId as String?,
@@ -9089,6 +9234,386 @@ class SyncSourcesSectionConfig {
   }
 }
 
+/// Structured telemetry event stored with 30-day TTL and anonymized visitor hash.
+class TelemetryEventItem {
+  const TelemetryEventItem({
+    this.assetId,
+    this.assetKind,
+    this.cached = false,
+    this.country = '',
+    this.detail,
+    this.deviceType = 'unknown',
+    this.engineUsed,
+    required this.eventId,
+    required this.eventType,
+    this.inputTokens = 0,
+    this.latencyMs,
+    this.modelUsed,
+    this.outputTokens = 0,
+    this.path = '',
+    this.promptText,
+    this.providerUsed,
+    this.responseText,
+    required this.siteId,
+    this.statusCode,
+    required this.timestamp,
+    required this.visitorHash,
+    this.widgetId,
+  });
+
+  final String? assetId;
+  final String? assetKind;
+  final bool cached;
+  final String country;
+  final String? detail;
+  final String deviceType;
+  final String? engineUsed;
+  final String eventId;
+  final TelemetryEventType eventType;
+  final int inputTokens;
+  final double? latencyMs;
+  final String? modelUsed;
+  final int outputTokens;
+  final String path;
+  final String? promptText;
+  final String? providerUsed;
+  final String? responseText;
+  final String siteId;
+  final int? statusCode;
+  final DateTime timestamp;
+  final String visitorHash;
+  final String? widgetId;
+
+  factory TelemetryEventItem.fromJson(Map<String, dynamic> json) {
+    return TelemetryEventItem(
+      assetId: json['asset_id'] as String?,
+      assetKind: json['asset_kind'] as String?,
+      cached: json['cached'] as bool? ?? false,
+      country: json['country'] as String? ?? '',
+      detail: json['detail'] as String?,
+      deviceType: json['device_type'] as String? ?? 'unknown',
+      engineUsed: json['engine_used'] as String?,
+      eventId: json['event_id'] as String,
+      eventType: TelemetryEventType.fromJson(json['event_type'] as String),
+      inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
+      latencyMs: (json['latency_ms'] as num?)?.toDouble(),
+      modelUsed: json['model_used'] as String?,
+      outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
+      path: json['path'] as String? ?? '',
+      promptText: json['prompt_text'] as String?,
+      providerUsed: json['provider_used'] as String?,
+      responseText: json['response_text'] as String?,
+      siteId: json['site_id'] as String,
+      statusCode: (json['status_code'] as num?)?.toInt(),
+      timestamp: DateTime.parse(json['timestamp'] as String),
+      visitorHash: json['visitor_hash'] as String,
+      widgetId: json['widget_id'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (assetId case final v?) 'asset_id': v,
+      if (assetKind case final v?) 'asset_kind': v,
+      'cached': cached,
+      'country': country,
+      if (detail case final v?) 'detail': v,
+      'device_type': deviceType,
+      if (engineUsed case final v?) 'engine_used': v,
+      'event_id': eventId,
+      'event_type': eventType.toJson(),
+      'input_tokens': inputTokens,
+      if (latencyMs case final v?) 'latency_ms': v,
+      if (modelUsed case final v?) 'model_used': v,
+      'output_tokens': outputTokens,
+      'path': path,
+      if (promptText case final v?) 'prompt_text': v,
+      if (providerUsed case final v?) 'provider_used': v,
+      if (responseText case final v?) 'response_text': v,
+      'site_id': siteId,
+      if (statusCode case final v?) 'status_code': v,
+      'timestamp': timestamp.toUtc().toIso8601String(),
+      'visitor_hash': visitorHash,
+      if (widgetId case final v?) 'widget_id': v,
+    };
+  }
+
+  TelemetryEventItem copyWith({
+    Object? assetId = _unset,
+    Object? assetKind = _unset,
+    bool? cached,
+    String? country,
+    Object? detail = _unset,
+    String? deviceType,
+    Object? engineUsed = _unset,
+    String? eventId,
+    TelemetryEventType? eventType,
+    int? inputTokens,
+    Object? latencyMs = _unset,
+    Object? modelUsed = _unset,
+    int? outputTokens,
+    String? path,
+    Object? promptText = _unset,
+    Object? providerUsed = _unset,
+    Object? responseText = _unset,
+    String? siteId,
+    Object? statusCode = _unset,
+    DateTime? timestamp,
+    String? visitorHash,
+    Object? widgetId = _unset,
+  }) {
+    return TelemetryEventItem(
+      assetId: identical(assetId, _unset) ? this.assetId : assetId as String?,
+      assetKind: identical(assetKind, _unset) ? this.assetKind : assetKind as String?,
+      cached: cached ?? this.cached,
+      country: country ?? this.country,
+      detail: identical(detail, _unset) ? this.detail : detail as String?,
+      deviceType: deviceType ?? this.deviceType,
+      engineUsed: identical(engineUsed, _unset) ? this.engineUsed : engineUsed as String?,
+      eventId: eventId ?? this.eventId,
+      eventType: eventType ?? this.eventType,
+      inputTokens: inputTokens ?? this.inputTokens,
+      latencyMs: identical(latencyMs, _unset) ? this.latencyMs : latencyMs as double?,
+      modelUsed: identical(modelUsed, _unset) ? this.modelUsed : modelUsed as String?,
+      outputTokens: outputTokens ?? this.outputTokens,
+      path: path ?? this.path,
+      promptText: identical(promptText, _unset) ? this.promptText : promptText as String?,
+      providerUsed: identical(providerUsed, _unset) ? this.providerUsed : providerUsed as String?,
+      responseText: identical(responseText, _unset) ? this.responseText : responseText as String?,
+      siteId: siteId ?? this.siteId,
+      statusCode: identical(statusCode, _unset) ? this.statusCode : statusCode as int?,
+      timestamp: timestamp ?? this.timestamp,
+      visitorHash: visitorHash ?? this.visitorHash,
+      widgetId: identical(widgetId, _unset) ? this.widgetId : widgetId as String?,
+    );
+  }
+}
+
+/// Filtered list of recent telemetry events (AI prompts/responses, downloads, security).
+class TelemetryEventsResponse {
+  const TelemetryEventsResponse({
+    this.events = const <TelemetryEventItem>[],
+    this.total = 0,
+  });
+
+  final List<TelemetryEventItem> events;
+  final int total;
+
+  factory TelemetryEventsResponse.fromJson(Map<String, dynamic> json) {
+    return TelemetryEventsResponse(
+      events: json['events'] == null ? const <TelemetryEventItem>[] : (json['events'] as List<dynamic>).map<TelemetryEventItem>((dynamic e) => TelemetryEventItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'events': events.map((TelemetryEventItem e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  TelemetryEventsResponse copyWith({
+    List<TelemetryEventItem>? events,
+    int? total,
+  }) {
+    return TelemetryEventsResponse(
+      events: events ?? this.events,
+      total: total ?? this.total,
+    );
+  }
+}
+
+/// Aggregated telemetry counters per site.
+class TelemetrySiteCounters {
+  const TelemetrySiteCounters({
+    this.aiActions = 0,
+    this.cacheHits = 0,
+    this.downloads = 0,
+    this.guardrailBlocks = 0,
+    this.inputTokens = 0,
+    this.outputTokens = 0,
+    this.pageviews = 0,
+    this.providerErrors = 0,
+    this.rateLimited = 0,
+    required this.siteId,
+  });
+
+  final int aiActions;
+  final int cacheHits;
+  final int downloads;
+  final int guardrailBlocks;
+  final int inputTokens;
+  final int outputTokens;
+  final int pageviews;
+  final int providerErrors;
+  final int rateLimited;
+  final String siteId;
+
+  factory TelemetrySiteCounters.fromJson(Map<String, dynamic> json) {
+    return TelemetrySiteCounters(
+      aiActions: (json['ai_actions'] as num?)?.toInt() ?? 0,
+      cacheHits: (json['cache_hits'] as num?)?.toInt() ?? 0,
+      downloads: (json['downloads'] as num?)?.toInt() ?? 0,
+      guardrailBlocks: (json['guardrail_blocks'] as num?)?.toInt() ?? 0,
+      inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
+      outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
+      pageviews: (json['pageviews'] as num?)?.toInt() ?? 0,
+      providerErrors: (json['provider_errors'] as num?)?.toInt() ?? 0,
+      rateLimited: (json['rate_limited'] as num?)?.toInt() ?? 0,
+      siteId: json['site_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'ai_actions': aiActions,
+      'cache_hits': cacheHits,
+      'downloads': downloads,
+      'guardrail_blocks': guardrailBlocks,
+      'input_tokens': inputTokens,
+      'output_tokens': outputTokens,
+      'pageviews': pageviews,
+      'provider_errors': providerErrors,
+      'rate_limited': rateLimited,
+      'site_id': siteId,
+    };
+  }
+
+  TelemetrySiteCounters copyWith({
+    int? aiActions,
+    int? cacheHits,
+    int? downloads,
+    int? guardrailBlocks,
+    int? inputTokens,
+    int? outputTokens,
+    int? pageviews,
+    int? providerErrors,
+    int? rateLimited,
+    String? siteId,
+  }) {
+    return TelemetrySiteCounters(
+      aiActions: aiActions ?? this.aiActions,
+      cacheHits: cacheHits ?? this.cacheHits,
+      downloads: downloads ?? this.downloads,
+      guardrailBlocks: guardrailBlocks ?? this.guardrailBlocks,
+      inputTokens: inputTokens ?? this.inputTokens,
+      outputTokens: outputTokens ?? this.outputTokens,
+      pageviews: pageviews ?? this.pageviews,
+      providerErrors: providerErrors ?? this.providerErrors,
+      rateLimited: rateLimited ?? this.rateLimited,
+      siteId: siteId ?? this.siteId,
+    );
+  }
+}
+
+/// Persistent operational KPIs across sites for the Admin Monitor tab.
+class TelemetrySummaryResponse {
+  const TelemetrySummaryResponse({
+    this.bySite = const <TelemetrySiteCounters>[],
+    this.cacheHitRatio = 0.0,
+    this.gcpLogsExplorerUrl = '',
+    this.grafanaDashboardUrl = '',
+    this.totalAiActions = 0,
+    this.totalDownloads = 0,
+    this.totalGuardrailBlocks = 0,
+    this.totalInputTokens = 0,
+    this.totalOutputTokens = 0,
+    this.totalPageviews = 0,
+    this.totalProviderErrors = 0,
+    this.totalRateLimited = 0,
+    this.uniqueVisitorsEstimate = 0,
+    this.windowDays = 7,
+  });
+
+  final List<TelemetrySiteCounters> bySite;
+  final double cacheHitRatio;
+  final String gcpLogsExplorerUrl;
+  final String grafanaDashboardUrl;
+  final int totalAiActions;
+  final int totalDownloads;
+  final int totalGuardrailBlocks;
+  final int totalInputTokens;
+  final int totalOutputTokens;
+  final int totalPageviews;
+  final int totalProviderErrors;
+  final int totalRateLimited;
+  final int uniqueVisitorsEstimate;
+  final int windowDays;
+
+  factory TelemetrySummaryResponse.fromJson(Map<String, dynamic> json) {
+    return TelemetrySummaryResponse(
+      bySite: json['by_site'] == null ? const <TelemetrySiteCounters>[] : (json['by_site'] as List<dynamic>).map<TelemetrySiteCounters>((dynamic e) => TelemetrySiteCounters.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      cacheHitRatio: (json['cache_hit_ratio'] as num?)?.toDouble() ?? 0.0,
+      gcpLogsExplorerUrl: json['gcp_logs_explorer_url'] as String? ?? '',
+      grafanaDashboardUrl: json['grafana_dashboard_url'] as String? ?? '',
+      totalAiActions: (json['total_ai_actions'] as num?)?.toInt() ?? 0,
+      totalDownloads: (json['total_downloads'] as num?)?.toInt() ?? 0,
+      totalGuardrailBlocks: (json['total_guardrail_blocks'] as num?)?.toInt() ?? 0,
+      totalInputTokens: (json['total_input_tokens'] as num?)?.toInt() ?? 0,
+      totalOutputTokens: (json['total_output_tokens'] as num?)?.toInt() ?? 0,
+      totalPageviews: (json['total_pageviews'] as num?)?.toInt() ?? 0,
+      totalProviderErrors: (json['total_provider_errors'] as num?)?.toInt() ?? 0,
+      totalRateLimited: (json['total_rate_limited'] as num?)?.toInt() ?? 0,
+      uniqueVisitorsEstimate: (json['unique_visitors_estimate'] as num?)?.toInt() ?? 0,
+      windowDays: (json['window_days'] as num?)?.toInt() ?? 7,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'by_site': bySite.map((TelemetrySiteCounters e) => e.toJson()).toList(),
+      'cache_hit_ratio': cacheHitRatio,
+      'gcp_logs_explorer_url': gcpLogsExplorerUrl,
+      'grafana_dashboard_url': grafanaDashboardUrl,
+      'total_ai_actions': totalAiActions,
+      'total_downloads': totalDownloads,
+      'total_guardrail_blocks': totalGuardrailBlocks,
+      'total_input_tokens': totalInputTokens,
+      'total_output_tokens': totalOutputTokens,
+      'total_pageviews': totalPageviews,
+      'total_provider_errors': totalProviderErrors,
+      'total_rate_limited': totalRateLimited,
+      'unique_visitors_estimate': uniqueVisitorsEstimate,
+      'window_days': windowDays,
+    };
+  }
+
+  TelemetrySummaryResponse copyWith({
+    List<TelemetrySiteCounters>? bySite,
+    double? cacheHitRatio,
+    String? gcpLogsExplorerUrl,
+    String? grafanaDashboardUrl,
+    int? totalAiActions,
+    int? totalDownloads,
+    int? totalGuardrailBlocks,
+    int? totalInputTokens,
+    int? totalOutputTokens,
+    int? totalPageviews,
+    int? totalProviderErrors,
+    int? totalRateLimited,
+    int? uniqueVisitorsEstimate,
+    int? windowDays,
+  }) {
+    return TelemetrySummaryResponse(
+      bySite: bySite ?? this.bySite,
+      cacheHitRatio: cacheHitRatio ?? this.cacheHitRatio,
+      gcpLogsExplorerUrl: gcpLogsExplorerUrl ?? this.gcpLogsExplorerUrl,
+      grafanaDashboardUrl: grafanaDashboardUrl ?? this.grafanaDashboardUrl,
+      totalAiActions: totalAiActions ?? this.totalAiActions,
+      totalDownloads: totalDownloads ?? this.totalDownloads,
+      totalGuardrailBlocks: totalGuardrailBlocks ?? this.totalGuardrailBlocks,
+      totalInputTokens: totalInputTokens ?? this.totalInputTokens,
+      totalOutputTokens: totalOutputTokens ?? this.totalOutputTokens,
+      totalPageviews: totalPageviews ?? this.totalPageviews,
+      totalProviderErrors: totalProviderErrors ?? this.totalProviderErrors,
+      totalRateLimited: totalRateLimited ?? this.totalRateLimited,
+      uniqueVisitorsEstimate: uniqueVisitorsEstimate ?? this.uniqueVisitorsEstimate,
+      windowDays: windowDays ?? this.windowDays,
+    );
+  }
+}
+
 /// Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks.
 class UpdateSiteContentRequest {
   const UpdateSiteContentRequest({
@@ -9793,6 +10318,100 @@ class VisitorAIActionResponse {
       siteId: siteId ?? this.siteId,
       webEnrichmentUsed: webEnrichmentUsed ?? this.webEnrichmentUsed,
       widgetId: widgetId ?? this.widgetId,
+    );
+  }
+}
+
+/// Lightweight cookieless beacon event sent by public websites (pageview or download).
+class VisitorEventRequest {
+  const VisitorEventRequest({
+    this.assetId,
+    this.assetKind,
+    required this.eventType,
+    this.locale,
+    this.path = '/',
+    this.widgetId,
+  });
+
+  final String? assetId;
+  final String? assetKind;
+  final VisitorEventType eventType;
+  final String? locale;
+  final String path;
+  final String? widgetId;
+
+  factory VisitorEventRequest.fromJson(Map<String, dynamic> json) {
+    return VisitorEventRequest(
+      assetId: json['asset_id'] as String?,
+      assetKind: json['asset_kind'] as String?,
+      eventType: VisitorEventType.fromJson(json['event_type'] as String),
+      locale: json['locale'] as String?,
+      path: json['path'] as String? ?? '/',
+      widgetId: json['widget_id'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (assetId case final v?) 'asset_id': v,
+      if (assetKind case final v?) 'asset_kind': v,
+      'event_type': eventType.toJson(),
+      if (locale case final v?) 'locale': v,
+      'path': path,
+      if (widgetId case final v?) 'widget_id': v,
+    };
+  }
+
+  VisitorEventRequest copyWith({
+    Object? assetId = _unset,
+    Object? assetKind = _unset,
+    VisitorEventType? eventType,
+    Object? locale = _unset,
+    String? path,
+    Object? widgetId = _unset,
+  }) {
+    return VisitorEventRequest(
+      assetId: identical(assetId, _unset) ? this.assetId : assetId as String?,
+      assetKind: identical(assetKind, _unset) ? this.assetKind : assetKind as String?,
+      eventType: eventType ?? this.eventType,
+      locale: identical(locale, _unset) ? this.locale : locale as String?,
+      path: path ?? this.path,
+      widgetId: identical(widgetId, _unset) ? this.widgetId : widgetId as String?,
+    );
+  }
+}
+
+/// Confirmation payload after accepting a cookieless visitor event.
+class VisitorEventResponse {
+  const VisitorEventResponse({
+    this.accepted = true,
+    required this.eventId,
+  });
+
+  final bool accepted;
+  final String eventId;
+
+  factory VisitorEventResponse.fromJson(Map<String, dynamic> json) {
+    return VisitorEventResponse(
+      accepted: json['accepted'] as bool? ?? true,
+      eventId: json['event_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'accepted': accepted,
+      'event_id': eventId,
+    };
+  }
+
+  VisitorEventResponse copyWith({
+    bool? accepted,
+    String? eventId,
+  }) {
+    return VisitorEventResponse(
+      accepted: accepted ?? this.accepted,
+      eventId: eventId ?? this.eventId,
     );
   }
 }

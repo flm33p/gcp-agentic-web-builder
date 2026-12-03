@@ -1,16 +1,22 @@
 """FastAPI application entrypoint with shared services and FastMCP SSE server."""
 
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.health import router as health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
+from app.core.telemetry_logging import (
+    configure_structured_logging,
+    extract_trace_id,
+    trace_context_var,
+)
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.mcp.server import create_mcp_asgi_app, create_mcp_server
 from app.services.endpoint_catalog_service import EndpointCatalogService
@@ -30,6 +36,7 @@ from app.services.site_service import (
 )
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
+from app.services.telemetry_service import TelemetryService
 from app.services.web_context_service import SafeWebContextService
 
 _DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
@@ -38,6 +45,12 @@ _DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application with OpenAPI 3.1.0 and FastMCP SSE."""
     resolved_settings = settings or get_settings()
+    configure_structured_logging(
+        gcp_project_id=resolved_settings.gcp_project_id,
+        log_level=resolved_settings.log_level,
+        enabled=resolved_settings.is_production_runtime
+        or resolved_settings.structured_json_logging,
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -157,6 +170,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=resolved_settings,
         firestore=firestore_repository,
     )
+    telemetry_service = TelemetryService(
+        settings=resolved_settings,
+        firestore=firestore_repository,
+        vault_service=secret_vault_service,
+        telegram=telegram_notifier,
+    )
     mcp_server = create_mcp_server(
         site_service=site_service,
         telegram_notifier=telegram_notifier,
@@ -185,7 +204,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.media_service = media_service
     application.state.oidc_verifier = oidc_verifier
     application.state.passkey_service = passkey_service
+    application.state.telemetry_service = telemetry_service
     application.state.mcp_server = mcp_server
+
+    @application.middleware("http")
+    async def attach_cloud_trace_context(request: Request, call_next):
+        trace_id = (
+            extract_trace_id(request.headers.get("x-cloud-trace-context"))
+            or uuid.uuid4().hex
+        )
+        token = trace_context_var.set(trace_id)
+        try:
+            response = await call_next(request)
+            response.headers.setdefault("X-AWB-Trace-Id", trace_id[:16])
+            return response
+        finally:
+            trace_context_var.reset(token)
 
     application.add_middleware(
         CORSMiddleware,

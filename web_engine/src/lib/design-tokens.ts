@@ -508,48 +508,30 @@ h1, h2, h3, h4 {
 `;
 }
 
-const SYSTEM_FONTS = new Set([
-  "system-ui",
-  "-apple-system",
-  "blinkmacsystemfont",
-  "segoe ui",
-  "sans-serif",
-  "serif",
-  "monospace",
-  "ui-sans-serif",
-  "ui-serif",
-  "ui-monospace",
-  "arial",
-  "helvetica",
-  "georgia",
-  "times new roman",
-  "courier new",
-  "verdana",
-  "inherit",
-  "initial",
-  "unset",
-]);
+export const SELF_HOSTED_FONTS: readonly string[] = [
+  "Inter",
+  "Plus Jakarta Sans",
+  "Space Grotesk",
+  "JetBrains Mono",
+  "Manrope",
+  "Source Sans 3",
+  "DM Sans",
+  "Outfit",
+  "Fira Code",
+  "Playfair Display",
+  "Lora",
+  "IBM Plex Sans",
+  "Georgia",
+  "Helvetica Neue",
+];
 
+/**
+ * External Google Fonts loading is disabled in favor of self-hosted @font-face bundles
+ * (0 external requests to Google servers, GDPR-friendly by default).
+ */
 export function buildGoogleFontsHref(
-  fontHeading?: string | null,
-  fontBody?: string | null,
+  _fontHeading?: string | null,
+  _fontBody?: string | null,
 ): string | null {
-  const families: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of [fontHeading, fontBody]) {
-    if (!raw || !raw.trim()) continue;
-    const primary = raw.split(",")[0].trim().replace(/^['"]+|['"]+$/g, "");
-    const lowered = primary.toLowerCase();
-    if (!primary || SYSTEM_FONTS.has(lowered) || seen.has(lowered)) continue;
-    seen.add(lowered);
-    families.push(primary);
-  }
-  if (families.length === 0) return null;
-  const params = families
-    .map(
-      (family) =>
-        `family=${encodeURIComponent(family).replace(/%20/g, "+")}:wght@400;500;600;700;800`,
-    )
-    .join("&");
-  return `https://fonts.googleapis.com/css2?${params}&display=swap`;
+  return null;
 }

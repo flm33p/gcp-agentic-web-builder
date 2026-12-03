@@ -44,6 +44,7 @@ import {
   getSelectableStyles,
   resolveDesignTokens,
   resolveStyleById,
+  SELF_HOSTED_FONTS,
 } from "../src/lib/design-tokens.ts";
 import {
   collectAvailableCategories,
@@ -1065,4 +1066,37 @@ Deno.test("DataPlaneClient binds globalThis.fetch safely without Illegal invocat
     globalThis.fetch = originalFetch;
   }
 });
+
+Deno.test("Self-hosted fonts disable Google Fonts CDN and legal i18n keys exist", async () => {
+  assert.equal(buildGoogleFontsHref("Space Grotesk", "Inter"), null);
+  assert.ok(SELF_HOSTED_FONTS.length >= 12);
+  for (const requiredFont of [
+    "Inter",
+    "Space Grotesk",
+    "JetBrains Mono",
+    "DM Sans",
+    "Outfit",
+    "Fira Code",
+    "Playfair Display",
+    "Lora",
+    "IBM Plex Sans",
+  ]) {
+    assert.ok(
+      SELF_HOSTED_FONTS.includes(requiredFont),
+      `Missing self-hosted font '${requiredFont}'`,
+    );
+  }
+  assert.ok(t(null, "es", "footer_legal_link").length > 0);
+  assert.ok(t(null, "en", "footer_legal_link").length > 0);
+  assert.ok(t(null, "es", "ai_inline_notice").length > 0);
+  assert.ok(t(null, "en", "ai_inline_notice").length > 0);
+
+  const layoutAstro = await Deno.readTextFile(
+    new URL("../src/layouts/SiteLayout.astro", import.meta.url),
+  );
+  assert.equal(layoutAstro.includes("fonts.googleapis.com"), false);
+  assert.equal(layoutAstro.includes("fonts.gstatic.com"), false);
+  assert.ok(layoutAstro.includes("fonts.css"));
+});
+
 

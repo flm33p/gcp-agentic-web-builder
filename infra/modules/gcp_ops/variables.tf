@@ -59,3 +59,27 @@ variable "alert_5xx_duration" {
   type        = string
   default     = "300s"
 }
+
+variable "alert_429_threshold" {
+  description = "Number of backend HTTP 429 responses in alignment window required to trigger alert."
+  type        = number
+  default     = 20
+}
+
+variable "alert_429_duration" {
+  description = "Sustained duration required before firing backend 429 rate-limit alert."
+  type        = string
+  default     = "300s"
+}
+
+variable "alert_ai_latency_ms" {
+  description = "p95 AI action latency threshold in milliseconds before firing alert."
+  type        = number
+  default     = 15000
+}
+
+variable "alert_ai_latency_duration" {
+  description = "Sustained duration required before firing AI latency alert."
+  type        = string
+  default     = "300s"
+}

@@ -454,6 +454,13 @@ export interface SiteSpec {
   published_at: string;
 }
 
+export interface PublicLegalConfig {
+  owner_name: string;
+  contact_email: string;
+  retention_days: number;
+  ai_logging_enabled: boolean;
+}
+
 export interface ResolveSiteResponse {
   found: boolean;
   maintenance_mode: boolean;
@@ -463,6 +470,23 @@ export interface ResolveSiteResponse {
   subdomain: string | null;
   site_title: string | null;
   site_spec: SiteSpec | null;
+  legal?: PublicLegalConfig;
+}
+
+export type VisitorEventType = "pageview" | "download";
+
+export interface VisitorEventRequest {
+  event_type: VisitorEventType;
+  path?: string;
+  asset_id?: string | null;
+  asset_kind?: string | null;
+  widget_id?: string | null;
+  locale?: LocaleCode | null;
+}
+
+export interface VisitorEventResponse {
+  accepted: boolean;
+  event_id: string;
 }
 
 export interface CollectionQueryResponse {

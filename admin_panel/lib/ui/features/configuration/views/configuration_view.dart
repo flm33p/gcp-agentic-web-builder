@@ -48,6 +48,14 @@ class _ConfigurationViewState extends State<ConfigurationView> {
       TextEditingController();
   final TextEditingController _streamInactivityTimeoutSecondsController =
       TextEditingController();
+  final TextEditingController _legalOwnerNameController =
+      TextEditingController();
+  final TextEditingController _legalContactEmailController =
+      TextEditingController();
+  final TextEditingController _grafanaDashboardUrlController =
+      TextEditingController();
+  final TextEditingController _gcpLogsExplorerUrlController =
+      TextEditingController();
   AdminSettingsPayload? _lastSyncedSettings;
 
   @override
@@ -74,6 +82,10 @@ class _ConfigurationViewState extends State<ConfigurationView> {
         s.requestTimeoutSeconds.toStringAsFixed(0);
     _streamInactivityTimeoutSecondsController.text =
         s.controlPlaneStreamInactivityTimeoutSeconds.toStringAsFixed(0);
+    _legalOwnerNameController.text = s.legalOwnerName;
+    _legalContactEmailController.text = s.legalContactEmail;
+    _grafanaDashboardUrlController.text = s.grafanaDashboardUrl;
+    _gcpLogsExplorerUrlController.text = s.gcpLogsExplorerUrl;
   }
 
   @override
@@ -89,6 +101,10 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     _maxRepairAttemptsController.dispose();
     _requestTimeoutSecondsController.dispose();
     _streamInactivityTimeoutSecondsController.dispose();
+    _legalOwnerNameController.dispose();
+    _legalContactEmailController.dispose();
+    _grafanaDashboardUrlController.dispose();
+    _gcpLogsExplorerUrlController.dispose();
     super.dispose();
   }
 
@@ -203,6 +219,15 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     );
   }
 
+  Future<void> _saveLegalAndObservability() async {
+    await widget.viewModel.saveLegalAndObservability(
+      legalOwnerName: _legalOwnerNameController.text,
+      legalContactEmail: _legalContactEmailController.text,
+      grafanaDashboardUrl: _grafanaDashboardUrlController.text,
+      gcpLogsExplorerUrl: _gcpLogsExplorerUrlController.text,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -310,6 +335,14 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     vm,
                     ConfigFeedbackSection.limits,
                     key: const Key('config_feedback_limits'),
+                    topSpacing: 10,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildLegalAndObservabilityCard(vm),
+                  _buildSectionFeedback(
+                    vm,
+                    ConfigFeedbackSection.legalObservability,
+                    key: const Key('config_feedback_legal_observability'),
                     topSpacing: 10,
                   ),
                   const SizedBox(height: 16),
@@ -983,10 +1016,92 @@ class _ConfigurationViewState extends State<ConfigurationView> {
     );
   }
 
+  Widget _buildLegalAndObservabilityCard(ConfigurationViewModel vm) {
+    return AdminSectionCard(
+      key: const Key('config_legal_observability_card'),
+      title: '6. Privacidad, Aviso Legal y Observabilidad',
+      subtitle:
+          'Titular/contacto opcional mostrado en el modal de Privacidad de tus webs públicas y enlaces directos a Grafana Cloud / GCP Cloud Logging en Monitor.',
+      icon: Icons.gavel_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: <Widget>[
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  key: const Key('config_legal_owner_input'),
+                  controller: _legalOwnerNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Titular / Alias público (opcional)',
+                    hintText: 'Ej. Nombre o portfolio',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 280,
+                child: TextField(
+                  key: const Key('config_legal_email_input'),
+                  controller: _legalContactEmailController,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Email de contacto RGPD (opcional)',
+                    hintText: 'contacto@tudominio.com',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 340,
+                child: TextField(
+                  key: const Key('config_grafana_url_input'),
+                  controller: _grafanaDashboardUrlController,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL Dashboard Grafana Cloud (opcional)',
+                    hintText: 'https://tu-org.grafana.net/d/...',
+                    prefixIcon: Icon(Icons.bar_chart_rounded),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 340,
+                child: TextField(
+                  key: const Key('config_gcp_logs_url_input'),
+                  controller: _gcpLogsExplorerUrlController,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'URL GCP Logs Explorer (opcional)',
+                    hintText: 'https://console.cloud.google.com/logs/query...',
+                    prefixIcon: Icon(Icons.cloud_outlined),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              key: const Key('save_legal_observability_button'),
+              onPressed: vm.isLoading ? null : _saveLegalAndObservability,
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Guardar Privacidad y Observabilidad'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPasskeysCard(ConfigurationViewModel vm) {
     return AdminSectionCard(
       key: const Key('config_passkeys_card'),
-      title: '6. Acceso con Passkeys',
+      title: '7. Acceso con Passkeys',
       subtitle:
           'Inicia sesión en studio sin depender de Google usando huella, Face ID o llave de seguridad.',
       icon: Icons.fingerprint,

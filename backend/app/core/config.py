@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     environment: str = Field(default="development")
     port: int = Field(default=8080, ge=1, le=65535)
     log_level: str = Field(default="INFO")
+    structured_json_logging: bool = Field(default=False)
     secret_vault_key: str = Field(default="dev-secret-vault-master-key", repr=False)
 
     # Google Cloud Platform (Free Tier / Serverless)

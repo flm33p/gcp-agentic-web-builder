@@ -15,6 +15,7 @@ enum ConfigFeedbackSection {
   decision,
   integrations,
   limits,
+  legalObservability,
   passkeys,
 }
 
@@ -597,6 +598,72 @@ class ConfigurationViewModel extends ChangeNotifier {
     } catch (e) {
       _setFeedback(
         ConfigFeedbackSection.limits,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
+      return false;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveLegalAndObservability({
+    required String legalOwnerName,
+    required String legalContactEmail,
+    required String grafanaDashboardUrl,
+    required String gcpLogsExplorerUrl,
+  }) async {
+    final String owner = legalOwnerName.trim();
+    final String email = legalContactEmail.trim();
+    final String grafana = grafanaDashboardUrl.trim();
+    final String gcpLogs = gcpLogsExplorerUrl.trim();
+
+    if (grafana.isNotEmpty &&
+        !grafana.startsWith('https://') &&
+        !grafana.startsWith('http://')) {
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        'La URL de Grafana debe empezar por https:// o http://.',
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return false;
+    }
+    if (gcpLogs.isNotEmpty &&
+        !gcpLogs.startsWith('https://') &&
+        !gcpLogs.startsWith('http://')) {
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        'La URL de GCP Cloud Logging debe empezar por https:// o http://.',
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return false;
+    }
+
+    isLoading = true;
+    _clearFeedback(ConfigFeedbackSection.legalObservability);
+    notifyListeners();
+    try {
+      final AdminSettingsPayload updatedPayload = settings.copyWith(
+        legalOwnerName: owner,
+        legalContactEmail: email,
+        grafanaDashboardUrl: grafana,
+        gcpLogsExplorerUrl: gcpLogs,
+      );
+      final AdminSettingsResponse resp =
+          await _repository.updateAdminSettings(updatedPayload);
+      _applyResponse(resp);
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
+        'Aviso legal y enlaces de observabilidad guardados en Firestore.',
+        FeedbackSeverity.success,
+      );
+      return true;
+    } catch (e) {
+      _setFeedback(
+        ConfigFeedbackSection.legalObservability,
         e.toString(),
         FeedbackSeverity.error,
       );

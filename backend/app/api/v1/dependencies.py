@@ -22,6 +22,7 @@ from app.services.site_service import (
 )
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
+from app.services.telemetry_service import TelemetryService
 from app.services.web_context_service import SafeWebContextService
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "get_style_service",
     "get_sync_service",
     "get_telegram_notifier",
+    "get_telemetry_service",
     "get_web_context_service",
 ]
 
@@ -266,5 +268,19 @@ def get_passkey_service(request: Request) -> PasskeyService:
             firestore=get_firestore_repository(request),
         )
         request.app.state.passkey_service = service
+    return service
+
+
+def get_telemetry_service(request: Request) -> TelemetryService:
+    """Retrieve shared TelemetryService singleton from app.state."""
+    service = getattr(request.app.state, "telemetry_service", None)
+    if service is None:
+        service = TelemetryService(
+            settings=get_app_settings(request),
+            firestore=get_firestore_repository(request),
+            vault_service=get_secret_vault_service(request),
+            telegram=get_telegram_notifier(request),
+        )
+        request.app.state.telemetry_service = service
     return service
 

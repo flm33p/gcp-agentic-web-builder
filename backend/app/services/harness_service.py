@@ -2405,7 +2405,7 @@ class HarnessService:
             design_max_tokens = 16384
         else:
             design_prompt = (
-                "Plan the architecture and section outline of a cohesive, Mobbin-inspired modern editorial website "
+                "Plan the architecture and section outline of a cohesive, modern editorial website "
                 f"strictly in `{default_loc}` ONLY (do NOT generate full HTML yet; blocks will be rendered in focused batches next).\n"
                 "Plan 5-7 narrative `free_html` blocks (plus ordered `special_slot` entries for EVERY catalog/evaluator/rag section_id below, "
                 "and optional `sandbox_iframe` blocks when interactive JS/Canvas genuinely helps).\n"

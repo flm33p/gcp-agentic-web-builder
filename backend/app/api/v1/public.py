@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import RedirectResponse
@@ -15,20 +15,25 @@ from app.api.v1.dependencies import (
     get_rag_service,
     get_secret_vault_service,
     get_site_service,
+    get_telemetry_service,
     get_web_context_service,
 )
 from app.core.exceptions import (
     DomainError,
     ProviderExecutionError,
+    RateLimitExceededError,
     ResourceNotFoundError,
 )
 from app.core.security import extract_client_ip
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     CollectionQueryResponse,
+    PublicLegalConfig,
     ResolveSiteResponse,
     VisitorAIActionRequest,
     VisitorAIActionResponse,
+    VisitorEventRequest,
+    VisitorEventResponse,
 )
 from app.schemas.common import (
     ComparisonWinner,
@@ -38,6 +43,8 @@ from app.schemas.common import (
     InferenceEngineType,
     InferencePlane,
     RagMode,
+    TelemetryEventType,
+    VisitorEventType,
 )
 from app.schemas.inference import (
     DecisionAnswerResult,
@@ -50,6 +57,7 @@ from app.services.harness_skills import SkillRegistry
 from app.services.harness_validator import extract_clean_latex, validate_latex_document
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
+from app.services.telemetry_service import TelemetryService
 from app.services.web_context_service import SafeWebContextService
 
 logger = logging.getLogger(__name__)
@@ -65,15 +73,29 @@ _PUBLIC_READ_CACHE_CONTROL = "public, max-age=30, s-maxage=60, stale-while-reval
 async def resolve_public_site(
     response: Response,
     site_service: Annotated[SiteService, Depends(get_site_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
     subdomain: Annotated[str | None, Query(max_length=63)] = None,
     root: Annotated[bool, Query()] = False,
     site_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> ResolveSiteResponse:
     """Resolve active or maintenance status for apex root portfolio or dynamic subdomain."""
+    if not vault_service.has_fresh_hydration():
+        await vault_service.ensure_hydrated()
     result = await site_service.resolve_public_site(
         subdomain=subdomain,
         root=root,
         site_id=site_id,
+    )
+    admin_cfg = vault_service.get_settings_payload()
+    result = result.model_copy(
+        update={
+            "legal": PublicLegalConfig(
+                owner_name=admin_cfg.legal_owner_name,
+                contact_email=admin_cfg.legal_contact_email,
+                retention_days=30,
+                ai_logging_enabled=True,
+            )
+        }
     )
     response.headers["Cache-Control"] = _PUBLIC_READ_CACHE_CONTROL
     return result
@@ -125,10 +147,20 @@ async def query_site_collection(
 async def resolve_site_media_asset(
     site_id: str,
     asset_id: str,
+    http_request: Request,
     site_service: Annotated[SiteService, Depends(get_site_service)],
+    telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
 ) -> RedirectResponse:
     """Resolve private GCS media assets via renewable Signed GET V4 URLs with CDN caching."""
     signed_get_url = await site_service.resolve_media_signed_get_url(site_id, asset_id)
+    await telemetry_service.record_event(
+        event_type=TelemetryEventType.DOWNLOAD,
+        site_id=site_id,
+        request=http_request,
+        path=f"/media/{asset_id}",
+        asset_id=asset_id,
+        asset_kind="media_asset",
+    )
     return RedirectResponse(
         url=signed_get_url,
         status_code=302,
@@ -137,6 +169,48 @@ async def resolve_site_media_asset(
             "X-AWB-Media-Asset-Id": asset_id,
         },
     )
+
+
+@router.post(
+    "/{site_id}/events",
+    response_model=VisitorEventResponse,
+    summary="Record Cookieless Public Visitor Telemetry Event (Pageview / Download)",
+)
+async def record_public_visitor_event(
+    site_id: str,
+    body: VisitorEventRequest,
+    http_request: Request,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
+) -> VisitorEventResponse:
+    """Record a cookieless pageview or client-side download event with daily anonymized IP hash."""
+    spec = await site_service.get_published_spec(site_id)
+    if spec.maintenance_mode:
+        raise DomainError(
+            f"Site '{site_id}' is currently in maintenance mode.",
+            status_code=503,
+            error_code="site_in_maintenance",
+        )
+    client_ip = extract_client_ip(http_request)
+    visitor_hash = telemetry_service.anonymize_visitor_ip(client_ip)
+    telemetry_service.check_beacon_rate_limit(visitor_hash)
+    mapped_type = (
+        TelemetryEventType.DOWNLOAD
+        if body.event_type == VisitorEventType.DOWNLOAD
+        else TelemetryEventType.PAGEVIEW
+    )
+    recorded = await telemetry_service.record_event(
+        event_type=mapped_type,
+        site_id=site_id,
+        request=http_request,
+        client_ip=client_ip,
+        path=body.path,
+        widget_id=body.widget_id,
+        asset_id=body.asset_id,
+        asset_kind=body.asset_kind,
+        detail=f"locale={body.locale}" if body.locale else None,
+    )
+    return VisitorEventResponse(accepted=True, event_id=recorded.event_id)
 
 
 def _format_decision_input(text: str, structured: dict[str, object]) -> str:
@@ -149,6 +223,73 @@ def _average_decision_score(answers: dict[str, DecisionAnswerResult]) -> float:
     if not answers:
         return 0.0
     return sum(ans.normalized_score for ans in answers.values()) / len(answers)
+
+
+def _summarize_decision_response(
+    answers: dict[str, DecisionAnswerResult],
+    global_score: Any,
+    comparison_winner: ComparisonWinner | None = None,
+) -> str:
+    payload: dict[str, Any] = {
+        "global_score": (
+            global_score.model_dump(mode="json")
+            if global_score is not None
+            else None
+        ),
+        "winner": comparison_winner.value if comparison_winner is not None else None,
+        "answers": {
+            k: {
+                "score": v.normalized_score,
+                "semaphore": v.semaphore.value,
+                "label": v.winning_option,
+            }
+            for k, v in answers.items()
+        }
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+async def _record_ai_telemetry(
+    telemetry_service: TelemetryService | None,
+    *,
+    event_type: TelemetryEventType,
+    site_id: str,
+    http_request: Request,
+    client_ip: str,
+    widget_id: str,
+    engine_used: str | None = None,
+    provider_used: str | None = None,
+    model_used: str | None = None,
+    cached: bool = False,
+    latency_ms: float | None = None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    prompt_text: str | None = None,
+    response_text: str | None = None,
+    status_code: int | None = None,
+    detail: str | None = None,
+) -> None:
+    if telemetry_service is None:
+        return
+    await telemetry_service.record_event(
+        event_type=event_type,
+        site_id=site_id,
+        request=http_request,
+        client_ip=client_ip,
+        path=f"/ai-action/{widget_id}",
+        widget_id=widget_id,
+        engine_used=engine_used,
+        provider_used=provider_used,
+        model_used=model_used,
+        cached=cached,
+        latency_ms=latency_ms,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        prompt_text=prompt_text,
+        response_text=response_text,
+        status_code=status_code,
+        detail=detail,
+    )
 
 
 @router.post(
@@ -168,6 +309,9 @@ async def execute_visitor_ai_action(
     ] = None,
     web_context_service: Annotated[
         SafeWebContextService | None, Depends(get_web_context_service)
+    ] = None,
+    telemetry_service: Annotated[
+        TelemetryService | None, Depends(get_telemetry_service)
     ] = None,
 ) -> VisitorAIActionResponse:
     """Route visitor interaction strictly on Data Plane based on widget InferenceBinding."""
@@ -221,6 +365,21 @@ async def execute_visitor_ai_action(
         formatted_input_a = _format_decision_input(body.input_text, body.structured_inputs)
         det_decision = DataPlaneGuardrailService.screen_deterministic(formatted_input_a)
         if det_decision.blocked:
+            await _record_ai_telemetry(
+                telemetry_service,
+                event_type=TelemetryEventType.GUARDRAIL_BLOCKED,
+                site_id=site_id,
+                http_request=http_request,
+                client_ip=client_ip,
+                widget_id=body.widget_id,
+                engine_used=InferenceEngineType.DECISION_MODEL.value,
+                provider_used="guardrail_deterministic",
+                model_used="deterministic-pattern-guard-v1",
+                latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                prompt_text=formatted_input_a,
+                status_code=400,
+                detail=f"{det_decision.stage}:{det_decision.reason}",
+            )
             raise DomainError(
                 "Visitor input blocked by deterministic guardrail.",
                 status_code=400,
@@ -239,6 +398,21 @@ async def execute_visitor_ai_action(
             )
             det_decision_b = DataPlaneGuardrailService.screen_deterministic(formatted_input_b)
             if det_decision_b.blocked:
+                await _record_ai_telemetry(
+                    telemetry_service,
+                    event_type=TelemetryEventType.GUARDRAIL_BLOCKED,
+                    site_id=site_id,
+                    http_request=http_request,
+                    client_ip=client_ip,
+                    widget_id=body.widget_id,
+                    engine_used=InferenceEngineType.DECISION_MODEL.value,
+                    provider_used="guardrail_deterministic",
+                    model_used="deterministic-pattern-guard-v1",
+                    latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                    prompt_text=formatted_input_b,
+                    status_code=400,
+                    detail=f"{det_decision_b.stage}:{det_decision_b.reason}",
+                )
                 raise DomainError(
                     "Visitor comparison input blocked by deterministic guardrail.",
                     status_code=400,
@@ -336,12 +510,44 @@ async def execute_visitor_ai_action(
                     rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
                 )
             )
+        except RateLimitExceededError as exc:
+            await _record_ai_telemetry(
+                telemetry_service,
+                event_type=TelemetryEventType.RATE_LIMITED,
+                site_id=site_id,
+                http_request=http_request,
+                client_ip=client_ip,
+                widget_id=body.widget_id,
+                engine_used=InferenceEngineType.DECISION_MODEL.value,
+                provider_used=provider.value,
+                model_used=binding.model_name,
+                latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                prompt_text=formatted_input_a,
+                status_code=429,
+                detail=exc.error_code,
+            )
+            raise
         except ProviderExecutionError as exc:
             logger.warning(
                 "Data Plane decision provider failure on site='%s' widget='%s': %s",
                 site_id,
                 body.widget_id,
                 exc,
+            )
+            await _record_ai_telemetry(
+                telemetry_service,
+                event_type=TelemetryEventType.PROVIDER_ERROR,
+                site_id=site_id,
+                http_request=http_request,
+                client_ip=client_ip,
+                widget_id=body.widget_id,
+                engine_used=InferenceEngineType.DECISION_MODEL.value,
+                provider_used=provider.value,
+                model_used=binding.model_name,
+                latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                prompt_text=formatted_input_a,
+                status_code=503,
+                detail="provider_unavailable",
             )
             raise DomainError(
                 "The AI provider is temporarily unavailable. Please try again shortly.",
@@ -409,6 +615,33 @@ async def execute_visitor_ai_action(
             else:
                 comparison_winner = ComparisonWinner.B
 
+        await _record_ai_telemetry(
+            telemetry_service,
+            event_type=TelemetryEventType.AI_ACTION,
+            site_id=site_id,
+            http_request=http_request,
+            client_ip=client_ip,
+            widget_id=body.widget_id,
+            engine_used=InferenceEngineType.DECISION_MODEL.value,
+            provider_used=dec_resp.provider_used.value,
+            model_used=dec_resp.model_used,
+            cached=dec_resp.cached,
+            latency_ms=total_latency_ms,
+            input_tokens=total_input_tokens,
+            output_tokens=0,
+            prompt_text=(
+                f"{formatted_input_a}\n--- VS ---\n{formatted_input_b}"
+                if has_comparison
+                else formatted_input_a
+            ),
+            response_text=_summarize_decision_response(
+                dec_resp.answers,
+                dec_resp.global_score,
+                comparison_winner,
+            ),
+            status_code=200,
+        )
+
         return VisitorAIActionResponse(
             site_id=site_id,
             widget_id=body.widget_id,
@@ -436,6 +669,22 @@ async def execute_visitor_ai_action(
     # GENERATIVE_RAG / SCHEDULED_EXTRACTOR
     det_guardrail = DataPlaneGuardrailService.screen_deterministic(body.input_text)
     if det_guardrail.blocked:
+        await _record_ai_telemetry(
+            telemetry_service,
+            event_type=TelemetryEventType.GUARDRAIL_BLOCKED,
+            site_id=site_id,
+            http_request=http_request,
+            client_ip=client_ip,
+            widget_id=body.widget_id,
+            engine_used=binding.engine_type.value,
+            provider_used="guardrail_deterministic",
+            model_used="deterministic-pattern-guard-v1",
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            prompt_text=body.input_text,
+            response_text=DataPlaneGuardrailService.safe_refusal_message(body.locale),
+            status_code=200,
+            detail=f"{det_guardrail.stage}:{det_guardrail.reason}",
+        )
         return VisitorAIActionResponse(
             site_id=site_id,
             widget_id=body.widget_id,
@@ -465,6 +714,22 @@ async def execute_visitor_ai_action(
             failure_policy=binding.guardrail_failure_policy,
         )
         if sys1_guardrail.blocked:
+            await _record_ai_telemetry(
+                telemetry_service,
+                event_type=TelemetryEventType.GUARDRAIL_BLOCKED,
+                site_id=site_id,
+                http_request=http_request,
+                client_ip=client_ip,
+                widget_id=body.widget_id,
+                engine_used=binding.engine_type.value,
+                provider_used="guardrail_system1",
+                model_used=spec.guardrail_connection_name or "system1-guardrail",
+                latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                prompt_text=body.input_text,
+                response_text=DataPlaneGuardrailService.safe_refusal_message(body.locale),
+                status_code=200,
+                detail=f"{sys1_guardrail.stage}:{sys1_guardrail.reason}",
+            )
             return VisitorAIActionResponse(
                 site_id=site_id,
                 widget_id=body.widget_id,
@@ -605,6 +870,23 @@ async def execute_visitor_ai_action(
                     latex_source = repaired_clean
                     scrubbed_text = repaired_clean
                 gen_resp = repaired_resp
+    except RateLimitExceededError as exc:
+        await _record_ai_telemetry(
+            telemetry_service,
+            event_type=TelemetryEventType.RATE_LIMITED,
+            site_id=site_id,
+            http_request=http_request,
+            client_ip=client_ip,
+            widget_id=body.widget_id,
+            engine_used=binding.engine_type.value,
+            provider_used=gen_provider.value if gen_provider else binding.primary_provider,
+            model_used=binding.model_name,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            prompt_text=body.input_text,
+            status_code=429,
+            detail=exc.error_code,
+        )
+        raise
     except ProviderExecutionError as exc:
         logger.warning(
             "Data Plane generative provider failure on site='%s' widget='%s': %s",
@@ -612,12 +894,47 @@ async def execute_visitor_ai_action(
             body.widget_id,
             exc,
         )
+        await _record_ai_telemetry(
+            telemetry_service,
+            event_type=TelemetryEventType.PROVIDER_ERROR,
+            site_id=site_id,
+            http_request=http_request,
+            client_ip=client_ip,
+            widget_id=body.widget_id,
+            engine_used=binding.engine_type.value,
+            provider_used=gen_provider.value if gen_provider else binding.primary_provider,
+            model_used=binding.model_name,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+            prompt_text=body.input_text,
+            status_code=503,
+            detail="provider_unavailable",
+        )
         raise DomainError(
             "The AI provider is temporarily unavailable. Please try again shortly.",
             status_code=503,
             error_code="provider_unavailable",
             details={},
         ) from exc
+
+    await _record_ai_telemetry(
+        telemetry_service,
+        event_type=TelemetryEventType.AI_ACTION,
+        site_id=site_id,
+        http_request=http_request,
+        client_ip=client_ip,
+        widget_id=body.widget_id,
+        engine_used=binding.engine_type.value,
+        provider_used=gen_resp.provider_used.value,
+        model_used=gen_resp.model_used,
+        cached=gen_resp.cached,
+        latency_ms=gen_resp.latency_ms,
+        input_tokens=gen_resp.input_tokens,
+        output_tokens=gen_resp.output_tokens,
+        prompt_text=body.input_text,
+        response_text=scrubbed_text,
+        status_code=200,
+        detail=RagMode.LATEX_DOCUMENT.value if is_latex_mode else RagMode.MARKDOWN_ASSISTANT.value,
+    )
 
     return VisitorAIActionResponse(
         site_id=site_id,

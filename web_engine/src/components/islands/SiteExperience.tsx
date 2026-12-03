@@ -3,17 +3,19 @@ import type {
   ComponentSpec,
   LocaleCode,
   PageBlockSpec,
+  PublicLegalConfig,
   SiteSpec,
 } from "../../types/openapi.ts";
+import { sendVisitorEvent } from "../../lib/api-client.ts";
 import { pickLocalizedText, t } from "../../lib/i18n.ts";
 import {
-  buildGoogleFontsHref,
   designTokensToCssVars,
   getSelectableStyles,
   resolveStyleById,
 } from "../../lib/design-tokens.ts";
 import { CatalogIsland } from "./CatalogIsland.tsx";
 import { FilterableCardGrid } from "./FilterableCardGrid.tsx";
+import { LegalPrivacyModal } from "./LegalPrivacyModal.tsx";
 import { MediaGalleryIsland } from "./MediaGalleryIsland.tsx";
 import { RagSynthesisBox } from "./RagSynthesisBox.tsx";
 import { SandboxIframeBlock } from "./SandboxIframeBlock.tsx";
@@ -24,12 +26,14 @@ export interface SiteExperienceProps {
   spec: SiteSpec;
   initialCollections: Record<string, Record<string, unknown>[]>;
   initialLocale: LocaleCode;
+  legal?: PublicLegalConfig | null;
 }
 
 export function SiteExperience({
   spec,
   initialCollections,
   initialLocale,
+  legal,
 }: SiteExperienceProps) {
   const selectableStyles = useMemo(() => getSelectableStyles(spec), [spec]);
   const [activeStyleId, setActiveStyleId] = useState<string>(
@@ -39,6 +43,8 @@ export function SiteExperience({
   const [scrolledPastHero, setScrolledPastHero] = useState<boolean>(false);
   const [prefillEvaluatorText, setPrefillEvaluatorText] = useState<string>("");
   const [prefillRagPrompt, setPrefillRagPrompt] = useState<string>("");
+  const [legalModalOpen, setLegalModalOpen] = useState<boolean>(false);
+  const pageviewSentRef = useRef<boolean>(false);
 
   const activeTokens = useMemo(
     () =>
@@ -74,29 +80,14 @@ export function SiteExperience({
   }, [activeTokens.theme, cssVars, locale]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
-    const href = buildGoogleFontsHref(
-      activeTokens.font_heading,
-      activeTokens.font_body,
-    );
-    const existing = document.getElementById(
-      "awb-google-fonts",
-    ) as HTMLLinkElement | null;
-    if (!href) {
-      return;
-    }
-    if (existing) {
-      if (existing.getAttribute("href") !== href) {
-        existing.setAttribute("href", href);
-      }
-      return;
-    }
-    const link = document.createElement("link");
-    link.id = "awb-google-fonts";
-    link.rel = "stylesheet";
-    link.href = href;
-    document.head.appendChild(link);
-  }, [activeTokens.font_heading, activeTokens.font_body]);
+    if (typeof window === "undefined" || pageviewSentRef.current) return;
+    pageviewSentRef.current = true;
+    sendVisitorEvent(spec.site_id, {
+      event_type: "pageview",
+      path: window.location.pathname || "/",
+      locale,
+    });
+  }, [spec.site_id, locale]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -111,9 +102,26 @@ export function SiteExperience({
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onDelegatedClick = (event: MouseEvent) => {
-      const target = (event.target as HTMLElement | null)?.closest(
-        "[data-awb-copy]",
-      ) as HTMLElement | null;
+      const eventEl = event.target as HTMLElement | null;
+      const downloadAnchor = eventEl?.closest(
+        "a[download], a[href$='.pdf'], a[href*='.pdf?']",
+      ) as HTMLAnchorElement | null;
+      if (downloadAnchor) {
+        const href = downloadAnchor.getAttribute("href") ?? "";
+        const assetName =
+          downloadAnchor.getAttribute("download") ||
+          href.split("/").pop()?.split("?")[0] ||
+          "download";
+        sendVisitorEvent(spec.site_id, {
+          event_type: "download",
+          path: typeof window !== "undefined" ? window.location.pathname : "/",
+          asset_id: assetName.slice(0, 180),
+          asset_kind: "link_download",
+          locale,
+        });
+      }
+
+      const target = eventEl?.closest("[data-awb-copy]") as HTMLElement | null;
       if (!target) return;
       const value = target.getAttribute("data-awb-copy") ?? "";
       if (!value || typeof navigator === "undefined" || !navigator.clipboard) {
@@ -128,7 +136,7 @@ export function SiteExperience({
     };
     document.addEventListener("click", onDelegatedClick);
     return () => document.removeEventListener("click", onDelegatedClick);
-  }, []);
+  }, [spec.site_id, locale]);
 
   const activePage = spec.pages[0];
   const pageTitle = activePage
@@ -266,6 +274,7 @@ export function SiteExperience({
             binding={binding}
             sampleInput={sampleInput}
             prefillInput={prefillEvaluatorText}
+            onOpenLegal={() => setLegalModalOpen(true)}
           />
         </div>
       );
@@ -306,6 +315,7 @@ export function SiteExperience({
           component={comp}
           binding={binding}
           prefillPrompt={prefillRagPrompt}
+          onOpenLegal={() => setLegalModalOpen(true)}
         />
       </div>
     );
@@ -565,10 +575,27 @@ export function SiteExperience({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-500">
             <span>{spec.subdomain}</span>
-            <span>{t(spec, locale, "footer_powered")}</span>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setLegalModalOpen(true)}
+                className="text-zinc-400 underline underline-offset-4 transition hover:text-white"
+              >
+                {t(spec, locale, "footer_legal_link")}
+              </button>
+              <span>{t(spec, locale, "footer_powered")}</span>
+            </div>
           </div>
         </div>
       </footer>
+
+      <LegalPrivacyModal
+        open={legalModalOpen}
+        onClose={() => setLegalModalOpen(false)}
+        spec={spec}
+        locale={locale}
+        legal={legal}
+      />
 
       {showThemes && (
         <ThemeLocaleToolbar

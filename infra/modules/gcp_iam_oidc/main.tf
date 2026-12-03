@@ -134,3 +134,21 @@ resource "google_service_account_iam_member" "github_oidc_impersonation" {
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
 }
+
+# Read-only Service Account for Grafana Cloud Free Tier (Monitoring + Logging Viewer)
+resource "google_service_account" "grafana_reader" {
+  project      = var.project_id
+  account_id   = "${var.project_prefix}-grafana-ro-sa"
+  display_name = "Grafana Cloud Read-Only Observability SA"
+  description  = "Least-privilege read-only identity for Grafana Cloud Free Tier data sources (Monitoring + Logging)."
+}
+
+resource "google_project_iam_member" "grafana_reader_roles" {
+  for_each = toset([
+    "roles/monitoring.viewer",
+    "roles/logging.viewer",
+  ])
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.grafana_reader.email}"
+}

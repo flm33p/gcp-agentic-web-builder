@@ -111,6 +111,18 @@
             "title": "Enabled Themes",
             "type": "array"
           },
+          "gcp_logs_explorer_url": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Gcp Logs Explorer Url",
+            "type": "string"
+          },
+          "grafana_dashboard_url": {
+            "default": "",
+            "maxLength": 512,
+            "title": "Grafana Dashboard Url",
+            "type": "string"
+          },
           "harness_max_duration_seconds": {
             "default": 1200,
             "maximum": 3600.0,
@@ -159,6 +171,33 @@
             "title": "Jev Api Url",
             "type": "string"
           },
+          "legal_contact_email": {
+            "default": "",
+            "maxLength": 254,
+            "title": "Legal Contact Email",
+            "type": "string"
+          },
+          "legal_owner_name": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Legal Owner Name",
+            "type": "string"
+          },
+          "notify_telegram_on_ai_action": {
+            "default": false,
+            "title": "Notify Telegram On Ai Action",
+            "type": "boolean"
+          },
+          "notify_telegram_on_download": {
+            "default": true,
+            "title": "Notify Telegram On Download",
+            "type": "boolean"
+          },
+          "notify_telegram_on_guardrail": {
+            "default": true,
+            "title": "Notify Telegram On Guardrail",
+            "type": "boolean"
+          },
           "ollama_base_url": {
             "default": "",
             "maxLength": 512,
@@ -177,6 +216,13 @@
             "minimum": 5.0,
             "title": "Request Timeout Seconds",
             "type": "number"
+          },
+          "telegram_alert_cooldown_seconds": {
+            "default": 120,
+            "maximum": 3600.0,
+            "minimum": 10.0,
+            "title": "Telegram Alert Cooldown Seconds",
+            "type": "integer"
           },
           "use_vertex_ai": {
             "default": false,
@@ -6022,6 +6068,38 @@
         "title": "PubSubPushMessage",
         "type": "object"
       },
+      "PublicLegalConfig": {
+        "additionalProperties": false,
+        "description": "Global legal owner & privacy transparency metadata served to public websites.",
+        "properties": {
+          "ai_logging_enabled": {
+            "default": true,
+            "title": "Ai Logging Enabled",
+            "type": "boolean"
+          },
+          "contact_email": {
+            "default": "",
+            "maxLength": 254,
+            "title": "Contact Email",
+            "type": "string"
+          },
+          "owner_name": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Owner Name",
+            "type": "string"
+          },
+          "retention_days": {
+            "default": 30,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "title": "PublicLegalConfig",
+        "type": "object"
+      },
       "QuotaPlaneSnapshot": {
         "additionalProperties": false,
         "description": "Isolated usage counters per execution plane.",
@@ -6272,6 +6350,9 @@
             "default": false,
             "title": "Is Root Portfolio",
             "type": "boolean"
+          },
+          "legal": {
+            "$ref": "#/components/schemas/PublicLegalConfig"
           },
           "maintenance_mode": {
             "default": false,
@@ -7905,6 +7986,390 @@
         "title": "SyncSourcesSectionConfig",
         "type": "object"
       },
+      "TelemetryEventItem": {
+        "additionalProperties": false,
+        "description": "Structured telemetry event stored with 30-day TTL and anonymized visitor hash.",
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "asset_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Kind"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "country": {
+            "default": "",
+            "title": "Country",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "device_type": {
+            "default": "unknown",
+            "title": "Device Type",
+            "type": "string"
+          },
+          "engine_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Used"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "event_type": {
+            "$ref": "#/components/schemas/TelemetryEventType"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Used"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "path": {
+            "default": "",
+            "title": "Path",
+            "type": "string"
+          },
+          "prompt_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Text"
+          },
+          "provider_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Used"
+          },
+          "response_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Text"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "visitor_hash": {
+            "title": "Visitor Hash",
+            "type": "string"
+          },
+          "widget_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widget Id"
+          }
+        },
+        "required": [
+          "event_id",
+          "event_type",
+          "site_id",
+          "timestamp",
+          "visitor_hash"
+        ],
+        "title": "TelemetryEventItem",
+        "type": "object"
+      },
+      "TelemetryEventType": {
+        "description": "Unified event types tracked across Cloud Logging and Monitor.",
+        "enum": [
+          "pageview",
+          "download",
+          "ai_action",
+          "guardrail_blocked",
+          "rate_limited",
+          "provider_error"
+        ],
+        "title": "TelemetryEventType",
+        "type": "string"
+      },
+      "TelemetryEventsResponse": {
+        "additionalProperties": false,
+        "description": "Filtered list of recent telemetry events (AI prompts/responses, downloads, security).",
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryEventItem"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "title": "TelemetryEventsResponse",
+        "type": "object"
+      },
+      "TelemetrySiteCounters": {
+        "additionalProperties": false,
+        "description": "Aggregated telemetry counters per site.",
+        "properties": {
+          "ai_actions": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Ai Actions",
+            "type": "integer"
+          },
+          "cache_hits": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Cache Hits",
+            "type": "integer"
+          },
+          "downloads": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Downloads",
+            "type": "integer"
+          },
+          "guardrail_blocks": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Guardrail Blocks",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "pageviews": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pageviews",
+            "type": "integer"
+          },
+          "provider_errors": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Provider Errors",
+            "type": "integer"
+          },
+          "rate_limited": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Rate Limited",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id"
+        ],
+        "title": "TelemetrySiteCounters",
+        "type": "object"
+      },
+      "TelemetrySummaryResponse": {
+        "additionalProperties": false,
+        "description": "Persistent operational KPIs across sites for the Admin Monitor tab.",
+        "properties": {
+          "by_site": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetrySiteCounters"
+            },
+            "title": "By Site",
+            "type": "array"
+          },
+          "cache_hit_ratio": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Cache Hit Ratio",
+            "type": "number"
+          },
+          "gcp_logs_explorer_url": {
+            "default": "",
+            "title": "Gcp Logs Explorer Url",
+            "type": "string"
+          },
+          "grafana_dashboard_url": {
+            "default": "",
+            "title": "Grafana Dashboard Url",
+            "type": "string"
+          },
+          "total_ai_actions": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Ai Actions",
+            "type": "integer"
+          },
+          "total_downloads": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Downloads",
+            "type": "integer"
+          },
+          "total_guardrail_blocks": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Guardrail Blocks",
+            "type": "integer"
+          },
+          "total_input_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Input Tokens",
+            "type": "integer"
+          },
+          "total_output_tokens": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Output Tokens",
+            "type": "integer"
+          },
+          "total_pageviews": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Pageviews",
+            "type": "integer"
+          },
+          "total_provider_errors": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Provider Errors",
+            "type": "integer"
+          },
+          "total_rate_limited": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Rate Limited",
+            "type": "integer"
+          },
+          "unique_visitors_estimate": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unique Visitors Estimate",
+            "type": "integer"
+          },
+          "window_days": {
+            "default": 7,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "title": "TelemetrySummaryResponse",
+        "type": "object"
+      },
       "UpdateSiteContentRequest": {
         "additionalProperties": false,
         "description": "Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks.",
@@ -8660,6 +9125,103 @@
         ],
         "title": "VisitorAIActionResponse",
         "type": "object"
+      },
+      "VisitorEventRequest": {
+        "additionalProperties": false,
+        "description": "Lightweight cookieless beacon event sent by public websites (pageview or download).",
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "asset_kind": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Kind"
+          },
+          "event_type": {
+            "$ref": "#/components/schemas/VisitorEventType"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "maxLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          },
+          "path": {
+            "default": "/",
+            "maxLength": 300,
+            "title": "Path",
+            "type": "string"
+          },
+          "widget_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widget Id"
+          }
+        },
+        "required": [
+          "event_type"
+        ],
+        "title": "VisitorEventRequest",
+        "type": "object"
+      },
+      "VisitorEventResponse": {
+        "additionalProperties": false,
+        "description": "Confirmation payload after accepting a cookieless visitor event.",
+        "properties": {
+          "accepted": {
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "title": "VisitorEventResponse",
+        "type": "object"
+      },
+      "VisitorEventType": {
+        "description": "Client-side visitor beacon event types accepted by /sites/{id}/events.",
+        "enum": [
+          "pageview",
+          "download"
+        ],
+        "title": "VisitorEventType",
+        "type": "string"
       },
       "WebContextSubmodulesConfig": {
         "additionalProperties": false,
@@ -11558,6 +12120,158 @@
         ]
       }
     },
+    "/api/v1/admin/telemetry/events": {
+      "get": {
+        "description": "Return recent 30-day TTL telemetry events for Admin Monitor inspection.",
+        "operationId": "list_telemetry_events_api_v1_admin_telemetry_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TelemetryEventType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryEventsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Recent Anonymized Telemetry Events (Prompts, Responses, Downloads, Security)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/telemetry/summary": {
+      "get": {
+        "description": "Return persistent KPI counters (pageviews, downloads, AI usage, tokens, security).",
+        "operationId": "get_telemetry_summary_api_v1_admin_telemetry_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetrySummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Persistent Cookieless Telemetry KPIs Across Sites",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/gateways/decision": {
       "post": {
         "description": "Run closed-world noul/choice/score evaluation via gemini-decision-1, Clef, Jev, or fallback.",
@@ -11923,6 +12637,59 @@
           }
         },
         "summary": "Query Firestore Collection (0 Tokens)",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
+    "/api/v1/sites/{site_id}/events": {
+      "post": {
+        "description": "Record a cookieless pageview or client-side download event with daily anonymized IP hash.",
+        "operationId": "record_public_visitor_event_api_v1_sites__site_id__events_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitorEventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisitorEventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Cookieless Public Visitor Telemetry Event (Pageview / Download)",
         "tags": [
           "Data Plane (Public Web Engine)"
         ]

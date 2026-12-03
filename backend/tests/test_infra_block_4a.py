@@ -127,6 +127,8 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert 'delete_protection_state           = "DELETE_PROTECTION_ENABLED"' in firestore_tf
     assert 'resource "google_firestore_field" "ttl_expire_at"' in firestore_tf
     assert 'field      = "expire_at"' in firestore_tf
+    assert '"_telemetry_events"' in firestore_tf
+    assert '"_telemetry_daily"' in firestore_tf
 
     ops_tf = (INFRA_DIR / "modules" / "gcp_ops" / "main.tf").read_text(encoding="utf-8")
     assert 'resource "google_cloud_scheduler_job" "sync_dispatcher"' in ops_tf
@@ -136,6 +138,17 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert 'type         = "pubsub"' in ops_tf
     assert "gcp-sa-monitoring-notification" in ops_tf
     assert "webhook_tokenauth" not in ops_tf
+    for metric_res in (
+        "ai_actions_count",
+        "downloads_count",
+        "guardrail_blocks_count",
+        "rate_limit_429_count",
+        "ai_action_latency_ms",
+    ):
+        assert f'resource "google_logging_metric" "{metric_res}"' in ops_tf
+    assert 'resource "google_monitoring_alert_policy" "backend_429_alert"' in ops_tf
+    assert 'resource "google_monitoring_alert_policy" "ai_latency_alert"' in ops_tf
+    assert 'resource "google_monitoring_dashboard" "awb_observability"' in ops_tf
 
     storage_tf = (INFRA_DIR / "modules" / "gcp_storage" / "main.tf").read_text(encoding="utf-8")
     assert "uniform_bucket_level_access = true" in storage_tf
@@ -155,6 +168,17 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "roles/run.admin" not in iam_tf
     assert "refs/heads/main" in iam_tf
     assert "refs/heads/develop" not in iam_tf
+    assert 'resource "google_service_account" "grafana_reader"' in iam_tf
+    assert "roles/monitoring.viewer" in iam_tf
+    assert "roles/logging.viewer" in iam_tf
+
+    import json
+
+    grafana_json = json.loads(
+        (INFRA_DIR / "observability" / "grafana_dashboard.json").read_text(encoding="utf-8")
+    )
+    assert len(grafana_json["panels"]) >= 5
+    assert (REPO_ROOT / "docs" / "OBSERVABILITY_GRAFANA_GUIDE.md").is_file()
 
     cf_tf = (INFRA_DIR / "modules" / "cloudflare_edge" / "main.tf").read_text(encoding="utf-8")
     assert "cloudflare_pages_project" not in cf_tf

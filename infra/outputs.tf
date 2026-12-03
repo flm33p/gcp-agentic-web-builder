@@ -48,6 +48,16 @@ output "budget_alerts_pubsub_topic" {
   value       = module.gcp_ops.alerts_topic_id
 }
 
+output "grafana_reader_service_account_email" {
+  description = "Least-privilege read-only Service Account for Grafana Cloud Free Tier data sources."
+  value       = module.gcp_iam_oidc.grafana_reader_sa_email
+}
+
+output "monitoring_dashboard_id" {
+  description = "Cloud Monitoring native observability dashboard resource ID."
+  value       = module.gcp_ops.monitoring_dashboard_id
+}
+
 output "cloudflare_edge_urls" {
   description = "Custom domain URLs and hybrid Worker Load Balancer details when enable_cloudflare = true."
   value       = var.enable_cloudflare ? module.cloudflare_edge[0].edge_urls : null

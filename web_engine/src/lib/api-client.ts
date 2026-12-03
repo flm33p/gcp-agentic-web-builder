@@ -6,6 +6,7 @@ import type {
   SiteSpec,
   VisitorAIActionRequest,
   VisitorAIActionResponse,
+  VisitorEventRequest,
 } from "../types/openapi.ts";
 
 export function isProductionRuntime(
@@ -1152,5 +1153,30 @@ export class DataPlaneClient {
     }
     const errMsg = await extractErrorMessage(resp);
     throw new Error(errMsg);
+  }
+}
+
+export function sendVisitorEvent(
+  siteId: string,
+  payload: VisitorEventRequest,
+): void {
+  if (typeof window === "undefined" || !siteId.trim()) return;
+  const endpoint = `/api/sites/${encodeURIComponent(siteId)}/events`;
+  const body = JSON.stringify(payload);
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      const blob = new Blob([body], { type: "application/json" });
+      if (navigator.sendBeacon(endpoint, blob)) {
+        return;
+      }
+    }
+    void globalThis.fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: true,
+    });
+  } catch {
+    // Non-blocking telemetry beacon
   }
 }

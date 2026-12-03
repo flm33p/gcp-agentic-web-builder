@@ -183,13 +183,13 @@ class PlanAndBuildUseCase {
       id: 'ai-flagship-studio',
       label: '5. AI Systems & Product Studio (Full-Power)',
       subtitle:
-          'Todas las capacidades al máximo: estética editorial tipo Mobbin MCP, Catálogo, Evaluador A/B + Web, 2 RAGs (Chat + PDF LaTeX), SyncSources y Sandbox.',
+          'Todas las capacidades al máximo: estética editorial tipo modern editorial, Catálogo, Evaluador A/B + Web, 2 RAGs (Chat + PDF LaTeX), SyncSources y Sandbox.',
       request: PlanSiteRequest(
         siteId: 'ai-flagship-studio',
         subdomain: 'studio-showcase',
         siteTitle: 'AI Systems & Product Studio',
         goalPrompt:
-            'Web flagship bilingüe de estética editorial ultra-limpia inspirada en Mobbin MCP: navbar sticky, Hero tipográfico con botones pill y vitrina .awb-showcase-stage, Bento asimétrico 1+2 (.awb-bento-1-2) con diagrama SVG de arquitectura, bloque sandbox_iframe interactivo (frameless: true, height_px: 340) simulando coste \$0/mes y latencia System 1 vs System 2, cuadrícula de prompts copiables (.awb-prompt-grid con data-awb-copy), acordeón FAQ (<details>) y footer oscuro. Integra las 5 secciones especiales (Catálogo de Blueprints, Evaluador A/B con enlaces web, Copiloto RAG con búsqueda, Generador RFC LaTeX→PDF WASM y Radar SyncSources).',
+            'Web flagship bilingüe de estética editorial ultra-limpia inspirada en modern editorial: navbar sticky, Hero tipográfico con botones pill y vitrina .awb-showcase-stage, Bento asimétrico 1+2 (.awb-bento-1-2) con diagrama SVG de arquitectura, bloque sandbox_iframe interactivo (frameless: true, height_px: 340) simulando coste \$0/mes y latencia System 1 vs System 2, cuadrícula de prompts copiables (.awb-prompt-grid con data-awb-copy), acordeón FAQ (<details>) y footer oscuro. Integra las 5 secciones especiales (Catálogo de Blueprints, Evaluador A/B con enlaces web, Copiloto RAG con búsqueda, Generador RFC LaTeX→PDF WASM y Radar SyncSources).',
         preferredTheme: StyleTheme.showcase,
         styleId: 'showcase',
         showThemeSelector: true,

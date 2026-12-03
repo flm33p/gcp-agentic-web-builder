@@ -70,6 +70,21 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
   final TextEditingController _fontBodyController =
       TextEditingController(text: 'Inter');
 
+  static const List<String> _selfHostedFontOptions = <String>[
+    'Inter',
+    'Plus Jakarta Sans',
+    'Space Grotesk',
+    'JetBrains Mono',
+    'Manrope',
+    'Source Sans 3',
+    'DM Sans',
+    'Outfit',
+    'Fira Code',
+    'Playfair Display',
+    'Lora',
+    'IBM Plex Sans',
+  ];
+
   bool _generating = false;
   bool _parsingDesignMd = false;
   bool _saving = false;
@@ -630,6 +645,29 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Fuentes autoalojadas (0 peticiones externas a Google Fonts):',
+                  style: TextStyle(fontSize: 11, color: AdminColors.textMuted),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _selfHostedFontOptions.map((String fontName) {
+                    return ActionChip(
+                      label: Text(fontName, style: const TextStyle(fontSize: 11)),
+                      onPressed: () {
+                        setState(() {
+                          _fontHeadingController.text = fontName;
+                          if (_fontBodyController.text.trim().isEmpty) {
+                            _fontBodyController.text = 'Inter';
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
                 ),
                 const SizedBox(height: 10),
                 AdminAccentFrame(
