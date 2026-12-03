@@ -1240,4 +1240,111 @@ Deno.test("sanitizePublicAIActionResponse strips internal provider/model/token t
   assert.equal(errBody.error, "rate_limited");
 });
 
+Deno.test("Cloudflare hybrid_lb caches public GET responses via caches.default and bypasses studio/builder/POST/503", async () => {
+  const workerUrl = new URL(
+    "../../infra/modules/cloudflare_edge/worker/hybrid_lb.js",
+    import.meta.url,
+  ).href;
+  const workerMod = (await import(workerUrl)) as {
+    default: {
+      fetch: (
+        request: Request,
+        env: Record<string, string>,
+        ctx?: { waitUntil: (p: Promise<unknown>) => void },
+      ) => Promise<Response>;
+    };
+  };
+
+  const cacheStore = new Map<string, Response>();
+  const originalCaches = (globalThis as { caches?: unknown }).caches;
+  const originalFetch = globalThis.fetch;
+  let originCalls = 0;
+
+  (globalThis as { caches?: unknown }).caches = {
+    default: {
+      match: async (req: Request) => {
+        const hit = cacheStore.get(req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      put: async (req: Request, resp: Response) => {
+        cacheStore.set(req.url, resp.clone());
+      },
+    },
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    originCalls += 1;
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/maintenance")) {
+      return new Response("Maintenance", {
+        status: 503,
+        headers: {
+          "Content-Type": "text/html",
+          "Cache-Control": "no-store",
+          "X-AWB-Maintenance": "true",
+        },
+      });
+    }
+    return new Response(`<html>origin-${originCalls}</html>`, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html",
+        "Cache-Control": "public, max-age=60, s-maxage=300",
+      },
+    });
+  }) as typeof fetch;
+
+  const env: Record<string, string> = {
+    PUBLIC_BASE_DOMAIN: "flm33p.com",
+    GCP_ORIGIN: "https://awb-web-engine.run.app",
+    ADMIN_PANEL_ORIGIN: "https://awb-admin-panel.run.app",
+    DEMO_PANEL_ORIGIN: "https://awb-demo-admin-panel.run.app",
+  };
+
+  try {
+    const r1 = await workerMod.default.fetch(
+      new Request("https://flm33p.com/", { headers: { "Accept-Language": "es-ES,es;q=0.9" } }),
+      env,
+    );
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get("X-AWB-Edge-Cache"), "MISS");
+    assert.equal(originCalls, 1);
+
+    // Same normalized locale hits cache without calling origin
+    const r2 = await workerMod.default.fetch(
+      new Request("https://flm33p.com/", { headers: { "Accept-Language": "es-MX,es;q=0.8" } }),
+      env,
+    );
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get("X-AWB-Edge-Cache"), "HIT");
+    assert.equal(originCalls, 1);
+
+    // Different locale ('en') misses and caches separately
+    const r3 = await workerMod.default.fetch(
+      new Request("https://flm33p.com/", { headers: { "Accept-Language": "en-US,en;q=0.9" } }),
+      env,
+    );
+    assert.equal(r3.headers.get("X-AWB-Edge-Cache"), "MISS");
+    assert.equal(originCalls, 2);
+
+    // Admin studio., Demo builder., POST ai-action, and 503 maintenance always BYPASS cache
+    const rStudio = await workerMod.default.fetch(new Request("https://studio.flm33p.com/"), env);
+    assert.equal(rStudio.headers.get("X-AWB-Edge-Cache"), "BYPASS");
+
+    const rPost = await workerMod.default.fetch(
+      new Request("https://flm33p.com/api/sites/s1/ai-action", { method: "POST" }),
+      env,
+    );
+    assert.equal(rPost.headers.get("X-AWB-Edge-Cache"), "BYPASS");
+
+    const rMaint = await workerMod.default.fetch(new Request("https://flm33p.com/maintenance"), env);
+    assert.equal(rMaint.status, 503);
+    assert.equal(rMaint.headers.get("X-AWB-Edge-Cache"), "BYPASS");
+  } finally {
+    globalThis.fetch = originalFetch;
+    (globalThis as { caches?: unknown }).caches = originalCaches;
+  }
+});
+
+
 

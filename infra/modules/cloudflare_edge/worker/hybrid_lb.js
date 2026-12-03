@@ -4,6 +4,7 @@
  * - `studio.<domain>`: proxies to Private Admin Panel Cloud Run with proper Host header.
  * - `builder.<domain>`: proxies to Isolated Demo Panel Cloud Run with proper Host header.
  * - `*.<domain>`: dynamic wildcard proxy to `GCP_ORIGIN` forwarding `X-Forwarded-Host`.
+ * - Public GET/HEAD responses with `Cache-Control: public` are cached at Cloudflare Edge (`caches.default`).
  */
 const DIRECT_PROXY_TIMEOUT_MS = 20000;
 const AI_ACTION_PROXY_TIMEOUT_MS = 90000;
@@ -18,8 +19,68 @@ export function resolveProxyTimeoutMs(pathname) {
   return DIRECT_PROXY_TIMEOUT_MS;
 }
 
+const parseNormalizedLocale = (acceptLanguageHeader) => {
+  const raw = (acceptLanguageHeader || "").toLowerCase();
+  if (raw.includes("en") && !raw.startsWith("es")) {
+    return "en";
+  }
+  return "es";
+};
+
+const isPublicCacheableRequest = (request, incomingUrl, isRootHost, subLabel) => {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return false;
+  }
+  if (!isRootHost && (subLabel === "studio" || subLabel === "builder")) {
+    return false;
+  }
+  const path = incomingUrl.pathname;
+  if (
+    path.includes("/ai-action") ||
+    path.endsWith("/events") ||
+    path === "/healthz"
+  ) {
+    return false;
+  }
+  if (request.headers.has("authorization") || request.headers.has("cookie")) {
+    return false;
+  }
+  return true;
+};
+
+const buildEdgeCacheKey = (incomingUrl, request) => {
+  const cacheUrl = new URL(incomingUrl.toString());
+  if (!cacheUrl.pathname.includes("/media/")) {
+    cacheUrl.searchParams.set(
+      "__awb_lang",
+      parseNormalizedLocale(request.headers.get("accept-language")),
+    );
+  }
+  return new Request(cacheUrl.toString(), { method: "GET" });
+};
+
+const isCacheableOriginResponse = (resp) => {
+  if (resp.status !== 200 && resp.status !== 302) {
+    return false;
+  }
+  if (resp.headers.has("set-cookie")) {
+    return false;
+  }
+  if ((resp.headers.get("x-awb-maintenance") || "").toLowerCase() === "true") {
+    return false;
+  }
+  const cc = (resp.headers.get("cache-control") || "").toLowerCase();
+  if (!cc.includes("public")) {
+    return false;
+  }
+  if (cc.includes("no-store") || cc.includes("private") || cc.includes("no-cache")) {
+    return false;
+  }
+  return true;
+};
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const incomingUrl = new URL(request.url);
     const hostname = incomingUrl.hostname.toLowerCase();
     const parts = hostname.split(".").filter(Boolean);
@@ -77,11 +138,12 @@ export default {
       }
     };
 
-    const decorateResponse = (resp, servedBy, strategy) => {
+    const decorateResponse = (resp, servedBy, strategy, cacheStatus = "BYPASS") => {
       const headers = new Headers(resp.headers);
       headers.set("X-Served-By", servedBy);
       headers.set("X-LB-Strategy", strategy);
       headers.set("X-Failover-Triggered", "false");
+      headers.set("X-AWB-Edge-Cache", cacheStatus);
       return new Response(resp.body, {
         status: resp.status,
         statusText: resp.statusText,
@@ -111,22 +173,71 @@ export default {
           "X-Served-By": servedBy,
           "X-LB-Strategy": strategy,
           "X-Failover-Triggered": "false",
+          "X-AWB-Edge-Cache": "BYPASS",
         },
       });
     };
 
-    const proxyDirect = async (baseOrigin, servedBy, strategy) => {
+    const proxyDirect = async (baseOrigin, servedBy, strategy, cacheAllowed = false) => {
+      const edgeCache =
+        cacheAllowed && typeof caches !== "undefined" && caches && caches.default
+          ? caches.default
+          : null;
+      const cacheKey = edgeCache ? buildEdgeCacheKey(incomingUrl, request) : null;
+
+      if (edgeCache && cacheKey) {
+        try {
+          const cachedResp = await edgeCache.match(cacheKey);
+          if (cachedResp) {
+            const hitHeaders = new Headers(cachedResp.headers);
+            hitHeaders.set("X-Served-By", servedBy);
+            hitHeaders.set("X-LB-Strategy", strategy);
+            hitHeaders.set("X-Failover-Triggered", "false");
+            hitHeaders.set("X-AWB-Edge-Cache", "HIT");
+            return new Response(request.method === "HEAD" ? null : cachedResp.body, {
+              status: cachedResp.status,
+              statusText: cachedResp.statusText,
+              headers: hitHeaders,
+            });
+          }
+        } catch (cacheErr) {
+          console.warn("Edge cache lookup failed", cacheErr);
+        }
+      }
+
       try {
         const resp = await forwardToOrigin(
           baseOrigin,
           servedBy,
           resolveProxyTimeoutMs(incomingUrl.pathname),
         );
-        return decorateResponse(resp, servedBy, strategy);
+        if (edgeCache && cacheKey && isCacheableOriginResponse(resp)) {
+          const missResp = decorateResponse(resp, servedBy, strategy, "MISS");
+          if (request.method === "GET") {
+            const toStore = missResp.clone();
+            const putPromise = edgeCache.put(cacheKey, toStore).catch((err) => {
+              console.warn("Edge cache store failed", err);
+            });
+            if (ctx && typeof ctx.waitUntil === "function") {
+              ctx.waitUntil(putPromise);
+            } else {
+              await putPromise;
+            }
+          }
+          return missResp;
+        }
+        return decorateResponse(resp, servedBy, strategy, "BYPASS");
       } catch (err) {
         return buildErrorResponse(err, servedBy, strategy);
       }
     };
+
+    const cacheAllowed = isPublicCacheableRequest(
+      request,
+      incomingUrl,
+      isRootHost,
+      subLabel,
+    );
 
     if (!isRootHost) {
       if (subLabel === "studio") {
@@ -134,6 +245,7 @@ export default {
           env.ADMIN_PANEL_ORIGIN,
           "gcp-cloud-run-admin",
           "direct-edge-proxy",
+          false,
         );
       }
 
@@ -142,6 +254,7 @@ export default {
           env.DEMO_PANEL_ORIGIN,
           "gcp-cloud-run-demo-isolated",
           "direct-edge-proxy",
+          false,
         );
       }
 
@@ -149,6 +262,7 @@ export default {
         env.GCP_ORIGIN,
         "gcp-cloud-run",
         "wildcard-subdomain",
+        cacheAllowed,
       );
     }
 
@@ -156,6 +270,7 @@ export default {
       env.GCP_ORIGIN,
       "gcp-cloud-run",
       "direct-root-origin",
+      cacheAllowed,
     );
   },
 };

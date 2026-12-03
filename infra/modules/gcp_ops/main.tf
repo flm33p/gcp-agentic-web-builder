@@ -140,13 +140,20 @@ resource "google_billing_budget" "free_tier_guardrail" {
   }
 
   threshold_rules {
-    threshold_percent = 0.2
+    threshold_percent = 0.1
+    spend_basis       = "CURRENT_SPEND"
   }
   threshold_rules {
     threshold_percent = 0.5
+    spend_basis       = "CURRENT_SPEND"
   }
   threshold_rules {
     threshold_percent = 1.0
+    spend_basis       = "CURRENT_SPEND"
+  }
+  threshold_rules {
+    threshold_percent = 1.0
+    spend_basis       = "FORECASTED_SPEND"
   }
 
   all_updates_rule {

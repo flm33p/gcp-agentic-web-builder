@@ -27,12 +27,40 @@ resource "google_storage_bucket" "media" {
 
   lifecycle_rule {
     condition {
-      days_since_noncurrent_time = 14
-      num_newer_versions         = 2
+      age            = 30
+      matches_prefix = ["firestore-backups/"]
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 7
       with_state                 = "ARCHIVED"
     }
     action {
       type = "Delete"
+    }
+  }
+
+  lifecycle_rule {
+    condition {
+      num_newer_versions = 1
+      with_state         = "ARCHIVED"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  lifecycle_rule {
+    condition {
+      age = 1
+    }
+    action {
+      type = "AbortIncompleteMultipartUpload"
     }
   }
 

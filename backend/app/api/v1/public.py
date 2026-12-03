@@ -150,22 +150,28 @@ async def resolve_site_media_asset(
     http_request: Request,
     site_service: Annotated[SiteService, Depends(get_site_service)],
     telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
+    download: Annotated[bool, Query()] = False,
 ) -> RedirectResponse:
     """Resolve private GCS media assets via renewable Signed GET V4 URLs with CDN caching."""
     signed_get_url = await site_service.resolve_media_signed_get_url(site_id, asset_id)
-    await telemetry_service.record_event(
-        event_type=TelemetryEventType.DOWNLOAD,
-        site_id=site_id,
-        request=http_request,
-        path=f"/media/{asset_id}",
-        asset_id=asset_id,
-        asset_kind="media_asset",
-    )
+    signed_path = signed_get_url.split("?", 1)[0].lower()
+    is_explicit_download = download or asset_id.lower().endswith(".pdf") or signed_path.endswith(".pdf")
+    if is_explicit_download:
+        await telemetry_service.record_event(
+            event_type=TelemetryEventType.DOWNLOAD,
+            site_id=site_id,
+            request=http_request,
+            path=f"/media/{asset_id}",
+            asset_id=asset_id,
+            asset_kind="media_asset",
+        )
+    else:
+        logger.info("media.redirect site=%s asset=%s", site_id, asset_id)
     return RedirectResponse(
         url=signed_get_url,
         status_code=302,
         headers={
-            "Cache-Control": "public, max-age=300, s-maxage=600, stale-while-revalidate=60",
+            "Cache-Control": "public, max-age=300, s-maxage=900, stale-while-revalidate=60",
             "X-AWB-Media-Asset-Id": asset_id,
         },
     )
@@ -869,7 +875,13 @@ async def execute_visitor_ai_action(
                 if validate_latex_document(repaired_clean).passed:
                     latex_source = repaired_clean
                     scrubbed_text = repaired_clean
-                gen_resp = repaired_resp
+                gen_resp = repaired_resp.model_copy(
+                    update={
+                        "input_tokens": gen_resp.input_tokens + repaired_resp.input_tokens,
+                        "output_tokens": gen_resp.output_tokens + repaired_resp.output_tokens,
+                        "latency_ms": round(gen_resp.latency_ms + repaired_resp.latency_ms, 3),
+                    }
+                )
     except RateLimitExceededError as exc:
         await _record_ai_telemetry(
             telemetry_service,

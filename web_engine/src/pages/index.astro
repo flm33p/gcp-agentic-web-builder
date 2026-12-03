@@ -71,15 +71,20 @@ const initialCollections: Record<string, Record<string, unknown>[]> = {};
 if (resolvedSpec) {
   Astro.response.headers.set(
     "Cache-Control",
-    "public, max-age=30, s-maxage=60, stale-while-revalidate=30",
+    "public, max-age=60, s-maxage=300, stale-while-revalidate=120",
   );
-  for (const col of resolvedSpec.collections) {
-    const res = await client.fetchSiteCollection(
-      resolvedSpec.site_id,
-      col.collection_name,
-      { limit: 50 },
-    );
-    initialCollections[col.collection_name] = res.items;
+  Astro.response.headers.set("Vary", "Accept-Language");
+  const colResults = await Promise.all(
+    resolvedSpec.collections.map((col) =>
+      client
+        .fetchSiteCollection(resolvedSpec.site_id, col.collection_name, {
+          limit: 50,
+        })
+        .then((res) => [col.collection_name, res.items] as const),
+    ),
+  );
+  for (const [colName, items] of colResults) {
+    initialCollections[colName] = items;
   }
 } else {
   Astro.response.status = 503;

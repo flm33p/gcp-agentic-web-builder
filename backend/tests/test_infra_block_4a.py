@@ -155,8 +155,18 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert 'public_access_prevention    = "enforced"' in storage_tf
     assert "lifecycle_rule" in storage_tf
     assert '"drafts/"' in storage_tf
+    assert '"firestore-backups/"' in storage_tf
+    assert "AbortIncompleteMultipartUpload" in storage_tf
     assert "roles/storage.objectUser" in storage_tf
     assert "roles/storage.objectAdmin" not in storage_tf
+
+    secrets_reg_tf = (INFRA_DIR / "modules" / "gcp_secrets_registry" / "main.tf").read_text(encoding="utf-8")
+    assert 'tag_state  = "ANY"' in secrets_reg_tf
+    assert "keep_count = 2" in secrets_reg_tf
+
+    root_vars_tf = (INFRA_DIR / "variables.tf").read_text(encoding="utf-8")
+    assert 'default     = "0 */6 * * *"' in root_vars_tf
+    assert "FORECASTED_SPEND" in ops_tf
 
     iam_tf = (INFRA_DIR / "modules" / "gcp_iam_oidc" / "main.tf").read_text(encoding="utf-8")
     assert 'resource "google_service_account" "mcp_client"' in iam_tf
@@ -225,6 +235,8 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert heredoc_body == worker_js
     assert "X-Served-By" in worker_js
     assert "X-Failover-Triggered" in worker_js
+    assert "X-AWB-Edge-Cache" in worker_js
+    assert "caches.default" in worker_js
     assert "GCP_ORIGIN" in worker_js
     assert "ORIGIN_VERIFY_SECRET" in worker_js
     assert "X-AWB-Origin-Verify" in worker_js

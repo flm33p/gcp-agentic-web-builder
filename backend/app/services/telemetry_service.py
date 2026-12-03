@@ -36,7 +36,7 @@ logger = logging.getLogger("awb.telemetry")
 
 _TELEMETRY_EVENTS_COLLECTION = "_telemetry_events"
 _TELEMETRY_DAILY_COLLECTION = "_telemetry_daily"
-_MAX_TEXT_CHARS = 4000
+_MAX_TEXT_CHARS = 1500
 _MAX_MEMORY_EVENTS = 500
 _TTL_DAYS = 30
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
@@ -244,6 +244,8 @@ class TelemetryService:
         day_counters: dict[str, int],
     ) -> None:
         if not self._firestore.is_remote_enabled():
+            return
+        if event.event_type == TelemetryEventType.PAGEVIEW and event.device_type == "bot":
             return
         expire_at = event.timestamp + timedelta(days=_TTL_DAYS)
         day_str = event.timestamp.astimezone(UTC).strftime("%Y-%m-%d")

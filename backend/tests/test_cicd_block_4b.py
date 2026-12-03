@@ -112,7 +112,9 @@ def test_ci_qa_jobs_enforce_required_security_and_build_commands() -> None:
     assert "scan-ref=infra/" in trivy_blob
     assert "scan-type=image" in trivy_blob
     assert "trivyignores=.trivyignore" in trivy_blob
-    assert "docker build" in trivy_blob
+    assert "docker/setup-buildx-action" in trivy_blob
+    assert "docker/build-push-action" in trivy_blob
+    assert "type=gha" in trivy_blob
 
 
 def test_runtime_dependencies_exclude_pip_audit_and_locust() -> None:
@@ -146,9 +148,17 @@ def test_deploy_cloud_run_uses_keyless_oidc_and_updates_all_four_services() -> N
     deploy_blob = _job_commands_blob(deploy_job)
     assert "google-github-actions/auth@v2" in deploy_blob
     assert "workload_identity_provider=" in deploy_blob
+    assert "docker/setup-buildx-action" in deploy_blob
+    assert "docker/build-push-action" in deploy_blob
+    assert "type=gha" in deploy_blob
+    assert "git diff --name-only" in deploy_blob
     assert "PANEL_MODE=" not in deploy_blob
     assert "--timeout 900" not in deploy_blob
     assert (REPO_ROOT / ".github" / "CODEOWNERS").is_file()
+
+    step_ifs = "\n".join(str(step.get("if", "")) for step in deploy_job.get("steps", []) if isinstance(step, dict))
+    for output_name in ("backend", "web_engine", "admin_panel"):
+        assert f"steps.changes.outputs.{output_name}" in step_ifs
 
     for service_suffix in ("backend", "web-engine", "admin-panel", "demo-admin-panel"):
         assert f"-{service_suffix}" in deploy_blob, (
