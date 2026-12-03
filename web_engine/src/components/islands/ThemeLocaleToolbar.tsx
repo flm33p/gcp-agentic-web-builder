@@ -110,7 +110,7 @@ export function ThemeLocaleToolbar({
     return (
       <div
         ref={popoverRef}
-        className="fixed bottom-5 right-5 z-40 flex flex-col items-end gap-2"
+        className="fixed bottom-3 right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 sm:bottom-5 sm:right-5"
       >
         {popoverOpen && (
           <div
@@ -161,8 +161,9 @@ export function ThemeLocaleToolbar({
           type="button"
           aria-expanded={popoverOpen}
           aria-haspopup="menu"
+          aria-label={`${t(spec, locale, "theme_label")}: ${activeStyle?.name ?? ""}`}
           onClick={() => setPopoverOpen((prev) => !prev)}
-          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:scale-[1.02]"
+          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/95 px-2.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:scale-[1.02] sm:px-3.5 sm:py-2"
           style={{
             backgroundColor: "rgba(9, 9, 11, 0.94)",
             color: "#ffffff",
@@ -173,7 +174,9 @@ export function ThemeLocaleToolbar({
             className="inline-block h-2.5 w-2.5 rounded-full border border-white/40"
             style={{ backgroundColor: activeStyle?.primary_color ?? "#111111" }}
           />
-          <span>{activeStyle?.name ?? t(spec, locale, "theme_label")}</span>
+          <span className="hidden sm:inline">
+            {activeStyle?.name ?? t(spec, locale, "theme_label")}
+          </span>
           <span aria-hidden="true" className="text-[10px] text-zinc-400">
             {popoverOpen ? "▾" : "▴"}
           </span>

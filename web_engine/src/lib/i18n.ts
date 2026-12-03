@@ -4,7 +4,8 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
   es: {
     theme_label: "Estilo",
     locale_label: "Idioma",
-    search_placeholder: "Buscar por título, resumen, categoría o etiqueta...",
+    menu_toggle_label: "Abrir navegación",
+    search_placeholder: "Buscar por título, categoría o etiqueta...",
     all_categories: "Todas las categorías",
     category_label: "Categoría",
     all_tags: "Todas",
@@ -88,7 +89,8 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
   en: {
     theme_label: "Style",
     locale_label: "Locale",
-    search_placeholder: "Search by title, summary, category, or tag...",
+    menu_toggle_label: "Toggle navigation",
+    search_placeholder: "Search title, category, or tag...",
     all_categories: "All categories",
     category_label: "Category",
     all_tags: "All",

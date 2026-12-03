@@ -20,6 +20,8 @@ import {
   computeAverageNormalizedScore,
   formatCriterionLabel,
   formatOptionLabel,
+  getSelectOptionLabel,
+  getSelectOptions,
 } from "../../lib/evaluator-helpers.ts";
 import { semaphoreLabel, t } from "../../lib/i18n.ts";
 
@@ -175,6 +177,14 @@ export function SemaphoreEvaluator({
     sampleInput?.trim() ||
     "";
 
+  const exampleComparisonText =
+    (locale === "es"
+      ? schema?.example_comparison_es?.trim()
+      : schema?.example_comparison_en?.trim()) ||
+    schema?.example_comparison_es?.trim() ||
+    schema?.example_comparison_en?.trim() ||
+    "";
+
   const labelA =
     (locale === "es"
       ? schema?.comparison_label_a_es
@@ -192,9 +202,10 @@ export function SemaphoreEvaluator({
   const applyExample = () => {
     if (!exampleText) return;
     const exampleB =
-      locale === "es"
+      exampleComparisonText ||
+      (locale === "es"
         ? `Alternativa B (baseline comparativa): ${exampleText}`
-        : `Option B (comparison baseline): ${exampleText}`;
+        : `Option B (comparison baseline): ${exampleText}`);
     if (schemaFields.length > 0) {
       const targetField =
         schemaFields.find(
@@ -207,16 +218,13 @@ export function SemaphoreEvaluator({
       ) {
         setValuesA((prev) => ({ ...prev, [targetField.field_id]: exampleText }));
         if (compareMode) {
-          setValuesB((prev) => {
-            const cur = String(prev[targetField.field_id] ?? "").trim();
-            return cur ? prev : { ...prev, [targetField.field_id]: exampleB };
-          });
+          setValuesB((prev) => ({ ...prev, [targetField.field_id]: exampleB }));
         }
         return;
       }
     }
     setFreeTextA(exampleText);
-    if (compareMode && !freeTextB.trim()) {
+    if (compareMode) {
       setFreeTextB(exampleB);
     }
   };
@@ -325,6 +333,7 @@ export function SemaphoreEvaluator({
     }
 
     if (field.field_type === "select") {
+      const selectOptions = getSelectOptions(field);
       return (
         <div key={field.field_id} className="space-y-1">
           <label
@@ -345,9 +354,9 @@ export function SemaphoreEvaluator({
             className="w-full border border-awb-border bg-awb-bg px-3 py-2 text-sm text-awb-text focus:outline-none focus:ring-2 focus:ring-awb-primary"
             style={{ borderRadius: "var(--awb-radius)" }}
           >
-            {field.options.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
+            {selectOptions.map((opt, idx) => (
+              <option key={`${opt}-${idx}`} value={opt}>
+                {getSelectOptionLabel(field, opt, idx, locale)}
               </option>
             ))}
           </select>

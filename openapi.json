@@ -2971,6 +2971,20 @@
             "title": "Options",
             "type": "array"
           },
+          "options_en": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options En",
+            "type": "array"
+          },
+          "options_es": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options Es",
+            "type": "array"
+          },
           "placeholder_en": {
             "default": "",
             "maxLength": 300,

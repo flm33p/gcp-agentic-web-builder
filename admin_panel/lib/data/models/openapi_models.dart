@@ -4052,6 +4052,8 @@ class EvaluatorInputField {
     this.maxValue,
     this.minValue,
     this.options = const <String>[],
+    this.optionsEn = const <String>[],
+    this.optionsEs = const <String>[],
     this.placeholderEn = '',
     this.placeholderEs = '',
     this.required = false,
@@ -4065,6 +4067,8 @@ class EvaluatorInputField {
   final double? maxValue;
   final double? minValue;
   final List<String> options;
+  final List<String> optionsEn;
+  final List<String> optionsEs;
   final String placeholderEn;
   final String placeholderEs;
   final bool required;
@@ -4079,6 +4083,8 @@ class EvaluatorInputField {
       maxValue: (json['max_value'] as num?)?.toDouble(),
       minValue: (json['min_value'] as num?)?.toDouble(),
       options: json['options'] == null ? const <String>[] : (json['options'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      optionsEn: json['options_en'] == null ? const <String>[] : (json['options_en'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      optionsEs: json['options_es'] == null ? const <String>[] : (json['options_es'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       placeholderEn: json['placeholder_en'] as String? ?? '',
       placeholderEs: json['placeholder_es'] as String? ?? '',
       required: json['required'] as bool? ?? false,
@@ -4095,6 +4101,8 @@ class EvaluatorInputField {
       if (maxValue case final v?) 'max_value': v,
       if (minValue case final v?) 'min_value': v,
       'options': options,
+      'options_en': optionsEn,
+      'options_es': optionsEs,
       'placeholder_en': placeholderEn,
       'placeholder_es': placeholderEs,
       'required': required,
@@ -4110,6 +4118,8 @@ class EvaluatorInputField {
     Object? maxValue = _unset,
     Object? minValue = _unset,
     List<String>? options,
+    List<String>? optionsEn,
+    List<String>? optionsEs,
     String? placeholderEn,
     String? placeholderEs,
     bool? required,
@@ -4123,6 +4133,8 @@ class EvaluatorInputField {
       maxValue: identical(maxValue, _unset) ? this.maxValue : maxValue as double?,
       minValue: identical(minValue, _unset) ? this.minValue : minValue as double?,
       options: options ?? this.options,
+      optionsEn: optionsEn ?? this.optionsEn,
+      optionsEs: optionsEs ?? this.optionsEs,
       placeholderEn: placeholderEn ?? this.placeholderEn,
       placeholderEs: placeholderEs ?? this.placeholderEs,
       required: required ?? this.required,

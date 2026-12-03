@@ -220,6 +220,8 @@ class EvaluatorInputField(StrictBaseModel):
     placeholder_en: str = Field(default="", max_length=300)
     required: bool = Field(default=False)
     options: list[str] = Field(default_factory=list)
+    options_es: list[str] = Field(default_factory=list)
+    options_en: list[str] = Field(default_factory=list)
     min_value: float | None = None
     max_value: float | None = None
     unit: str | None = Field(default=None, max_length=32)

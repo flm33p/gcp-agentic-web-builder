@@ -522,3 +522,20 @@
   max-width: 100%;
   border-radius: var(--awb-radius);
 }
+
+[data-awb-block] footer nav,
+[data-awb-block] footer [role="navigation"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1.15rem;
+}
+
+[data-awb-block] footer > div a + a {
+  margin-left: 0.75rem;
+}
+
+[data-awb-block] footer nav a + a,
+[data-awb-block] footer [role="navigation"] a + a {
+  margin-left: 0;
+}

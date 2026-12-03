@@ -30,6 +30,8 @@ import {
   isProductionRuntime,
   resolveMediaCdnUrl,
   resolveMediaProxyUrl,
+  sanitizePublicAIActionPayload,
+  sanitizePublicAIActionResponse,
 } from "../src/lib/api-client.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
 import {
@@ -55,6 +57,8 @@ import {
 import {
   buildEvaluationPayloadText,
   computeAverageNormalizedScore,
+  getSelectOptionLabel,
+  getSelectOptions,
 } from "../src/lib/evaluator-helpers.ts";
 import {
   compileLatexToPdf,
@@ -1097,6 +1101,143 @@ Deno.test("Self-hosted fonts disable Google Fonts CDN and legal i18n keys exist"
   assert.equal(layoutAstro.includes("fonts.googleapis.com"), false);
   assert.equal(layoutAstro.includes("fonts.gstatic.com"), false);
   assert.ok(layoutAstro.includes("fonts.css"));
+});
+
+Deno.test("Cloudflare hybrid_lb resolves extended timeout for ai-action and surfaces clear 504 message", async () => {
+  const workerUrl = new URL(
+    "../../infra/modules/cloudflare_edge/worker/hybrid_lb.js",
+    import.meta.url,
+  ).href;
+  const workerMod = (await import(workerUrl)) as {
+    resolveProxyTimeoutMs: (pathname: string) => number;
+  };
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/sites/ai-flagship-studio/ai-action"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/sites/demo/ai-action"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/admin/projects/run"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/"), 20000);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          error: "origin_timeout",
+          served_by: "gcp-cloud-run",
+          strategy: "wildcard-subdomain",
+        }),
+        { status: 504, headers: { "Content-Type": "application/json" } },
+      ),
+    )) as typeof fetch;
+
+  try {
+    const client = new DataPlaneClient({
+      baseUrl: "https://api.example.test",
+      allowFallback: false,
+    });
+    let errText = "";
+    try {
+      await client.runVisitorAIAction("demo", {
+        widget_id: "rag-1",
+        locale: "es",
+        input_text: "test",
+      });
+    } catch (err) {
+      errText = err instanceof Error ? err.message : String(err);
+    }
+    assert.ok(errText.includes("504"));
+    assert.ok(errText.toLowerCase().includes("timed out"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("getSelectOptionLabel localizes options_es/options_en and SiteExperience deduplicates embedded footer", async () => {
+  const field = {
+    field_id: "budget",
+    field_type: "select" as const,
+    label_es: "Objetivo de presupuesto",
+    label_en: "Budget target",
+    placeholder_es: "",
+    placeholder_en: "",
+    required: false,
+    options: ["$0/mes Free Tier", "Bajo consumo (<20€/mes)", "Escala empresarial"],
+    options_es: ["$0/mes Free Tier", "Bajo consumo (<20€/mes)", "Escala empresarial"],
+    options_en: ["$0/mo Free Tier", "Low cost (<€20/mo)", "Enterprise scale"],
+  };
+  assert.deepEqual(getSelectOptions(field), field.options);
+  assert.equal(getSelectOptionLabel(field, field.options[1], 1, "es"), "Bajo consumo (<20€/mes)");
+  assert.equal(getSelectOptionLabel(field, field.options[1], 1, "en"), "Low cost (<€20/mo)");
+
+  const dualField = {
+    ...field,
+    options: ["Gratis | Free"],
+    options_es: [],
+    options_en: [],
+  };
+  assert.equal(getSelectOptionLabel(dualField, "Gratis | Free", 0, "en"), "Free");
+  assert.equal(getSelectOptionLabel(dualField, "Gratis | Free", 0, "es"), "Gratis");
+
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  assert.ok(expSrc.includes("hasEmbeddedFooter"));
+  assert.ok(expSrc.includes("document.title = pageTitle"));
+  assert.ok(expSrc.includes('id="awb-mobile-nav"'));
+});
+
+Deno.test("sanitizePublicAIActionResponse strips internal provider/model/token telemetry from 200 JSON", async () => {
+  const rawPayload = {
+    site_id: "ai-flagship-studio",
+    widget_id: "rag-copilot",
+    engine_used: "GENERATIVE_RAG",
+    provider_used: "byok_openai_compatible",
+    model_used: "stepfun-ai/step-5-preview",
+    cached: true,
+    latency_ms: 0.0,
+    input_tokens: 120,
+    output_tokens: 45,
+    decision_answers: null,
+    global_score: null,
+    rag_mode: "markdown_assistant",
+    latex_source: null,
+    generated_text: "Respuesta verificada",
+    retrieved_sources: [{ url: "https://example.com", title: "Docs", mode: "url_fetch" }],
+    web_enrichment_used: false,
+  };
+  const stripped = sanitizePublicAIActionPayload(rawPayload) as Record<string, unknown>;
+  for (const hidden of [
+    "provider_used",
+    "model_used",
+    "cached",
+    "latency_ms",
+    "input_tokens",
+    "output_tokens",
+  ]) {
+    assert.equal(hidden in stripped, false);
+  }
+  assert.equal(stripped.generated_text, "Respuesta verificada");
+  assert.equal(stripped.rag_mode, "markdown_assistant");
+
+  const okResp = await sanitizePublicAIActionResponse(
+    new Response(JSON.stringify(rawPayload), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Content-Length": "999" },
+    }),
+  );
+  assert.equal(okResp.status, 200);
+  assert.equal(okResp.headers.get("content-length"), null);
+  const okBody = (await okResp.json()) as Record<string, unknown>;
+  assert.equal("model_used" in okBody, false);
+  assert.equal("provider_used" in okBody, false);
+  assert.equal(okBody.generated_text, "Respuesta verificada");
+
+  const errResp = await sanitizePublicAIActionResponse(
+    new Response(JSON.stringify({ error: "rate_limited", detail: "Too many requests" }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  assert.equal(errResp.status, 429);
+  const errBody = (await errResp.json()) as Record<string, unknown>;
+  assert.equal(errBody.error, "rate_limited");
 });
 
 

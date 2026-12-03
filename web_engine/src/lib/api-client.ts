@@ -873,6 +873,7 @@ async function extractErrorMessage(resp: Response): Promise<string> {
     const body = (await resp.json()) as {
       detail?: string | { message?: string };
       message?: string;
+      error?: string;
     };
     if (typeof body.detail === "string" && body.detail.trim()) {
       return body.detail;
@@ -887,8 +888,14 @@ async function extractErrorMessage(resp: Response): Promise<string> {
     if (typeof body.message === "string" && body.message.trim()) {
       return body.message;
     }
+    if (body.error === "origin_timeout" || resp.status === 504) {
+      return "Request timed out waiting for AI backend (HTTP 504). Please retry.";
+    }
   } catch {
     // Fallback to HTTP status
+  }
+  if (resp.status === 504) {
+    return "Request timed out waiting for AI backend (HTTP 504). Please retry.";
   }
   return `Data Plane HTTP ${resp.status}`;
 }
@@ -1153,6 +1160,54 @@ export class DataPlaneClient {
     }
     const errMsg = await extractErrorMessage(resp);
     throw new Error(errMsg);
+  }
+}
+
+const INTERNAL_AI_TELEMETRY_FIELDS = [
+  "provider_used",
+  "model_used",
+  "cached",
+  "latency_ms",
+  "input_tokens",
+  "output_tokens",
+] as const;
+
+export function sanitizePublicAIActionPayload<T>(payload: T): T {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return payload;
+  }
+  const sanitized = { ...(payload as Record<string, unknown>) };
+  for (const field of INTERNAL_AI_TELEMETRY_FIELDS) {
+    delete sanitized[field];
+  }
+  return sanitized as T;
+}
+
+export async function sanitizePublicAIActionResponse(
+  resp: Response,
+): Promise<Response> {
+  const contentType = resp.headers.get("content-type") ?? "";
+  if (!resp.ok || !contentType.toLowerCase().includes("application/json")) {
+    return resp;
+  }
+  const rawText = await resp.text();
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    const sanitized = sanitizePublicAIActionPayload(parsed);
+    const headers = new Headers(resp.headers);
+    headers.delete("content-length");
+    headers.set("Content-Type", "application/json; charset=utf-8");
+    return new Response(JSON.stringify(sanitized), {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers,
+    });
+  } catch {
+    return new Response(rawText, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers: resp.headers,
+    });
   }
 }
 

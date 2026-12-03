@@ -5,7 +5,18 @@
  * - `builder.<domain>`: proxies to Isolated Demo Panel Cloud Run with proper Host header.
  * - `*.<domain>`: dynamic wildcard proxy to `GCP_ORIGIN` forwarding `X-Forwarded-Host`.
  */
-const DIRECT_PROXY_TIMEOUT_MS = 15000;
+const DIRECT_PROXY_TIMEOUT_MS = 20000;
+const AI_ACTION_PROXY_TIMEOUT_MS = 90000;
+
+export function resolveProxyTimeoutMs(pathname) {
+  if (
+    /^\/api\/sites\/[^/]+\/ai-action(?:\/|$)/.test(pathname) ||
+    /^\/api\/v1\/(?:sites\/[^/]+\/ai-action|admin\/)/.test(pathname)
+  ) {
+    return AI_ACTION_PROXY_TIMEOUT_MS;
+  }
+  return DIRECT_PROXY_TIMEOUT_MS;
+}
 
 export default {
   async fetch(request, env) {
@@ -109,7 +120,7 @@ export default {
         const resp = await forwardToOrigin(
           baseOrigin,
           servedBy,
-          DIRECT_PROXY_TIMEOUT_MS,
+          resolveProxyTimeoutMs(incomingUrl.pathname),
         );
         return decorateResponse(resp, servedBy, strategy);
       } catch (err) {
