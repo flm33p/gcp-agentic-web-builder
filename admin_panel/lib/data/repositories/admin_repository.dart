@@ -2113,7 +2113,7 @@ class AdminRepository {
   Future<VisualEffectsCatalogResponse> getVisualEffectsCatalog() async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
-      return VisualEffectsCatalogResponse(
+      return const VisualEffectsCatalogResponse(
         effects: demoVisualEffectsCatalog,
         previewBaseUrl: '',
       );

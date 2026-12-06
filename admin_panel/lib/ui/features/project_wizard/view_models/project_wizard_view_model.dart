@@ -330,7 +330,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
     return '';
   }
-  bool get isDemoMode => _repository.isDemoMode;
+  bool get isDemoMode => _repository.isDemoSession;
   List<CustomStyleTheme> get availableStyles => _repository.cachedStyles;
   DesignTokens get designTokens => _designTokens;
   String get customDesignMd => _customDesignMd;

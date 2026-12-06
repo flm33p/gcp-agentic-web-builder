@@ -325,7 +325,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          AdminStatusBanner(
+          const AdminStatusBanner(
             message:
                 'Edición quirúrgica: si no marcas bloques concretos, la IA elegirá automáticamente qué bloque(s) parchear. El resto de la web y tus secciones especiales quedan intactos.',
             color: AdminColors.primarySoft,
@@ -567,12 +567,12 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
   Widget _buildCatalogTab() {
     final SitesViewModel vm = widget.viewModel;
     if (_activeSpec.collections.isEmpty && vm.catalogItems.isEmpty && !vm.isLoadingCatalog) {
-      return Center(
+      return const Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: const <Widget>[
+            children: <Widget>[
               Icon(
                 Icons.view_carousel_outlined,
                 size: 36,

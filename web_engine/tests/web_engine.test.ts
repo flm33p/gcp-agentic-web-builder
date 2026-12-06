@@ -1365,8 +1365,12 @@ Deno.test("SemaphoreEvaluator helpers normalize A/B winner and pick matching ver
 
   const verdict = resolveVerdictOption({
     question_id: "veredicto_arquitectura",
+    type: "choice",
     winning_option: "descartar",
+    noul_probability: null,
+    expected_score: null,
     normalized_score: 0.14,
+    confidence: 0.67,
     semaphore: "weak",
     probabilities: [
       { option_id: "prod_ready", label: "Prototipo Sólido", probability: 0.12 },

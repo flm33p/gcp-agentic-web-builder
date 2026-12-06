@@ -74,7 +74,7 @@ class SitesViewModel extends ChangeNotifier {
     return '';
   }
 
-  bool get isDemoMode => _repository.isDemoMode;
+  bool get isDemoMode => _repository.isDemoSession;
 
   List<InferenceConnectionItem> get creationConnections =>
       _repository.connectionsForRole(ConnectionRole.creation);
