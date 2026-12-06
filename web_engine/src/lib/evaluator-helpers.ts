@@ -205,3 +205,27 @@ export function computeAverageNormalizedScore(
   const total = values.reduce((acc, item) => acc + (item.normalized_score ?? 0), 0);
   return total / values.length;
 }
+
+export function resolveComparisonWinner(
+  rawWinner: string | null | undefined,
+): "a" | "b" | "tie" | null {
+  const norm = String(rawWinner ?? "").trim().toLowerCase();
+  if (norm === "tie") return "tie";
+  if (norm === "a") return "a";
+  if (norm === "b") return "b";
+  return null;
+}
+
+export function resolveVerdictOption(
+  verdictAns: DecisionAnswerResult | undefined,
+): DecisionOptionProbability | undefined {
+  if (!verdictAns?.probabilities?.length) return undefined;
+  const target = verdictAns.winning_option.trim().toLowerCase();
+  const matched = verdictAns.probabilities.find(
+    (opt) => opt.option_id.trim().toLowerCase() === target,
+  );
+  if (matched) return matched;
+  return [...verdictAns.probabilities].sort(
+    (a, b) => b.probability - a.probability,
+  )[0];
+}

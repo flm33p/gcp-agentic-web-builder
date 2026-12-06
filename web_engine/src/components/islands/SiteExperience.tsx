@@ -584,7 +584,7 @@ export function SiteExperience({
           </header>
         )}
 
-        <main className="space-y-12">
+        <main className="space-y-16 sm:space-y-20">
           {blocks.length > 0
             ? blocks.map((blk) => renderBlock(blk))
             : legacySections.map((section) => {
@@ -622,7 +622,7 @@ export function SiteExperience({
         >
           <div
             className={`mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-[11px] sm:px-6 lg:px-8 ${
-              showThemes ? "pt-5 pb-20" : "py-5"
+              showThemes ? "pt-5 pb-20 sm:pr-52 lg:pr-56" : "py-5"
             }`}
           >
             <span>{spec.subdomain}</span>
@@ -642,7 +642,7 @@ export function SiteExperience({
         <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
           <div
             className={`mx-auto max-w-6xl space-y-8 px-4 sm:px-6 lg:px-8 ${
-              showThemes ? "pt-12 pb-20" : "py-12"
+              showThemes ? "pt-12 pb-20 sm:pr-52 lg:pr-56" : "py-12"
             }`}
           >
             <div className="flex flex-wrap items-start justify-between gap-6">

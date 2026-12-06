@@ -246,7 +246,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
   template {
     service_account                  = var.web_engine_sa_email
     max_instance_request_concurrency = 80
-    timeout                          = "30s"
+    timeout                          = "120s"
 
     scaling {
       min_instance_count = 0

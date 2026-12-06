@@ -141,7 +141,7 @@ class Settings(BaseSettings):
     github_token: str | None = Field(default=None, repr=False)
     markdown_new_base_url: str = Field(default="https://markdown.new")
 
-    request_timeout_seconds: float = Field(default=50.0, ge=5.0, le=600.0)
+    request_timeout_seconds: float = Field(default=85.0, ge=5.0, le=600.0)
     control_plane_stream_inactivity_timeout_seconds: float = Field(
         default=120.0, ge=15.0, le=900.0
     )

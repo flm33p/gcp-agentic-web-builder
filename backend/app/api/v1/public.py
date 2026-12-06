@@ -450,6 +450,71 @@ async def execute_visitor_ai_action(
             (q.title_es or q.title_en or q.label or q.question_id)
             for q in questions
         ]
+        effective_guardrail_conn = (
+            binding.guardrail_connection_id
+            or spec.guardrail_connection_id
+            or binding.connection_id
+            or spec.decision_connection_id
+        )
+        if binding.guardrail_system1_enabled:
+            evaluator_task_scope = (binding.task_guardrail_instructions or "").strip()
+            if not evaluator_task_scope:
+                scope_parts: list[str] = []
+                if binding.system_instructions and binding.system_instructions.strip():
+                    scope_parts.append(binding.system_instructions.strip()[:500])
+                if criteria_labels:
+                    scope_parts.append("Criteria: " + ", ".join(criteria_labels[:10]))
+                if scope_parts:
+                    evaluator_task_scope = (
+                        "Evaluate items or proposals matching this domain and criteria only: "
+                        + " | ".join(scope_parts)
+                    )
+            inputs_to_screen = [formatted_input_a]
+            if has_comparison:
+                inputs_to_screen.append(formatted_input_b)
+            for screened_text in inputs_to_screen:
+                sys1_dec = await DataPlaneGuardrailService.screen_with_system1(
+                    gateway,
+                    effective_vault,
+                    site_id=site_id,
+                    guardrail_connection_id=effective_guardrail_conn,
+                    visitor_text=screened_text,
+                    task_instructions=evaluator_task_scope,
+                    failure_policy=binding.guardrail_failure_policy,
+                )
+                if sys1_dec.blocked:
+                    refusal_text = DataPlaneGuardrailService.safe_refusal_message(
+                        body.locale
+                    )
+                    await _record_ai_telemetry(
+                        telemetry_service,
+                        event_type=TelemetryEventType.GUARDRAIL_BLOCKED,
+                        site_id=site_id,
+                        http_request=http_request,
+                        client_ip=client_ip,
+                        widget_id=body.widget_id,
+                        engine_used=InferenceEngineType.DECISION_MODEL.value,
+                        provider_used="guardrail_system1",
+                        model_used=spec.guardrail_connection_name or "system1-guardrail",
+                        latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                        prompt_text=screened_text,
+                        response_text=refusal_text,
+                        status_code=200,
+                        detail=f"{sys1_dec.stage}:{sys1_dec.reason}",
+                    )
+                    return VisitorAIActionResponse(
+                        site_id=site_id,
+                        widget_id=body.widget_id,
+                        engine_used=InferenceEngineType.DECISION_MODEL,
+                        provider_used="guardrail_system1",
+                        model_used=spec.guardrail_connection_name or "system1-guardrail",
+                        cached=False,
+                        latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
+                        input_tokens=0,
+                        output_tokens=0,
+                        decision_answers=None,
+                        generated_text=refusal_text,
+                    )
         web_cfg = binding.web_context_config
         enrichment_a = None
         enrichment_b = None

@@ -6,10 +6,15 @@ import type {
   SiteSpec,
   VisitorAIActionResponse,
 } from "../../types/openapi.ts";
-import { DataPlaneClient, sendVisitorEvent } from "../../lib/api-client.ts";
+import {
+  DataPlaneClient,
+  formatAIActionError,
+  sendVisitorEvent,
+} from "../../lib/api-client.ts";
 import { t } from "../../lib/i18n.ts";
 import {
   compileLatexToPdf,
+  looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../../lib/latex-wasm.ts";
 import {
@@ -216,6 +221,8 @@ export function RagSynthesisBox({
     if (!prompt.trim()) return;
     setSubmitting(true);
     setErrorMsg(null);
+    setResult(null);
+    setEditedLatex("");
     setCopied(false);
     setSubmittedPrompt(prompt.trim());
     try {
@@ -230,11 +237,17 @@ export function RagSynthesisBox({
         URL.revokeObjectURL(pdfPreviewUrl);
         setPdfPreviewUrl(null);
       }
-      if (res.latex_source || res.rag_mode === "latex_document") {
+      if (
+        res.latex_source ||
+        (res.rag_mode === "latex_document" &&
+          looksLikeLatexDocument(res.generated_text))
+      ) {
         setEditedLatex(res.latex_source ?? res.generated_text ?? "");
+      } else {
+        setEditedLatex("");
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "RAG request failed");
+      setErrorMsg(formatAIActionError(err, spec, locale));
     } finally {
       setSubmitting(false);
     }
@@ -328,7 +341,7 @@ export function RagSynthesisBox({
     : null;
   const lineCount = editedLatex ? editedLatex.split(/\r?\n/).length : 0;
   const markdownBlocks =
-    !isLatexMode && result?.generated_text
+    result?.generated_text && (!isLatexMode || !editedLatex)
       ? parseMarkdownBlocks(result.generated_text)
       : [];
 
@@ -388,9 +401,33 @@ export function RagSynthesisBox({
             <button
               type="submit"
               disabled={submitting}
-              className="awb-btn-primary px-5 py-2 text-sm font-semibold disabled:opacity-60"
+              className="awb-btn-primary inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold disabled:opacity-60"
             >
-              {submitting ? t(spec, locale, "generating") : submitCtaLabel}
+              {submitting && (
+                <svg
+                  className="h-4 w-4 animate-spin"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    className="opacity-25"
+                  />
+                  <path
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+                    className="opacity-90"
+                  />
+                </svg>
+              )}
+              <span>
+                {submitting ? t(spec, locale, "thinking_label") : submitCtaLabel}
+              </span>
             </button>
 
             {!isLatexMode && result?.generated_text && (
@@ -426,7 +463,7 @@ export function RagSynthesisBox({
           </p>
         )}
 
-        {submittedPrompt && result && (
+        {submittedPrompt && (submitting || result || errorMsg) && (
           <div className="flex justify-end">
             <div
               className="max-w-xl rounded-full px-4 py-2 text-xs font-semibold"
@@ -440,7 +477,45 @@ export function RagSynthesisBox({
           </div>
         )}
 
-        {!isLatexMode && markdownBlocks.length > 0 && (
+        {submitting && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-3 border border-awb-border bg-awb-surface/70 p-4"
+            style={{ borderRadius: "var(--awb-radius)" }}
+          >
+            <svg
+              className="h-5 w-5 shrink-0 animate-spin text-awb-primary"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="3"
+                className="opacity-20"
+              />
+              <path
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+                className="opacity-90"
+              />
+            </svg>
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-awb-text">
+                {t(spec, locale, "thinking_label")}
+              </p>
+              <p className="text-xs text-awb-muted">
+                {t(spec, locale, "thinking_sublabel")}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {(!isLatexMode || !editedLatex) && markdownBlocks.length > 0 && (
           <div
             aria-live="polite"
             className="awb-markdown space-y-2.5 border border-awb-border bg-awb-surface/70 p-4"
@@ -483,7 +558,7 @@ export function RagSynthesisBox({
           </details>
         )}
 
-        {isLatexMode && (result?.generated_text || editedLatex) && (
+        {isLatexMode && Boolean(editedLatex) && (
           <div
             aria-live="polite"
             className="space-y-3 border border-awb-border bg-awb-surface/70 p-4"

@@ -23,6 +23,15 @@ const FORBIDDEN_LATEX_PATTERNS: Array<{ id: string; pattern: RegExp }> = [
   { id: "parent_traversal", pattern: /\\(?:input|include)\s*\{[^}]*\.\.\//i },
 ];
 
+export function looksLikeLatexDocument(text: string | null | undefined): boolean {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return false;
+  return (
+    trimmed.includes("\\documentclass") ||
+    (trimmed.includes("\\begin{document}") && trimmed.includes("\\end{document}"))
+  );
+}
+
 export function validateClientLatexSafety(texSource: string): LatexSafetyReport {
   const trimmed = (texSource ?? "").trim();
   const errors: string[] = [];

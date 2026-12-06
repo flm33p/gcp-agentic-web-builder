@@ -1,19 +1,15 @@
 /* Semantic classes for AI-generated sanitized free_html blocks (immune to Tailwind purge) */
 
 .awb-hero {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--awb-accent) 7%, var(--awb-surface)),
-    var(--awb-bg)
-  );
-  border: 1px solid var(--awb-border);
-  border-radius: var(--awb-radius);
-  padding: clamp(2rem, 4.5vw, 3.75rem) clamp(1.5rem, 4vw, 3rem);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: clamp(2rem, 5vw, 3.75rem) 0 1.25rem;
   text-align: left;
 }
 
 [data-awb-theme="showcase"] .awb-hero {
-  background: var(--awb-bg);
+  background: transparent;
   border: none;
   padding: clamp(2.5rem, 6vw, 4.5rem) 0 1.5rem;
   text-align: center;
@@ -45,7 +41,7 @@
   max-width: 22ch;
 }
 
-[data-awb-theme="showcase"] .awb-title,
+[data-awb-theme="showcase"] .awb-hero .awb-title,
 .awb-cta-band .awb-title,
 .awb-quote .awb-title,
 [style*="text-align: center"] .awb-title,
@@ -54,7 +50,7 @@
   margin-right: auto;
 }
 
-[data-awb-theme="showcase"] .awb-title {
+[data-awb-theme="showcase"] .awb-hero .awb-title {
   max-width: 18ch;
 }
 
@@ -99,6 +95,13 @@
 }
 
 .awb-section {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: clamp(0.75rem, 2vw, 1.5rem) 0;
+}
+
+.awb-section-boxed {
   background-color: var(--awb-surface);
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius);
@@ -229,7 +232,7 @@
   min-width: 0;
 }
 
-.awb-bento > .awb-bento-wide,
+.awb-bento > .awb-bento-wide:not(:nth-child(2):last-child),
 .awb-bento-1-2 > .awb-bento-wide,
 .awb-bento-1-2 > :first-child {
   grid-column: span 2;
@@ -253,11 +256,11 @@
 }
 
 .awb-showcase-stage {
-  background: var(--awb-surface);
-  border: 1px solid var(--awb-border);
-  border-radius: calc(var(--awb-radius) + 4px);
-  padding: clamp(1.25rem, 3vw, 2.5rem);
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  overflow: visible;
 }
 
 .awb-window {
@@ -313,6 +316,12 @@
 .awb-prompt-card:hover {
   transform: translateY(-2px);
   border-color: color-mix(in srgb, var(--awb-primary) 32%, var(--awb-border));
+}
+
+.awb-prompt-card > .awb-badge,
+.awb-prompt-card > .awb-tag,
+.awb-prompt-card > .awb-eyebrow {
+  align-self: flex-start;
 }
 
 .awb-copy-btn {
@@ -533,6 +542,15 @@
 
 [data-awb-block] footer > div a + a {
   margin-left: 0.75rem;
+}
+
+[data-awb-block] footer a {
+  color: var(--awb-muted);
+  transition: color 0.15s ease;
+}
+
+[data-awb-block] footer a:hover {
+  color: var(--awb-text);
 }
 
 [data-awb-block] footer nav a + a,
