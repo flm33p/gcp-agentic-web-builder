@@ -24,6 +24,7 @@ from app.schemas.common import (
     StrictBaseModel,
     StyleTheme,
     SyncInterval,
+    VisualEffectsMode,
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
@@ -389,6 +390,8 @@ class SiteBlueprint(StrictBaseModel):
     style_id: str | None = Field(default=None, max_length=128)
     show_theme_selector: bool = Field(default=True)
     selectable_style_ids: list[str] = Field(default_factory=list)
+    visual_effects_mode: VisualEffectsMode = Field(default=VisualEffectsMode.AUTO)
+    enabled_visual_effects: list[str] = Field(default_factory=list)
     design_tokens: DesignTokens = Field(default_factory=DesignTokens)
     custom_design_md: str | None = Field(default=None, max_length=32000)
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)

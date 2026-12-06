@@ -23,6 +23,7 @@ from app.services.site_service import (
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 from app.services.telemetry_service import TelemetryService
+from app.services.translation_service import TranslationService
 from app.services.web_context_service import SafeWebContextService
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "get_sync_service",
     "get_telegram_notifier",
     "get_telemetry_service",
+    "get_translation_service",
     "get_web_context_service",
 ]
 
@@ -201,6 +203,18 @@ def get_planner_service(request: Request) -> PlannerService:
     return service
 
 
+def get_translation_service(request: Request) -> TranslationService:
+    """Retrieve shared TranslationService singleton from app.state."""
+    service = getattr(request.app.state, "translation_service", None)
+    if service is None:
+        service = TranslationService(get_app_settings(request))
+        shared_client = getattr(request.app.state, "shared_http_client", None)
+        if shared_client is not None:
+            service.set_shared_http_client(shared_client)
+        request.app.state.translation_service = service
+    return service
+
+
 def get_harness_service(request: Request) -> HarnessService:
     """Retrieve shared HarnessService singleton from app.state."""
     service = getattr(request.app.state, "harness_service", None)
@@ -211,6 +225,7 @@ def get_harness_service(request: Request) -> HarnessService:
             site_service=get_site_service(request),
             vault_service=get_secret_vault_service(request),
             telegram=get_telegram_notifier(request),
+            translation_service=get_translation_service(request),
         )
         request.app.state.harness_service = service
     return service

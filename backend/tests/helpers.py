@@ -25,8 +25,9 @@ _CONTROL_BUILD_AND_PLAN_WIDGETS = {
     "build-sandbox-html",
     "harness-analyze",
     "harness-design",
-    "harness-design-batch",
     "harness-design-i18n",
+    "harness-iterate-patch",
+    "harness-iterate-i18n",
     "harness-repair-layout",
     "harness-catalog",
     "harness-catalog-i18n",
@@ -286,25 +287,17 @@ def _build_default_widget_output(
                 spec_match = None
 
         if req.widget_id == "harness-design" and "MODE: ITERATE ON EXISTING WEBSITE" not in req.prompt:
-            outline: list[dict[str, Any]] = [
-                {
-                    "block_id": "hero",
-                    "kind": "free_html",
-                    "source_section_id": None,
-                    "purpose": f"Hero banner introducing {req.site_id}",
-                    "visual_style": "Bold editorial hero",
-                    "needs_svg": True,
-                },
-                {
-                    "block_id": "overview",
-                    "kind": "free_html",
-                    "source_section_id": None,
-                    "purpose": "Architecture overview cards",
-                    "visual_style": "Bento 2-column grid",
-                    "needs_svg": False,
-                },
-            ]
             sec_titles_default: dict[str, str] = {}
+            block_parts: list[str] = [
+                '<!-- AWB_BLOCK id="hero" kind="free_html" -->\n'
+                "<style>\n.awb-hero { border: 1px solid var(--awb-border); }\n</style>\n"
+                f'<header class="awb-hero"><h1 class="awb-title">Bienvenido a {req.site_id}</h1>'
+                '<p class="awb-subtitle">Diseño limpio generado por Harness IA.</p></header>\n'
+                "<!-- /AWB_BLOCK -->",
+                '<!-- AWB_BLOCK id="overview" kind="free_html" -->\n'
+                f'<section class="awb-card"><h2>Resumen</h2><p>Contenido modular en {default_loc}.</p></section>\n'
+                "<!-- /AWB_BLOCK -->",
+            ]
             if isinstance(spec_match, list):
                 for idx, item in enumerate(spec_match):
                     if not isinstance(item, dict):
@@ -315,26 +308,17 @@ def _build_default_widget_output(
                     if not sec_id:
                         continue
                     if kind == "sync_sources":
-                        outline.append(
-                            {
-                                "block_id": f"sync-{sec_id}",
-                                "kind": "free_html",
-                                "source_section_id": sec_id,
-                                "purpose": f"Live synchronized digest for {title}",
-                                "visual_style": "Editorial card",
-                                "needs_svg": False,
-                            }
+                        block_parts.append(
+                            f'<!-- AWB_BLOCK id="sync-{sec_id}" kind="free_html" source_section_id="{sec_id}" -->\n'
+                            f'<section class="awb-card"><h2>{title}</h2><p>Resumen inicial sincronizado.</p></section>\n'
+                            "<!-- /AWB_BLOCK -->"
                         )
                     else:
                         sec_titles_default[sec_id] = title
-                        outline.append(
-                            {
-                                "block_id": f"slot-{idx + 1}-{sec_id}",
-                                "kind": "special_slot",
-                                "slot_section_id": sec_id,
-                            }
+                        block_parts.append(
+                            f'<!-- AWB_SLOT id="slot-{idx + 1}-{sec_id}" section_id="{sec_id}" -->'
                         )
-            return json.dumps(
+            meta_json = json.dumps(
                 {
                     "i18n": {
                         default_loc: {
@@ -345,11 +329,10 @@ def _build_default_widget_output(
                         }
                     },
                     "section_titles": {default_loc: sec_titles_default},
-                    "design_system_notes": "Cohesive editorial hierarchy using --awb-* variables.",
-                    "outline": outline,
                 },
                 ensure_ascii=False,
             )
+            return f"<!-- AWB_META\n{meta_json}\n-->\n\n" + "\n\n".join(block_parts)
 
         blocks: list[dict[str, Any]] = [
             {
@@ -430,65 +413,37 @@ def _build_default_widget_output(
             ensure_ascii=False,
         )
 
-    if req.widget_id == "harness-design-batch":
-        default_loc = "es"
-        loc_marker = "default_locale="
-        if loc_marker in req.prompt:
-            default_loc = req.prompt.split(loc_marker, 1)[1].splitlines()[0].strip() or "es"
-        batch_specs: list[dict[str, Any]] = []
-        b_marker = "batch_blocks="
-        if b_marker in req.prompt:
-            raw_batch = req.prompt.split(b_marker, 1)[1].split("\n", 1)[0].strip()
-            try:
-                parsed_batch = json.loads(raw_batch)
-                if isinstance(parsed_batch, list):
-                    batch_specs = [b for b in parsed_batch if isinstance(b, dict)]
-            except Exception:
-                batch_specs = []
-        out_blocks: list[dict[str, Any]] = []
-        for entry in batch_specs:
-            bid = str(entry.get("block_id") or "blk")
-            src_id = entry.get("source_section_id")
-            purpose = str(entry.get("purpose") or bid)
-            if "hero" in bid.lower():
-                html_str = (
-                    f'<header class="awb-hero"><h1 class="awb-title">Bienvenido a {req.site_id}</h1>'
-                    f'<p class="awb-subtitle">Diseño limpio generado por Harness IA.</p></header>'
-                )
-                css_str = ".awb-hero { border: 1px solid var(--awb-border); }"
-            else:
-                html_str = f'<section class="awb-card"><h2>{purpose}</h2><p>Contenido modular en {default_loc}.</p></section>'
-                css_str = ""
-            out_blocks.append(
-                {
-                    "block_id": bid,
-                    "kind": str(entry.get("kind") or "free_html"),
-                    "source_section_id": src_id,
-                    "html_i18n": {default_loc: html_str},
-                    "scoped_css": css_str,
-                }
-            )
-        return json.dumps({"blocks": out_blocks}, ensure_ascii=False)
+    if req.widget_id == "harness-iterate-patch":
+        return (
+            '<!-- AWB_PATCH op="update" id="hero" -->\n'
+            "<style>.awb-hero { padding-top: 2.5rem; }</style>\n"
+            f'<header class="awb-hero"><h1 class="awb-title" data-awb-fx="blur-text">Actualizado {req.site_id}</h1>'
+            '<p class="awb-subtitle">Parche quirúrgico aplicado.</p></header>\n'
+            "<!-- /AWB_PATCH -->"
+        )
 
-    if req.widget_id == "harness-design-i18n":
+    if req.widget_id in {"harness-design-i18n", "harness-iterate-i18n"}:
         payload: dict[str, Any] = {}
-        start_tag = '<untrusted_source label="design_i18n">'
-        end_tag = "</untrusted_source>"
-        if start_tag in req.prompt and end_tag in req.prompt:
-            raw_json = req.prompt.split(start_tag, 1)[1].split(end_tag, 1)[0].strip()
-            try:
-                parsed_payload = json.loads(raw_json)
-                if isinstance(parsed_payload, dict):
-                    payload = parsed_payload
-            except ValueError:
-                payload = {}
+        for lbl in ("design_i18n", "patch_i18n"):
+            start_tag = f'<untrusted_source label="{lbl}">'
+            end_tag = "</untrusted_source>"
+            if start_tag in req.prompt and end_tag in req.prompt:
+                raw_json = req.prompt.split(start_tag, 1)[1].split(end_tag, 1)[0].strip()
+                try:
+                    parsed_payload = json.loads(raw_json)
+                    if isinstance(parsed_payload, dict):
+                        payload = parsed_payload
+                except ValueError:
+                    payload = {}
+                break
         target_locales = [str(loc) for loc in payload.get("target_locales") or ["en"]]
         out_i18n: dict[str, dict[str, str]] = {}
-        if isinstance(payload.get("i18n"), dict):
+        meta_src = payload.get("i18n") if isinstance(payload.get("i18n"), dict) else payload.get("meta")
+        if isinstance(meta_src, dict):
             for loc in target_locales:
                 out_i18n[loc] = {
                     k: f"[{loc.upper()}] {v}"
-                    for k, v in payload["i18n"].items()
+                    for k, v in meta_src.items()
                     if str(v or "").strip()
                 }
         out_sec_titles: dict[str, dict[str, str]] = {}
@@ -526,7 +481,12 @@ def _build_default_widget_output(
                     }
                 )
         return json.dumps(
-            {"i18n": out_i18n, "section_titles": out_sec_titles, "blocks": out_blocks},
+            {
+                "i18n": out_i18n,
+                "meta": out_i18n,
+                "section_titles": out_sec_titles,
+                "blocks": out_blocks,
+            },
             ensure_ascii=False,
         )
 

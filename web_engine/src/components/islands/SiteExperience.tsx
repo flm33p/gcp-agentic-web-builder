@@ -21,6 +21,7 @@ import { RagSynthesisBox } from "./RagSynthesisBox.tsx";
 import { SandboxIframeBlock } from "./SandboxIframeBlock.tsx";
 import { SemaphoreEvaluator } from "./SemaphoreEvaluator.tsx";
 import { ThemeLocaleToolbar } from "./ThemeLocaleToolbar.tsx";
+import { useReactBitsEnhancer } from "../reactbits/useReactBitsEnhancer.ts";
 
 export interface SiteExperienceProps {
   spec: SiteSpec;
@@ -46,6 +47,7 @@ export function SiteExperience({
   const [legalModalOpen, setLegalModalOpen] = useState<boolean>(false);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const pageviewSentRef = useRef<boolean>(false);
+  const mainRef = useRef<HTMLElement | null>(null);
 
   const activeTokens = useMemo(
     () =>
@@ -402,6 +404,8 @@ export function SiteExperience({
     (a, b) => a.order - b.order,
   );
 
+  useReactBitsEnhancer(mainRef, [blocks, locale, activeStyleId]);
+
   const hasEmbeddedFooter = useMemo(
     () =>
       blocks.some(
@@ -584,7 +588,7 @@ export function SiteExperience({
           </header>
         )}
 
-        <main className="space-y-16 sm:space-y-20">
+        <main ref={mainRef} className="space-y-16 sm:space-y-20">
           {blocks.length > 0
             ? blocks.map((blk) => renderBlock(blk))
             : legacySections.map((section) => {

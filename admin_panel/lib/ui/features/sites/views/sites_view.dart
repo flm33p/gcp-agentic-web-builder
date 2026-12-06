@@ -5,8 +5,7 @@ import '../../../core/theme/admin_theme.dart';
 import '../../../core/utils/picked_local_file.dart';
 import '../../../core/utils/web_browser_actions.dart';
 import '../../../core/widgets/admin_widgets.dart';
-import '../../../core/widgets/catalog_editor_panel.dart';
-import '../../../core/widgets/site_content_editor_dialog.dart';
+import '../../../core/widgets/site_editor_dialog.dart';
 import '../view_models/sites_view_model.dart';
 
 /// View 3 (`Mis Sitios Web`): Live URLs, Active/Maintenance switch, single atomic Root Portfolio
@@ -122,38 +121,6 @@ class _SitesViewState extends State<SitesView> {
                     const SizedBox(height: 12),
                   ],
                   _buildSitesListCard(vm),
-                  if (vm.activeCatalogSiteId != null) ...<Widget>[
-                    const SizedBox(height: 16),
-                    CatalogEditorPanel(
-                      panelKey: Key('site_catalog_panel_${vm.activeCatalogSiteId}'),
-                      keyPrefix: 'site_catalog_',
-                      title: 'Catálogo en Vivo · ${vm.activeCatalogSiteId}',
-                      subtitle:
-                          'Edita fichas 1 a 1 o enriquece columnas vacías con IA respetando manually_edited.',
-                      collectionName: vm.activeCatalogCollection,
-                      items: vm.catalogItems,
-                      availableMedia: vm.activeCatalogMedia,
-                      isLoading: vm.isLoadingCatalog,
-                      isBatchGenerating: vm.isBatchGeneratingCatalog,
-                      onSaveItem: vm.saveCatalogItem,
-                      onDeleteItem: vm.deleteCatalogItem,
-                      onBatchGenerate: vm.batchGenerateCatalog,
-                      onUploadMediaFile: vm.uploadCatalogMediaFile,
-                      pickFilesOverride: widget.pickFilesOverride,
-                      headerTrailing: IconButton(
-                        onPressed: vm.closeCatalogEditor,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ],
-                  if (vm.inspectedVersions != null) ...<Widget>[
-                    const SizedBox(height: 16),
-                    _buildVersionsCard(vm),
-                  ],
-                  if (vm.inspectedSpec != null) ...<Widget>[
-                    const SizedBox(height: 16),
-                    _buildSpecPreviewCard(vm),
-                  ],
                 ],
               ),
             ),
@@ -493,35 +460,8 @@ class _SitesViewState extends State<SitesView> {
                                 spacing: 8,
                                 runSpacing: 8,
                                 children: <Widget>[
-                                  OutlinedButton.icon(
-                                    key: Key('sync_site_${site.siteId}'),
-                                    onPressed: busy
-                                        ? null
-                                        : () => vm.syncSite(site.siteId),
-                                    icon: const Icon(Icons.sync, size: 15),
-                                    label: const Text('Sync ETag/SHA-256'),
-                                  ),
-                                  FilledButton.tonalIcon(
-                                    key: Key('export_zip_${site.siteId}'),
-                                    onPressed: busy
-                                        ? null
-                                        : () => vm.downloadSiteZip(site.siteId),
-                                    icon: const Icon(
-                                      Icons.archive_outlined,
-                                      size: 15,
-                                    ),
-                                    label: const Text('Descargar .zip'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    key: Key('catalog_site_${site.siteId}'),
-                                    onPressed: busy
-                                        ? null
-                                        : () => vm.openCatalogEditor(site),
-                                    icon: const Icon(Icons.view_carousel_outlined, size: 15),
-                                    label: const Text('Catálogo'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    key: Key('edit_content_site_${site.siteId}'),
+                                  FilledButton.icon(
+                                    key: Key('edit_web_site_${site.siteId}'),
                                     onPressed: busy
                                         ? null
                                         : () async {
@@ -531,16 +471,17 @@ class _SitesViewState extends State<SitesView> {
                                             if (spec == null || !mounted) {
                                               return;
                                             }
-                                            await showSiteContentEditorDialog(
+                                            await showSiteEditorDialog(
                                               context,
-                                              spec: spec,
-                                              onSave: (UpdateSiteContentRequest req) =>
-                                                  vm.updateSiteContent(
-                                                      site.siteId, req),
+                                              site: site,
+                                              initialSpec: spec,
+                                              viewModel: vm,
+                                              pickFilesOverride:
+                                                  widget.pickFilesOverride,
                                             );
                                           },
-                                    icon: const Icon(Icons.edit_note, size: 15),
-                                    label: const Text('Editar Contenido / Código'),
+                                    icon: const Icon(Icons.edit_outlined, size: 16),
+                                    label: const Text('Editar Web'),
                                   ),
                                   OutlinedButton.icon(
                                     key: Key('reopen_plan_${site.siteId}'),
@@ -549,32 +490,70 @@ class _SitesViewState extends State<SitesView> {
                                         : () => widget.onReopenPlan(site),
                                     icon: const Icon(
                                       Icons.architecture_outlined,
-                                      size: 15,
+                                      size: 16,
                                     ),
-                                    label: const Text('Editar en Estudio'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    key: Key('versions_site_${site.siteId}'),
-                                    onPressed: busy
-                                        ? null
-                                        : () => vm.loadVersions(site.siteId),
-                                    icon: const Icon(Icons.history, size: 15),
-                                    label: const Text('Versiones'),
-                                  ),
-                                  OutlinedButton.icon(
-                                    key: Key('spec_site_${site.siteId}'),
-                                    onPressed: () => vm.inspectSpec(site.siteId),
-                                    icon: const Icon(Icons.code, size: 15),
-                                    label: const Text('SiteSpec'),
+                                    label: const Text('Editar Plan'),
                                   ),
                                 ],
                               ),
-                              AdminDangerIconButton(
-                                key: Key('delete_site_${site.siteId}'),
-                                tooltip: 'Eliminar sitio web',
-                                onPressed: busy
-                                    ? null
-                                    : () => _confirmDeleteSite(site),
+                              PopupMenuButton<String>(
+                                key: Key('more_actions_site_${site.siteId}'),
+                                tooltip: 'Más acciones',
+                                enabled: !busy,
+                                icon: const Icon(Icons.more_vert),
+                                onSelected: (String action) {
+                                  switch (action) {
+                                    case 'sync':
+                                      vm.syncSite(site.siteId);
+                                    case 'zip':
+                                      vm.downloadSiteZip(site.siteId);
+                                    case 'delete':
+                                      _confirmDeleteSite(site);
+                                  }
+                                },
+                                itemBuilder: (BuildContext context) =>
+                                    <PopupMenuEntry<String>>[
+                                  PopupMenuItem<String>(
+                                    key: Key('sync_site_${site.siteId}'),
+                                    value: 'sync',
+                                    child: const ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(Icons.sync, size: 18),
+                                      title: Text('Sync ETag/SHA-256'),
+                                    ),
+                                  ),
+                                  PopupMenuItem<String>(
+                                    key: Key('export_zip_${site.siteId}'),
+                                    value: 'zip',
+                                    child: const ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading:
+                                          Icon(Icons.archive_outlined, size: 18),
+                                      title: Text('Descargar .zip'),
+                                    ),
+                                  ),
+                                  const PopupMenuDivider(),
+                                  PopupMenuItem<String>(
+                                    key: Key('delete_site_${site.siteId}'),
+                                    value: 'delete',
+                                    child: const ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                        color: AdminColors.danger,
+                                      ),
+                                      title: Text(
+                                        'Eliminar sitio web',
+                                        style: TextStyle(
+                                            color: AdminColors.danger),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -583,95 +562,6 @@ class _SitesViewState extends State<SitesView> {
                     );
                   }).toList(),
                 ),
-    );
-  }
-
-  Widget _buildVersionsCard(SitesViewModel vm) {
-    final ListSiteVersionsResponse list = vm.inspectedVersions!;
-    return AdminSectionCard(
-      title: 'Historial de Versiones (Rollback 0 tokens) · ${list.siteId}',
-      countBadge: '${list.versions.length}',
-      icon: Icons.history,
-      iconColor: AdminColors.primarySoft,
-      headerTrailing: IconButton(
-        onPressed: vm.clearInspectedVersions,
-        icon: const Icon(Icons.close),
-      ),
-      child: list.versions.isEmpty
-          ? const Text(
-              'No hay snapshots guardados todavía.',
-              style: TextStyle(color: AdminColors.textMuted),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: list.versions.map((SiteVersionSummary ver) {
-                return ListTile(
-                  key: Key('site_version_${list.siteId}_v${ver.version}'),
-                  dense: true,
-                  leading: CircleAvatar(
-                    radius: 14,
-                    backgroundColor: ver.isActive
-                        ? AdminColors.accent.withValues(alpha: 0.2)
-                        : AdminColors.surfaceElevated,
-                    child: Text(
-                      'v${ver.version}',
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  title: Text(
-                    ver.changeSummary.isEmpty
-                        ? ver.specId
-                        : ver.changeSummary,
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  subtitle: Text(
-                    '${ver.status.value} · ${ver.publishedAt.toIso8601String()}',
-                    style: const TextStyle(
-                        fontSize: 11, color: AdminColors.textMuted),
-                  ),
-                  trailing: ver.isActive
-                      ? const Chip(
-                          label: Text('Activa', style: TextStyle(fontSize: 11)),
-                          visualDensity: VisualDensity.compact,
-                        )
-                      : OutlinedButton(
-                          key: Key('restore_version_${list.siteId}_v${ver.version}'),
-                          onPressed: vm.isSiteBusy(list.siteId)
-                              ? null
-                              : () => vm.restoreVersion(list.siteId, ver.version),
-                          child: const Text('Restaurar'),
-                        ),
-                );
-              }).toList(),
-            ),
-    );
-  }
-
-  Widget _buildSpecPreviewCard(SitesViewModel vm) {
-    return AdminSectionCard(
-      title: 'Inspector SiteSpec JSON · ${vm.inspectedSpec!.siteId}',
-      icon: Icons.data_object,
-      headerTrailing: IconButton(
-        onPressed: vm.clearInspectedSpec,
-        icon: const Icon(Icons.close),
-      ),
-      child: Container(
-        width: double.infinity,
-        constraints: const BoxConstraints(maxHeight: 280),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AdminColors.background,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AdminColors.border),
-        ),
-        child: SingleChildScrollView(
-          child: SelectableText(
-            vm.formattedInspectedSpec,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-          ),
-        ),
-      ),
     );
   }
 }

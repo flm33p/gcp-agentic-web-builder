@@ -1977,7 +1977,7 @@ class AdminRepository {
         deploymentTarget: updatedSpec.deploymentTarget,
         publishedVersion: nextVer,
       );
-      return UpdateSiteContentResponse(
+    return UpdateSiteContentResponse(
         siteSpec: updatedSpec,
         version: nextVer,
         warnings: const <String>[],
@@ -1985,6 +1985,235 @@ class AdminRepository {
     }
 
     final UpdateSiteContentResponse resp = await _apiClient.updateSiteContent(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      request: request,
+    );
+    _cachedSpecs[siteId] = resp.siteSpec;
+    return resp;
+  }
+
+  static const List<VisualEffectDescriptor> demoVisualEffectsCatalog =
+      <VisualEffectDescriptor>[
+    VisualEffectDescriptor(
+      effectId: 'blur-text',
+      name: 'BlurText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Revelado progresivo palabra a palabra desde desenfoque suave hasta nitidez.',
+      descriptionEn:
+          'Staggered word-by-word blur-to-sharp reveal on viewport entry.',
+      usageHint: '<h1 class="awb-title" data-awb-fx="blur-text">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'split-text',
+      name: 'SplitText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Aparición escalonada ascendente por palabra con ritmo editorial fluido.',
+      descriptionEn:
+          'Staggered upward word entrance animation with editorial spring timing.',
+      usageHint: '<h2 data-awb-fx="split-text">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'shiny-text',
+      name: 'ShinyText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Destello especular diagonal sutil sobre titulares cortos, badges o eyebrows.',
+      descriptionEn:
+          'Subtle diagonal metallic sheen sweep for short headlines or eyebrows.',
+      usageHint: '<span class="awb-eyebrow" data-awb-fx="shiny-text">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'gradient-text',
+      name: 'GradientText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Gradiente fluido animado con los tokens --awb-primary y --awb-accent.',
+      descriptionEn:
+          'Smooth animated gradient text powered by --awb-primary and --awb-accent.',
+      usageHint: '<span data-awb-fx="gradient-text">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'count-up',
+      name: 'CountUp',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Contador numérico animado desde 0 hasta la cifra final respetando sufijos.',
+      descriptionEn:
+          'Animated number counter from 0 to target value preserving suffixes.',
+      usageHint: '<div class="awb-kpi" data-awb-fx="count-up">99.9%</div>',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'spotlight-card',
+      name: 'SpotlightCard',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Halo radial interactivo que sigue el cursor sobre tarjetas .awb-card.',
+      descriptionEn:
+          'Interactive radial spotlight glow tracking cursor over .awb-card.',
+      usageHint: '<article class="awb-card" data-awb-fx="spotlight-card">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'tilted-card',
+      name: 'TiltedCard',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Inclinación 3D sutil con brillo dinámico al mover el puntero.',
+      descriptionEn:
+          'Subtle 3D perspective tilt following pointer hover.',
+      usageHint: '<div class="awb-card" data-awb-fx="tilted-card">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'animated-content',
+      name: 'AnimatedContent',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Entrada suave con desplazamiento y opacidad al aparecer en pantalla.',
+      descriptionEn:
+          'Scroll-triggered smooth fade and slide entrance.',
+      usageHint: '<div class="awb-grid" data-awb-fx="animated-content">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'aurora',
+      name: 'Aurora',
+      category: 'background',
+      attrName: 'data-awb-bg',
+      descriptionEs:
+          'Fondo orgánico tipo aurora boreal usando los colores primarios del tema.',
+      descriptionEn:
+          'Lightweight organic aurora gradient backdrop tinted with theme tokens.',
+      usageHint: '<div class="awb-hero" data-awb-bg="aurora">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'dot-grid',
+      name: 'DotGrid',
+      category: 'background',
+      attrName: 'data-awb-bg',
+      descriptionEs:
+          'Malla de puntos Canvas 2D ligera que reacciona suavemente al cursor.',
+      descriptionEn:
+          'Lightweight interactive 2D dot-matrix canvas background.',
+      usageHint: '<div class="awb-showcase-stage" data-awb-bg="dot-grid">',
+    ),
+  ];
+
+  VisualEffectsCatalogResponse? _cachedVisualEffectsCatalog;
+
+  Future<VisualEffectsCatalogResponse> getVisualEffectsCatalog() async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      return VisualEffectsCatalogResponse(
+        effects: demoVisualEffectsCatalog,
+        previewBaseUrl: '',
+      );
+    }
+    if (_cachedVisualEffectsCatalog != null) {
+      return _cachedVisualEffectsCatalog!;
+    }
+    try {
+      final VisualEffectsCatalogResponse resp =
+          await _apiClient.getVisualEffectsCatalog(
+        baseUrl: session.backendBaseUrl,
+        googleIdToken: session.googleIdToken,
+      );
+      _cachedVisualEffectsCatalog = resp;
+      return resp;
+    } catch (_) {
+      return VisualEffectsCatalogResponse(
+        effects: demoVisualEffectsCatalog,
+        previewBaseUrl: cachedReadiness.webEnginePublicUrl ?? '',
+      );
+    }
+  }
+
+  Future<IterateSitePatchResponse> iterateSitePatch(
+    String siteId,
+    IterateSitePatchRequest request,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final SiteSpec baseSpec =
+          _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
+      final PageSpec basePage = baseSpec.pages.isNotEmpty
+          ? baseSpec.pages.first
+          : PageSpec(
+              pageId: 'home',
+              slug: '/',
+              titleI18n: <String, String>{'es': siteId, 'en': siteId},
+              metaDescriptionI18n: <String, String>{'es': '', 'en': ''},
+            );
+      final List<PageBlockSpec> blocks = List<PageBlockSpec>.from(basePage.blocks);
+      final int targetIdx = blocks.indexWhere((PageBlockSpec b) =>
+          request.targetBlockIds.isNotEmpty
+              ? request.targetBlockIds.contains(b.blockId) &&
+                  b.kind == PageBlockKind.freeHtml
+              : b.kind == PageBlockKind.freeHtml);
+      final List<String> modifiedIds = <String>[];
+      if (targetIdx >= 0) {
+        final PageBlockSpec target = blocks[targetIdx];
+        final String note = request.instructions.trim();
+        final Map<String, String> updatedHtml =
+            Map<String, String>.from(target.htmlI18n);
+        final String defLoc = baseSpec.defaultLocale.value;
+        final String existingHtml = updatedHtml[defLoc] ??
+            '<section class="awb-section"><p>${target.blockId}</p></section>';
+        updatedHtml[defLoc] =
+            '$existingHtml\n<!-- demo-patch: ${note.replaceAll('--', '-')} -->';
+        blocks[targetIdx] = target.copyWith(htmlI18n: updatedHtml);
+        modifiedIds.add(target.blockId);
+      }
+      final List<SiteSpec> existingVersions =
+          _demoVersions[siteId] ?? <SiteSpec>[baseSpec];
+      final int nextVer = existingVersions.isEmpty
+          ? baseSpec.version + 1
+          : existingVersions.last.version + 1;
+      final SiteSpec updatedSpec = baseSpec.copyWith(
+        specId: 'spec-$siteId-v$nextVer',
+        version: nextVer,
+        pages: <PageSpec>[
+          basePage.copyWith(blocks: blocks),
+          if (baseSpec.pages.length > 1) ...baseSpec.pages.sublist(1),
+        ],
+        publishedAt: DateTime.now().toUtc(),
+      );
+      _cachedSpecs[siteId] = updatedSpec;
+      _demoVersions[siteId] = <SiteSpec>[
+        ...existingVersions,
+        updatedSpec,
+      ].take(10).toList();
+      _upsertDemoSummary(
+        siteId: siteId,
+        blueprintId: updatedSpec.blueprintId,
+        subdomain: updatedSpec.subdomain,
+        siteTitle: basePage.titleI18n[baseSpec.defaultLocale.value] ??
+            updatedSpec.subdomain,
+        status: updatedSpec.status,
+        theme: updatedSpec.designTokens.theme,
+        deploymentTarget: updatedSpec.deploymentTarget,
+        publishedVersion: nextVer,
+      );
+      return IterateSitePatchResponse(
+        siteSpec: updatedSpec,
+        previousVersion: baseSpec.version,
+        modifiedBlockIds: modifiedIds,
+        translatedVia: 'none',
+        inputTokens: 120,
+        outputTokens: 240,
+      );
+    }
+
+    final IterateSitePatchResponse resp = await _apiClient.iterateSitePatch(
       baseUrl: session.backendBaseUrl,
       googleIdToken: session.googleIdToken,
       siteId: siteId,
@@ -3549,6 +3778,7 @@ class AdminRepository {
         publishedAt: DateTime.now().toUtc(),
       );
       _demoVersions[siteId] = <SiteSpec>[...list, restored];
+      _cachedSpecs[siteId] = restored;
       _upsertDemoSummary(
         siteId: siteId,
         subdomain: restored.subdomain,

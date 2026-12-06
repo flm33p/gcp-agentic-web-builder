@@ -67,6 +67,8 @@ class Settings(BaseSettings):
         default="https://www.googleapis.com/oauth2/v3/certs"
     )
     use_vertex_ai: bool = Field(default=False)
+    enable_gcp_translation: bool = Field(default=True)
+    gcp_translation_location: str = Field(default="global")
 
     # Google AI Studio / Gemini API (effort tiers: low, mid, high — explicit model required)
     gemini_api_key: str | None = Field(default=None, repr=False)

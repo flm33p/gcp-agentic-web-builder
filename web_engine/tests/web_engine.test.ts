@@ -1420,5 +1420,37 @@ Deno.test("awb-free-blocks.css keeps editorial sections frameless and scopes sho
   );
 });
 
+Deno.test("React Bits registry defines 10 curated effects and /preview/fx route exists", async () => {
+  const registrySrc = await Deno.readTextFile(
+    new URL("../src/components/reactbits/registry.tsx", import.meta.url),
+  );
+  const previewAstro = await Deno.readTextFile(
+    new URL("../src/pages/preview/fx.astro", import.meta.url),
+  );
+  const freeBlocksCss = await Deno.readTextFile(
+    new URL("../src/styles/awb-free-blocks.css", import.meta.url),
+  );
+  const expectedIds = [
+    "blur-text",
+    "split-text",
+    "shiny-text",
+    "gradient-text",
+    "count-up",
+    "spotlight-card",
+    "tilted-card",
+    "animated-content",
+    "aurora",
+    "dot-grid",
+  ];
+  for (const id of expectedIds) {
+    assert.ok(registrySrc.includes(`id: "${id}"`), `Missing React Bits effect: ${id}`);
+  }
+  assert.ok(registrySrc.includes("resolvePreviewEffect"));
+  assert.ok(previewAstro.includes("FxPreviewStage"));
+  assert.ok(previewAstro.includes("Cache-Control"));
+  assert.ok(freeBlocksCss.includes(".awb-fx-spotlight-card"));
+  assert.ok(freeBlocksCss.includes("prefers-reduced-motion: reduce"));
+});
+
 
 

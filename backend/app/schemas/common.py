@@ -363,3 +363,12 @@ class VisitorEventType(StrEnum):
     PAGEVIEW = "pageview"
     DOWNLOAD = "download"
 
+
+class VisualEffectsMode(StrEnum):
+    """How curated React Bits visual effects are applied during site generation."""
+
+    OFF = "off"
+    AUTO = "auto"
+    CUSTOM = "custom"
+
+

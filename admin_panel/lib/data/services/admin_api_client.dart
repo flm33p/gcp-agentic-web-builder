@@ -436,6 +436,40 @@ class AdminApiClient {
     return SyncSiteResponse.fromJson(_decodeObject(response));
   }
 
+  /// GET /api/v1/admin/visual-effects — Fetch curated React Bits visual effects catalog.
+  Future<VisualEffectsCatalogResponse> getVisualEffectsCatalog({
+    required String baseUrl,
+    String? googleIdToken,
+  }) async {
+    final http.Response response = await _httpClient.get(
+      Uri.parse('$baseUrl/api/v1/admin/visual-effects'),
+      headers: _buildHeaders(googleIdToken: googleIdToken),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return VisualEffectsCatalogResponse.fromJson(_decodeObject(response));
+  }
+
+  /// POST /api/v1/admin/sites/{site_id}/iterate — Surgical AI patch on targeted blocks.
+  Future<IterateSitePatchResponse> iterateSitePatch({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required IterateSitePatchRequest request,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      Uri.parse(
+          '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/iterate'),
+      headers: _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+      body: jsonEncode(request.toJson()),
+    );
+    if (response.statusCode != 200) {
+      _throwHttpError(response);
+    }
+    return IterateSitePatchResponse.fromJson(_decodeObject(response));
+  }
+
   /// POST /api/v1/admin/media/signed-url — Request direct-to-GCS PUT Signed URLs.
   Future<SignedUrlResponse> generateSignedUrls({
     required String baseUrl,

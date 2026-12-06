@@ -63,6 +63,7 @@ resource "google_project_iam_member" "backend_roles" {
     "roles/datastore.user",
     "roles/logging.logWriter",
     "roles/monitoring.metricWriter",
+    "roles/cloudtranslate.user",
   ])
   project = var.project_id
   role    = each.value

@@ -55,6 +55,8 @@ from app.schemas.api import (
     GenerateStyleResponse,
     HarnessExecuteRequest,
     HarnessSkillDescriptor,
+    IterateSitePatchRequest,
+    IterateSitePatchResponse,
     ListPasskeysResponse,
     ListPlansResponse,
     ListRunsResponse,
@@ -93,6 +95,7 @@ from app.schemas.api import (
     UpsertConnectionRequest,
     UpsertSecretRequest,
     UpsertTelegramRequest,
+    VisualEffectsCatalogResponse,
 )
 from app.schemas.blueprint import CatalogItem, HarnessRunRecord, SiteBlueprint
 from app.schemas.common import SecretProviderKey, TelemetryEventType
@@ -109,6 +112,7 @@ from app.services.site_service import SiteService, SyncService
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 from app.services.telemetry_service import TelemetryService
+from app.services.visual_effects_catalog import list_visual_effects
 
 router = APIRouter(
     prefix="/admin",
@@ -260,6 +264,46 @@ async def update_site_content(
     """Manually update text, HTML5 blocks, and scoped CSS of a published site at 0 tokens."""
     await vault_service.purge_expired_secrets()
     return await site_service.update_site_content(site_id, body)
+
+
+@router.get(
+    "/visual-effects",
+    response_model=VisualEffectsCatalogResponse,
+    summary="List Curated React Bits Visual Effects & Preview Base URL",
+)
+async def get_visual_effects_catalog(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> VisualEffectsCatalogResponse:
+    """Return curated declarative React Bits visual effects and web_engine preview origin."""
+    preview_base = (settings.web_engine_public_url or "").strip().rstrip("/")
+    if not preview_base and (settings.public_base_domain or "").strip():
+        clean_domain = (
+            settings.public_base_domain.strip()
+            .removeprefix("https://")
+            .removeprefix("http://")
+            .rstrip("/")
+        )
+        preview_base = f"https://{clean_domain}"
+    return VisualEffectsCatalogResponse(
+        effects=list_visual_effects(),
+        preview_base_url=preview_base,
+    )
+
+
+@router.post(
+    "/sites/{site_id}/iterate",
+    response_model=IterateSitePatchResponse,
+    summary="Surgical AI Site Iteration (Patch Targeted Blocks Only)",
+)
+async def iterate_site_patch(
+    site_id: str,
+    body: IterateSitePatchRequest,
+    harness_service: Annotated[HarnessService, Depends(get_harness_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> IterateSitePatchResponse:
+    """Apply targeted AI edits to selected/relevant blocks while preserving intact sections."""
+    await vault_service.purge_expired_secrets()
+    return await harness_service.iterate_site_patch(site_id, body)
 
 
 @router.delete(
