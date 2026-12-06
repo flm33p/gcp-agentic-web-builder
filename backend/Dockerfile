@@ -26,7 +26,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH" \
     PORT=8080
 
-RUN apt-get update \
+ARG DEBIAN_SECURITY_EPOCH=2026-12-06
+RUN : "${DEBIAN_SECURITY_EPOCH}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 appgroup \

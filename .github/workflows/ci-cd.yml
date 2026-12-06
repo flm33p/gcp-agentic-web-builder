@@ -169,13 +169,19 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Compute daily security epoch for OS package layer
+        run: echo "SECURITY_EPOCH=$(date -u +%Y-%m-%d)" >> "${GITHUB_ENV}"
+
       - name: Build backend container image (GHA layer cache)
         uses: docker/build-push-action@v6
         with:
           context: ./backend
           push: false
           load: true
+          pull: true
           tags: awb-backend:ci
+          build-args: |
+            DEBIAN_SECURITY_EPOCH=${{ env.SECURITY_EPOCH }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
@@ -258,6 +264,7 @@ jobs:
         with:
           context: ./backend
           push: true
+          pull: true
           tags: ${{ env.GCP_REGION }}-docker.pkg.dev/${{ env.GCP_PROJECT_ID }}/${{ env.PROJECT_PREFIX }}-containers/backend:${{ github.sha }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend

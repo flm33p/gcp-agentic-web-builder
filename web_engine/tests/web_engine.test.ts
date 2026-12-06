@@ -1112,9 +1112,9 @@ Deno.test("Cloudflare hybrid_lb resolves extended timeout for ai-action and surf
   const workerMod = (await import(workerUrl)) as {
     resolveProxyTimeoutMs: (pathname: string) => number;
   };
-  assert.equal(workerMod.resolveProxyTimeoutMs("/api/sites/ai-flagship-studio/ai-action"), 90000);
-  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/sites/demo/ai-action"), 90000);
-  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/admin/projects/run"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/sites/ai-flagship-studio/ai-action"), 95000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/sites/demo/ai-action"), 95000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/admin/projects/run"), 95000);
   assert.equal(workerMod.resolveProxyTimeoutMs("/"), 20000);
 
   const originalFetch = globalThis.fetch;
