@@ -37,6 +37,7 @@ from app.services.site_service import (
 from app.services.style_service import StyleService
 from app.services.telegram_service import TelegramNotifier
 from app.services.telemetry_service import TelemetryService
+from app.services.translation_service import TranslationService
 from app.services.web_context_service import SafeWebContextService
 
 _DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.ingestion_service.set_shared_http_client(shared_client)
         application.state.endpoint_catalog_service.set_shared_http_client(shared_client)
         application.state.web_context_service.set_shared_http_client(shared_client)
+        application.state.translation_service.set_shared_http_client(shared_client)
         if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
             application.state.oidc_verifier.set_shared_http_client(shared_client)
         try:
@@ -86,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             application.state.ingestion_service.set_shared_http_client(None)
             application.state.endpoint_catalog_service.set_shared_http_client(None)
             application.state.web_context_service.set_shared_http_client(None)
+            application.state.translation_service.set_shared_http_client(None)
             if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
                 application.state.oidc_verifier.set_shared_http_client(None)
             application.state.shared_http_client = None
@@ -158,12 +161,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         site_service=site_service,
         vault_service=secret_vault_service,
     )
+    translation_service = TranslationService(resolved_settings)
     harness_service = HarnessService(
         settings=resolved_settings,
         gateway=dual_gateway,
         site_service=site_service,
         vault_service=secret_vault_service,
         telegram=telegram_notifier,
+        translation_service=translation_service,
     )
     oidc_verifier = GoogleOidcTokenVerifier(resolved_settings)
     passkey_service = PasskeyService(
@@ -200,6 +205,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.rag_service = rag_service
     application.state.sync_service = sync_service
     application.state.planner_service = planner_service
+    application.state.translation_service = translation_service
     application.state.harness_service = harness_service
     application.state.media_service = media_service
     application.state.oidc_verifier = oidc_verifier

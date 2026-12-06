@@ -37,6 +37,7 @@ from app.schemas.common import (
     StyleTheme,
     TelemetryEventType,
     VisitorEventType,
+    VisualEffectsMode,
 )
 from app.schemas.inference import (
     DecisionAnswerResult,
@@ -1217,6 +1218,54 @@ class TelemetryEventsResponse(StrictBaseModel):
 
     events: list[TelemetryEventItem] = Field(default_factory=list)
     total: int = Field(default=0, ge=0)
+
+
+class VisualEffectDescriptor(StrictBaseModel):
+    """Metadata descriptor for a curated React Bits declarative visual effect."""
+
+    effect_id: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=120)
+    category: str = Field(..., pattern=r"^(text|card|background)$")
+    attr_name: str = Field(..., pattern=r"^(data-awb-fx|data-awb-bg)$")
+    description_es: str = Field(..., min_length=1, max_length=400)
+    description_en: str = Field(..., min_length=1, max_length=400)
+    usage_hint: str = Field(..., min_length=1, max_length=400)
+    default_enabled: bool = Field(default=True)
+
+
+class VisualEffectsCatalogResponse(StrictBaseModel):
+    """Catalog of curated React Bits visual effects and live preview base URL."""
+
+    effects: list[VisualEffectDescriptor] = Field(default_factory=list)
+    preview_base_url: str = Field(default="")
+
+
+class IterateSitePatchRequest(StrictBaseModel):
+    """Surgical AI iteration request patching only targeted or relevant page blocks."""
+
+    instructions: str = Field(..., min_length=1, max_length=8000)
+    target_block_ids: list[str] = Field(default_factory=list)
+    visual_effects_mode: VisualEffectsMode | None = Field(default=None)
+    enabled_visual_effects: list[str] | None = Field(default=None)
+    reference_images: list[MultimodalAttachment] = Field(default_factory=list)
+    creation_connection_id: str | None = Field(default=None, max_length=128)
+    change_summary: str | None = Field(default=None, max_length=240)
+
+
+class IterateSitePatchResponse(StrictBaseModel):
+    """Result of surgical AI iteration preserving untouched blocks and special slots."""
+
+    site_spec: SiteSpec
+    previous_version: int = Field(..., ge=1)
+    modified_block_ids: list[str] = Field(default_factory=list)
+    inserted_block_ids: list[str] = Field(default_factory=list)
+    deleted_block_ids: list[str] = Field(default_factory=list)
+    reordered: bool = Field(default=False)
+    translated_via: str = Field(default="none", pattern=r"^(gcp_translation|llm|none)$")
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    warnings: list[str] = Field(default_factory=list)
+
 
 
 

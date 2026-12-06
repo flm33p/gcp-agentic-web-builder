@@ -74,6 +74,13 @@ class ProjectWizardViewModel extends ChangeNotifier {
   String? _styleId = StyleTheme.bento.value;
   bool _showThemeSelector = true;
   List<String> _selectableStyleIds = <String>[];
+  VisualEffectsMode _visualEffectsMode = VisualEffectsMode.auto;
+  List<String> _enabledVisualEffects = <String>[];
+  List<VisualEffectDescriptor> _visualEffectsCatalog =
+      List<VisualEffectDescriptor>.from(
+    AdminRepository.demoVisualEffectsCatalog,
+  );
+  String _visualEffectsPreviewBaseUrl = '';
   DesignTokens _designTokens = const DesignTokens(theme: StyleTheme.bento);
   String _customDesignMd = '';
   bool _isImportingDesignMd = false;
@@ -235,6 +242,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
     } catch (_) {
       // Keep cached connections when offline.
     }
+    try {
+      final VisualEffectsCatalogResponse fxResp =
+          await _repository.getVisualEffectsCatalog();
+      if (fxResp.effects.isNotEmpty) {
+        _visualEffectsCatalog = fxResp.effects;
+      }
+      if (fxResp.previewBaseUrl.isNotEmpty) {
+        _visualEffectsPreviewBaseUrl = fxResp.previewBaseUrl;
+      }
+    } catch (_) {
+      // Keep built-in demo catalog fallback.
+    }
     _reconcileSelectedConnections();
     notifyListeners();
   }
@@ -292,6 +311,26 @@ class ProjectWizardViewModel extends ChangeNotifier {
   bool get showThemeSelector => _showThemeSelector;
   List<String> get selectableStyleIds =>
       List<String>.unmodifiable(_selectableStyleIds);
+  VisualEffectsMode get visualEffectsMode => _visualEffectsMode;
+  List<String> get enabledVisualEffects =>
+      List<String>.unmodifiable(_enabledVisualEffects);
+  List<VisualEffectDescriptor> get visualEffectsCatalog =>
+      List<VisualEffectDescriptor>.unmodifiable(_visualEffectsCatalog);
+  String get visualEffectsPreviewBaseUrl {
+    if (_visualEffectsPreviewBaseUrl.isNotEmpty) {
+      return _visualEffectsPreviewBaseUrl;
+    }
+    final String? webUrl = _repository.cachedReadiness.webEnginePublicUrl;
+    if (webUrl != null && webUrl.isNotEmpty) {
+      return webUrl;
+    }
+    final String? domain = _repository.cachedReadiness.publicBaseDomain;
+    if (domain != null && domain.isNotEmpty) {
+      return 'https://$domain';
+    }
+    return '';
+  }
+  bool get isDemoMode => _repository.isDemoSession;
   List<CustomStyleTheme> get availableStyles => _repository.cachedStyles;
   DesignTokens get designTokens => _designTokens;
   String get customDesignMd => _customDesignMd;
@@ -498,6 +537,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _selectableStyleIds = List<String>.from(
       PlanAndBuildUseCase.selectableStyleIdsForTemplate(template.id),
     );
+    _visualEffectsMode = VisualEffectsMode.auto;
+    _enabledVisualEffects = <String>[];
     final CustomStyleTheme? presetStyle = _repository.styleById(_styleId);
     _designTokens = presetStyle != null
         ? DesignTokens(
@@ -584,6 +625,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _styleId = bp.styleId ?? bp.designTokens.styleId ?? bp.recommendedTheme.value;
     _showThemeSelector = bp.showThemeSelector;
     _selectableStyleIds = List<String>.from(bp.selectableStyleIds);
+    _visualEffectsMode = bp.visualEffectsMode;
+    _enabledVisualEffects = List<String>.from(bp.enabledVisualEffects);
     _ephemeralReferenceImages.clear();
     _designTokens = bp.designTokens;
     _customDesignMd = bp.customDesignMd ?? bp.designTokens.customDesignMd ?? '';
@@ -887,6 +930,19 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setSelectableStyleIds(List<String> ids) {
     _selectableStyleIds = ids
+        .map((String s) => s.trim())
+        .where((String s) => s.isNotEmpty)
+        .toList();
+    notifyListeners();
+  }
+
+  void setVisualEffectsMode(VisualEffectsMode mode) {
+    _visualEffectsMode = mode;
+    notifyListeners();
+  }
+
+  void setEnabledVisualEffects(List<String> ids) {
+    _enabledVisualEffects = ids
         .map((String s) => s.trim())
         .where((String s) => s.isNotEmpty)
         .toList();
@@ -1762,6 +1818,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
       styleId: _styleId,
       showThemeSelector: _showThemeSelector,
       selectableStyleIds: List<String>.from(_selectableStyleIds),
+      visualEffectsMode: _visualEffectsMode,
+      enabledVisualEffects: List<String>.from(_enabledVisualEffects),
       designTokens: _designTokens.copyWith(
         theme: _preferredTheme,
         styleId: _styleId,

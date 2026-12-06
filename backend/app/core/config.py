@@ -67,6 +67,8 @@ class Settings(BaseSettings):
         default="https://www.googleapis.com/oauth2/v3/certs"
     )
     use_vertex_ai: bool = Field(default=False)
+    enable_gcp_translation: bool = Field(default=True)
+    gcp_translation_location: str = Field(default="global")
 
     # Google AI Studio / Gemini API (effort tiers: low, mid, high — explicit model required)
     gemini_api_key: str | None = Field(default=None, repr=False)
@@ -141,7 +143,7 @@ class Settings(BaseSettings):
     github_token: str | None = Field(default=None, repr=False)
     markdown_new_base_url: str = Field(default="https://markdown.new")
 
-    request_timeout_seconds: float = Field(default=50.0, ge=5.0, le=600.0)
+    request_timeout_seconds: float = Field(default=85.0, ge=5.0, le=600.0)
     control_plane_stream_inactivity_timeout_seconds: float = Field(
         default=120.0, ge=15.0, le=900.0
     )

@@ -13,7 +13,7 @@ import type {
   SiteSpec,
   VisitorAIActionResponse,
 } from "../../types/openapi.ts";
-import { DataPlaneClient } from "../../lib/api-client.ts";
+import { DataPlaneClient, formatAIActionError } from "../../lib/api-client.ts";
 import {
   buildEvaluationPayloadText,
   buildInitialFieldValues,
@@ -22,6 +22,8 @@ import {
   formatOptionLabel,
   getSelectOptionLabel,
   getSelectOptions,
+  resolveComparisonWinner,
+  resolveVerdictOption,
 } from "../../lib/evaluator-helpers.ts";
 import { semaphoreLabel, t } from "../../lib/i18n.ts";
 
@@ -269,6 +271,7 @@ export function SemaphoreEvaluator({
 
     setSubmitting(true);
     setErrorMsg(null);
+    setResult(null);
     try {
       const client = new DataPlaneClient({ baseUrl: "", allowFallback: false });
       const res = await client.runVisitorAIAction(siteId, {
@@ -281,7 +284,7 @@ export function SemaphoreEvaluator({
       });
       setResult(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(formatAIActionError(err, spec, locale));
     } finally {
       setSubmitting(false);
     }
@@ -466,7 +469,7 @@ export function SemaphoreEvaluator({
     verdictQuestion?: DecisionQuestionSpec,
   ) => {
     const globalStyle = SEMAPHORE_STYLES[globalScore.semaphore];
-    const topVerdictOpt = verdictAns?.probabilities?.[0];
+    const topVerdictOpt = resolveVerdictOption(verdictAns);
     const verdictLabel = verdictAns
       ? (topVerdictOpt
           ? formatOptionLabel(topVerdictOpt, verdictQuestion, locale)
@@ -746,9 +749,33 @@ export function SemaphoreEvaluator({
             <button
               type="submit"
               disabled={submitting}
-              className="awb-btn-primary px-4 py-2 text-sm font-semibold disabled:opacity-60"
+              className="awb-btn-primary inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold disabled:opacity-60"
             >
-              {submitting ? t(spec, locale, "evaluating") : submitLabel}
+              {submitting && (
+                <svg
+                  className="h-4 w-4 animate-spin"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    className="opacity-25"
+                  />
+                  <path
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+                    className="opacity-90"
+                  />
+                </svg>
+              )}
+              <span>
+                {submitting ? t(spec, locale, "thinking_label") : submitLabel}
+              </span>
             </button>
 
             {exampleText && (
@@ -777,10 +804,59 @@ export function SemaphoreEvaluator({
         </p>
       </form>
 
+      {submitting && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-3 border border-awb-border bg-awb-bg/70 p-4"
+          style={{ borderRadius: "var(--awb-radius)" }}
+        >
+          <svg
+            className="h-5 w-5 shrink-0 animate-spin text-awb-primary"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              strokeWidth="3"
+              className="opacity-20"
+            />
+            <path
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"
+              className="opacity-90"
+            />
+          </svg>
+          <div className="space-y-0.5">
+            <p className="text-sm font-semibold text-awb-text">
+              {t(spec, locale, "thinking_label")}
+            </p>
+            <p className="text-xs text-awb-muted">
+              {t(spec, locale, "evaluating")}
+            </p>
+          </div>
+        </div>
+      )}
+
       {errorMsg && (
         <p role="alert" className="text-sm text-rose-500">
           {errorMsg}
         </p>
+      )}
+
+      {result && !result.decision_answers && result.generated_text && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-awb-text"
+          style={{ borderRadius: "var(--awb-radius)" }}
+        >
+          {result.generated_text}
+        </div>
       )}
 
       {result?.decision_answers && (
@@ -792,11 +868,14 @@ export function SemaphoreEvaluator({
                 style={{ borderRadius: "var(--awb-radius)" }}
               >
                 <div className="text-sm font-bold">
-                  {result.comparison_winner === "tie"
-                    ? t(spec, locale, "winner_tie")
-                    : result.comparison_winner === "a"
-                      ? `${t(spec, locale, "winner_a")} ${labelA}`
-                      : `${t(spec, locale, "winner_b")} ${labelB}`}
+                  {(() => {
+                    const winner = resolveComparisonWinner(
+                      result.comparison_winner,
+                    );
+                    if (winner === "tie") return t(spec, locale, "winner_tie");
+                    if (winner === "a") return `${t(spec, locale, "winner_a")} ${labelA}`;
+                    return `${t(spec, locale, "winner_b")} ${labelB}`;
+                  })()}
                 </div>
                 <div className="flex items-center gap-3 text-xs font-semibold">
                   <span className="awb-badge-accent px-2.5 py-1">

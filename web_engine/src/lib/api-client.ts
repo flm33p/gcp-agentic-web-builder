@@ -8,6 +8,7 @@ import type {
   VisitorAIActionResponse,
   VisitorEventRequest,
 } from "../types/openapi.ts";
+import { t } from "./i18n.ts";
 
 export function isProductionRuntime(
   envOverride?: Record<string, string | undefined>,
@@ -868,36 +869,124 @@ export function resolveMediaCdnUrl(
   return resolveSiteMediaUrl(inferredSiteId, asset.asset_id);
 }
 
-async function extractErrorMessage(resp: Response): Promise<string> {
+export class DataPlaneHttpError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "DataPlaneHttpError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function extractErrorDetails(
+  resp: Response,
+): Promise<{ message: string; code?: string }> {
+  let rawText = "";
   try {
-    const body = (await resp.json()) as {
-      detail?: string | { message?: string };
-      message?: string;
-      error?: string;
-    };
-    if (typeof body.detail === "string" && body.detail.trim()) {
-      return body.detail;
-    }
-    if (
-      body.detail &&
-      typeof body.detail === "object" &&
-      typeof body.detail.message === "string"
-    ) {
-      return body.detail.message;
-    }
-    if (typeof body.message === "string" && body.message.trim()) {
-      return body.message;
-    }
-    if (body.error === "origin_timeout" || resp.status === 504) {
-      return "Request timed out waiting for AI backend (HTTP 504). Please retry.";
-    }
+    rawText = await resp.text();
   } catch {
-    // Fallback to HTTP status
+    rawText = "";
   }
-  if (resp.status === 504) {
-    return "Request timed out waiting for AI backend (HTTP 504). Please retry.";
+  const lowered = rawText.toLowerCase();
+  let message = "";
+  let code: string | undefined;
+
+  if (rawText.trim()) {
+    try {
+      const body = JSON.parse(rawText) as {
+        detail?: string | { message?: string; error?: string };
+        message?: string;
+        error?: string;
+      };
+      if (typeof body.error === "string" && body.error.trim()) {
+        code = body.error.trim();
+      }
+      if (typeof body.detail === "string" && body.detail.trim()) {
+        message = body.detail.trim();
+      } else if (
+        body.detail &&
+        typeof body.detail === "object" &&
+        typeof body.detail.message === "string" &&
+        body.detail.message.trim()
+      ) {
+        message = body.detail.message.trim();
+        if (typeof body.detail.error === "string" && body.detail.error.trim()) {
+          code = body.detail.error.trim();
+        }
+      } else if (typeof body.message === "string" && body.message.trim()) {
+        message = body.message.trim();
+      }
+    } catch {
+      // Non-JSON upstream error (e.g. Cloudflare HTML 504/502 page)
+    }
   }
-  return `Data Plane HTTP ${resp.status}`;
+
+  if (
+    resp.status === 504 ||
+    code === "origin_timeout" ||
+    code === "origin_gateway_timeout" ||
+    lowered.includes("origin_gateway_timeout") ||
+    lowered.includes("did not respond to cloudflare")
+  ) {
+    return {
+      message:
+        message || "Request timed out waiting for AI backend (HTTP 504). Please retry.",
+      code: "origin_timeout",
+    };
+  }
+  if (
+    resp.status === 503 ||
+    code === "provider_unavailable" ||
+    lowered.includes("provider_unavailable")
+  ) {
+    return {
+      message:
+        message || "The AI provider is temporarily unavailable. Please try again shortly.",
+      code: "provider_unavailable",
+    };
+  }
+  return {
+    message: message || `Data Plane HTTP ${resp.status}`,
+    code,
+  };
+}
+
+export function formatAIActionError(
+  err: unknown,
+  spec: Pick<SiteSpec, "i18n_dictionary"> | null,
+  locale: LocaleCode,
+): string {
+  if (err instanceof DataPlaneHttpError) {
+    if (err.code === "origin_timeout" || err.status === 504) {
+      return t(spec, locale, "timeout_error");
+    }
+    if (err.code === "provider_unavailable" || err.status === 503) {
+      return t(spec, locale, "provider_unavailable_error");
+    }
+    return err.message;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const lowered = msg.toLowerCase();
+  if (
+    lowered.includes("504") ||
+    lowered.includes("origin_timeout") ||
+    lowered.includes("origin_gateway_timeout") ||
+    lowered.includes("did not respond to cloudflare") ||
+    lowered.includes("timed out")
+  ) {
+    return t(spec, locale, "timeout_error");
+  }
+  if (
+    lowered.includes("503") ||
+    lowered.includes("provider_unavailable") ||
+    lowered.includes("temporarily unavailable")
+  ) {
+    return t(spec, locale, "provider_unavailable_error");
+  }
+  return msg;
 }
 
 export type AuthHeadersProvider = () => Promise<Record<string, string>>;
@@ -1082,8 +1171,8 @@ export class DataPlaneClient {
         return (await resp.json()) as CollectionQueryResponse;
       }
       if (options?.throwOnError) {
-        const message = await extractErrorMessage(resp);
-        throw new Error(message);
+        const details = await extractErrorDetails(resp);
+        throw new DataPlaneHttpError(details.message, resp.status, details.code);
       }
       if (!this.allowFallback) {
         return {
@@ -1158,8 +1247,8 @@ export class DataPlaneClient {
     if (resp.ok) {
       return (await resp.json()) as VisitorAIActionResponse;
     }
-    const errMsg = await extractErrorMessage(resp);
-    throw new Error(errMsg);
+    const details = await extractErrorDetails(resp);
+    throw new DataPlaneHttpError(details.message, resp.status, details.code);
   }
 }
 

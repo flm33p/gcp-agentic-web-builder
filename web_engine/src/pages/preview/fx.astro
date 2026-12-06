@@ -1,0 +1,31 @@
+---
+import "../../styles/fonts.css";
+import "../../styles/design-tokens.css";
+import "../../styles/awb-free-blocks.css";
+import { FxPreviewStage } from "../../components/islands/FxPreviewStage.tsx";
+import { DESIGN_THEME_PRESETS } from "../../lib/design-tokens.ts";
+import type { StyleTheme } from "../../types/openapi.ts";
+
+export const prerender = false;
+
+const url = new URL(Astro.request.url);
+const rawId = url.searchParams.get("id") ?? "blur-text";
+const candidateTheme = (url.searchParams.get("theme") ?? "bento").trim().toLowerCase();
+const safeTheme = (
+  candidateTheme in DESIGN_THEME_PRESETS ? candidateTheme : "bento"
+) as StyleTheme;
+
+Astro.response.headers.set("Cache-Control", "public, max-age=3600");
+---
+
+<!doctype html>
+<html lang="es" data-awb-theme={safeTheme}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FX Preview · {rawId}</title>
+  </head>
+  <body class="m-0 overflow-hidden antialiased">
+    <FxPreviewStage client:load effectId={rawId} themeId={safeTheme} />
+  </body>
+</html>

@@ -281,7 +281,7 @@ async def test_gemini_decisions_api_connector_with_mocked_sdk(
 
     http_opts = captured["client_kwargs"]["http_options"]
     assert http_opts.api_version == "v1beta"
-    assert http_opts.timeout == 50000
+    assert http_opts.timeout == 85000
     assert captured["model"] == "gemini-decision-1"
     assert resp.provider_used == DecisionProvider.GEMINI_DECISIONS
     assert resp.input_tokens == 42
@@ -930,7 +930,7 @@ async def test_ollama_tunnel_url_normalization_json_think_false_and_timeout_diag
 
     tunnel_url = "https://ollama-tunnel.example.trycloudflare.com/api"
     settings = Settings(ollama_base_url=tunnel_url)
-    assert settings.request_timeout_seconds == 50.0
+    assert settings.request_timeout_seconds == 85.0
 
     gw = DualInferenceGateway(settings)
 

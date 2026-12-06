@@ -25,6 +25,7 @@ from app.schemas.common import (
     LocaleCode,
     PageBlockKind,
     SemaphoreLevel,
+    SiteStatus,
     StyleTheme,
     WebSourceMode,
 )
@@ -37,7 +38,13 @@ from app.schemas.inference import (
     InferenceBinding,
     WebContextSubmodulesConfig,
 )
-from app.schemas.site_spec import DesignTokens, PageBlockSpec, PageSpec, SiteSpec
+from app.schemas.site_spec import (
+    ComponentSpec,
+    DesignTokens,
+    PageBlockSpec,
+    PageSpec,
+    SiteSpec,
+)
 from app.services.design_tokens_service import THEME_PRESETS
 from app.services.harness_validator import (
     validate_custom_style_wcag_aa,
@@ -536,3 +543,116 @@ def test_showcase_preset_wcag_aa_and_validator_rejects_raw_theme_badge() -> None
         valid_asset_ids=set(),
     )
     assert any(v.rule == "noise_raw_theme_badge" for v in report.violations)
+
+
+def test_public_ai_action_decision_model_runs_system1_scope_guardrail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.guardrail_service import DataPlaneGuardrailService, GuardrailDecision
+
+    settings = _make_settings()
+    app = create_app(settings)
+    captured_calls: list[dict[str, object]] = []
+
+    async def _fake_screen_with_system1(
+        gateway: object,
+        vault_service: object,
+        *,
+        site_id: str,
+        guardrail_connection_id: str | None,
+        visitor_text: str,
+        task_instructions: str | None = None,
+        failure_policy: object = None,
+    ) -> GuardrailDecision:
+        captured_calls.append(
+            {
+                "site_id": site_id,
+                "guardrail_connection_id": guardrail_connection_id,
+                "visitor_text": visitor_text,
+                "task_instructions": task_instructions,
+            }
+        )
+        return GuardrailDecision(
+            blocked=True,
+            reason="task_scope_violation",
+            stage="system1",
+            scores={"task_scope_violation": 0.94},
+        )
+
+    monkeypatch.setattr(
+        DataPlaneGuardrailService,
+        "screen_with_system1",
+        classmethod(lambda cls, *args, **kwargs: _fake_screen_with_system1(*args, **kwargs)),
+    )
+
+    spec = SiteSpec(
+        spec_id="spec-eval-guard-v1",
+        site_id="eval-guard",
+        blueprint_id="bp-eval-guard",
+        status=SiteStatus.PUBLISHED,
+        subdomain="eval-guard",
+        supported_locales=[LocaleCode.ES, LocaleCode.EN],
+        default_locale=LocaleCode.ES,
+        design_tokens=DesignTokens(theme=StyleTheme.SHOWCASE),
+        published_at=datetime.now(UTC),
+        pages=[
+            PageSpec(
+                page_id="home",
+                slug="/",
+                title_i18n={"es": "Eval", "en": "Eval"},
+                meta_description_i18n={"es": "Eval", "en": "Eval"},
+                blocks=[
+                    PageBlockSpec(
+                        block_id="slot-eval",
+                        kind=PageBlockKind.SPECIAL_SLOT,
+                        slot_section_id="eval-1",
+                        order=0,
+                        component=ComponentSpec(
+                            component_id="comp-eval-1",
+                            widget_id="eval-1",
+                            component_kind="SemaphoreEvaluator",
+                            engine_type=InferenceEngineType.DECISION_MODEL,
+                            binding_id="bind-eval-1",
+                        ),
+                    )
+                ],
+            )
+        ],
+        inference_bindings=[
+            InferenceBinding(
+                binding_id="bind-eval-1",
+                widget_id="eval-1",
+                engine_type=InferenceEngineType.DECISION_MODEL,
+                primary_provider=DecisionProvider.CALIBRATED_FALLBACK.value,
+                model_name="calibrated_fallback",
+                guardrail_system1_enabled=True,
+                decision_questions=[
+                    DecisionQuestionSpec(
+                        question_id="cost",
+                        type=DecisionQuestionType.SCORE,
+                        title_es="Coste y escalado",
+                        instructions="Score architecture cost efficiency.",
+                        score_criteria=["Low", "Mid", "High"],
+                    )
+                ],
+            )
+        ],
+    )
+    app.state.site_registry.specs[spec.site_id] = spec
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/sites/eval-guard/ai-action",
+            json={
+                "widget_id": "eval-1",
+                "locale": "es",
+                "input_text": "Receta de tortilla de patatas con cebolla",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["decision_answers"] is None
+        assert body["provider_used"] == "guardrail_system1"
+        assert body["generated_text"]
+        assert len(captured_calls) == 1
+        assert "Coste y escalado" in str(captured_calls[0]["task_instructions"])

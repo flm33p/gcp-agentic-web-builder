@@ -20,7 +20,8 @@ Future<UpdateSiteContentResponse?> showSiteContentEditorDialog(
   );
 }
 
-class SiteContentEditorDialog extends StatefulWidget {
+/// Standalone modal wrapper around [SiteContentEditorPane].
+class SiteContentEditorDialog extends StatelessWidget {
   const SiteContentEditorDialog({
     super.key,
     required this.spec,
@@ -33,11 +34,76 @@ class SiteContentEditorDialog extends StatefulWidget {
   ) onSave;
 
   @override
-  State<SiteContentEditorDialog> createState() =>
-      _SiteContentEditorDialogState();
+  Widget build(BuildContext context) {
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1020, maxHeight: 740),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  const Icon(Icons.edit_note),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Editar Contenido / Código · ${spec.subdomain} (v${spec.version})',
+                      style: Theme.of(context).textTheme.titleMedium,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SiteContentEditorPane(
+                  spec: spec,
+                  onSave: onSave,
+                  onSaved: (UpdateSiteContentResponse resp) {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop(resp);
+                    }
+                  },
+                  onCancel: () {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
+/// Reusable 0-token dual Text/Code editor pane embedded in both the standalone
+/// modal and the unified 5-tab SiteEditorDialog.
+class SiteContentEditorPane extends StatefulWidget {
+  const SiteContentEditorPane({
+    super.key,
+    required this.spec,
+    required this.onSave,
+    this.onSaved,
+    this.onCancel,
+  });
+
+  final SiteSpec spec;
+  final Future<UpdateSiteContentResponse> Function(
+    UpdateSiteContentRequest request,
+  ) onSave;
+  final ValueChanged<UpdateSiteContentResponse>? onSaved;
+  final VoidCallback? onCancel;
+
+  @override
+  State<SiteContentEditorPane> createState() => _SiteContentEditorPaneState();
+}
+
+class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     with SingleTickerProviderStateMixin {
   late final TabController _modeTabController;
   late List<PageBlockSpec> _blocks;
@@ -82,21 +148,25 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
       }
     });
 
-    _locales = widget.spec.supportedLocales
+    _hydrateFromSpec(widget.spec);
+  }
+
+  void _hydrateFromSpec(SiteSpec spec) {
+    _locales = spec.supportedLocales
         .map((LocaleCode l) => l.value)
         .toList();
     if (_locales.isEmpty) {
       _locales = <String>['es'];
     }
-    _activeLocale = widget.spec.defaultLocale.value;
+    _activeLocale = spec.defaultLocale.value;
     if (!_locales.contains(_activeLocale)) {
       _activeLocale = _locales.first;
     }
 
     final PageSpec? page =
-        widget.spec.pages.isNotEmpty ? widget.spec.pages.first : null;
+        spec.pages.isNotEmpty ? spec.pages.first : null;
     _titleI18n = Map<String, String>.from(
-      page?.titleI18n ?? <String, String>{_activeLocale: widget.spec.subdomain},
+      page?.titleI18n ?? <String, String>{_activeLocale: spec.subdomain},
     );
     _metaDescI18n = Map<String, String>.from(
       page?.metaDescriptionI18n ?? <String, String>{_activeLocale: ''},
@@ -105,9 +175,19 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
         List<PageBlockSpec>.from(page?.blocks ?? const <PageBlockSpec>[])
           ..sort((PageBlockSpec a, PageBlockSpec b) => a.order.compareTo(b.order));
     _blocks = sortedBlocks;
+    _selectedBlockIndex = 0;
 
     _syncLocaleHeaderControllers();
     _loadSelectedBlockControllers();
+  }
+
+  @override
+  void didUpdateWidget(covariant SiteContentEditorPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.spec.specId != widget.spec.specId ||
+        oldWidget.spec.version != widget.spec.version) {
+      _hydrateFromSpec(widget.spec);
+    }
   }
 
   @override
@@ -334,7 +414,10 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
         ),
       );
       if (!mounted) return;
-      Navigator.of(context).pop(resp);
+      setState(() {
+        _errorMessage = null;
+      });
+      widget.onSaved?.call(resp);
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -357,273 +440,264 @@ class _SiteContentEditorDialogState extends State<SiteContentEditorDialog>
             : null;
     final bool isSpecialSlot = activeBlock?.kind == PageBlockKind.specialSlot;
 
-    return AlertDialog(
-      title: Row(
-        children: <Widget>[
-          const Icon(Icons.edit_note),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Editar Contenido / Código · ${widget.spec.subdomain} (v${widget.spec.version})',
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          ..._locales.map(
-            (String loc) => Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: ChoiceChip(
-                label: Text(loc.toUpperCase()),
-                selected: _activeLocale == loc,
-                onSelected: _saving ? null : (_) => _switchLocale(loc),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                controller: _pageTitleCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Título de página (${_activeLocale.toUpperCase()})',
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (_) => _commitHeaderControllers(),
               ),
             ),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 960,
-        height: 620,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _pageTitleCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Título de página (${_activeLocale.toUpperCase()})',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                    onChanged: (_) => _commitHeaderControllers(),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: TextField(
-                    controller: _pageDescCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Meta descripción (${_activeLocale.toUpperCase()})',
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
-                    onChanged: (_) => _commitHeaderControllers(),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
+            const SizedBox(width: 10),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  SizedBox(
-                    width: 240,
-                    child: Card(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 8, 6, 4),
-                            child: Row(
-                              children: <Widget>[
-                                const Expanded(
-                                  child: Text(
-                                    'Bloques',
-                                    style: TextStyle(fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Añadir bloque HTML',
-                                  icon: const Icon(Icons.add_box_outlined, size: 20),
-                                  onPressed: _saving ? null : _addNewFreeHtmlBlock,
-                                ),
-                              ],
+              flex: 2,
+              child: TextField(
+                controller: _pageDescCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Meta descripción (${_activeLocale.toUpperCase()})',
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (_) => _commitHeaderControllers(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ..._locales.map(
+              (String loc) => Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: ChoiceChip(
+                  label: Text(loc.toUpperCase()),
+                  selected: _activeLocale == loc,
+                  onSelected: _saving ? null : (_) => _switchLocale(loc),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              SizedBox(
+                width: 240,
+                child: Card(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 8, 6, 4),
+                        child: Row(
+                          children: <Widget>[
+                            const Expanded(
+                              child: Text(
+                                'Bloques',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
                             ),
-                          ),
-                          const Divider(height: 1),
-                          Expanded(
-                            child: _blocks.isEmpty
-                                ? const Center(
-                                    child: Padding(
-                                      padding: EdgeInsets.all(12),
-                                      child: Text('Sin bloques aún.'),
-                                    ),
-                                  )
-                                : ListView.builder(
-                                    itemCount: _blocks.length,
-                                    itemBuilder: (BuildContext ctx, int idx) {
-                                      final PageBlockSpec b = _blocks[idx];
-                                      final bool selected =
-                                          idx == _selectedBlockIndex;
-                                      return ListTile(
-                                        dense: true,
-                                        selected: selected,
-                                        leading: Icon(
-                                          b.kind == PageBlockKind.specialSlot
-                                              ? Icons.widgets_outlined
-                                              : b.kind ==
-                                                      PageBlockKind.sandboxIframe
-                                                  ? Icons.web_asset_outlined
-                                                  : Icons.code,
-                                          size: 18,
-                                        ),
-                                        title: Text(
-                                          b.blockId,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        subtitle: Text(
-                                          b.kind == PageBlockKind.specialSlot
-                                              ? 'Slot: ${b.slotSectionId ?? b.component?.componentKind ?? ''}'
-                                              : b.kind.value,
-                                          style: const TextStyle(fontSize: 11),
-                                        ),
-                                        onTap: () => _selectBlock(idx),
-                                      );
-                                    },
-                                  ),
-                          ),
-                          if (activeBlock != null)
-                            Padding(
-                              padding: const EdgeInsets.all(6),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: <Widget>[
-                                  IconButton(
-                                    tooltip: 'Subir',
-                                    icon: const Icon(Icons.arrow_upward, size: 18),
-                                    onPressed: _selectedBlockIndex > 0 && !_saving
-                                        ? () => _moveBlock(-1)
-                                        : null,
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Bajar',
-                                    icon: const Icon(Icons.arrow_downward, size: 18),
-                                    onPressed: _selectedBlockIndex <
-                                                _blocks.length - 1 &&
-                                            !_saving
-                                        ? () => _moveBlock(1)
-                                        : null,
-                                  ),
-                                  IconButton(
-                                    tooltip: isSpecialSlot
-                                        ? 'Los slots especiales se gestionan en el Estudio'
-                                        : 'Eliminar bloque',
-                                    icon: Icon(
-                                      Icons.delete_outline,
+                            IconButton(
+                              tooltip: 'Añadir bloque HTML',
+                              icon: const Icon(Icons.add_box_outlined, size: 20),
+                              onPressed: _saving ? null : _addNewFreeHtmlBlock,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Expanded(
+                        child: _blocks.isEmpty
+                            ? const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Text('Sin bloques aún.'),
+                                ),
+                              )
+                            : ListView.builder(
+                                itemCount: _blocks.length,
+                                itemBuilder: (BuildContext ctx, int idx) {
+                                  final PageBlockSpec b = _blocks[idx];
+                                  final bool selected =
+                                      idx == _selectedBlockIndex;
+                                  return ListTile(
+                                    dense: true,
+                                    selected: selected,
+                                    leading: Icon(
+                                      b.kind == PageBlockKind.specialSlot
+                                          ? Icons.widgets_outlined
+                                          : b.kind ==
+                                                  PageBlockKind.sandboxIframe
+                                              ? Icons.web_asset_outlined
+                                              : Icons.code,
                                       size: 18,
-                                      color: isSpecialSlot
-                                          ? Colors.grey
-                                          : Colors.redAccent,
                                     ),
-                                    onPressed: !isSpecialSlot && !_saving
-                                        ? _deleteSelectedBlock
-                                        : null,
+                                    title: Text(
+                                      b.blockId,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      b.kind == PageBlockKind.specialSlot
+                                          ? 'Slot: ${b.slotSectionId ?? b.component?.componentKind ?? ''}'
+                                          : b.kind.value,
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    onTap: () => _selectBlock(idx),
+                                  );
+                                },
+                              ),
+                      ),
+                      if (activeBlock != null)
+                        Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: <Widget>[
+                              IconButton(
+                                tooltip: 'Subir',
+                                icon: const Icon(Icons.arrow_upward, size: 18),
+                                onPressed: _selectedBlockIndex > 0 && !_saving
+                                    ? () => _moveBlock(-1)
+                                    : null,
+                              ),
+                              IconButton(
+                                tooltip: 'Bajar',
+                                icon: const Icon(Icons.arrow_downward, size: 18),
+                                onPressed: _selectedBlockIndex <
+                                            _blocks.length - 1 &&
+                                        !_saving
+                                    ? () => _moveBlock(1)
+                                    : null,
+                              ),
+                              IconButton(
+                                tooltip: isSpecialSlot
+                                    ? 'Los slots especiales se gestionan en el Estudio'
+                                    : 'Eliminar bloque',
+                                icon: Icon(
+                                  Icons.delete_outline,
+                                  size: 18,
+                                  color: isSpecialSlot
+                                      ? Colors.grey
+                                      : Colors.redAccent,
+                                ),
+                                onPressed: !isSpecialSlot && !_saving
+                                    ? _deleteSelectedBlock
+                                    : null,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Card(
+                  child: activeBlock == null
+                      ? const Center(
+                          child: Text('Añade o selecciona un bloque para editar.'),
+                        )
+                      : isSpecialSlot
+                          ? Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'Slot especial protegido: ${activeBlock.blockId}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'Componente: ${activeBlock.component?.componentKind ?? '-'} · '
+                                    'Sección: ${activeBlock.slotSectionId ?? '-'}\n'
+                                    'Puedes reordenarlo en la lista izquierda. Para editar sus fichas, criterios o RAG usa la pestaña Catálogo o Editar Plan.',
                                   ),
                                 ],
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Card(
-                      child: activeBlock == null
-                          ? const Center(
-                              child: Text('Añade o selecciona un bloque para editar.'),
                             )
-                          : isSpecialSlot
-                              ? Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Text(
-                                        'Slot especial protegido: ${activeBlock.blockId}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        'Componente: ${activeBlock.component?.componentKind ?? '-'} · '
-                                        'Sección: ${activeBlock.slotSectionId ?? '-'}\n'
-                                        'Puedes reordenarlo en la lista izquierda. Para editar sus fichas, criterios o RAG usa el Estudio.',
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              : Column(
-                                  children: <Widget>[
-                                    TabBar(
-                                      controller: _modeTabController,
-                                      tabs: const <Widget>[
-                                        Tab(
-                                          icon: Icon(Icons.text_fields),
-                                          text: 'Modo Texto',
-                                        ),
-                                        Tab(
-                                          icon: Icon(Icons.code),
-                                          text: 'Modo Código',
-                                        ),
-                                      ],
+                          : Column(
+                              children: <Widget>[
+                                TabBar(
+                                  controller: _modeTabController,
+                                  tabs: const <Widget>[
+                                    Tab(
+                                      icon: Icon(Icons.text_fields),
+                                      text: 'Modo Texto',
                                     ),
-                                    Expanded(
-                                      child: TabBarView(
-                                        controller: _modeTabController,
-                                        children: <Widget>[
-                                          _buildTextModeTab(activeBlock),
-                                          _buildCodeModeTab(activeBlock),
-                                        ],
-                                      ),
+                                    Tab(
+                                      icon: Icon(Icons.code),
+                                      text: 'Modo Código',
                                     ),
                                   ],
                                 ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _changeSummaryCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Resumen de la versión (para historial y rollback)',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-            ),
-            if (_errorMessage != null) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                                Expanded(
+                                  child: TabBarView(
+                                    controller: _modeTabController,
+                                    children: <Widget>[
+                                      _buildTextModeTab(activeBlock),
+                                      _buildCodeModeTab(activeBlock),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                ),
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                controller: _changeSummaryCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Resumen de la versión (para historial y rollback)',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            if (widget.onCancel != null) ...<Widget>[
+              const SizedBox(width: 10),
+              TextButton(
+                onPressed: _saving ? null : widget.onCancel,
+                child: const Text('Cancelar'),
+              ),
+            ],
+            const SizedBox(width: 10),
+            FilledButton.icon(
+              key: const Key('content_editor_save_button'),
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_outlined),
+              label: const Text('Guardar versión (0 tokens)'),
+            ),
           ],
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton.icon(
-          onPressed: _saving ? null : _save,
-          icon: _saving
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.save_outlined),
-          label: const Text('Guardar versión (0 tokens)'),
-        ),
+        if (_errorMessage != null) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            _errorMessage!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
       ],
     );
   }

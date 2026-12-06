@@ -21,6 +21,7 @@ locals {
     "run.googleapis.com",
     "secretmanager.googleapis.com",
     "storage.googleapis.com",
+    "translate.googleapis.com",
   ])
 
   optional_vertex_api = var.use_vertex_ai ? toset(["aiplatform.googleapis.com"]) : toset([])

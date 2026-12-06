@@ -408,7 +408,7 @@ async def test_harness_stream_emits_live_stream_heartbeat_without_persisting() -
     run_record = registry.runs[run_id]
     assert run_record.status == HarnessRunStatus.COMPLETED
     assert all(ev.kind != HarnessEventKind.HEARTBEAT for ev in run_record.events)
-    assert 8192 in streaming_client.max_tokens_seen
+    assert 16384 in streaming_client.max_tokens_seen
 
 
 @pytest.mark.asyncio

@@ -104,13 +104,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('refresh_plans_button')), findsOneWidget);
 
-    // 4. Mis Sitios Web supports Version History, Theme Selector toggle & Live Catalog Editor
+    // 4. Mis Sitios Web has simplified actions (Editar Web, Editar Plan, ⋮) + 5-tab Unified Editor
     await tester.tap(find.text('Mis Sitios Web'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('site_card_portfolio')), findsOneWidget);
-    expect(find.byKey(const Key('versions_site_portfolio')), findsOneWidget);
-    expect(find.byKey(const Key('catalog_site_portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('edit_web_site_portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('reopen_plan_portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('more_actions_site_portfolio')), findsOneWidget);
     expect(find.byKey(const Key('site_theme_selector_tick_portfolio')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('edit_web_site_portfolio')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('site_editor_dialog_portfolio')), findsOneWidget);
+    expect(find.byKey(const Key('site_editor_tab_ai')), findsOneWidget);
+    expect(find.byKey(const Key('site_editor_tab_content')), findsOneWidget);
+    expect(find.byKey(const Key('site_editor_tab_catalog')), findsOneWidget);
+    expect(find.byKey(const Key('site_editor_tab_versions')), findsOneWidget);
+    expect(find.byKey(const Key('site_editor_tab_spec')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('site_editor_close_button')));
+    await tester.pumpAndSettle();
 
     // 5. Monitor & Configuración remain operational
     await tester.tap(find.text('Monitor'));
@@ -510,5 +522,52 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('VisualEffectsSelector toggles off/auto/custom modes and selects effects',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final AuthService auth = AuthService(initialBaseUrl: '')..signInDemo();
+    final AdminRepository repo = AdminRepository(
+      apiClient: AdminApiClient(),
+      authService: auth,
+    );
+    final ProjectWizardViewModel vm = ProjectWizardViewModel(repository: repo);
+    addTearDown(vm.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProjectWizardView(
+              viewModel: vm,
+              onNavigateToConfiguration: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(vm.visualEffectsMode, VisualEffectsMode.auto);
+    await tester.ensureVisible(find.byKey(const Key('visual_effects_toggle_header')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('visual_effects_toggle_header')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('fx_mode_custom')));
+    await tester.pumpAndSettle();
+    expect(vm.visualEffectsMode, VisualEffectsMode.custom);
+
+    await tester.tap(find.byKey(const Key('fx_check_blur-text')));
+    await tester.pumpAndSettle();
+    expect(vm.enabledVisualEffects, contains('blur-text'));
+
+    await tester.tap(find.byKey(const Key('fx_mode_off')));
+    await tester.pumpAndSettle();
+    expect(vm.visualEffectsMode, VisualEffectsMode.off);
   });
 }

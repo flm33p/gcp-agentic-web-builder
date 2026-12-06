@@ -25,8 +25,10 @@ const assert: AssertHelper = {
 };
 import {
   DataPlaneClient,
+  DataPlaneHttpError,
   FALLBACK_COLLECTIONS,
   FALLBACK_SITE_SPECS,
+  formatAIActionError,
   isProductionRuntime,
   resolveMediaCdnUrl,
   resolveMediaProxyUrl,
@@ -59,10 +61,13 @@ import {
   computeAverageNormalizedScore,
   getSelectOptionLabel,
   getSelectOptions,
+  resolveComparisonWinner,
+  resolveVerdictOption,
 } from "../src/lib/evaluator-helpers.ts";
 import {
   compileLatexToPdf,
   compileLatexToPdfFallback,
+  looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../src/lib/latex-wasm.ts";
 import {
@@ -1107,9 +1112,9 @@ Deno.test("Cloudflare hybrid_lb resolves extended timeout for ai-action and surf
   const workerMod = (await import(workerUrl)) as {
     resolveProxyTimeoutMs: (pathname: string) => number;
   };
-  assert.equal(workerMod.resolveProxyTimeoutMs("/api/sites/ai-flagship-studio/ai-action"), 90000);
-  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/sites/demo/ai-action"), 90000);
-  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/admin/projects/run"), 90000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/sites/ai-flagship-studio/ai-action"), 95000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/sites/demo/ai-action"), 95000);
+  assert.equal(workerMod.resolveProxyTimeoutMs("/api/v1/admin/projects/run"), 95000);
   assert.equal(workerMod.resolveProxyTimeoutMs("/"), 20000);
 
   const originalFetch = globalThis.fetch;
@@ -1349,6 +1354,106 @@ Deno.test("Cloudflare hybrid_lb caches public GET responses via caches.default a
       delete globalThis.caches;
     }
   }
+});
+
+Deno.test("SemaphoreEvaluator helpers normalize A/B winner and pick matching verdict option", () => {
+  assert.equal(resolveComparisonWinner("A"), "a");
+  assert.equal(resolveComparisonWinner("a"), "a");
+  assert.equal(resolveComparisonWinner("B"), "b");
+  assert.equal(resolveComparisonWinner("tie"), "tie");
+  assert.equal(resolveComparisonWinner(null), null);
+
+  const verdict = resolveVerdictOption({
+    question_id: "veredicto_arquitectura",
+    type: "choice",
+    winning_option: "descartar",
+    noul_probability: null,
+    expected_score: null,
+    normalized_score: 0.14,
+    confidence: 0.67,
+    semaphore: "weak",
+    probabilities: [
+      { option_id: "prod_ready", label: "Prototipo Sólido", probability: 0.12 },
+      { option_id: "mvp_viable", label: "MVP Viable", probability: 0.21 },
+      { option_id: "descartar", label: "Descartar", probability: 0.67 },
+    ],
+  });
+  assert.equal(verdict?.option_id, "descartar");
+  assert.equal(verdict?.label, "Descartar");
+});
+
+Deno.test("looksLikeLatexDocument and formatAIActionError handle refusals and localized 504/503", () => {
+  assert.equal(
+    looksLikeLatexDocument(
+      "No puedo procesar esta solicitud porque incumple las políticas de seguridad del sitio.",
+    ),
+    false,
+  );
+  assert.equal(
+    looksLikeLatexDocument("\\documentclass{article}\\begin{document}Hi\\end{document}"),
+    true,
+  );
+
+  const timeoutErr = new DataPlaneHttpError("origin_gateway_timeout", 504, "origin_timeout");
+  const msgEs = formatAIActionError(timeoutErr, null, "es");
+  const msgEn = formatAIActionError(timeoutErr, null, "en");
+  assert.ok(msgEs.includes("tardó demasiado"));
+  assert.ok(msgEn.includes("took too long"));
+
+  const unavailErr = new DataPlaneHttpError("provider_unavailable", 503, "provider_unavailable");
+  assert.ok(formatAIActionError(unavailErr, null, "es").includes("no está disponible"));
+});
+
+Deno.test("awb-free-blocks.css keeps editorial sections frameless and scopes showcase title centering to hero", async () => {
+  const freeBlocksCss = await Deno.readTextFile(
+    new URL("../src/styles/awb-free-blocks.css", import.meta.url),
+  );
+  const tokensCss = await Deno.readTextFile(
+    new URL("../src/styles/design-tokens.css", import.meta.url),
+  );
+  assert.ok(freeBlocksCss.includes(".awb-section-boxed"));
+  assert.ok(freeBlocksCss.includes("[data-awb-theme=\"showcase\"] .awb-hero .awb-title"));
+  assert.equal(
+    /\[data-awb-theme="showcase"\]\s+\.awb-title\b/.test(freeBlocksCss),
+    false,
+  );
+  assert.ok(freeBlocksCss.includes(".awb-prompt-card > .awb-badge"));
+  assert.equal(
+    /\[data-awb-theme="brutalist"\]\s+\.awb-hero\b/.test(tokensCss),
+    false,
+  );
+});
+
+Deno.test("React Bits registry defines 10 curated effects and /preview/fx route exists", async () => {
+  const registrySrc = await Deno.readTextFile(
+    new URL("../src/components/reactbits/registry.tsx", import.meta.url),
+  );
+  const previewAstro = await Deno.readTextFile(
+    new URL("../src/pages/preview/fx.astro", import.meta.url),
+  );
+  const freeBlocksCss = await Deno.readTextFile(
+    new URL("../src/styles/awb-free-blocks.css", import.meta.url),
+  );
+  const expectedIds = [
+    "blur-text",
+    "split-text",
+    "shiny-text",
+    "gradient-text",
+    "count-up",
+    "spotlight-card",
+    "tilted-card",
+    "animated-content",
+    "aurora",
+    "dot-grid",
+  ];
+  for (const id of expectedIds) {
+    assert.ok(registrySrc.includes(`id: "${id}"`), `Missing React Bits effect: ${id}`);
+  }
+  assert.ok(registrySrc.includes("resolvePreviewEffect"));
+  assert.ok(previewAstro.includes("FxPreviewStage"));
+  assert.ok(previewAstro.includes("Cache-Control"));
+  assert.ok(freeBlocksCss.includes(".awb-fx-spotlight-card"));
+  assert.ok(freeBlocksCss.includes("prefers-reduced-motion: reduce"));
 });
 
 

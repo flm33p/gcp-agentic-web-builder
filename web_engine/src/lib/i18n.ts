@@ -32,6 +32,12 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
       "Describe tu consulta o pega una oferta para generar el documento LaTeX...",
     latex_submit_cta: "Generar documento",
     generating: "Generando...",
+    thinking_label: "Pensando...",
+    thinking_sublabel: "Consultando contexto y generando respuesta...",
+    timeout_error:
+      "El servidor tardó demasiado en responder. Inténtalo de nuevo en unos segundos.",
+    provider_unavailable_error:
+      "El proveedor de IA no está disponible temporalmente. Inténtalo de nuevo en breve.",
     copy_markdown: "Copiar respuesta",
     copied_markdown: "Copiado",
     latex_editor_label: "Código fuente LaTeX (.tex)",
@@ -117,6 +123,12 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
       "Describe your request or paste a brief to generate the LaTeX document...",
     latex_submit_cta: "Generate document",
     generating: "Generating...",
+    thinking_label: "Thinking...",
+    thinking_sublabel: "Reviewing context and generating response...",
+    timeout_error:
+      "The server took too long to respond. Please try again in a few seconds.",
+    provider_unavailable_error:
+      "The AI provider is temporarily unavailable. Please try again shortly.",
     copy_markdown: "Copy response",
     copied_markdown: "Copied",
     latex_editor_label: "LaTeX Source (.tex)",

@@ -202,7 +202,7 @@ body {
 
 [data-awb-theme="brutalist"] .awb-surface-card,
 [data-awb-theme="brutalist"] .awb-card,
-[data-awb-theme="brutalist"] .awb-hero {
+[data-awb-theme="brutalist"] .awb-section-boxed {
   border-width: 2px;
   border-color: var(--awb-border);
   box-shadow: 4px 4px 0px var(--awb-border);

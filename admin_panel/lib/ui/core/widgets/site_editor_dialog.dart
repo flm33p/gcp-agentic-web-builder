@@ -1,0 +1,739 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../data/models/openapi_models.dart';
+import '../../../data/repositories/admin_repository.dart';
+import '../../features/sites/view_models/sites_view_model.dart';
+import '../theme/admin_theme.dart';
+import '../utils/picked_local_file.dart';
+import '../utils/web_browser_actions.dart';
+import 'admin_widgets.dart';
+import 'catalog_editor_panel.dart';
+import 'site_content_editor_dialog.dart';
+import 'visual_effects_selector.dart';
+
+/// Opens the unified 5-tab Site Editor (`Iterar con IA`, `Contenido y Código`,
+/// `Catálogo`, `Versiones`, `SiteSpec`) for a published website.
+Future<void> showSiteEditorDialog(
+  BuildContext context, {
+  required SiteSummary site,
+  required SiteSpec initialSpec,
+  required SitesViewModel viewModel,
+  Future<List<PickedLocalFile>> Function()? pickFilesOverride,
+  int initialTabIndex = 0,
+}) {
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext ctx) {
+      return SiteEditorDialog(
+        site: site,
+        initialSpec: initialSpec,
+        viewModel: viewModel,
+        pickFilesOverride: pickFilesOverride,
+        initialTabIndex: initialTabIndex,
+      );
+    },
+  );
+}
+
+class SiteEditorDialog extends StatefulWidget {
+  const SiteEditorDialog({
+    super.key,
+    required this.site,
+    required this.initialSpec,
+    required this.viewModel,
+    this.pickFilesOverride,
+    this.initialTabIndex = 0,
+  });
+
+  final SiteSummary site;
+  final SiteSpec initialSpec;
+  final SitesViewModel viewModel;
+  final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
+  final int initialTabIndex;
+
+  @override
+  State<SiteEditorDialog> createState() => _SiteEditorDialogState();
+}
+
+class _SiteEditorDialogState extends State<SiteEditorDialog>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+  late SiteSpec _activeSpec;
+
+  // Tab 1: Surgical AI Iteration state
+  final TextEditingController _iteratePromptCtrl = TextEditingController();
+  final Set<String> _selectedBlockIds = <String>{};
+  String? _selectedConnectionId;
+  VisualEffectsMode _fxMode = VisualEffectsMode.auto;
+  List<String> _fxEnabled = <String>[];
+  List<VisualEffectDescriptor> _fxCatalog =
+      List<VisualEffectDescriptor>.from(AdminRepository.demoVisualEffectsCatalog);
+  String _fxPreviewBaseUrl = '';
+  bool _isIterating = false;
+  String? _iterateError;
+  IterateSitePatchResponse? _lastPatchResult;
+  bool _copiedSpecJson = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeSpec = widget.initialSpec;
+    _selectedConnectionId = widget.initialSpec.creationConnectionId ??
+        (widget.viewModel.creationConnections.isNotEmpty
+            ? widget.viewModel.creationConnections.first.connectionId
+            : null);
+    _tabController = TabController(
+      length: 5,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 4),
+    );
+    _fxPreviewBaseUrl = widget.viewModel.webEnginePreviewBaseUrl;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bootstrapData();
+    });
+  }
+
+  Future<void> _bootstrapData() async {
+    await Future.wait<void>(<Future<void>>[
+      widget.viewModel.loadVersions(widget.site.siteId),
+      if (_activeSpec.collections.isNotEmpty)
+        widget.viewModel.openCatalogEditor(widget.site),
+      _loadVisualEffects(),
+    ]);
+  }
+
+  Future<void> _loadVisualEffects() async {
+    final VisualEffectsCatalogResponse resp =
+        await widget.viewModel.loadVisualEffectsCatalog();
+    if (!mounted) return;
+    setState(() {
+      if (resp.effects.isNotEmpty) {
+        _fxCatalog = resp.effects;
+      }
+      if (resp.previewBaseUrl.isNotEmpty) {
+        _fxPreviewBaseUrl = resp.previewBaseUrl;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _iteratePromptCtrl.dispose();
+    super.dispose();
+  }
+
+  List<PageBlockSpec> get _sortedBlocks {
+    if (_activeSpec.pages.isEmpty) {
+      return const <PageBlockSpec>[];
+    }
+    final List<PageBlockSpec> list =
+        List<PageBlockSpec>.from(_activeSpec.pages.first.blocks);
+    list.sort((PageBlockSpec a, PageBlockSpec b) => a.order.compareTo(b.order));
+    return list;
+  }
+
+  String _blockExcerpt(PageBlockSpec blk) {
+    if (blk.kind == PageBlockKind.specialSlot) {
+      return 'Slot especial (${blk.slotSectionId ?? blk.component?.componentKind ?? ''})';
+    }
+    if (blk.kind == PageBlockKind.sandboxIframe) {
+      return 'Sandbox interactivo';
+    }
+    final String defLoc = _activeSpec.defaultLocale.value;
+    final String html = blk.htmlI18n[defLoc] ??
+        (blk.htmlI18n.isNotEmpty ? blk.htmlI18n.values.first : '');
+    final String plain = html
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (plain.isEmpty) {
+      return 'Bloque HTML vacío';
+    }
+    return plain.length > 90 ? '${plain.substring(0, 90)}…' : plain;
+  }
+
+  Future<void> _runSurgicalIteration() async {
+    final String instructions = _iteratePromptCtrl.text.trim();
+    if (instructions.isEmpty) {
+      setState(() {
+        _iterateError = 'Describe los cambios concretos que quieres aplicar.';
+      });
+      return;
+    }
+    setState(() {
+      _isIterating = true;
+      _iterateError = null;
+      _lastPatchResult = null;
+    });
+    try {
+      final IterateSitePatchResponse resp =
+          await widget.viewModel.iterateSitePatch(
+        widget.site.siteId,
+        IterateSitePatchRequest(
+          instructions: instructions,
+          targetBlockIds: _selectedBlockIds.toList(growable: false),
+          visualEffectsMode: _fxMode,
+          enabledVisualEffects: _fxEnabled,
+          creationConnectionId: _selectedConnectionId,
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _activeSpec = resp.siteSpec;
+        _lastPatchResult = resp;
+        _selectedBlockIds.retainAll(
+          _sortedBlocks.map((PageBlockSpec b) => b.blockId).toSet(),
+        );
+      });
+      await widget.viewModel.loadVersions(widget.site.siteId);
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _iterateError = err.toString();
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isIterating = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> liveUrls = widget.viewModel.urlsFor(widget.site);
+    return Dialog(
+      key: Key('site_editor_dialog_${widget.site.siteId}'),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1220, maxHeight: 860),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 14, 8),
+              child: Row(
+                children: <Widget>[
+                  const Icon(Icons.web_asset, color: AdminColors.primarySoft),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Editar Web · ${widget.site.siteTitle}',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_activeSpec.subdomain} · v${_activeSpec.version} · ${_sortedBlocks.length} bloque(s)',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AdminColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (liveUrls.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: () => openExternalUrl(liveUrls.first),
+                      icon: const Icon(Icons.open_in_new, size: 15),
+                      label: const Text('Abrir web'),
+                    ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    key: const Key('site_editor_close_button'),
+                    tooltip: 'Cerrar',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            TabBar(
+              controller: _tabController,
+              isScrollable: true,
+              tabs: const <Widget>[
+                Tab(
+                  key: Key('site_editor_tab_ai'),
+                  icon: Icon(Icons.auto_fix_high, size: 17),
+                  text: '✨ Iterar con IA',
+                ),
+                Tab(
+                  key: Key('site_editor_tab_content'),
+                  icon: Icon(Icons.edit_note, size: 17),
+                  text: '✏️ Contenido y Código',
+                ),
+                Tab(
+                  key: Key('site_editor_tab_catalog'),
+                  icon: Icon(Icons.view_carousel_outlined, size: 17),
+                  text: '🗂️ Catálogo',
+                ),
+                Tab(
+                  key: Key('site_editor_tab_versions'),
+                  icon: Icon(Icons.history, size: 17),
+                  text: '🕒 Versiones',
+                ),
+                Tab(
+                  key: Key('site_editor_tab_spec'),
+                  icon: Icon(Icons.code, size: 17),
+                  text: '</> SiteSpec',
+                ),
+              ],
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListenableBuilder(
+                listenable: widget.viewModel,
+                builder: (BuildContext context, _) {
+                  return TabBarView(
+                    controller: _tabController,
+                    children: <Widget>[
+                      _buildAiIterateTab(),
+                      _buildManualContentTab(),
+                      _buildCatalogTab(),
+                      _buildVersionsTab(),
+                      _buildSiteSpecTab(),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiIterateTab() {
+    final List<PageBlockSpec> blocks = _sortedBlocks;
+    final List<InferenceConnectionItem> conns =
+        widget.viewModel.creationConnections;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const AdminStatusBanner(
+            message:
+                'Edición quirúrgica: si no marcas bloques concretos, la IA elegirá automáticamente qué bloque(s) parchear. El resto de la web y tus secciones especiales quedan intactos.',
+            color: AdminColors.primarySoft,
+            icon: Icons.shield_outlined,
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            '1. Bloques objetivo (opcional)',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+          ),
+          const SizedBox(height: 6),
+          if (blocks.isEmpty)
+            const Text(
+              'Esta web no tiene bloques editables.',
+              style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: blocks.map((PageBlockSpec blk) {
+                final bool isSlot = blk.kind == PageBlockKind.specialSlot;
+                final bool selected = _selectedBlockIds.contains(blk.blockId);
+                return Tooltip(
+                  message: _blockExcerpt(blk),
+                  child: FilterChip(
+                    key: Key('iterate_block_chip_${blk.blockId}'),
+                    avatar: Icon(
+                      isSlot
+                          ? Icons.lock_outline
+                          : blk.kind == PageBlockKind.sandboxIframe
+                              ? Icons.web_asset_outlined
+                              : Icons.html_outlined,
+                      size: 15,
+                    ),
+                    label: Text(
+                      isSlot ? '${blk.blockId} (slot protegido)' : blk.blockId,
+                    ),
+                    selected: selected,
+                    onSelected: isSlot || _isIterating
+                        ? null
+                        : (bool v) {
+                            setState(() {
+                              if (v) {
+                                _selectedBlockIds.add(blk.blockId);
+                              } else {
+                                _selectedBlockIds.remove(blk.blockId);
+                              }
+                            });
+                          },
+                  ),
+                );
+              }).toList(),
+            ),
+          const SizedBox(height: 16),
+          const Text(
+            '2. Instrucciones del cambio',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            key: const Key('iterate_patch_instructions_field'),
+            controller: _iteratePromptCtrl,
+            maxLines: 4,
+            enabled: !_isIterating,
+            decoration: const InputDecoration(
+              hintText:
+                  'Ej: Cambia el título del hero para destacar consultoría Cloud Run, añade una tarjeta de métricas KPI o mejora el contraste del bloque de precios...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          VisualEffectsSelector(
+            catalog: _fxCatalog,
+            mode: _fxMode,
+            enabledEffectIds: _fxEnabled,
+            themeId: _activeSpec.designTokens.theme.value,
+            previewBaseUrl: _fxPreviewBaseUrl,
+            isDemoMode: widget.viewModel.isDemoMode,
+            onModeChanged: (VisualEffectsMode m) =>
+                setState(() => _fxMode = m),
+            onEnabledEffectsChanged: (List<String> ids) =>
+                setState(() => _fxEnabled = ids),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (conns.isNotEmpty)
+                SizedBox(
+                  width: 300,
+                  child: DropdownButtonFormField<String?>(
+                    isExpanded: true,
+                    value: conns.any((InferenceConnectionItem c) =>
+                            c.connectionId == _selectedConnectionId)
+                        ? _selectedConnectionId
+                        : conns.first.connectionId,
+                    decoration: const InputDecoration(
+                      labelText: 'Motor de Creación IA',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: conns
+                        .map((InferenceConnectionItem c) =>
+                            DropdownMenuItem<String?>(
+                              value: c.connectionId,
+                              child: Text(
+                                '${c.name} (${c.modelName})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ))
+                        .toList(),
+                    onChanged: _isIterating
+                        ? null
+                        : (String? v) =>
+                            setState(() => _selectedConnectionId = v),
+                  ),
+                ),
+              FilledButton.icon(
+                key: const Key('iterate_patch_submit_button'),
+                onPressed: _isIterating ? null : _runSurgicalIteration,
+                icon: _isIterating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_fix_high, size: 17),
+                label: Text(
+                  _isIterating
+                      ? 'Aplicando cambios...'
+                      : 'Aplicar cambios con IA',
+                ),
+              ),
+            ],
+          ),
+          if (_iterateError != null) ...<Widget>[
+            const SizedBox(height: 12),
+            AdminStatusBanner(
+              message: _iterateError!,
+              color: AdminColors.danger,
+              icon: Icons.error_outline,
+            ),
+          ],
+          if (_lastPatchResult != null) ...<Widget>[
+            const SizedBox(height: 14),
+            Container(
+              key: const Key('iterate_patch_result_banner'),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AdminColors.accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AdminColors.accent.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Icon(
+                        Icons.check_circle_outline,
+                        color: AdminColors.accent,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Publicada v${_lastPatchResult!.siteSpec.version} (desde v${_lastPatchResult!.previousVersion})',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _tabController.animateTo(3),
+                        icon: const Icon(Icons.history, size: 15),
+                        label: const Text('Ver Versiones / Rollback'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Modificados: ${_lastPatchResult!.modifiedBlockIds.isEmpty ? "ninguno" : _lastPatchResult!.modifiedBlockIds.join(", ")} · '
+                    'Insertados: ${_lastPatchResult!.insertedBlockIds.isEmpty ? "ninguno" : _lastPatchResult!.insertedBlockIds.join(", ")} · '
+                    'Eliminados: ${_lastPatchResult!.deletedBlockIds.isEmpty ? "ninguno" : _lastPatchResult!.deletedBlockIds.join(", ")}\n'
+                    'Traducción: ${_lastPatchResult!.translatedVia} · Tokens: ${_lastPatchResult!.inputTokens} in / ${_lastPatchResult!.outputTokens} out',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AdminColors.textSecondary,
+                    ),
+                  ),
+                  if (_lastPatchResult!.warnings.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Avisos: ${_lastPatchResult!.warnings.join(" | ")}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AdminColors.warning,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildManualContentTab() {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: SiteContentEditorPane(
+        spec: _activeSpec,
+        onSave: (UpdateSiteContentRequest req) =>
+            widget.viewModel.updateSiteContent(widget.site.siteId, req),
+        onSaved: (UpdateSiteContentResponse resp) {
+          if (!mounted) return;
+          setState(() {
+            _activeSpec = resp.siteSpec;
+          });
+          widget.viewModel.loadVersions(widget.site.siteId);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Guardada v${resp.version} (0 tokens IA).',
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCatalogTab() {
+    final SitesViewModel vm = widget.viewModel;
+    if (_activeSpec.collections.isEmpty && vm.catalogItems.isEmpty && !vm.isLoadingCatalog) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.view_carousel_outlined,
+                size: 36,
+                color: AdminColors.textMuted,
+              ),
+              SizedBox(height: 10),
+              Text(
+                'Este sitio no tiene colecciones de Catálogo configuradas.',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Para añadir una sección de Catálogo, usa "Editar Plan" en la tarjeta del sitio.',
+                style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: CatalogEditorPanel(
+        panelKey: Key('site_catalog_panel_${widget.site.siteId}'),
+        keyPrefix: 'site_catalog_',
+        title: 'Catálogo en Vivo · ${widget.site.siteId}',
+        subtitle:
+            'Edita fichas 1 a 1 o enriquece columnas vacías con IA respetando manually_edited.',
+        collectionName: vm.activeCatalogCollection,
+        items: vm.catalogItems,
+        availableMedia: vm.activeCatalogMedia,
+        isLoading: vm.isLoadingCatalog,
+        isBatchGenerating: vm.isBatchGeneratingCatalog,
+        onSaveItem: vm.saveCatalogItem,
+        onDeleteItem: vm.deleteCatalogItem,
+        onBatchGenerate: vm.batchGenerateCatalog,
+        onUploadMediaFile: vm.uploadCatalogMediaFile,
+        pickFilesOverride: widget.pickFilesOverride,
+      ),
+    );
+  }
+
+  Widget _buildVersionsTab() {
+    final SitesViewModel vm = widget.viewModel;
+    final ListSiteVersionsResponse? list = vm.inspectedVersions;
+    if (vm.isLoadingVersions && list == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (list == null || list.versions.isEmpty) {
+      return const Center(
+        child: Text(
+          'No hay snapshots guardados todavía.',
+          style: TextStyle(color: AdminColors.textMuted),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: list.versions.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (BuildContext context, int idx) {
+        final SiteVersionSummary ver = list.versions[idx];
+        final bool busy = vm.isSiteBusy(list.siteId);
+        return ListTile(
+          key: Key('site_version_${list.siteId}_v${ver.version}'),
+          leading: CircleAvatar(
+            radius: 15,
+            backgroundColor: ver.isActive
+                ? AdminColors.accent.withValues(alpha: 0.2)
+                : AdminColors.surfaceElevated,
+            child: Text(
+              'v${ver.version}',
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+          ),
+          title: Text(
+            ver.changeSummary.isEmpty ? ver.specId : ver.changeSummary,
+            style: const TextStyle(fontSize: 13.5),
+          ),
+          subtitle: Text(
+            '${ver.status.value} · ${ver.publishedAt.toIso8601String()}',
+            style: const TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+          ),
+          trailing: ver.isActive
+              ? const Chip(
+                  label: Text('Activa', style: TextStyle(fontSize: 11)),
+                  visualDensity: VisualDensity.compact,
+                )
+              : OutlinedButton(
+                  key: Key('restore_version_${list.siteId}_v${ver.version}'),
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final SiteSpec? restored = await vm.restoreVersion(
+                            list.siteId,
+                            ver.version,
+                          );
+                          if (restored != null && mounted) {
+                            setState(() {
+                              _activeSpec = restored;
+                            });
+                          }
+                        },
+                  child: const Text('Restaurar (0 tokens)'),
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSiteSpecTab() {
+    final String prettyJson =
+        const JsonEncoder.withIndent('  ').convert(_activeSpec.toJson());
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'SiteSpec JSON · ${_activeSpec.specId} (v${_activeSpec.version})',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('copy_sitespec_json_button'),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: prettyJson));
+                  if (!mounted) return;
+                  setState(() => _copiedSpecJson = true);
+                },
+                icon: Icon(
+                  _copiedSpecJson ? Icons.check : Icons.copy,
+                  size: 15,
+                ),
+                label: Text(_copiedSpecJson ? 'Copiado' : 'Copiar JSON'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AdminColors.background,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AdminColors.border),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  prettyJson,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

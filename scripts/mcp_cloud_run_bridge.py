@@ -173,7 +173,19 @@ def _post_jsonrpc(
     raise RuntimeError(f"Unauthorized (401) from {mcp_url} after token refresh.")
 
 
+def _configure_stdio_utf8() -> None:
+    """Ensure stdin/stdout/stderr use UTF-8 on Windows to avoid charmap errors."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main() -> int:
+    _configure_stdio_utf8()
     mcp_url = os.environ.get("AWB_MCP_URL", DEFAULT_MCP_URL).strip() or DEFAULT_MCP_URL
     audience = os.environ.get("AWB_MCP_AUDIENCE", "").strip() or _derive_audience(mcp_url)
     impersonate_sa = os.environ.get("AWB_MCP_IMPERSONATE_SA", "").strip() or None

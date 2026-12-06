@@ -825,6 +825,27 @@ enum VisitorEventType {
   }
 }
 
+/// How curated React Bits visual effects are applied during site generation.
+enum VisualEffectsMode {
+  off('off'),
+  auto('auto'),
+  custom('custom');
+
+  const VisualEffectsMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static VisualEffectsMode fromJson(String raw) {
+    for (final VisualEffectsMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'VisualEffectsMode', 'Unknown VisualEffectsMode value: $raw');
+  }
+}
+
 /// Retrieval mode for shared live web context submodules.
 enum WebSourceMode {
   urlFetch('url_fetch'),
@@ -5713,6 +5734,154 @@ class InferenceConnectionItem {
   }
 }
 
+/// Surgical AI iteration request patching only targeted or relevant page blocks.
+class IterateSitePatchRequest {
+  const IterateSitePatchRequest({
+    this.changeSummary,
+    this.creationConnectionId,
+    this.enabledVisualEffects,
+    required this.instructions,
+    this.referenceImages = const <MultimodalAttachment>[],
+    this.targetBlockIds = const <String>[],
+    this.visualEffectsMode,
+  });
+
+  final String? changeSummary;
+  final String? creationConnectionId;
+  final List<String>? enabledVisualEffects;
+  final String instructions;
+  final List<MultimodalAttachment> referenceImages;
+  final List<String> targetBlockIds;
+  final VisualEffectsMode? visualEffectsMode;
+
+  factory IterateSitePatchRequest.fromJson(Map<String, dynamic> json) {
+    return IterateSitePatchRequest(
+      changeSummary: json['change_summary'] as String?,
+      creationConnectionId: json['creation_connection_id'] as String?,
+      enabledVisualEffects: json['enabled_visual_effects'] == null ? null : (json['enabled_visual_effects'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      instructions: json['instructions'] as String,
+      referenceImages: json['reference_images'] == null ? const <MultimodalAttachment>[] : (json['reference_images'] as List<dynamic>).map<MultimodalAttachment>((dynamic e) => MultimodalAttachment.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      targetBlockIds: json['target_block_ids'] == null ? const <String>[] : (json['target_block_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      visualEffectsMode: json['visual_effects_mode'] == null ? null : VisualEffectsMode.fromJson(json['visual_effects_mode'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (changeSummary case final v?) 'change_summary': v,
+      if (creationConnectionId case final v?) 'creation_connection_id': v,
+      if (enabledVisualEffects case final v?) 'enabled_visual_effects': v,
+      'instructions': instructions,
+      'reference_images': referenceImages.map((MultimodalAttachment e) => e.toJson()).toList(),
+      'target_block_ids': targetBlockIds,
+      if (visualEffectsMode case final v?) 'visual_effects_mode': v.toJson(),
+    };
+  }
+
+  IterateSitePatchRequest copyWith({
+    Object? changeSummary = _unset,
+    Object? creationConnectionId = _unset,
+    Object? enabledVisualEffects = _unset,
+    String? instructions,
+    List<MultimodalAttachment>? referenceImages,
+    List<String>? targetBlockIds,
+    Object? visualEffectsMode = _unset,
+  }) {
+    return IterateSitePatchRequest(
+      changeSummary: identical(changeSummary, _unset) ? this.changeSummary : changeSummary as String?,
+      creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
+      enabledVisualEffects: identical(enabledVisualEffects, _unset) ? this.enabledVisualEffects : enabledVisualEffects as List<String>?,
+      instructions: instructions ?? this.instructions,
+      referenceImages: referenceImages ?? this.referenceImages,
+      targetBlockIds: targetBlockIds ?? this.targetBlockIds,
+      visualEffectsMode: identical(visualEffectsMode, _unset) ? this.visualEffectsMode : visualEffectsMode as VisualEffectsMode?,
+    );
+  }
+}
+
+/// Result of surgical AI iteration preserving untouched blocks and special slots.
+class IterateSitePatchResponse {
+  const IterateSitePatchResponse({
+    this.deletedBlockIds = const <String>[],
+    this.inputTokens = 0,
+    this.insertedBlockIds = const <String>[],
+    this.modifiedBlockIds = const <String>[],
+    this.outputTokens = 0,
+    required this.previousVersion,
+    this.reordered = false,
+    required this.siteSpec,
+    this.translatedVia = 'none',
+    this.warnings = const <String>[],
+  });
+
+  final List<String> deletedBlockIds;
+  final int inputTokens;
+  final List<String> insertedBlockIds;
+  final List<String> modifiedBlockIds;
+  final int outputTokens;
+  final int previousVersion;
+  final bool reordered;
+  final SiteSpec siteSpec;
+  final String translatedVia;
+  final List<String> warnings;
+
+  factory IterateSitePatchResponse.fromJson(Map<String, dynamic> json) {
+    return IterateSitePatchResponse(
+      deletedBlockIds: json['deleted_block_ids'] == null ? const <String>[] : (json['deleted_block_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      inputTokens: (json['input_tokens'] as num?)?.toInt() ?? 0,
+      insertedBlockIds: json['inserted_block_ids'] == null ? const <String>[] : (json['inserted_block_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      modifiedBlockIds: json['modified_block_ids'] == null ? const <String>[] : (json['modified_block_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      outputTokens: (json['output_tokens'] as num?)?.toInt() ?? 0,
+      previousVersion: (json['previous_version'] as num).toInt(),
+      reordered: json['reordered'] as bool? ?? false,
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+      translatedVia: json['translated_via'] as String? ?? 'none',
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'deleted_block_ids': deletedBlockIds,
+      'input_tokens': inputTokens,
+      'inserted_block_ids': insertedBlockIds,
+      'modified_block_ids': modifiedBlockIds,
+      'output_tokens': outputTokens,
+      'previous_version': previousVersion,
+      'reordered': reordered,
+      'site_spec': siteSpec.toJson(),
+      'translated_via': translatedVia,
+      'warnings': warnings,
+    };
+  }
+
+  IterateSitePatchResponse copyWith({
+    List<String>? deletedBlockIds,
+    int? inputTokens,
+    List<String>? insertedBlockIds,
+    List<String>? modifiedBlockIds,
+    int? outputTokens,
+    int? previousVersion,
+    bool? reordered,
+    SiteSpec? siteSpec,
+    String? translatedVia,
+    List<String>? warnings,
+  }) {
+    return IterateSitePatchResponse(
+      deletedBlockIds: deletedBlockIds ?? this.deletedBlockIds,
+      inputTokens: inputTokens ?? this.inputTokens,
+      insertedBlockIds: insertedBlockIds ?? this.insertedBlockIds,
+      modifiedBlockIds: modifiedBlockIds ?? this.modifiedBlockIds,
+      outputTokens: outputTokens ?? this.outputTokens,
+      previousVersion: previousVersion ?? this.previousVersion,
+      reordered: reordered ?? this.reordered,
+      siteSpec: siteSpec ?? this.siteSpec,
+      translatedVia: translatedVia ?? this.translatedVia,
+      warnings: warnings ?? this.warnings,
+    );
+  }
+}
+
 /// List of registered passkeys for the Control Plane.
 class ListPasskeysResponse {
   const ListPasskeysResponse({
@@ -8263,6 +8432,7 @@ class SiteBlueprint {
     this.defaultLocale = LocaleCode.es,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.designTokens = const DesignTokens(),
+    this.enabledVisualEffects = const <String>[],
     this.estimatedMonthlyCostUsd = 0.0,
     this.generalInstructions = '',
     this.generalReferenceSources = const <ContextSource>[],
@@ -8292,6 +8462,7 @@ class SiteBlueprint {
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     required this.updatedAt,
     this.visitorRateLimitPerMin = 30,
+    this.visualEffectsMode = VisualEffectsMode.auto,
     this.webConnectionId,
     this.webConnectionName,
   });
@@ -8308,6 +8479,7 @@ class SiteBlueprint {
   final LocaleCode defaultLocale;
   final DeploymentTarget deploymentTarget;
   final DesignTokens designTokens;
+  final List<String> enabledVisualEffects;
   final double estimatedMonthlyCostUsd;
   final String generalInstructions;
   final List<ContextSource> generalReferenceSources;
@@ -8337,6 +8509,7 @@ class SiteBlueprint {
   final List<LocaleCode> supportedLocales;
   final DateTime updatedAt;
   final int visitorRateLimitPerMin;
+  final VisualEffectsMode visualEffectsMode;
   final String? webConnectionId;
   final String? webConnectionName;
 
@@ -8354,6 +8527,7 @@ class SiteBlueprint {
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
+      enabledVisualEffects: json['enabled_visual_effects'] == null ? const <String>[] : (json['enabled_visual_effects'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       estimatedMonthlyCostUsd: (json['estimated_monthly_cost_usd'] as num?)?.toDouble() ?? 0.0,
       generalInstructions: json['general_instructions'] as String? ?? '',
       generalReferenceSources: json['general_reference_sources'] == null ? const <ContextSource>[] : (json['general_reference_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
@@ -8383,6 +8557,7 @@ class SiteBlueprint {
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       updatedAt: DateTime.parse(json['updated_at'] as String),
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      visualEffectsMode: json['visual_effects_mode'] == null ? VisualEffectsMode.auto : VisualEffectsMode.fromJson(json['visual_effects_mode'] as String),
       webConnectionId: json['web_connection_id'] as String?,
       webConnectionName: json['web_connection_name'] as String?,
     );
@@ -8402,6 +8577,7 @@ class SiteBlueprint {
       'default_locale': defaultLocale.toJson(),
       'deployment_target': deploymentTarget.toJson(),
       'design_tokens': designTokens.toJson(),
+      'enabled_visual_effects': enabledVisualEffects,
       'estimated_monthly_cost_usd': estimatedMonthlyCostUsd,
       'general_instructions': generalInstructions,
       'general_reference_sources': generalReferenceSources.map((ContextSource e) => e.toJson()).toList(),
@@ -8431,6 +8607,7 @@ class SiteBlueprint {
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'updated_at': updatedAt.toUtc().toIso8601String(),
       'visitor_rate_limit_per_min': visitorRateLimitPerMin,
+      'visual_effects_mode': visualEffectsMode.toJson(),
       if (webConnectionId case final v?) 'web_connection_id': v,
       if (webConnectionName case final v?) 'web_connection_name': v,
     };
@@ -8449,6 +8626,7 @@ class SiteBlueprint {
     LocaleCode? defaultLocale,
     DeploymentTarget? deploymentTarget,
     DesignTokens? designTokens,
+    List<String>? enabledVisualEffects,
     double? estimatedMonthlyCostUsd,
     String? generalInstructions,
     List<ContextSource>? generalReferenceSources,
@@ -8478,6 +8656,7 @@ class SiteBlueprint {
     List<LocaleCode>? supportedLocales,
     DateTime? updatedAt,
     int? visitorRateLimitPerMin,
+    VisualEffectsMode? visualEffectsMode,
     Object? webConnectionId = _unset,
     Object? webConnectionName = _unset,
   }) {
@@ -8494,6 +8673,7 @@ class SiteBlueprint {
       defaultLocale: defaultLocale ?? this.defaultLocale,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       designTokens: designTokens ?? this.designTokens,
+      enabledVisualEffects: enabledVisualEffects ?? this.enabledVisualEffects,
       estimatedMonthlyCostUsd: estimatedMonthlyCostUsd ?? this.estimatedMonthlyCostUsd,
       generalInstructions: generalInstructions ?? this.generalInstructions,
       generalReferenceSources: generalReferenceSources ?? this.generalReferenceSources,
@@ -8523,6 +8703,7 @@ class SiteBlueprint {
       supportedLocales: supportedLocales ?? this.supportedLocales,
       updatedAt: updatedAt ?? this.updatedAt,
       visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
+      visualEffectsMode: visualEffectsMode ?? this.visualEffectsMode,
       webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
       webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
     );
@@ -10424,6 +10605,112 @@ class VisitorEventResponse {
     return VisitorEventResponse(
       accepted: accepted ?? this.accepted,
       eventId: eventId ?? this.eventId,
+    );
+  }
+}
+
+/// Metadata descriptor for a curated React Bits declarative visual effect.
+class VisualEffectDescriptor {
+  const VisualEffectDescriptor({
+    required this.attrName,
+    required this.category,
+    this.defaultEnabled = true,
+    required this.descriptionEn,
+    required this.descriptionEs,
+    required this.effectId,
+    required this.name,
+    required this.usageHint,
+  });
+
+  final String attrName;
+  final String category;
+  final bool defaultEnabled;
+  final String descriptionEn;
+  final String descriptionEs;
+  final String effectId;
+  final String name;
+  final String usageHint;
+
+  factory VisualEffectDescriptor.fromJson(Map<String, dynamic> json) {
+    return VisualEffectDescriptor(
+      attrName: json['attr_name'] as String,
+      category: json['category'] as String,
+      defaultEnabled: json['default_enabled'] as bool? ?? true,
+      descriptionEn: json['description_en'] as String,
+      descriptionEs: json['description_es'] as String,
+      effectId: json['effect_id'] as String,
+      name: json['name'] as String,
+      usageHint: json['usage_hint'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'attr_name': attrName,
+      'category': category,
+      'default_enabled': defaultEnabled,
+      'description_en': descriptionEn,
+      'description_es': descriptionEs,
+      'effect_id': effectId,
+      'name': name,
+      'usage_hint': usageHint,
+    };
+  }
+
+  VisualEffectDescriptor copyWith({
+    String? attrName,
+    String? category,
+    bool? defaultEnabled,
+    String? descriptionEn,
+    String? descriptionEs,
+    String? effectId,
+    String? name,
+    String? usageHint,
+  }) {
+    return VisualEffectDescriptor(
+      attrName: attrName ?? this.attrName,
+      category: category ?? this.category,
+      defaultEnabled: defaultEnabled ?? this.defaultEnabled,
+      descriptionEn: descriptionEn ?? this.descriptionEn,
+      descriptionEs: descriptionEs ?? this.descriptionEs,
+      effectId: effectId ?? this.effectId,
+      name: name ?? this.name,
+      usageHint: usageHint ?? this.usageHint,
+    );
+  }
+}
+
+/// Catalog of curated React Bits visual effects and live preview base URL.
+class VisualEffectsCatalogResponse {
+  const VisualEffectsCatalogResponse({
+    this.effects = const <VisualEffectDescriptor>[],
+    this.previewBaseUrl = '',
+  });
+
+  final List<VisualEffectDescriptor> effects;
+  final String previewBaseUrl;
+
+  factory VisualEffectsCatalogResponse.fromJson(Map<String, dynamic> json) {
+    return VisualEffectsCatalogResponse(
+      effects: json['effects'] == null ? const <VisualEffectDescriptor>[] : (json['effects'] as List<dynamic>).map<VisualEffectDescriptor>((dynamic e) => VisualEffectDescriptor.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      previewBaseUrl: json['preview_base_url'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'effects': effects.map((VisualEffectDescriptor e) => e.toJson()).toList(),
+      'preview_base_url': previewBaseUrl,
+    };
+  }
+
+  VisualEffectsCatalogResponse copyWith({
+    List<VisualEffectDescriptor>? effects,
+    String? previewBaseUrl,
+  }) {
+    return VisualEffectsCatalogResponse(
+      effects: effects ?? this.effects,
+      previewBaseUrl: previewBaseUrl ?? this.previewBaseUrl,
     );
   }
 }

@@ -22,7 +22,7 @@ locals {
  * - Public GET/HEAD responses with `Cache-Control: public` are cached at Cloudflare Edge (`caches.default`).
  */
 const DIRECT_PROXY_TIMEOUT_MS = 20000;
-const AI_ACTION_PROXY_TIMEOUT_MS = 90000;
+const AI_ACTION_PROXY_TIMEOUT_MS = 95000;
 
 export function resolveProxyTimeoutMs(pathname) {
   if (

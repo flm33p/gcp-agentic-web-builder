@@ -10,6 +10,7 @@ import '../../../core/widgets/catalog_editor_panel.dart';
 import '../../../core/widgets/evaluator_rubric_editor.dart';
 import '../../../core/widgets/site_content_editor_dialog.dart';
 import '../../../core/widgets/theme_preview_card.dart';
+import '../../../core/widgets/visual_effects_selector.dart';
 import '../view_models/project_wizard_view_model.dart';
 import '../widgets/harness_live_console.dart';
 
@@ -790,6 +791,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             initialDesignMd: vm.customDesignMd,
             isImporting: vm.isImportingDesignMd,
             onImportDesignMd: vm.importDesignMd,
+          ),
+          const SizedBox(height: 12),
+          VisualEffectsSelector(
+            catalog: vm.visualEffectsCatalog,
+            mode: vm.visualEffectsMode,
+            enabledEffectIds: vm.enabledVisualEffects,
+            themeId: vm.preferredTheme.value,
+            previewBaseUrl: vm.visualEffectsPreviewBaseUrl,
+            isDemoMode: vm.isDemoMode,
+            onModeChanged: vm.setVisualEffectsMode,
+            onEnabledEffectsChanged: vm.setEnabledVisualEffects,
           ),
           const SizedBox(height: 12),
           Wrap(

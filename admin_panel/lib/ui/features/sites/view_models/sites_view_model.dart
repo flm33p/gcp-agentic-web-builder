@@ -62,6 +62,26 @@ class SitesViewModel extends ChangeNotifier {
   String get publicBaseDomain =>
       _repository.cachedReadiness.publicBaseDomain ?? 'flm33p.com';
 
+  String get webEnginePreviewBaseUrl {
+    final String? webUrl = _repository.cachedReadiness.webEnginePublicUrl;
+    if (webUrl != null && webUrl.isNotEmpty) {
+      return webUrl;
+    }
+    final String? domain = _repository.cachedReadiness.publicBaseDomain;
+    if (domain != null && domain.isNotEmpty) {
+      return 'https://$domain';
+    }
+    return '';
+  }
+
+  bool get isDemoMode => _repository.isDemoSession;
+
+  List<InferenceConnectionItem> get creationConnections =>
+      _repository.connectionsForRole(ConnectionRole.creation);
+
+  Future<VisualEffectsCatalogResponse> loadVisualEffectsCatalog() =>
+      _repository.getVisualEffectsCatalog();
+
   int get activeCount =>
       _sites.where((SiteSummary s) => !s.maintenanceMode).length;
 
@@ -269,7 +289,7 @@ class SitesViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> restoreVersion(String siteId, int version) async {
+  Future<SiteSpec?> restoreVersion(String siteId, int version) async {
     _busySiteIds.add(siteId);
     _errorMessage = null;
     _statusMessage = null;
@@ -283,8 +303,33 @@ class SitesViewModel extends ChangeNotifier {
       _sites = listResp.sites;
       _statusMessage =
           'Sitio "$siteId" restaurado desde la versión v$version (sin IA, nueva versión v${resp.siteSpec.version}).';
+      return resp.siteSpec;
     } catch (err) {
       _errorMessage = err.toString();
+      return null;
+    } finally {
+      _busySiteIds.remove(siteId);
+      notifyListeners();
+    }
+  }
+
+  Future<IterateSitePatchResponse> iterateSitePatch(
+    String siteId,
+    IterateSitePatchRequest request,
+  ) async {
+    _busySiteIds.add(siteId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      final IterateSitePatchResponse resp =
+          await _repository.iterateSitePatch(siteId, request);
+      _inspectedSpec = resp.siteSpec;
+      final ListSitesResponse listResp = await _repository.listSites();
+      _sites = listResp.sites;
+      _statusMessage =
+          'Sitio "$siteId" iterado a v${resp.siteSpec.version} (${resp.modifiedBlockIds.length} modificado(s), ${resp.insertedBlockIds.length} insertado(s)).';
+      return resp;
     } finally {
       _busySiteIds.remove(siteId);
       notifyListeners();
