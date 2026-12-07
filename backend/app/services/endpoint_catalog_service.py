@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -44,6 +45,11 @@ if TYPE_CHECKING:
     )
 
 _DEFAULT_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+logger = logging.getLogger(__name__)
+
+
+def _unpack_synth_result(raw: tuple[Any, ...]) -> tuple[str, int, int]:
+    return str(raw[0]), int(raw[1]), int(raw[2])
 
 
 def _derive_openai_models_url(endpoint_url: str) -> str:
@@ -230,6 +236,12 @@ class EndpointCatalogService:
         tags_url = f"{base_url}/api/tags"
         status_code, data, err = await self._http_get_json(tags_url, {})
         if err is not None or data is None:
+            logger.warning(
+                "Endpoint probe failed (%s): status=%s err=%s",
+                GenerativeProvider.OLLAMA_LOCAL.value,
+                status_code,
+                err,
+            )
             return EndpointProbeResponse(
                 provider=GenerativeProvider.OLLAMA_LOCAL.value,
                 endpoint_url=base_url,
@@ -311,19 +323,23 @@ class EndpointCatalogService:
                         GenerativeProvider.OLLAMA_LOCAL.value,
                     )
                     gw = GenerativeGateway(gen_settings, http_client=self._http_client)
+                    if self._shared_http_client is not None:
+                        gw.set_shared_http_client(self._shared_http_client)
                     try:
-                        text, in_tok, out_tok = await gw.synthesize(
-                            GenerativeSynthesisRequest(
-                                plane=InferencePlane.CONTROL_PLANE,
-                                provider=GenerativeProvider.OLLAMA_LOCAL,
-                                model_name=chosen_model,
-                                reasoning_effort=chosen_effort,
-                                prompt=req.test_prompt.strip(),
-                                max_output_tokens=64,
-                                use_cache=False,
-                            ),
-                            GenerativeProvider.OLLAMA_LOCAL,
-                            chosen_model,
+                        text, in_tok, out_tok = _unpack_synth_result(
+                            await gw.synthesize(
+                                GenerativeSynthesisRequest(
+                                    plane=InferencePlane.CONTROL_PLANE,
+                                    provider=GenerativeProvider.OLLAMA_LOCAL,
+                                    model_name=chosen_model,
+                                    reasoning_effort=chosen_effort,
+                                    prompt=req.test_prompt.strip(),
+                                    max_output_tokens=256,
+                                    use_cache=False,
+                                ),
+                                GenerativeProvider.OLLAMA_LOCAL,
+                                chosen_model,
+                            )
                         )
                         smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
                     except ProviderExecutionError as smoke_exc:
@@ -332,7 +348,21 @@ class EndpointCatalogService:
                                 gen_settings, chosen_model, req.test_prompt.strip()
                             )
                         else:
+                            logger.warning(
+                                "Endpoint smoke test failed (%s / %s): %s",
+                                GenerativeProvider.OLLAMA_LOCAL.value,
+                                chosen_model,
+                                smoke_exc,
+                            )
                             smoke_output = f"Smoke test error: {smoke_exc}"
+                    except Exception as smoke_exc:
+                        logger.exception(
+                            "Unexpected smoke test failure (%s / %s): %s",
+                            GenerativeProvider.OLLAMA_LOCAL.value,
+                            chosen_model,
+                            smoke_exc,
+                        )
+                        smoke_output = f"Smoke test error: {type(smoke_exc).__name__}"
 
         return EndpointProbeResponse(
             provider=GenerativeProvider.OLLAMA_LOCAL.value,
@@ -419,6 +449,12 @@ class EndpointCatalogService:
 
         status_code, data, err = await self._http_get_json(models_url, headers)
         if err is not None or data is None:
+            logger.warning(
+                "Endpoint probe failed (%s): status=%s err=%s",
+                GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
+                status_code,
+                err,
+            )
             return EndpointProbeResponse(
                 provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
                 endpoint_url=endpoint_url,
@@ -475,23 +511,41 @@ class EndpointCatalogService:
                     update={"byok_openai_base_url": endpoint_url, "byok_api_key": effective_key}
                 )
                 gw = GenerativeGateway(temp_settings, http_client=self._http_client)
+                if self._shared_http_client is not None:
+                    gw.set_shared_http_client(self._shared_http_client)
                 try:
-                    text, in_tok, out_tok = await gw.synthesize(
-                        GenerativeSynthesisRequest(
-                            plane=InferencePlane.CONTROL_PLANE,
-                            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
-                            model_name=chosen_model,
-                            reasoning_effort=chosen_effort,
-                            prompt=req.test_prompt.strip(),
-                            max_output_tokens=64,
-                            use_cache=False,
-                        ),
-                        GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
-                        chosen_model,
+                    text, in_tok, out_tok = _unpack_synth_result(
+                        await gw.synthesize(
+                            GenerativeSynthesisRequest(
+                                plane=InferencePlane.CONTROL_PLANE,
+                                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                                model_name=chosen_model,
+                                reasoning_effort=chosen_effort,
+                                prompt=req.test_prompt.strip(),
+                                max_output_tokens=256,
+                                use_cache=False,
+                            ),
+                            GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                            chosen_model,
+                        )
                     )
                     smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
                 except ProviderExecutionError as smoke_exc:
+                    logger.warning(
+                        "Endpoint smoke test failed (%s / %s): %s",
+                        GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
+                        chosen_model,
+                        smoke_exc,
+                    )
                     smoke_output = f"Smoke test error: {smoke_exc}"
+                except Exception as smoke_exc:
+                    logger.exception(
+                        "Unexpected smoke test failure (%s / %s): %s",
+                        GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
+                        chosen_model,
+                        smoke_exc,
+                    )
+                    smoke_output = f"Smoke test error: {type(smoke_exc).__name__}"
 
         return EndpointProbeResponse(
             provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
@@ -538,6 +592,12 @@ class EndpointCatalogService:
         probe_url = f"{base_models_url}{sep}key={effective_key}"
         status_code, data, err = await self._http_get_json(probe_url, {})
         if err is not None or data is None:
+            logger.warning(
+                "Endpoint probe failed (%s): status=%s err=%s",
+                provider,
+                status_code,
+                err,
+            )
             return EndpointProbeResponse(
                 provider=provider,
                 endpoint_url=base_models_url,
@@ -641,28 +701,46 @@ class EndpointCatalogService:
                     update={"gcp_project_id": project_id, "gcp_region": region}
                 )
                 gw = GenerativeGateway(temp_settings, http_client=self._http_client)
+                if self._shared_http_client is not None:
+                    gw.set_shared_http_client(self._shared_http_client)
                 chosen_effort = _resolve_smoke_effort(
                     req.reasoning_effort,
                     chosen_model,
                     GenerativeProvider.VERTEX_AI.value,
                 )
                 try:
-                    text, in_tok, out_tok = await gw.synthesize(
-                        GenerativeSynthesisRequest(
-                            plane=InferencePlane.CONTROL_PLANE,
-                            provider=GenerativeProvider.VERTEX_AI,
-                            model_name=chosen_model,
-                            reasoning_effort=chosen_effort,
-                            prompt=req.test_prompt.strip(),
-                            max_output_tokens=64,
-                            use_cache=False,
-                        ),
-                        GenerativeProvider.VERTEX_AI,
-                        chosen_model,
+                    text, in_tok, out_tok = _unpack_synth_result(
+                        await gw.synthesize(
+                            GenerativeSynthesisRequest(
+                                plane=InferencePlane.CONTROL_PLANE,
+                                provider=GenerativeProvider.VERTEX_AI,
+                                model_name=chosen_model,
+                                reasoning_effort=chosen_effort,
+                                prompt=req.test_prompt.strip(),
+                                max_output_tokens=256,
+                                use_cache=False,
+                            ),
+                            GenerativeProvider.VERTEX_AI,
+                            chosen_model,
+                        )
                     )
                     smoke_output = f"[{chosen_model}] {text.strip()} (in={in_tok}, out={out_tok})"
                 except ProviderExecutionError as smoke_exc:
+                    logger.warning(
+                        "Endpoint smoke test failed (%s / %s): %s",
+                        GenerativeProvider.VERTEX_AI.value,
+                        chosen_model,
+                        smoke_exc,
+                    )
                     smoke_output = f"Smoke test error: {smoke_exc}"
+                except Exception as smoke_exc:
+                    logger.exception(
+                        "Unexpected smoke test failure (%s / %s): %s",
+                        GenerativeProvider.VERTEX_AI.value,
+                        chosen_model,
+                        smoke_exc,
+                    )
+                    smoke_output = f"Smoke test error: {type(smoke_exc).__name__}"
 
         return EndpointProbeResponse(
             provider=GenerativeProvider.VERTEX_AI.value,
@@ -718,6 +796,12 @@ class EndpointCatalogService:
             probe_url, {"Authorization": f"Bearer {token}"}
         )
         if err is not None or data is None:
+            logger.warning(
+                "Endpoint probe failed (%s): status=%s err=%s",
+                DecisionProvider.CLOUDFLARE_CLEF.value,
+                status_code,
+                err,
+            )
             return EndpointProbeResponse(
                 provider=DecisionProvider.CLOUDFLARE_CLEF.value,
                 endpoint_url=probe_url,
@@ -807,6 +891,12 @@ class EndpointCatalogService:
             models_url, {"Authorization": f"Bearer {token}"}
         )
         if err is not None or data is None:
+            logger.warning(
+                "Endpoint probe failed (%s): status=%s err=%s",
+                DecisionProvider.JEV_API.value,
+                status_code,
+                err,
+            )
             return EndpointProbeResponse(
                 provider=DecisionProvider.JEV_API.value,
                 endpoint_url=jev_url,

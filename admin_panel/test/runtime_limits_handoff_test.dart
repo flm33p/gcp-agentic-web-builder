@@ -4,6 +4,7 @@ import 'package:admin_panel/data/models/openapi_models.dart';
 import 'package:admin_panel/data/repositories/admin_repository.dart';
 import 'package:admin_panel/data/services/admin_api_client.dart';
 import 'package:admin_panel/data/services/auth_service.dart';
+import 'package:admin_panel/domain/use_cases/plan_and_build_use_case.dart';
 import 'package:admin_panel/ui/core/widgets/admin_widgets.dart';
 import 'package:admin_panel/ui/features/configuration/view_models/configuration_view_model.dart';
 import 'package:admin_panel/ui/features/project_wizard/view_models/project_wizard_view_model.dart';
@@ -303,6 +304,169 @@ void main() {
       expect(runRequests[0]['resume_from_run_id'], isNull);
       expect(runRequests[1]['resume_from_run_id'], 'run-slice-1');
       expect(runRequests[1]['resume_from_step'], 4);
+    });
+
+    test(
+        'applyTemplate generates unique timestamped blueprintId for non-empty templates',
+        () {
+      final AuthService localAuth = AuthService(
+        initialBaseUrl: 'https://api.example.test',
+      )..signInWithGoogleIdToken(
+          backendBaseUrl: 'https://api.example.test',
+          idToken: _fakeGoogleJwt(),
+        );
+      final AdminRepository repo = AdminRepository(
+        apiClient: AdminApiClient(
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+        ),
+        authService: localAuth,
+      );
+      final ProjectWizardViewModel wizardVm =
+          ProjectWizardViewModel(repository: repo);
+      addTearDown(wizardVm.dispose);
+
+      final PrdSiteTemplate portfolioTpl = PlanAndBuildUseCase.prdTemplates
+          .firstWhere((PrdSiteTemplate t) => t.id == 'portfolio');
+      wizardVm.applyTemplate(portfolioTpl);
+
+      expect(
+        wizardVm.blueprintId,
+        matches(RegExp(r'^bp-portfolio-\d+$')),
+      );
+    });
+
+    test(
+        'empty HTTP 200 SSE stream sets interrupted status, runErrorMessage and action feedback',
+        () async {
+      final InferenceConnectionItem creationConn = InferenceConnectionItem(
+        connectionId: 'conn-creation-1',
+        name: 'Creation Main',
+        role: ConnectionRole.creation,
+        provider: 'gemini_ai_studio',
+        modelName: 'gemini-test',
+        configured: true,
+        hasApiKey: true,
+        updatedAt: DateTime.utc(2026, 12, 3, 12, 0),
+      );
+      final MockClient mockHttp = MockClient((http.Request request) async {
+        if (request.url.path == '/api/v1/admin/settings' &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'settings': const AdminSettingsPayload().toJson(),
+              'connections': <Map<String, dynamic>>[creationConn.toJson()],
+              'secrets': <dynamic>[],
+              'readiness': const CapabilityReadiness(
+                creationReady: true,
+                creationConnectionsCount: 1,
+              ).toJson(),
+              'purged_expired_keys': <String>[],
+              'updated_at': '2026-12-03T12:00:00Z',
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/v1/admin/projects/run' &&
+            request.method == 'POST') {
+          return http.Response(
+            '',
+            200,
+            headers: <String, String>{
+              'content-type': 'text/event-stream; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final AdminRepository repo = AdminRepository(
+        apiClient: AdminApiClient(httpClient: mockHttp),
+        authService: authService,
+      );
+      await repo.getAdminSettings();
+
+      final ProjectWizardViewModel wizardVm =
+          ProjectWizardViewModel(repository: repo);
+      addTearDown(wizardVm.dispose);
+      wizardVm.updateProjectMetadata(
+        siteId: 'empty-sse-demo',
+        siteTitle: 'Empty SSE Demo',
+      );
+
+      final SiteSpec? result = await wizardVm.runHarness();
+      expect(result, isNull);
+      expect(wizardVm.runStatus, HarnessRunStatus.interrupted);
+      expect(wizardVm.runErrorMessage, isNotNull);
+      expect(wizardVm.runErrorMessage, isNotEmpty);
+      expect(
+        wizardVm.feedbackFor(WizardFeedbackBlock.actions)?.severity,
+        FeedbackSeverity.error,
+      );
+    });
+
+    test(
+        'HTTP 200 text/html response on projects/run fails with invalid_sse_content_type',
+        () async {
+      final InferenceConnectionItem creationConn = InferenceConnectionItem(
+        connectionId: 'conn-creation-1',
+        name: 'Creation Main',
+        role: ConnectionRole.creation,
+        provider: 'gemini_ai_studio',
+        modelName: 'gemini-test',
+        configured: true,
+        hasApiKey: true,
+        updatedAt: DateTime.utc(2026, 12, 3, 12, 0),
+      );
+      final MockClient mockHttp = MockClient((http.Request request) async {
+        if (request.url.path == '/api/v1/admin/settings' &&
+            request.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'settings': const AdminSettingsPayload().toJson(),
+              'connections': <Map<String, dynamic>>[creationConn.toJson()],
+              'secrets': <dynamic>[],
+              'readiness': const CapabilityReadiness(
+                creationReady: true,
+                creationConnectionsCount: 1,
+              ).toJson(),
+              'purged_expired_keys': <String>[],
+              'updated_at': '2026-12-03T12:00:00Z',
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/v1/admin/projects/run' &&
+            request.method == 'POST') {
+          return http.Response(
+            '<!doctype html><html><head><title>Login</title></head><body>Auth</body></html>',
+            200,
+            headers: <String, String>{
+              'content-type': 'text/html; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final AdminRepository repo = AdminRepository(
+        apiClient: AdminApiClient(httpClient: mockHttp),
+        authService: authService,
+      );
+      await repo.getAdminSettings();
+
+      final ProjectWizardViewModel wizardVm =
+          ProjectWizardViewModel(repository: repo);
+      addTearDown(wizardVm.dispose);
+      wizardVm.updateProjectMetadata(
+        siteId: 'html-sse-demo',
+        siteTitle: 'HTML SSE Demo',
+      );
+
+      final SiteSpec? result = await wizardVm.runHarness();
+      expect(result, isNull);
+      expect(wizardVm.runStatus, HarnessRunStatus.failed);
+      expect(wizardVm.runErrorMessage, isNotNull);
+      expect(wizardVm.runErrorMessage, contains('invalid_sse_content_type'));
     });
   });
 }

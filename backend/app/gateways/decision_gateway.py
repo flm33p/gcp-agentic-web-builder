@@ -60,6 +60,16 @@ _NATIVE_OLLAMA_DECISION_PREFIXES: tuple[str, ...] = (
 )
 
 
+def _safe_http_cause_text(exc: Exception) -> str:
+    cause = exc.__cause__
+    if not isinstance(cause, httpx.HTTPStatusError):
+        return ""
+    try:
+        return cause.response.text.lower()
+    except httpx.ResponseNotRead:
+        return ""
+
+
 def _is_native_ollama_decision_model(model_name: str) -> bool:
     """Return True for dedicated Ollama System One models (Clef, Nimble, Tev1)."""
     cleaned = (model_name or "").strip().lower()
@@ -570,11 +580,7 @@ class DecisionGateway:
                 )
             except ProviderExecutionError as exc:
                 err_lower = str(exc).lower()
-                cause_text = (
-                    exc.__cause__.response.text.lower()
-                    if isinstance(exc.__cause__, httpx.HTTPStatusError)
-                    else ""
-                )
+                cause_text = _safe_http_cause_text(exc)
                 combined_err = f"{err_lower} {cause_text}"
                 if not any(
                     marker in combined_err
@@ -587,11 +593,7 @@ class DecisionGateway:
                 request, model_name, effective_base
             )
         except ProviderExecutionError as exc:
-            cause_text = (
-                exc.__cause__.response.text.lower()
-                if isinstance(exc.__cause__, httpx.HTTPStatusError)
-                else ""
-            )
+            cause_text = _safe_http_cause_text(exc)
             if (
                 "does not support generate" in str(exc).lower()
                 or "does not support generate" in cause_text
@@ -712,11 +714,7 @@ class DecisionGateway:
             data = await self._post_json(url, {}, payload, DecisionProvider.OLLAMA_LOCAL)
         except ProviderExecutionError as exc:
             err_lower = str(exc).lower()
-            cause_text = (
-                exc.__cause__.response.text.lower()
-                if isinstance(exc.__cause__, httpx.HTTPStatusError)
-                else ""
-            )
+            cause_text = _safe_http_cause_text(exc)
             combined_err = f"{err_lower} {cause_text}"
             if (
                 "think" in payload

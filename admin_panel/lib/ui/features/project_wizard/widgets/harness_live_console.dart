@@ -260,7 +260,10 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
 
     if (visibleEvents.isEmpty &&
         !widget.isRunning &&
-        widget.errorMessage == null) {
+        widget.errorMessage == null &&
+        widget.status != HarnessRunStatus.failed &&
+        widget.status != HarnessRunStatus.interrupted &&
+        widget.status != HarnessRunStatus.cancelled) {
       return const SizedBox.shrink();
     }
     final Color statusColor = _statusColor();

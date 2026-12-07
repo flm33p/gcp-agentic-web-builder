@@ -1152,12 +1152,28 @@ class AdminApiClient {
       );
     }
 
+    final String contentType =
+        (streamed.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.isNotEmpty &&
+        !contentType.contains('text/event-stream')) {
+      final String body = await streamed.stream.bytesToString();
+      final String summary = _summarizeBody(body);
+      throw AdminApiException(
+        statusCode: streamed.statusCode,
+        message: summary.isEmpty
+            ? 'El servidor no devolvió un stream SSE válido (Content-Type: $contentType).'
+            : 'El servidor no devolvió un stream SSE válido ($summary).',
+        errorCode: 'invalid_sse_content_type',
+        rawBody: body,
+      );
+    }
+
     await for (final String line
         in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
-      if (!line.startsWith('data: ')) {
+      if (!line.startsWith('data:')) {
         continue;
       }
-      final String rawJson = line.substring(6).trim();
+      final String rawJson = line.substring(5).trim();
       if (rawJson.isEmpty) {
         continue;
       }
