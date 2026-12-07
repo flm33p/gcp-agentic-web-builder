@@ -10,12 +10,15 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.gateways.generative_gateway import StreamProgressUpdate
+from app.main import create_app
 from app.schemas.api import (
+    EndpointProbeRequest,
     HarnessExecuteRequest,
     UpsertCatalogItemRequest,
 )
@@ -37,7 +40,8 @@ from app.schemas.common import (
     SpecialSectionKind,
     StyleTheme,
 )
-from app.schemas.inference import GenerativeSynthesisRequest
+from app.schemas.inference import GenerativeSynthesisRequest, MultimodalAttachment
+from app.services.endpoint_catalog_service import EndpointCatalogService
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_service import HarnessService
 from app.services.site_service import FirestoreRepository, InMemorySiteRegistry, SiteService
@@ -812,3 +816,328 @@ async def test_byok_sse_propagates_finish_reason_length() -> None:
     )
     assert resp.finish_reason == "length"
     assert resp.output_tokens == 16384
+
+
+@pytest.mark.asyncio
+async def test_execute_stream_emits_sse_error_event_on_pre_pipeline_domain_error() -> None:
+    """Pre-pipeline DomainError (e.g. 409 site_id_locked) must emit an SSE ERROR event, never 0 bytes."""
+    app = create_app(
+        Settings(
+            app_env="test",
+            gemini_api_key="test-gemini-key",
+            decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+            rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+            rag_default_model="gemini-4-hydrogen",
+            creation_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+            creation_default_model="gemini-4-hydrogen",
+        )
+    )
+    now = datetime.now(UTC)
+    locked_bp = SiteBlueprint(
+        blueprint_id="bp-locked-1",
+        site_id="locked-site",
+        subdomain="locked-site",
+        site_title="Locked Site",
+        site_id_locked=True,
+        created_at=now,
+        updated_at=now,
+    )
+    await app.state.site_service.save_blueprint(locked_bp)
+
+    changed_bp = locked_bp.model_copy(
+        update={
+            "site_id": "new-site",
+            "subdomain": "new-site",
+        }
+    )
+    client = TestClient(app)
+    with client.stream(
+        "POST",
+        "/api/v1/admin/projects/run",
+        json={"blueprint": changed_bp.model_dump(mode="json")},
+    ) as stream_resp:
+        assert stream_resp.status_code == 200
+        raw_lines = [line for line in stream_resp.iter_lines()]
+
+    events = [json.loads(line[6:]) for line in raw_lines if line.startswith("data: ")]
+    assert len(events) == 1
+    err_evt = events[0]
+    assert err_evt["kind"] == HarnessEventKind.ERROR.value
+    assert err_evt["details"]["error_code"] == "site_id_locked"
+    assert "locked-site" in err_evt["message"]
+
+
+@pytest.mark.asyncio
+async def test_byok_stream_non_400_http_error_reads_body_before_raise() -> None:
+    """Non-400 streaming HTTP errors must call aread() before raise_for_status() to avoid ResponseNotRead."""
+
+    class _UnreadByteStream(httpx.AsyncByteStream):
+        def __init__(self, content: bytes) -> None:
+            self._content = content
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield self._content
+
+        async def aclose(self) -> None:
+            return None
+
+    class _StrictStreamContext:
+        def __init__(self, status_code: int, body: bytes) -> None:
+            req = httpx.Request("POST", "https://local-llm.example/v1/chat/completions")
+            self._resp = httpx.Response(
+                status_code,
+                request=req,
+                headers={"content-type": "application/json"},
+                stream=_UnreadByteStream(body),
+            )
+
+        async def __aenter__(self) -> httpx.Response:
+            return self._resp
+
+        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            await self._resp.aclose()
+
+    class _BadGatewayClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _StrictStreamContext:
+            return _StrictStreamContext(502, b'{"error":"bad gateway"}')
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _BadGatewayClient()  # type: ignore[assignment]
+
+    async def _noop(_u: StreamProgressUpdate) -> None:
+        return None
+
+    with pytest.raises(ProviderExecutionError) as exc_info:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="hello",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name="stepfun-ai/step-5-preview",
+                byok_api_key="test-key",
+                fallback_providers=[],
+                use_cache=False,
+            ),
+            on_stream_progress=_noop,
+        )
+
+    assert "HTTP 502" in str(exc_info.value)
+    assert "ResponseNotRead" not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_endpoint_probe_byok_smoke_test_handles_four_tuple_synthesize() -> None:
+    """EndpointCatalogService smoke test must handle 4-tuple GenerativeGateway.synthesize output."""
+
+    async def _handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "nvidia/llama-3.3-nemotron-super-49b-v1"}]},
+            )
+        if request.method == "POST" and request.url.path.endswith("/chat/completions"):
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": "OK"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 2},
+                },
+            )
+        return httpx.Response(404, json={"error": "not found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as http_client:
+        svc = EndpointCatalogService(Settings(), http_client=http_client)
+        resp = await svc.probe_endpoint(
+            EndpointProbeRequest(
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
+                endpoint_url="https://integrate.api.nvidia.com/v1",
+                api_key_override="nvapi-test",
+                model_name="nvidia/llama-3.3-nemotron-super-49b-v1",
+                test_prompt="Responde OK",
+            )
+        )
+
+    assert resp.reachable is True
+    assert resp.configured is True
+    assert len(resp.models) == 1
+    assert resp.smoke_test_output is not None
+    assert "OK" in resp.smoke_test_output
+
+
+@pytest.mark.asyncio
+async def test_byok_stream_preserves_images_when_degrading_422_stream_options() -> None:
+    """BYOK streaming strips unsupported 422 stream_options while preserving multimodal images intact."""
+
+    class _UnreadByteStream(httpx.AsyncByteStream):
+        def __init__(self, content: bytes) -> None:
+            self._content = content
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield self._content
+
+        async def aclose(self) -> None:
+            return None
+
+    class _StrictStreamContext:
+        def __init__(
+            self,
+            status_code: int,
+            body: bytes,
+            *,
+            content_type: str = "application/json",
+        ) -> None:
+            req = httpx.Request("POST", "https://local-llm.example/v1/chat/completions")
+            self._resp = httpx.Response(
+                status_code,
+                request=req,
+                headers={"content-type": content_type},
+                stream=_UnreadByteStream(body),
+            )
+
+        async def __aenter__(self) -> httpx.Response:
+            return self._resp
+
+        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            await self._resp.aclose()
+
+    attempts: list[dict[str, Any]] = []
+
+    class _DegradingStreamClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _StrictStreamContext:
+            payload = dict(kwargs.get("json") or {})
+            attempts.append(payload)
+            if "stream_options" in payload:
+                return _StrictStreamContext(
+                    422,
+                    b'{"error":"stream_options unsupported"}',
+                )
+            sse_body = (
+                b'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}],'
+                b'"usage":{"prompt_tokens":15,"completion_tokens":1}}\n\n'
+                b"data: [DONE]\n\n"
+            )
+            return _StrictStreamContext(200, sse_body, content_type="text/event-stream")
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _DegradingStreamClient()  # type: ignore[assignment]
+
+    async def _noop(_u: StreamProgressUpdate) -> None:
+        return None
+
+    tiny_png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    resp = await gw.synthesize(
+        GenerativeSynthesisRequest(
+            prompt="hello",
+            plane=InferencePlane.CONTROL_PLANE,
+            provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+            model_name="inkling-2-mini-ud-q4_k_xl",
+            byok_api_key="test-key",
+            multimodal_refs=[
+                MultimodalAttachment(
+                    source_id="img-1",
+                    mime_type="image/png",
+                    inline_base64=tiny_png_b64,
+                )
+            ],
+            fallback_providers=[],
+            use_cache=False,
+        ),
+        on_stream_progress=_noop,
+    )
+
+    assert len(attempts) == 2
+    assert any(
+        isinstance(m.get("content"), list)
+        and any(part.get("type") == "image_url" for part in m["content"])
+        for m in attempts[1]["messages"]
+        if isinstance(m, dict)
+    )
+    assert resp.output_text == "OK"
+    assert resp.finish_reason == "stop"
+
+
+@pytest.mark.asyncio
+async def test_byok_stream_reports_explicit_multimodal_error_without_stripping_images() -> None:
+    """BYOK streaming never drops images silently on HTTP 500; it surfaces an explicit manual action error."""
+
+    class _UnreadByteStream(httpx.AsyncByteStream):
+        def __init__(self, content: bytes) -> None:
+            self._content = content
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield self._content
+
+        async def aclose(self) -> None:
+            return None
+
+    class _StrictStreamContext:
+        def __init__(self, status_code: int, body: bytes) -> None:
+            req = httpx.Request("POST", "https://local-llm.example/v1/chat/completions")
+            self._resp = httpx.Response(
+                status_code,
+                request=req,
+                headers={"content-type": "application/json"},
+                stream=_UnreadByteStream(body),
+            )
+
+        async def __aenter__(self) -> httpx.Response:
+            return self._resp
+
+        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            await self._resp.aclose()
+
+    calls = 0
+
+    class _RejectingMultimodalClient:
+        def stream(self, method: str, url: str, **kwargs: Any) -> _StrictStreamContext:
+            nonlocal calls
+            calls += 1
+            return _StrictStreamContext(
+                500,
+                b'{"error":{"message":"image input is not supported"}}',
+            )
+
+    settings = Settings(control_plane_stream_inactivity_timeout_seconds=120.0)
+    gw = DualInferenceGateway(settings)
+    gw.generative_gateway._http_client = _RejectingMultimodalClient()  # type: ignore[assignment]
+
+    async def _noop(_u: StreamProgressUpdate) -> None:
+        return None
+
+    tiny_png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    with pytest.raises(ProviderExecutionError) as exc_info:
+        await gw.synthesize(
+            GenerativeSynthesisRequest(
+                prompt="hello",
+                plane=InferencePlane.CONTROL_PLANE,
+                provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE,
+                model_name="inkling-2-mini-ud-q4_k_xl",
+                byok_api_key="test-key",
+                multimodal_refs=[
+                    MultimodalAttachment(
+                        source_id="img-1",
+                        mime_type="image/png",
+                        inline_base64=tiny_png_b64,
+                    )
+                ],
+                fallback_providers=[],
+                use_cache=False,
+            ),
+            on_stream_progress=_noop,
+        )
+
+    assert calls == 1
+    assert "HTTP 500" in str(exc_info.value)
+    assert "imagen(es)" in str(exc_info.value)
+    assert "manualmente" in str(exc_info.value)

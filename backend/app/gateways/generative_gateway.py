@@ -15,7 +15,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 from urllib.parse import urlparse
 
 import httpx
@@ -429,7 +429,10 @@ def _format_httpx_error(exc: Exception, url: str, timeout_s: float) -> str:
         )
         return f"{type(exc).__name__} after {timeout_s:.0f}s"
     if isinstance(exc, httpx.HTTPStatusError):
-        body = exc.response.text[:240].strip()
+        try:
+            body = exc.response.text[:240].strip()
+        except httpx.ResponseNotRead:
+            body = ""
         logger.warning(
             "Upstream provider HTTP %s from %s: %s",
             exc.response.status_code,
@@ -1524,6 +1527,26 @@ class GenerativeGateway:
             vectors.append([float(v) for v in emb])
         return vectors
 
+    @staticmethod
+    def _raise_explicit_byok_multimodal_error(
+        exc: Exception,
+        *,
+        model_name: str,
+        status_code: int | None,
+        images_count: int,
+    ) -> NoReturn:
+        raise ProviderExecutionError(
+            f"El modelo '{model_name}' devolvió HTTP {status_code or 'error'} al enviar "
+            f"{images_count} imagen(es) adjunta(s). "
+            "Comprueba si el modelo/endpoint tiene soporte multimodal activo o quita las imágenes manualmente para ejecutar en modo solo texto.",
+            details={
+                "provider": GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
+                "status_code": status_code,
+                "multimodal_rejected": True,
+                "images_count": images_count,
+            },
+        ) from exc
+
     async def _synthesize_byok_openai(
         self,
         prompt: str,
@@ -1606,6 +1629,7 @@ class GenerativeGateway:
             )
 
         has_images_non_stream = bool(multimodal_images)
+        images_count = len(multimodal_images or [])
         while True:
             try:
                 data = await self._post_json(
@@ -1616,41 +1640,52 @@ class GenerativeGateway:
                 )
                 break
             except ProviderExecutionError as exc:
-                if "400" not in str(exc):
-                    raise
-                if has_images_non_stream:
-                    logger.warning(
-                        "BYOK model '%s' rejected multimodal payload with HTTP 400; retrying text-only.",
-                        model_name,
+                err_str = str(exc)
+                status_code = exc.details.get("status_code") if isinstance(exc.details, dict) else None
+                is_client_reject = status_code in {400, 422} or "400" in err_str or "422" in err_str
+                is_multimodal_server_reject = has_images_non_stream and (
+                    status_code == 500 or "500" in err_str
+                )
+                if is_multimodal_server_reject:
+                    self._raise_explicit_byok_multimodal_error(
+                        exc,
+                        model_name=model_name,
+                        status_code=status_code or 500,
+                        images_count=images_count,
                     )
-                    text_only_msgs: list[dict[str, Any]] = []
-                    if system_instruction:
-                        text_only_msgs.append({"role": "system", "content": system_instruction})
-                    text_only_msgs.append({"role": "user", "content": prompt})
-                    payload["messages"] = text_only_msgs
-                    has_images_non_stream = False
-                    continue
+                if not is_client_reject:
+                    raise
                 if "chat_template_kwargs" in payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP 400; retrying without it.",
+                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP %s; retrying without it.",
                         model_name,
+                        status_code or "400",
                     )
                     payload.pop("chat_template_kwargs", None)
                     continue
                 if "reasoning_effort" in payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP 400; retrying without it.",
+                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP %s; retrying without it.",
                         model_name,
+                        status_code or "400",
                     )
                     payload.pop("reasoning_effort", None)
                     continue
                 if "response_format" in payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'response_format' with HTTP 400; retrying without response_format.",
+                        "BYOK model '%s' rejected 'response_format' with HTTP %s; retrying without response_format.",
                         model_name,
+                        status_code or "400",
                     )
                     payload.pop("response_format", None)
                     continue
+                if has_images_non_stream:
+                    self._raise_explicit_byok_multimodal_error(
+                        exc,
+                        model_name=model_name,
+                        status_code=status_code or (422 if "422" in err_str else 400),
+                        images_count=images_count,
+                    )
                 raise
         choices = data.get("choices") or []
         if not choices:
@@ -1888,63 +1923,76 @@ class GenerativeGateway:
                 )
             except ProviderExecutionError as exc:
                 err_str = str(exc)
-                if "400" not in err_str:
+                status_code = exc.details.get("status_code") if isinstance(exc.details, dict) else None
+                is_client_reject = status_code in {400, 422} or "400" in err_str or "422" in err_str
+                is_multimodal_server_reject = has_images and (
+                    status_code == 500 or "500" in err_str
+                )
+                if is_multimodal_server_reject:
+                    self._raise_explicit_byok_multimodal_error(
+                        exc,
+                        model_name=model_name,
+                        status_code=status_code or 500,
+                        images_count=len(multimodal_images or []),
+                    )
+                if not is_client_reject:
                     raise
                 err_lower = err_str.lower()
                 if "chat_template_kwargs" in stream_payload and "chat_template_kwargs" in err_lower:
                     logger.warning(
-                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP 400; retrying without it.",
+                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP %s; retrying without it.",
                         model_name,
+                        status_code or "400",
                     )
                     stream_payload.pop("chat_template_kwargs", None)
                     continue
                 if "reasoning_effort" in stream_payload and "reasoning_effort" in err_lower:
                     logger.warning(
-                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP 400; retrying without it.",
+                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP %s; retrying without it.",
                         model_name,
+                        status_code or "400",
                     )
                     stream_payload.pop("reasoning_effort", None)
                     continue
                 if "stream_options" in stream_payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'stream_options' with HTTP 400; retrying without stream_options.",
+                        "BYOK model '%s' rejected 'stream_options' with HTTP %s; retrying without stream_options.",
                         model_name,
+                        status_code or "400",
                     )
                     stream_payload.pop("stream_options", None)
                     continue
                 if "chat_template_kwargs" in stream_payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP 400; retrying without it.",
+                        "BYOK model '%s' rejected 'chat_template_kwargs' with HTTP %s; retrying without it.",
                         model_name,
+                        status_code or "400",
                     )
                     stream_payload.pop("chat_template_kwargs", None)
                     continue
                 if "reasoning_effort" in stream_payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP 400; retrying without it.",
+                        "BYOK model '%s' rejected 'reasoning_effort' with HTTP %s; retrying without it.",
                         model_name,
+                        status_code or "400",
                     )
                     stream_payload.pop("reasoning_effort", None)
                     continue
-                if has_images:
-                    logger.warning(
-                        "BYOK model '%s' rejected multimodal payload with HTTP 400; retrying text-only.",
-                        model_name,
-                    )
-                    text_only_msgs: list[dict[str, Any]] = []
-                    if system_instruction:
-                        text_only_msgs.append({"role": "system", "content": system_instruction})
-                    text_only_msgs.append({"role": "user", "content": prompt})
-                    stream_payload["messages"] = text_only_msgs
-                    has_images = False
-                    continue
                 if "response_format" in stream_payload:
                     logger.warning(
-                        "BYOK model '%s' rejected 'response_format' with HTTP 400; retrying without response_format.",
+                        "BYOK model '%s' rejected 'response_format' with HTTP %s; retrying without response_format.",
                         model_name,
+                        status_code or "400",
                     )
                     stream_payload.pop("response_format", None)
                     continue
+                if has_images:
+                    self._raise_explicit_byok_multimodal_error(
+                        exc,
+                        model_name=model_name,
+                        status_code=status_code or (422 if "422" in err_str else 400),
+                        images_count=len(multimodal_images or []),
+                    )
                 if stream_payload.get("stream"):
                     logger.warning(
                         "BYOK model '%s' rejected streaming with HTTP 400; retrying non-streaming.",
@@ -2005,13 +2053,20 @@ class GenerativeGateway:
                 json=payload,
                 timeout=stream_timeout,
             ) as resp:
-                if resp.status_code == 400:
-                    err_body = (await resp.aread()).decode("utf-8", errors="replace")[:240].strip()
-                    raise ProviderExecutionError(
-                        f"{provider.value} HTTP call failed: HTTP 400 {err_body}".strip(),
-                        details={"provider": provider.value, "status_code": 400},
-                    )
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    err_bytes = await resp.aread()
+                    if resp.status_code == 400:
+                        err_body = err_bytes.decode("utf-8", errors="replace")[:240].strip()
+                        logger.warning(
+                            "Upstream provider HTTP 400 from %s: %s",
+                            url,
+                            err_body,
+                        )
+                        raise ProviderExecutionError(
+                            f"{provider.value} HTTP call failed: HTTP 400 {err_body}".strip(),
+                            details={"provider": provider.value, "status_code": 400},
+                        )
+                    resp.raise_for_status()
                 return await consume_fn(resp)
 
         try:
@@ -2030,10 +2085,13 @@ class GenerativeGateway:
         except (_StreamNotSupported, ProviderExecutionError):
             raise
         except Exception as exc:
+            err_details: dict[str, Any] = {"provider": provider.value}
+            if isinstance(exc, httpx.HTTPStatusError):
+                err_details["status_code"] = exc.response.status_code
             raise ProviderExecutionError(
                 f"{provider.value} HTTP call failed: "
                 f"{_format_httpx_error(exc, url, inactivity_timeout)}",
-                details={"provider": provider.value},
+                details=err_details,
             ) from exc
 
     async def _post_json(
@@ -2088,8 +2146,11 @@ class GenerativeGateway:
             resp.raise_for_status()
             return dict(resp.json())
         except Exception as exc:
+            err_details: dict[str, Any] = {"provider": provider.value}
+            if isinstance(exc, httpx.HTTPStatusError):
+                err_details["status_code"] = exc.response.status_code
             raise ProviderExecutionError(
                 f"{provider.value} HTTP call failed: "
                 f"{_format_httpx_error(exc, url, effective_timeout)}",
-                details={"provider": provider.value},
+                details=err_details,
             ) from exc

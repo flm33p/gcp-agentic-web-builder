@@ -523,8 +523,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
   void applyTemplate(PrdSiteTemplate template) {
     final PlanSiteRequest req = template.request;
     _selectedTemplateId = template.id;
+    final int ts = DateTime.now().millisecondsSinceEpoch;
     _blueprintId =
-        template.id == 'empty' ? 'bp-draft-${DateTime.now().millisecondsSinceEpoch}' : 'bp-${template.id}';
+        template.id == 'empty' ? 'bp-draft-$ts' : 'bp-${template.id}-$ts';
     _siteIdLocked = false;
     _hasPublishedSite = false;
     _siteId = req.siteId;
@@ -2183,6 +2184,15 @@ class ProjectWizardViewModel extends ChangeNotifier {
         _stopElapsedTimer();
         if (_runStatus == HarnessRunStatus.running) {
           _runStatus = HarnessRunStatus.interrupted;
+          final String msg = _traceEvents.isEmpty
+              ? 'La conexión SSE se cerró sin recibir eventos del servidor. Verifica el estado del backend o vuelve a intentarlo.'
+              : 'La conexión SSE se interrumpió antes de finalizar el paso $_currentStep/$_totalSteps. Puedes reanudar desde el último checkpoint.';
+          _runErrorMessage = msg;
+          _setFeedback(
+            WizardFeedbackBlock.actions,
+            msg,
+            FeedbackSeverity.error,
+          );
         }
         notifyListeners();
         if (!completer.isCompleted) {

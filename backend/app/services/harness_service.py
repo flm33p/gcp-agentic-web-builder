@@ -926,91 +926,122 @@ class HarnessService:
         prior_input_tokens = 0
         prior_output_tokens = 0
         prior_elapsed_seconds = 0.0
-
-        if body.resume_from_run_id:
-            prior = await self.site_service.get_run_record(body.resume_from_run_id)
-            checkpoint = copy.deepcopy(prior.checkpoint_state)
-            start_step = (
-                body.resume_from_step
-                if body.resume_from_step is not None
-                else (prior.resumable_from_step or (prior.last_completed_step + 1))
-            )
-            start_step = max(1, min(_TOTAL_STEPS, start_step))
-            prior_input_tokens = prior.total_input_tokens
-            prior_output_tokens = prior.total_output_tokens
-            try:
-                prior_elapsed_seconds = max(
-                    0.0, float(checkpoint.get("_meta_elapsed_seconds", 0.0) or 0.0)
-                )
-            except (TypeError, ValueError):
-                prior_elapsed_seconds = 0.0
-
         run_id = f"run-{uuid.uuid4().hex[:12]}"
-        prior_bp = self.site_service.registry.blueprints.get(body.blueprint.site_id) or (
-            self.site_service.registry.plans.get(body.blueprint.blueprint_id)
-        )
-        bp = await self.site_service.save_draft(
-            body.blueprint.model_copy(
-                update={
-                    "last_run_id": run_id,
-                    "last_run_status": HarnessRunStatus.RUNNING,
-                    "last_run_error": None,
-                }
+
+        try:
+            if body.resume_from_run_id:
+                prior = await self.site_service.get_run_record(body.resume_from_run_id)
+                checkpoint = copy.deepcopy(prior.checkpoint_state)
+                start_step = (
+                    body.resume_from_step
+                    if body.resume_from_step is not None
+                    else (prior.resumable_from_step or (prior.last_completed_step + 1))
+                )
+                start_step = max(1, min(_TOTAL_STEPS, start_step))
+                prior_input_tokens = prior.total_input_tokens
+                prior_output_tokens = prior.total_output_tokens
+                try:
+                    prior_elapsed_seconds = max(
+                        0.0, float(checkpoint.get("_meta_elapsed_seconds", 0.0) or 0.0)
+                    )
+                except (TypeError, ValueError):
+                    prior_elapsed_seconds = 0.0
+
+            prior_bp = self.site_service.registry.blueprints.get(body.blueprint.site_id) or (
+                self.site_service.registry.plans.get(body.blueprint.blueprint_id)
             )
-        )
-        effective_total = min(_TOTAL_STEPS, bp.harness_limits.max_steps)
-        run_record = HarnessRunRecord(
-            run_id=run_id,
-            blueprint_id=bp.blueprint_id,
-            site_id=bp.site_id,
-            status=HarnessRunStatus.RUNNING,
-            current_step=start_step,
-            total_steps_estimate=effective_total,
-            last_completed_step=max(0, start_step - 1),
-            resumable_from_step=start_step,
-            total_input_tokens=prior_input_tokens,
-            total_output_tokens=prior_output_tokens,
-            checkpoint_state=checkpoint,
-            started_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-        await self.site_service.save_run_record(run_record)
+            bp = await self.site_service.save_draft(
+                body.blueprint.model_copy(
+                    update={
+                        "last_run_id": run_id,
+                        "last_run_status": HarnessRunStatus.RUNNING,
+                        "last_run_error": None,
+                    }
+                )
+            )
+            effective_total = min(_TOTAL_STEPS, bp.harness_limits.max_steps)
+            run_record = HarnessRunRecord(
+                run_id=run_id,
+                blueprint_id=bp.blueprint_id,
+                site_id=bp.site_id,
+                status=HarnessRunStatus.RUNNING,
+                current_step=start_step,
+                total_steps_estimate=effective_total,
+                last_completed_step=max(0, start_step - 1),
+                resumable_from_step=start_step,
+                total_input_tokens=prior_input_tokens,
+                total_output_tokens=prior_output_tokens,
+                checkpoint_state=checkpoint,
+                started_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            )
+            await self.site_service.save_run_record(run_record)
 
-        if (
-            bp.site_id not in self.site_service.registry.specs
-            and self.site_service.firestore.is_remote_enabled()
-        ):
-            await self.site_service._hydrate_site_from_firestore(bp.site_id)
+            if (
+                bp.site_id not in self.site_service.registry.specs
+                and self.site_service.firestore.is_remote_enabled()
+            ):
+                await self.site_service._hydrate_site_from_firestore(bp.site_id)
 
-        existing_spec = self.site_service.registry.specs.get(bp.site_id)
-        if body.iteration_mode == HarnessRunMode.REGENERATE:
-            is_iteration = False
-        elif body.iteration_mode == HarnessRunMode.ITERATE:
-            is_iteration = existing_spec is not None and bool(existing_spec.pages)
-        else:
-            is_iteration = existing_spec is not None and bool(existing_spec.pages)
+            existing_spec = self.site_service.registry.specs.get(bp.site_id)
+            if body.iteration_mode == HarnessRunMode.REGENERATE:
+                is_iteration = False
+            elif body.iteration_mode == HarnessRunMode.ITERATE:
+                is_iteration = existing_spec is not None and bool(existing_spec.pages)
+            else:
+                is_iteration = existing_spec is not None and bool(existing_spec.pages)
 
-        ctx = _HarnessRunContext(
-            run=run_record,
-            blueprint=bp,
-            request=body,
-            started_mono=time.monotonic(),
-            queue=asyncio.Queue(),
-            prior_elapsed_seconds=prior_elapsed_seconds,
-            is_disconnected=is_disconnected,
-            is_iteration=is_iteration,
-            existing_spec=existing_spec,
-            prior_blueprint=prior_bp,
-            iteration_instructions=(body.iteration_instructions or bp.iteration_instructions or "").strip(),
-            ephemeral_reference_images=list(body.ephemeral_reference_images[:4]),
-        )
-        ctx.special_sections = (
-            list(bp.special_sections)
-            if bp.special_sections
-            else _convert_legacy_sections(bp)
-        )
-        if checkpoint:
-            self._hydrate_context_from_checkpoint(ctx, checkpoint)
+            ctx = _HarnessRunContext(
+                run=run_record,
+                blueprint=bp,
+                request=body,
+                started_mono=time.monotonic(),
+                queue=asyncio.Queue(),
+                prior_elapsed_seconds=prior_elapsed_seconds,
+                is_disconnected=is_disconnected,
+                is_iteration=is_iteration,
+                existing_spec=existing_spec,
+                prior_blueprint=prior_bp,
+                iteration_instructions=(body.iteration_instructions or bp.iteration_instructions or "").strip(),
+                ephemeral_reference_images=list(body.ephemeral_reference_images[:4]),
+            )
+            ctx.special_sections = (
+                list(bp.special_sections)
+                if bp.special_sections
+                else _convert_legacy_sections(bp)
+            )
+            if checkpoint:
+                self._hydrate_context_from_checkpoint(ctx, checkpoint)
+        except Exception as exc:
+            logger.exception(
+                "Harness execute_stream failed before pipeline start for site '%s': %s",
+                body.blueprint.site_id,
+                exc,
+            )
+            err_msg = str(exc) or type(exc).__name__
+            err_event = HarnessTraceEvent(
+                event_id=f"evt-{run_id}-1",
+                run_id=run_id,
+                seq=1,
+                kind=HarnessEventKind.ERROR,
+                step_index=start_step,
+                step_name=_STEP_NAMES.get(start_step, "validate_and_save_draft"),
+                message=err_msg,
+                details={
+                    "run_id": run_id,
+                    "blueprint_id": body.blueprint.blueprint_id,
+                    "site_id": body.blueprint.site_id,
+                    "resumable_from_step": start_step,
+                    "error_code": (
+                        exc.error_code
+                        if isinstance(exc, DomainError)
+                        else "harness_init_failed"
+                    ),
+                },
+                timestamp=datetime.now(UTC),
+            )
+            yield self._format_sse(err_event)
+            return
 
         worker_task = asyncio.create_task(self._execute_pipeline(ctx, start_step))
         try:
@@ -1260,6 +1291,18 @@ class HarnessService:
                     "finished_at": datetime.now(UTC),
                 }
             )
+            await self._emit(
+                ctx,
+                kind=HarnessEventKind.ERROR,
+                step_index=ctx.run.current_step,
+                message=err_msg,
+                details={
+                    "run_id": ctx.run.run_id,
+                    "blueprint_id": ctx.blueprint.blueprint_id,
+                    "resumable_from_step": resume_step,
+                    "error_code": exc.error_code if isinstance(exc, DomainError) else "harness_failed",
+                },
+            )
             await self.site_service.save_run_record(ctx.run)
             await self.site_service.save_draft(
                 ctx.blueprint.model_copy(
@@ -1277,18 +1320,6 @@ class HarnessService:
                     step_name=_STEP_NAMES.get(ctx.run.current_step, "unknown"),
                     error_message=err_msg,
                 )
-            await self._emit(
-                ctx,
-                kind=HarnessEventKind.ERROR,
-                step_index=ctx.run.current_step,
-                message=err_msg,
-                details={
-                    "run_id": ctx.run.run_id,
-                    "blueprint_id": ctx.blueprint.blueprint_id,
-                    "resumable_from_step": resume_step,
-                    "error_code": exc.error_code if isinstance(exc, DomainError) else "harness_failed",
-                },
-            )
         finally:
             await ctx.queue.put(None)
 
@@ -4141,6 +4172,8 @@ class HarnessService:
         body: IterateSitePatchRequest,
     ) -> IterateSitePatchResponse:
         """Apply a surgical block-level AI iteration without re-running steps 2/4/5/6."""
+        if self.vault_service is not None:
+            await self.vault_service.ensure_hydrated()
         await self.site_service._hydrate_site_from_firestore(site_id)
         spec = await self.site_service.get_published_spec(site_id)
         if not spec.pages:
