@@ -328,7 +328,7 @@ export function customStyleToDesignTokens(style: CustomStyleTheme): DesignTokens
   };
 }
 
-function presetToCustomStyle(preset: DesignPreset): CustomStyleTheme {
+function presetToCustomStyle(preset: DesignThemePreset): CustomStyleTheme {
   return {
     style_id: preset.style_id,
     name: preset.label,

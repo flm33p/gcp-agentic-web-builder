@@ -2,8 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../data/models/openapi_models.dart';
-
 /// Parses a `#RRGGBB` hex string into a Flutter [Color], or returns `null`.
 Color? parseHexColor(String raw) {
   final String cleaned = raw.trim();
