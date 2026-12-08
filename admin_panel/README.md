@@ -9,9 +9,6 @@ Para regenerar los modelos tras cambios en los esquemas Pydantic v2 del backend:
 ```bash
 # Desde la raíz del repositorio (Python 3.12 + uv)
 python backend/scripts/generate_dart_models.py
-
-# O desde /admin_panel (Dart SDK)
-dart run tool/generate_openapi_models.dart
 ```
 
 ## 2. Arquitectura MVVM y Capas

@@ -18,7 +18,6 @@ class MonitoringViewModel extends ChangeNotifier {
   List<TelemetryEventItem> _telemetryEvents = <TelemetryEventItem>[];
   List<SiteSummary> _sites = <SiteSummary>[];
   AdminSettingsPayload _settings = const AdminSettingsPayload();
-  ChaosTriggerResponse? _lastChaos;
   String? _selectedSiteId;
   TelemetryEventType? _selectedEventType;
   int _windowDays = 7;
@@ -32,7 +31,6 @@ class MonitoringViewModel extends ChangeNotifier {
   List<TelemetryEventItem> get telemetryEvents => _telemetryEvents;
   List<SiteSummary> get sites => _sites;
   AdminSettingsPayload get settings => _settings;
-  ChaosTriggerResponse? get lastChaos => _lastChaos;
   String? get selectedSiteId => _selectedSiteId;
   TelemetryEventType? get selectedEventType => _selectedEventType;
   int get windowDays => _windowDays;
@@ -162,7 +160,6 @@ class MonitoringViewModel extends ChangeNotifier {
         reason: reason.trim().isEmpty ? 'admin-panel-chaos-test' : reason.trim(),
         notifyTelegram: notifyTelegram,
       );
-      _lastChaos = chaosResp;
       _statusMessage =
           'Chaos HTTP 500 ejecutado ("${chaosResp.reason}") a las ${chaosResp.timestamp.toIso8601String()}. Alerta Telegram enviada.';
     } catch (err) {

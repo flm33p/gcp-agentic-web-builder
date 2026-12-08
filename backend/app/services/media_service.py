@@ -465,30 +465,6 @@ class MediaService:
             prepared.append((asset_id, safe_name, object_path, item.content_type))
         return prepared
 
-    def generate_signed_urls(self, body: SignedUrlRequest) -> SignedUrlResponse:
-        """Validate MIME types and generate direct-to-GCS PUT Signed URLs."""
-        targets: list[SignedUrlUploadTarget] = []
-        bucket = self._settings.gcs_media_bucket
-
-        for asset_id, safe_name, object_path, content_type in self._prepare_upload_items(body):
-            upload_url, public_cdn_url = self._sign_v4_put_url(
-                bucket=bucket,
-                object_path=object_path,
-                content_type=content_type,
-                expires_in_seconds=_SIGNED_URL_EXPIRES_SECONDS,
-            )
-            targets.append(
-                SignedUrlUploadTarget(
-                    asset_id=asset_id,
-                    filename=safe_name,
-                    gcs_object_path=object_path,
-                    upload_url=upload_url,
-                    public_cdn_url=public_cdn_url,
-                    expires_in_seconds=_SIGNED_URL_EXPIRES_SECONDS,
-                )
-            )
-        return SignedUrlResponse(site_id=body.site_id, targets=targets)
-
     async def generate_signed_urls_async(self, body: SignedUrlRequest) -> SignedUrlResponse:
         """Validate MIME types and generate GCS PUT Signed URLs (supports keyless IAM signBlob)."""
         targets: list[SignedUrlUploadTarget] = []

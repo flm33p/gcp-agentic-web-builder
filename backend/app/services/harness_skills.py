@@ -5,15 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.schemas.api import HarnessSkillDescriptor
-from app.schemas.common import HarnessSkillId, PlannedSectionType
-
-SECTION_CANONICAL_SLOTS: dict[PlannedSectionType, str] = {
-    PlannedSectionType.CATALOG_DB: "catalog",
-    PlannedSectionType.DECISION_EVALUATOR: "decision",
-    PlannedSectionType.RAG_ASSISTANT: "rag",
-    PlannedSectionType.MEDIA_GALLERY: "media",
-    PlannedSectionType.SANDBOX_HTML: "sandbox",
-}
+from app.schemas.common import HarnessSkillId
 
 
 @dataclass(frozen=True)

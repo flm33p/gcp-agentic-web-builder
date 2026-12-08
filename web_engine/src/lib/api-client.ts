@@ -843,32 +843,6 @@ export function resolveMediaProxyUrl(
   return resolveSiteMediaUrl(siteId, assetOrId.asset_id);
 }
 
-export function resolveMediaCdnUrl(
-  asset: MediaAssetRef,
-  cdnBaseUrl?: string,
-): string {
-  if (cdnBaseUrl && asset.gcs_object_path) {
-    const base = cdnBaseUrl.replace(/\/+$/, "");
-    return `${base}/${asset.gcs_object_path.replace(/^\/+/, "")}`;
-  }
-  if (asset.cdn_url && asset.cdn_url.startsWith("/api/sites/")) {
-    return asset.cdn_url;
-  }
-  if (asset.cdn_url && asset.cdn_url.startsWith("/api/v1/sites/")) {
-    return `/api/sites/${asset.cdn_url.slice("/api/v1/sites/".length)}`;
-  }
-  if (
-    asset.cdn_url &&
-    asset.cdn_url.startsWith("https://") &&
-    !asset.cdn_url.startsWith("https://storage.googleapis.com/")
-  ) {
-    return asset.cdn_url;
-  }
-  const siteMatch = asset.gcs_object_path?.match(/^sites\/([^/]+)\//);
-  const inferredSiteId = siteMatch ? siteMatch[1] : "portfolio";
-  return resolveSiteMediaUrl(inferredSiteId, asset.asset_id);
-}
-
 export class DataPlaneHttpError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -1053,6 +1027,17 @@ export class DataPlaneClient {
       params.set("root", "true");
     }
 
+    const unresolved = (reason: ResolveSiteResponse["reason"]): ResolveSiteResponse => ({
+      found: false,
+      maintenance_mode: true,
+      is_root_portfolio: false,
+      reason,
+      site_id: query.siteId?.trim().toLowerCase() ?? null,
+      subdomain: query.subdomain?.trim().toLowerCase() ?? null,
+      site_title: null,
+      site_spec: null,
+    });
+
     const url = this.buildUrl(`/sites/resolve?${params.toString()}`);
     try {
       const headers = await this.buildHeaders();
@@ -1061,29 +1046,11 @@ export class DataPlaneClient {
         return (await resp.json()) as ResolveSiteResponse;
       }
       if (!this.allowFallback) {
-        return {
-          found: false,
-          maintenance_mode: true,
-          is_root_portfolio: false,
-          reason: resp.status === 404 ? "not_found" : "backend_unreachable",
-          site_id: query.siteId?.trim().toLowerCase() ?? null,
-          subdomain: query.subdomain?.trim().toLowerCase() ?? null,
-          site_title: null,
-          site_spec: null,
-        };
+        return unresolved(resp.status === 404 ? "not_found" : "backend_unreachable");
       }
     } catch {
       if (!this.allowFallback) {
-        return {
-          found: false,
-          maintenance_mode: true,
-          is_root_portfolio: false,
-          reason: "backend_unreachable",
-          site_id: query.siteId?.trim().toLowerCase() ?? null,
-          subdomain: query.subdomain?.trim().toLowerCase() ?? null,
-          site_title: null,
-          site_spec: null,
-        };
+        return unresolved("backend_unreachable");
       }
     }
 
@@ -1164,6 +1131,14 @@ export class DataPlaneClient {
       `/sites/${encodeURIComponent(siteId)}/collections/${encodeURIComponent(collectionName)}${qs ? `?${qs}` : ""}`,
     );
 
+    const emptyCollection = (): CollectionQueryResponse => ({
+      site_id: siteId,
+      collection_name: collectionName,
+      items: [],
+      total: 0,
+      tokens_consumed: 0,
+    });
+
     try {
       const headers = await this.buildHeaders();
       const resp = await this.fetchImpl(url, { headers });
@@ -1175,26 +1150,14 @@ export class DataPlaneClient {
         throw new DataPlaneHttpError(details.message, resp.status, details.code);
       }
       if (!this.allowFallback) {
-        return {
-          site_id: siteId,
-          collection_name: collectionName,
-          items: [],
-          total: 0,
-          tokens_consumed: 0,
-        };
+        return emptyCollection();
       }
     } catch (err) {
       if (options?.throwOnError) {
         throw err instanceof Error ? err : new Error("Collection query failed.");
       }
       if (!this.allowFallback) {
-        return {
-          site_id: siteId,
-          collection_name: collectionName,
-          items: [],
-          total: 0,
-          tokens_consumed: 0,
-        };
+        return emptyCollection();
       }
     }
 

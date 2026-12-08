@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LocaleCode, MediaAssetRef, SiteSpec } from "../../types/openapi.ts";
 import { resolveMediaProxyUrl } from "../../lib/api-client.ts";
 import { t } from "../../lib/i18n.ts";
@@ -20,6 +20,17 @@ export function MediaGalleryIsland({
     url: string;
     alt: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!lightboxAsset || typeof document === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLightboxAsset(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [lightboxAsset]);
 
   if (assets.length === 0) return null;
 

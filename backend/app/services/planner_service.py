@@ -41,7 +41,7 @@ from app.schemas.inference import (
     DecisionQuestionSpec,
     GenerativeSynthesisRequest,
     InferenceBinding,
-    supported_efforts_for_model,
+    clamp_reasoning_effort,
 )
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.readiness import (
@@ -240,18 +240,17 @@ class PlannerService:
         if conn is not None:
             provider = GenerativeProvider(conn.provider)
             model = (body.planner_model or "").strip() or conn.model_name
-            allowed = supported_efforts_for_model(
-                model, body.planner_model_tier, provider=provider.value
-            )
             effort: ReasoningEffort | None = (
                 body.planner_effort
                 if "planner_effort" in body.model_fields_set
                 else conn.reasoning_effort
             )
-            if not allowed:
-                effort = None
-            elif effort is not None and effort not in allowed:
-                effort = allowed[0]
+            effort = clamp_reasoning_effort(
+                model,
+                effort,
+                model_tier=body.planner_model_tier,
+                provider=provider.value,
+            )
             return provider, model, effort, conn
 
         provider = body.planner_provider or self.settings.creation_default_provider
@@ -278,21 +277,13 @@ class PlannerService:
             if "planner_effort" in body.model_fields_set
             else self.settings.creation_default_effort
         )
-        allowed = supported_efforts_for_model(
-            model, body.planner_model_tier, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model,
+            effort,
+            model_tier=body.planner_model_tier,
+            provider=provider.value,
+            preferred_fallback=(ReasoningEffort.HIGH, ReasoningEffort.MEDIUM),
         )
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = (
-                ReasoningEffort.HIGH
-                if ReasoningEffort.HIGH in allowed
-                else (
-                    ReasoningEffort.MEDIUM
-                    if ReasoningEffort.MEDIUM in allowed
-                    else allowed[0]
-                )
-            )
         return provider, model, effort, None
 
     def _resolve_rag_engine(
@@ -315,18 +306,17 @@ class PlannerService:
         if conn is not None:
             provider = GenerativeProvider(conn.provider)
             model = (body.rag_model or "").strip() or conn.model_name
-            allowed = supported_efforts_for_model(
-                model, ModelTier.LOW, provider=provider.value
-            )
             effort: ReasoningEffort | None = (
                 body.rag_effort
                 if "rag_effort" in body.model_fields_set
                 else conn.reasoning_effort
             )
-            if not allowed:
-                effort = None
-            elif effort is not None and effort not in allowed:
-                effort = allowed[0]
+            effort = clamp_reasoning_effort(
+                model,
+                effort,
+                model_tier=ModelTier.LOW,
+                provider=provider.value,
+            )
             return provider, model, effort, conn
 
         provider = body.rag_provider or self.settings.rag_default_provider
@@ -343,17 +333,13 @@ class PlannerService:
             if "rag_effort" in body.model_fields_set
             else self.settings.rag_default_effort
         )
-        allowed = supported_efforts_for_model(
-            model, ModelTier.LOW, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model,
+            effort,
+            model_tier=ModelTier.LOW,
+            provider=provider.value,
+            preferred_fallback=(ReasoningEffort.MEDIUM,),
         )
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = (
-                ReasoningEffort.MEDIUM
-                if ReasoningEffort.MEDIUM in allowed
-                else allowed[0]
-            )
         return provider, model, effort, None
 
     def _resolve_decision_engine(

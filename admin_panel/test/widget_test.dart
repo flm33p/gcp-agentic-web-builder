@@ -378,7 +378,6 @@ void main() {
             liveStreamOutputTokens: 1450,
             liveStreamThinkingTokens: 320,
             liveStreamTokPerSec: 118.4,
-            heartbeatHealthy: true,
           ),
         ),
       ),

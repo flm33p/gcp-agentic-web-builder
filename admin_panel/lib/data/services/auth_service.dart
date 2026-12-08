@@ -189,7 +189,7 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Connects to a local FastAPI development server (`localhost` / `127.0.0.1`) without OIDC.
+  /// Signs in to the Control Plane using a verified WebAuthn Passkey session cookie.
   void signInWithPasskey({
     required String backendBaseUrl,
     required String adminEmail,
@@ -247,23 +247,6 @@ class AuthService extends ChangeNotifier {
       demoMode: true,
       authenticatedAt: DateTime.now().toUtc(),
     );
-    notifyListeners();
-  }
-
-  void updateBackendUrl(String newUrl) {
-    _backendBaseUrl = _normalizeBaseUrl(newUrl);
-    if (_session != null) {
-      final AdminSession current = _session!;
-      _session = AdminSession(
-        adminEmail: current.adminEmail,
-        displayName: current.displayName,
-        provider: current.provider,
-        backendBaseUrl: _backendBaseUrl,
-        googleIdToken: current.googleIdToken,
-        demoMode: current.demoMode,
-        authenticatedAt: current.authenticatedAt,
-      );
-    }
     notifyListeners();
   }
 

@@ -2,133 +2,40 @@
 import SiteLayout from "../../layouts/SiteLayout.astro";
 import { MaintenanceScreen } from "../../components/islands/MaintenanceScreen.tsx";
 import { SiteExperience } from "../../components/islands/SiteExperience.tsx";
-import { DataPlaneClient, isProductionRuntime } from "../../lib/api-client.ts";
-import { buildBackendAuthHeaders } from "../../lib/gcp-oidc.ts";
-import { pickLocalizedText, t } from "../../lib/i18n.ts";
-import { DESIGN_THEME_PRESETS } from "../../lib/design-tokens.ts";
-import { resolveTenantFromRequest } from "../../lib/tenant.ts";
+import { loadSsrSitePage } from "../../lib/ssr-site-loader.ts";
 
 const siteId = Astro.params.site_id?.trim().toLowerCase() ?? "";
-
-const runtimeEnv = (
-  globalThis as { process?: { env?: Record<string, string | undefined> } }
-).process?.env;
-
-const ssrBackendBaseUrl =
-  runtimeEnv?.BACKEND_API_URL ||
-  runtimeEnv?.PUBLIC_API_BASE_URL ||
-  import.meta.env.BACKEND_API_URL ||
-  import.meta.env.PUBLIC_API_BASE_URL ||
-  "http://localhost:8080";
-
-const publicBaseDomain =
-  runtimeEnv?.PUBLIC_BASE_DOMAIN || import.meta.env.PUBLIC_BASE_DOMAIN;
-
-const requestHostHeader =
-  Astro.request.headers.get("x-forwarded-host") ??
-  Astro.request.headers.get("host");
-
-const tenant = resolveTenantFromRequest(
-  requestHostHeader,
-  Astro.url.pathname,
-  Astro.url.searchParams,
-  Astro.request.headers.get("accept-language"),
-  publicBaseDomain,
-);
-
-const client = new DataPlaneClient({
-  baseUrl: ssrBackendBaseUrl,
-  allowFallback: !isProductionRuntime(),
-  authHeadersProvider: () => buildBackendAuthHeaders(ssrBackendBaseUrl),
+const pageData = await loadSsrSitePage({
+  request: Astro.request,
+  url: Astro.url,
+  response: Astro.response,
+  siteIdOverride: siteId,
 });
-
-const resolution = await client.resolvePublicSite({ siteId });
-const spec =
-  resolution.found && !resolution.maintenance_mode
-    ? resolution.site_spec
-    : null;
-
-const initialCollections: Record<string, Record<string, unknown>[]> = {};
-if (spec) {
-  Astro.response.headers.set(
-    "Cache-Control",
-    "public, max-age=60, s-maxage=300, stale-while-revalidate=120",
-  );
-  Astro.response.headers.set("Vary", "Accept-Language");
-  const colResults = await Promise.all(
-    spec.collections.map((col) =>
-      client
-        .fetchSiteCollection(spec.site_id, col.collection_name, { limit: 50 })
-        .then((colRes) => [col.collection_name, colRes.items] as const),
-    ),
-  );
-  for (const [colName, items] of colResults) {
-    initialCollections[colName] = items;
-  }
-} else {
-  Astro.response.status = 503;
-  Astro.response.headers.set("Retry-After", "60");
-  Astro.response.headers.set(
-    "Cache-Control",
-    "no-store, no-cache, must-revalidate",
-  );
-  Astro.response.headers.set("X-AWB-Maintenance", "true");
-  Astro.response.headers.set("X-AWB-Maintenance-Reason", resolution.reason);
-  Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
-}
-
-const maintenanceTokens = {
-  theme: "bento" as const,
-  primary_color: DESIGN_THEME_PRESETS.bento.primary_color,
-  accent_color: DESIGN_THEME_PRESETS.bento.accent_color,
-  background_color: DESIGN_THEME_PRESETS.bento.background_color,
-  surface_color: DESIGN_THEME_PRESETS.bento.surface_color,
-  text_color: DESIGN_THEME_PRESETS.bento.text_color,
-  muted_color: DESIGN_THEME_PRESETS.bento.muted_color,
-  border_color: DESIGN_THEME_PRESETS.bento.border_color,
-  font_heading: DESIGN_THEME_PRESETS.bento.font_heading,
-  font_body: DESIGN_THEME_PRESETS.bento.font_body,
-  border_radius_px: DESIGN_THEME_PRESETS.bento.border_radius_px,
-  color_scheme: DESIGN_THEME_PRESETS.bento.color_scheme,
-  custom_css_vars: {},
-};
-
-const page = spec?.pages[0];
-const title = spec
-  ? pickLocalizedText(page?.title_i18n, tenant.locale, spec.subdomain)
-  : resolution.site_title
-    ? `${resolution.site_title} · 503`
-    : t(null, tenant.locale, "maintenance_doc_title");
-const desc = spec
-  ? pickLocalizedText(page?.meta_description_i18n, tenant.locale, "")
-  : t(null, tenant.locale, "maintenance_doc_desc");
-const hostLabel =
-  tenant.requestHost || publicBaseDomain || `sites/${siteId}`;
 ---
 
 <SiteLayout
-  title={title}
-  description={desc}
-  locale={tenant.locale}
-  tokens={spec?.design_tokens ?? maintenanceTokens}
+  title={pageData.docTitle}
+  description={pageData.docDesc}
+  locale={pageData.locale}
+  tokens={pageData.resolvedSpec?.design_tokens ?? pageData.maintenanceTokens}
 >
-  {spec ? (
+  {pageData.resolvedSpec ? (
     <SiteExperience
       client:load
-      spec={spec}
-      initialCollections={initialCollections}
-      initialLocale={tenant.locale}
-      legal={resolution.legal}
+      spec={pageData.resolvedSpec}
+      initialCollections={pageData.initialCollections}
+      initialLocale={pageData.locale}
+      legal={pageData.resolution.legal}
     />
   ) : (
     <MaintenanceScreen
       client:load
-      reason={resolution.reason}
-      initialLocale={tenant.locale}
-      hostLabel={hostLabel}
-      siteTitle={resolution.site_title}
-      queryKind="site_id"
-      queryValue={siteId}
+      reason={pageData.resolution.reason}
+      initialLocale={pageData.locale}
+      hostLabel={pageData.hostLabel}
+      siteTitle={pageData.resolution.site_title}
+      queryKind={pageData.queryKind}
+      queryValue={pageData.queryValue}
     />
   )}
 </SiteLayout>

@@ -247,24 +247,6 @@ class Settings(BaseSettings):
             return self.gemini_model_mid
         return self.gemini_model_low
 
-    @staticmethod
-    def allowed_efforts_for_model(
-        model_name: str | None,
-        *,
-        model_tier: ModelTier = ModelTier.LOW,
-        provider: str | None = None,
-    ) -> tuple[ReasoningEffort, ...]:
-        """Return supported ReasoningEffort levels for a given model and endpoint/provider."""
-        from app.schemas.inference import supported_efforts_for_model
-
-        return tuple(
-            supported_efforts_for_model(
-                model_name,
-                model_tier=model_tier,
-                provider=provider,
-            )
-        )
-
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

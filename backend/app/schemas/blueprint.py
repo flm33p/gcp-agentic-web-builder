@@ -25,6 +25,7 @@ from app.schemas.common import (
     StyleTheme,
     SyncInterval,
     VisualEffectsMode,
+    sync_rag_mode_fields,
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
@@ -204,11 +205,7 @@ class RagSectionConfig(StrictBaseModel):
     @model_validator(mode="after")
     def sync_rag_mode(self) -> "RagSectionConfig":
         """Keep rag_mode and latex_pdf_mode synchronized."""
-        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
-            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
-        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
-            object.__setattr__(self, "latex_pdf_mode", True)
-        return self
+        return sync_rag_mode_fields(self)
 
 
 class SyncSourcesSectionConfig(StrictBaseModel):
@@ -337,11 +334,7 @@ class WidgetBlueprint(StrictBaseModel):
     @model_validator(mode="after")
     def sync_rag_mode(self) -> "WidgetBlueprint":
         """Keep rag_mode and latex_pdf_mode synchronized."""
-        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
-            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
-        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
-            object.__setattr__(self, "latex_pdf_mode", True)
-        return self
+        return sync_rag_mode_fields(self)
 
 
 class SectionBlueprint(StrictBaseModel):

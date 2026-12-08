@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { proxyDataPlaneRequest } from "../../../../../lib/gcp-oidc.ts";
+import { jsonErrorResponse, proxyDataPlaneRequest } from "../../../../../lib/gcp-oidc.ts";
 
 export const prerender = false;
 
@@ -11,12 +11,10 @@ function handleMediaProxy(
   const rawSiteId = siteIdParam?.trim() ?? "";
   const rawAssetId = assetIdParam?.trim() ?? "";
   if (!rawSiteId || !rawAssetId) {
-    return new Response(
-      JSON.stringify({
-        error: "missing_parameters",
-        message: "Both site_id and asset_id are required.",
-      }),
-      { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
+    return jsonErrorResponse(
+      400,
+      "missing_parameters",
+      "Both site_id and asset_id are required.",
     );
   }
   const siteId = encodeURIComponent(rawSiteId);

@@ -654,24 +654,19 @@ def test_admin_content_editor_auth_proxy_and_dialog_contracts() -> None:
     editor_src = editor_dialog.read_text(encoding="utf-8")
     proxy_src = proxy_mjs.read_text(encoding="utf-8")
 
-    # 1. AdminApiClient passes googleIdToken on getPublishedSiteSpec, testDecisionGateway, testGenerativeGateway
+    # 1. AdminApiClient forwards googleIdToken via _requestJson and getPublishedSiteSpec
+    request_json_section = api_client_src.split("Future<T> _requestJson<T>(", 1)[1].split(
+        "Future<AdminAuthConfig> fetchAuthConfig(", 1
+    )[0]
+    assert "String? googleIdToken" in request_json_section
+    assert "_buildHeaders(" in request_json_section
+    assert "googleIdToken: googleIdToken" in request_json_section
+
     spec_section = api_client_src.split("Future<SiteSpec> getPublishedSiteSpec(", 1)[1].split(
         "Future<Uint8List> downloadSiteZip", 1
     )[0]
     assert "String? googleIdToken" in spec_section
-    assert "_buildHeaders(googleIdToken: googleIdToken)" in spec_section
-
-    decision_section = api_client_src.split(
-        "Future<DecisionEvaluationResponse> testDecisionGateway(", 1
-    )[1].split("Future<GenerativeSynthesisResponse> testGenerativeGateway(", 1)[0]
-    assert "String? googleIdToken" in decision_section
-    assert "_buildHeaders(googleIdToken: googleIdToken, jsonBody: true)" in decision_section
-
-    gen_section = api_client_src.split(
-        "Future<GenerativeSynthesisResponse> testGenerativeGateway(", 1
-    )[1].split("Future<SiteBlueprint> saveProjectDraft(", 1)[0]
-    assert "String? googleIdToken" in gen_section
-    assert "_buildHeaders(googleIdToken: googleIdToken, jsonBody: true)" in gen_section
+    assert "googleIdToken: googleIdToken" in spec_section
 
     # 2. AdminRepository forwards session.googleIdToken in getHealth and getPublishedSiteSpec
     health_section = repo_src.split("Future<HealthResponse> getHealth()", 1)[1].split(

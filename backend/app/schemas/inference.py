@@ -108,6 +108,31 @@ def supported_efforts_for_model(
     return []
 
 
+def clamp_reasoning_effort(
+    model_name: str | None,
+    effort: ReasoningEffort | None,
+    *,
+    model_tier: ModelTier = ModelTier.LOW,
+    provider: str | None = None,
+    preferred_fallback: tuple[ReasoningEffort, ...] = (),
+    default_if_none: bool = False,
+) -> ReasoningEffort | None:
+    """Clamp an optional ReasoningEffort to options supported by model_name/provider."""
+    allowed = supported_efforts_for_model(
+        model_name, model_tier=model_tier, provider=provider
+    )
+    if not allowed:
+        return None
+    if effort is not None and effort in allowed:
+        return effort
+    if effort is None and not default_if_none:
+        return None
+    for candidate in preferred_fallback:
+        if candidate in allowed:
+            return candidate
+    return allowed[0]
+
+
 def validate_model_and_effort(
     model_name: str | None,
     model_tier: ModelTier,

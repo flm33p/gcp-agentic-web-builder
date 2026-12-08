@@ -78,9 +78,6 @@
         });
       }
       window.__awbGoogleAuth = {
-        isAvailable: function () {
-          return Boolean(window.google && window.google.accounts && window.google.accounts.id);
-        },
         requestIdToken: function (clientId) {
           var cleanId = String(clientId || '').trim();
           if (!cleanId) {

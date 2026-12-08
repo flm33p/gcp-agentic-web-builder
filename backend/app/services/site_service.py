@@ -105,6 +105,7 @@ from app.schemas.inference import (
     GenerativeSynthesisRequest,
     InferenceBinding,
     MultimodalAttachment,
+    clamp_reasoning_effort,
     supported_efforts_for_model,
 )
 from app.schemas.site_spec import (
@@ -2051,27 +2052,6 @@ class SiteService:
             message=f"Site '{site_id}' deleted.",
         )
 
-    @staticmethod
-    def _build_maintenance_static_files(spec: SiteSpec) -> dict[str, tuple[bytes, str]]:
-        """Render lightweight static maintenance page when publishing maintenance state to Pages."""
-        title = html.escape(
-            spec.i18n_dictionary.get(spec.default_locale.value, {}).get("site_title")
-            or spec.subdomain
-        )
-        page = (
-            "<!doctype html>\n"
-            '<html lang="es">\n<head><meta charset="utf-8" />'
-            f"<title>{title} · En mantenimiento</title>"
-            "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
-            "background:#090d16;color:#f8fafc;font-family:system-ui,sans-serif;text-align:center;"
-            "padding:2rem}main{max-width:520px;padding:2rem;border:1px solid rgba(148,163,184,.25);"
-            "border-radius:16px;background:#111827}</style></head>\n"
-            f"<body><main><h1>{title}</h1>"
-            "<p>Sitio temporalmente en mantenimiento. Volveremos enseguida.</p>"
-            "</main></body></html>\n"
-        )
-        return {"index.html": (page.encode("utf-8"), "text/html; charset=utf-8")}
-
     async def _index_site_rag_chunks(
         self,
         site_id: str,
@@ -2263,17 +2243,13 @@ class SiteService:
                 return None
             effort = self.settings.creation_default_effort
 
-        allowed = supported_efforts_for_model(
-            model_name, ModelTier.LOW, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model_name,
+            effort,
+            model_tier=ModelTier.LOW,
+            provider=provider.value,
+            preferred_fallback=(ReasoningEffort.MEDIUM,),
         )
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = (
-                ReasoningEffort.MEDIUM
-                if ReasoningEffort.MEDIUM in allowed
-                else allowed[0]
-            )
         try:
             synth_req = GenerativeSynthesisRequest(
                 site_id=site_id,
@@ -3947,13 +3923,12 @@ class SiteService:
                     error_code="missing_prerequisites",
                     details={"missing": ["MODEL_NAME"]},
                 )
-            allowed_efforts = supported_efforts_for_model(
-                resolved_model, ModelTier.LOW, provider=provider.value
+            effort = clamp_reasoning_effort(
+                resolved_model,
+                effort,
+                model_tier=ModelTier.LOW,
+                provider=provider.value,
             )
-            if not allowed_efforts:
-                effort = None
-            elif effort is not None and effort not in allowed_efforts:
-                effort = allowed_efforts[0]
             synth_req = GenerativeSynthesisRequest(
                 site_id=site_id,
                 widget_id="catalog-batch-generate",
@@ -4687,78 +4662,6 @@ class SiteService:
             "staged_spec_sigs": staged_spec_sigs,
             "skipped_count": skipped_count,
         }
-
-    @staticmethod
-    def _build_surgical_patched_blocks(
-        raw_blocks: Any,
-        *,
-        section_id: str,
-        supported_locales: list[LocaleCode],
-        default_locale: LocaleCode,
-        used_other_block_ids: set[str],
-    ) -> list[PageBlockSpec]:
-        """Validate, sanitize with nh3, and normalize surgically patched free_html blocks."""
-        if not isinstance(raw_blocks, list) or not raw_blocks:
-            return []
-        locales = [loc.value for loc in supported_locales] or ["es"]
-        default_loc = default_locale.value
-        seen_ids = set(used_other_block_ids)
-        patched: list[PageBlockSpec] = []
-
-        for idx, entry in enumerate(raw_blocks[:8]):
-            if not isinstance(entry, dict):
-                continue
-            raw_id = str(entry.get("block_id") or f"sync-{section_id}-{idx + 1}")
-            clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_id).strip("-") or f"sync-{section_id}-{idx + 1}"
-            if clean_id in seen_ids:
-                clean_id = f"{clean_id}-{idx + 1}"
-            raw_i18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
-            raw_fallback = str(entry.get("html") or raw_i18n.get(default_loc) or "")
-            clean_i18n: dict[str, str] = {}
-            first_clean = ""
-            for loc in locales:
-                candidate = sanitize_free_html(str(raw_i18n.get(loc) or raw_fallback))
-                if candidate.strip():
-                    clean_i18n[loc] = candidate
-                    if not first_clean:
-                        first_clean = candidate
-            if not first_clean:
-                continue
-            for loc in locales:
-                clean_i18n.setdefault(loc, first_clean)
-            safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), clean_id)
-            seen_ids.add(clean_id)
-            patched.append(
-                PageBlockSpec(
-                    block_id=clean_id,
-                    kind=PageBlockKind.FREE_HTML,
-                    order=idx,
-                    source_section_id=section_id,
-                    html_i18n=clean_i18n,
-                    scoped_css=safe_css,
-                )
-            )
-        return patched
-
-    @staticmethod
-    def _splice_patched_blocks(
-        existing_blocks: list[PageBlockSpec],
-        section_id: str,
-        patched_blocks: list[PageBlockSpec],
-    ) -> list[PageBlockSpec]:
-        """Replace only blocks tagged with section_id while preserving all sibling blocks intact."""
-        inserted = False
-        rebuilt: list[PageBlockSpec] = []
-        for blk in existing_blocks:
-            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id:
-                if not inserted:
-                    rebuilt.extend(patched_blocks)
-                    inserted = True
-                continue
-            rebuilt.append(blk)
-        if not inserted:
-            rebuilt.extend(patched_blocks)
-        return [blk.model_copy(update={"order": idx}) for idx, blk in enumerate(rebuilt)]
 
     @staticmethod
     def _merge_iterated_sync_blocks(

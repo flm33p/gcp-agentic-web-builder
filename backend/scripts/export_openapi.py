@@ -15,16 +15,12 @@ from app.main import app  # noqa: E402
 
 
 def export_openapi_contracts() -> list[Path]:
-    """Generate openapi.json deterministically in both backend/ and repository root."""
+    """Generate openapi.json deterministically in backend/."""
     schema = app.openapi()
     serialized = json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    targets = [
-        BACKEND_DIR / "openapi.json",
-        REPO_ROOT / "openapi.json",
-    ]
-    for target in targets:
-        target.write_text(serialized, encoding="utf-8")
-    return targets
+    target = BACKEND_DIR / "openapi.json"
+    target.write_text(serialized, encoding="utf-8")
+    return [target]
 
 
 if __name__ == "__main__":

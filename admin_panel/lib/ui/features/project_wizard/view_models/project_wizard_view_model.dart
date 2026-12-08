@@ -135,7 +135,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   int _liveStreamOutputTokens = 0;
   int _liveStreamThinkingTokens = 0;
   double _liveStreamTokPerSec = 0.0;
-  bool _heartbeatHealthy = false;
 
   final Map<WizardFeedbackBlock, BlockFeedback> _blockFeedback =
       <WizardFeedbackBlock, BlockFeedback>{};
@@ -183,7 +182,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _liveStreamOutputTokens = 0;
     _liveStreamThinkingTokens = 0;
     _liveStreamTokPerSec = 0.0;
-    _heartbeatHealthy = false;
   }
 
   BlockFeedback? feedbackFor(WizardFeedbackBlock block) => _blockFeedback[block];
@@ -365,8 +363,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   HarnessBudgetLimits get harnessLimits => _harnessLimits;
 
   List<ContextSource> get sources => List<ContextSource>.unmodifiable(_sources);
-  List<UploadedMediaRecord> get uploadedMedia =>
-      List<UploadedMediaRecord>.unmodifiable(_uploadedMedia);
   List<MultimodalAttachment> get ephemeralReferenceImages =>
       List<MultimodalAttachment>.unmodifiable(_ephemeralReferenceImages);
   List<SpecialSectionSpec> get specialSections =>
@@ -383,7 +379,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   bool get isApplyingConfigNoAi => _isApplyingConfigNoAi;
   bool get isLoadingPublishedSpec => _isLoadingPublishedSpec;
   bool get isRunningHarness => _isRunningHarness;
-  bool get isGeneratingPlan => _isRunningHarness;
   bool get isProbingPlanner => _isProbingPlanner;
   bool get isProbingDecision => _isProbingDecision;
   bool get requiresAiRegenerationPrompt => _requiresAiRegenerationPrompt;
@@ -405,12 +400,10 @@ class ProjectWizardViewModel extends ChangeNotifier {
   int get liveStreamOutputTokens => _liveStreamOutputTokens;
   int get liveStreamThinkingTokens => _liveStreamThinkingTokens;
   double get liveStreamTokPerSec => _liveStreamTokPerSec;
-  bool get heartbeatHealthy => _heartbeatHealthy;
 
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   String? get runErrorMessage => _runErrorMessage;
-  SiteSpec? get lastPublishedSpec => _lastPublishedSpec;
 
   InferenceConnectionItem? get selectedCreationConnection =>
       _repository.connectionById(_creationConnectionId);
@@ -850,11 +843,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearEphemeralReferenceImages() {
-    _ephemeralReferenceImages.clear();
-    notifyListeners();
-  }
-
   void updateProjectMetadata({
     String? siteId,
     String? siteTitle,
@@ -1227,14 +1215,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setGuardrailConnection(String? connectionId) {
-    _guardrailConnectionId =
-        connectionId == null || connectionId.trim().isEmpty
-            ? null
-            : connectionId.trim();
-    notifyListeners();
-  }
-
   void setVisitorRateLimitPerMin(int limit) {
     _visitorRateLimitPerMin = limit.clamp(1, 600);
     notifyListeners();
@@ -1260,16 +1240,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
           : (maxOutputTokensPerCall ?? _harnessLimits.maxOutputTokensPerCall),
       streamSliceMaxSeconds: streamSliceMaxSeconds,
     );
-    notifyListeners();
-  }
-
-  void setPlannerEffort(ReasoningEffort? effort) {
-    _plannerEffort = effort;
-    notifyListeners();
-  }
-
-  void setRagEffort(ReasoningEffort? effort) {
-    _ragEffort = effort;
     notifyListeners();
   }
 
@@ -2030,7 +2000,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
         _outputTokens += event.outputTokens;
 
         if (event.kind == HarnessEventKind.heartbeat) {
-          _heartbeatHealthy = true;
           if (event.details['live_stream'] == true) {
             final String? phase = event.details['phase']?.toString();
             if (phase != null && phase.isNotEmpty) {

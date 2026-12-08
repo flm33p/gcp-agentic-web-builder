@@ -222,10 +222,8 @@ def _strip_unsafe_urls_in_css(css_text: str) -> str:
     def _replace_url(match: re.Match[str]) -> str:
         target = match.group(2).strip()
         lowered = target.lower()
-        if (
-            lowered.startswith("https://")
-            or target.startswith("/api/sites/")
-            or target.startswith("/api/v1/sites/")
+        if lowered.startswith("https://") or target.startswith(
+            ("/api/sites/", "/api/v1/sites/")
         ):
             return f'url("{target}")'
         return "none"
@@ -258,11 +256,7 @@ def _scope_css_rules(css_body: str, scope_prefix: str) -> str:
         if not prelude or not block_inner:
             continue
         prelude_lower = prelude.lower()
-        if (
-            prelude_lower.startswith("@media")
-            or prelude_lower.startswith("@supports")
-            or prelude_lower.startswith("@container")
-        ):
+        if prelude_lower.startswith(("@media", "@supports", "@container")):
             inner_scoped = _scope_css_rules(block_inner, scope_prefix)
             if inner_scoped:
                 out.append(f"{prelude} {{\n{inner_scoped}\n}}")

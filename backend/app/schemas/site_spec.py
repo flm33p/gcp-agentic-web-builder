@@ -17,6 +17,7 @@ from app.schemas.common import (
     SiteStatus,
     StrictBaseModel,
     StyleTheme,
+    sync_rag_mode_fields,
 )
 from app.schemas.inference import EvaluatorInputSchema, InferenceBinding
 
@@ -89,11 +90,7 @@ class ComponentSpec(StrictBaseModel):
     @model_validator(mode="after")
     def sync_rag_mode(self) -> "ComponentSpec":
         """Keep rag_mode and latex_pdf_mode consistent across components."""
-        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
-            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
-        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
-            object.__setattr__(self, "latex_pdf_mode", True)
-        return self
+        return sync_rag_mode_fields(self)
 
 
 class PageSectionSpec(StrictBaseModel):

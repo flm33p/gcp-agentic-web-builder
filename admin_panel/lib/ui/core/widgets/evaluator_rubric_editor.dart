@@ -138,7 +138,23 @@ class EvaluatorRubricEditor extends StatelessWidget {
   final VoidCallback onCompileRubric;
 
   void _addManualCriterion() {
-    final int nextIdx = config.criteria.length + 1;
+    int maxIdx = config.criteria.length;
+    final Set<String> existingIds = <String>{};
+    for (final EvaluatorCriterionSpec item in config.criteria) {
+      final String id = item.question.questionId;
+      existingIds.add(id);
+      final RegExpMatch? m = RegExp(r'^criterio_(\d+)$').firstMatch(id);
+      if (m != null) {
+        final int? parsed = int.tryParse(m.group(1)!);
+        if (parsed != null && parsed > maxIdx) {
+          maxIdx = parsed;
+        }
+      }
+    }
+    int nextIdx = maxIdx + 1;
+    while (existingIds.contains('criterio_$nextIdx')) {
+      nextIdx++;
+    }
     final EvaluatorCriterionSpec next = EvaluatorCriterionSpec(
       question: DecisionQuestionSpec(
         questionId: 'criterio_$nextIdx',
@@ -259,6 +275,9 @@ class EvaluatorRubricEditor extends StatelessWidget {
                       Expanded(
                         flex: 3,
                         child: TextFormField(
+                          key: ValueKey<String>(
+                            '${sectionId}_${q.questionId}_title',
+                          ),
                           initialValue: q.titleEs ?? q.label ?? q.questionId,
                           decoration: const InputDecoration(
                             isDense: true,
@@ -371,6 +390,9 @@ class EvaluatorRubricEditor extends StatelessWidget {
                       SizedBox(
                         width: 70,
                         child: TextFormField(
+                          key: ValueKey<String>(
+                            '${sectionId}_${q.questionId}_weight_${q.criterionRole.name}',
+                          ),
                           initialValue: crit.weight.toStringAsFixed(1),
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           decoration: const InputDecoration(
@@ -401,6 +423,9 @@ class EvaluatorRubricEditor extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   TextFormField(
+                    key: ValueKey<String>(
+                      '${sectionId}_${q.questionId}_instructions',
+                    ),
                     initialValue: q.instructions,
                     minLines: 1,
                     maxLines: 3,

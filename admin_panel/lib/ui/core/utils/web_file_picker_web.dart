@@ -6,9 +6,7 @@ import 'package:web/web.dart' as web;
 
 import 'picked_local_file.dart';
 
-/// Browser DOM implementation of real `<input type="file">` picker & OS drag-and-drop.
-bool get isWebFilePickerSupported => true;
-
+/// Browser DOM implementation of real `<input type="file">` picker.
 Future<List<PickedLocalFile>> _readFileList(web.FileList? files) async {
   if (files == null || files.length == 0) {
     return const <PickedLocalFile>[];
@@ -107,47 +105,4 @@ Future<List<PickedLocalFile>> pickLocalFiles({
   input.click();
 
   return completer.future;
-}
-
-VoidCallback? registerBrowserFileDropHandlers({
-  required ValueChanged<bool> onHoverChanged,
-  required ValueChanged<List<PickedLocalFile>> onFilesDropped,
-}) {
-  late final web.EventListener onDragOver;
-  late final web.EventListener onDragLeave;
-  late final web.EventListener onDrop;
-
-  onDragOver = (web.Event event) {
-    event.preventDefault();
-    onHoverChanged(true);
-  }.toJS;
-
-  onDragLeave = (web.Event event) {
-    event.preventDefault();
-    onHoverChanged(false);
-  }.toJS;
-
-  onDrop = (web.Event event) {
-    event.preventDefault();
-    onHoverChanged(false);
-    final web.DragEvent dragEvent = event as web.DragEvent;
-    final web.FileList? files = dragEvent.dataTransfer?.files;
-    if (files != null && files.length > 0) {
-      _readFileList(files).then((List<PickedLocalFile> dropped) {
-        if (dropped.isNotEmpty) {
-          onFilesDropped(dropped);
-        }
-      });
-    }
-  }.toJS;
-
-  web.window.addEventListener('dragover', onDragOver);
-  web.window.addEventListener('dragleave', onDragLeave);
-  web.window.addEventListener('drop', onDrop);
-
-  return () {
-    web.window.removeEventListener('dragover', onDragOver);
-    web.window.removeEventListener('dragleave', onDragLeave);
-    web.window.removeEventListener('drop', onDrop);
-  };
 }

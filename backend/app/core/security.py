@@ -113,13 +113,13 @@ async def verify_control_plane_oidc_token(
     return f"oidc:{claims['email']}"
 
 
-async def verify_admin_oidc_token(
+async def _verify_request_oidc(
     request: Request,
-    credentials: Annotated[
-        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
-    ],
+    credentials: HTTPAuthorizationCredentials | None,
+    *,
+    allow_scheduler: bool = False,
+    allow_pubsub_push: bool = False,
 ) -> str:
-    """Validate Google OIDC ID token for Control Plane Admin endpoints."""
     settings = getattr(request.app.state, "settings", None) or get_settings()
     verifier = getattr(request.app.state, "oidc_verifier", None)
     auth_header = (
@@ -134,8 +134,19 @@ async def verify_admin_oidc_token(
         host=request.headers.get("host") or request.url.netloc or "",
         path=request.url.path,
         verifier=verifier,
-        allow_scheduler=False,
+        allow_scheduler=allow_scheduler,
+        allow_pubsub_push=allow_pubsub_push,
     )
+
+
+async def verify_admin_oidc_token(
+    request: Request,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+) -> str:
+    """Validate Google OIDC ID token for Control Plane Admin endpoints."""
+    return await _verify_request_oidc(request, credentials)
 
 
 async def verify_admin_or_scheduler_oidc_token(
@@ -145,22 +156,7 @@ async def verify_admin_or_scheduler_oidc_token(
     ],
 ) -> str:
     """Validate Admin OIDC token or Cloud Scheduler Google OIDC ID token on /sync."""
-    settings = getattr(request.app.state, "settings", None) or get_settings()
-    verifier = getattr(request.app.state, "oidc_verifier", None)
-    auth_header = (
-        f"{credentials.scheme} {credentials.credentials}"
-        if credentials is not None
-        else request.headers.get("authorization")
-    )
-    return await verify_control_plane_oidc_token(
-        settings,
-        auth_header,
-        proto=request.headers.get("x-forwarded-proto") or request.url.scheme or "https",
-        host=request.headers.get("host") or request.url.netloc or "",
-        path=request.url.path,
-        verifier=verifier,
-        allow_scheduler=True,
-    )
+    return await _verify_request_oidc(request, credentials, allow_scheduler=True)
 
 
 async def verify_admin_or_pubsub_oidc_token(
@@ -170,22 +166,7 @@ async def verify_admin_or_pubsub_oidc_token(
     ],
 ) -> str:
     """Validate Admin OIDC token or Cloud Pub/Sub Push OIDC ID token on ops alerts."""
-    settings = getattr(request.app.state, "settings", None) or get_settings()
-    verifier = getattr(request.app.state, "oidc_verifier", None)
-    auth_header = (
-        f"{credentials.scheme} {credentials.credentials}"
-        if credentials is not None
-        else request.headers.get("authorization")
-    )
-    return await verify_control_plane_oidc_token(
-        settings,
-        auth_header,
-        proto=request.headers.get("x-forwarded-proto") or request.url.scheme or "https",
-        host=request.headers.get("host") or request.url.netloc or "",
-        path=request.url.path,
-        verifier=verifier,
-        allow_pubsub_push=True,
-    )
+    return await _verify_request_oidc(request, credentials, allow_pubsub_push=True)
 
 
 def extract_client_ip(request: Request) -> str:

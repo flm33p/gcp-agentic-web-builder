@@ -19,28 +19,7 @@ export function FxPreviewStage({ effectId, themeId }: FxPreviewStageProps) {
     const safeTheme = (
       themeId in DESIGN_THEME_PRESETS ? themeId : "bento"
     ) as StyleTheme;
-    const preset = DESIGN_THEME_PRESETS[safeTheme];
-    return resolveDesignTokens(
-      {
-        theme: preset.theme,
-        style_id: preset.style_id,
-        style_name: preset.label,
-        primary_color: preset.primary_color,
-        accent_color: preset.accent_color,
-        background_color: preset.background_color,
-        surface_color: preset.surface_color,
-        text_color: preset.text_color,
-        muted_color: preset.muted_color,
-        border_color: preset.border_color,
-        active_bg_color: preset.active_bg_color,
-        active_text_color: preset.active_text_color,
-        font_heading: preset.font_heading,
-        font_body: preset.font_body,
-        border_radius_px: preset.border_radius_px,
-        color_scheme: preset.color_scheme,
-      },
-      safeTheme,
-    );
+    return resolveDesignTokens(undefined, safeTheme);
   }, [themeId]);
   const cssVars = useMemo(() => designTokensToCssVars(tokens), [tokens]);
 

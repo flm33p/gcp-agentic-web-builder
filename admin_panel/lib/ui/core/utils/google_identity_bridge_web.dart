@@ -1,8 +1,5 @@
 import 'dart:js_interop';
 
-@JS('__awbGoogleAuth.isAvailable')
-external bool _gisIsAvailable();
-
 @JS('__awbGoogleAuth.requestIdToken')
 external JSPromise<JSString> _gisRequestIdToken(JSString clientId);
 
@@ -10,14 +7,6 @@ external JSPromise<JSString> _gisRequestIdToken(JSString clientId);
 external void _gisSignOut();
 
 /// Browser Google Identity Services (GIS) bridge via `window.__awbGoogleAuth`.
-bool get isGoogleIdentitySupported {
-  try {
-    return _gisIsAvailable();
-  } catch (_) {
-    return false;
-  }
-}
-
 Future<String> requestGoogleIdentityToken(String clientId) async {
   final JSString raw = await _gisRequestIdToken(clientId.toJS).toDart;
   final String token = raw.toDart.trim();

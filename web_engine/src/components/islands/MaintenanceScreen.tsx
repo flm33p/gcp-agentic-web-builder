@@ -81,7 +81,7 @@ const COPY: Record<LocaleCode, CopyBundle> = {
     },
     probeMessages: {
       idle: "Puedes verificar en tiempo real si el sitio ya está publicado sin recargar toda la página.",
-      checking: "Sondeando /api/v1/sites/resolve...",
+      checking: "Sondeando /api/sites/resolve...",
       paused: "Sigue en mantenimiento o sin asignación pública activa.",
       online: "¡Sitio disponible! Recargando experiencia...",
       unreachable: "No se pudo contactar con el plano de datos todavía. Inténtalo en unos segundos.",
@@ -131,7 +131,7 @@ const COPY: Record<LocaleCode, CopyBundle> = {
     },
     probeMessages: {
       idle: "Verify live availability against the Data Plane without losing your place.",
-      checking: "Probing /api/v1/sites/resolve...",
+      checking: "Probing /api/sites/resolve...",
       paused: "Still paused in maintenance or awaiting publication.",
       online: "Site is now live! Reloading...",
       unreachable: "Data plane did not respond yet. Please try again in a few seconds.",

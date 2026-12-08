@@ -78,6 +78,7 @@ from app.schemas.inference import (
     InferenceBinding,
     MultimodalAttachment,
     RateLimitPolicy,
+    clamp_reasoning_effort,
     supported_efforts_for_model,
 )
 from app.schemas.site_spec import (
@@ -1509,13 +1510,12 @@ class HarnessService:
                 creation_ok = False
                 if "MODEL_NAME" not in creation_miss:
                     creation_miss.append("MODEL_NAME")
-        allowed_c = supported_efforts_for_model(
-            ctx.creation_model, ModelTier.HIGH, provider=ctx.creation_provider.value
+        ctx.creation_effort = clamp_reasoning_effort(
+            ctx.creation_model,
+            ctx.creation_effort,
+            model_tier=ModelTier.HIGH,
+            provider=ctx.creation_provider.value,
         )
-        if not allowed_c:
-            ctx.creation_effort = None
-        elif ctx.creation_effort is not None and ctx.creation_effort not in allowed_c:
-            ctx.creation_effort = allowed_c[0]
 
         web_conn = self._resolve_optional_connection(bp.web_connection_id, ConnectionRole.WEB)
         if web_conn is not None:
@@ -1997,9 +1997,12 @@ class HarnessService:
         for sync_id in sync_targets - seen_sync_blocks:
             for blk in fallback_blocks:
                 if blk.get("source_section_id") == sync_id:
-                    if blk["block_id"] in seen_ids:
-                        blk = {**blk, "block_id": f"{blk['block_id']}-sync"}
-                    normalized.append(blk)
+                    candidate_blk = (
+                        {**blk, "block_id": f"{blk['block_id']}-sync"}
+                        if blk["block_id"] in seen_ids
+                        else blk
+                    )
+                    normalized.append(candidate_blk)
                     break
 
         # Canonical Hero-first ordering: promote hero free_html block to index 0 if LLM placed it lower
@@ -3291,13 +3294,12 @@ class HarnessService:
                 error_code="missing_prerequisites",
                 details={"missing": miss},
             )
-        allowed_c = supported_efforts_for_model(
-            model_name, ModelTier.HIGH, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model_name,
+            effort,
+            model_tier=ModelTier.HIGH,
+            provider=provider.value,
         )
-        if not allowed_c:
-            effort = None
-        elif effort is not None and effort not in allowed_c:
-            effort = allowed_c[0]
 
         ref_parts: list[str] = []
         for src in body.reference_sources[:6]:
@@ -4236,13 +4238,12 @@ class HarnessService:
                 details={"missing": creation_miss},
             )
 
-        allowed_c = supported_efforts_for_model(
-            creation_model, ModelTier.HIGH, provider=creation_provider.value
+        creation_effort = clamp_reasoning_effort(
+            creation_model,
+            creation_effort,
+            model_tier=ModelTier.HIGH,
+            provider=creation_provider.value,
         )
-        if not allowed_c:
-            creation_effort = None
-        elif creation_effort is not None and creation_effort not in allowed_c:
-            creation_effort = allowed_c[0]
 
         default_loc = spec.default_locale.value
         locales = [loc.value for loc in spec.supported_locales] or [default_loc]
@@ -4398,6 +4399,7 @@ class HarnessService:
                 deleted_ids.append(op.block_id)
                 continue
 
+            effective_op = op
             if op.op == "update":
                 target_idx = next(
                     (i for i, b in enumerate(working_blocks) if b.block_id == op.block_id),
@@ -4405,7 +4407,7 @@ class HarnessService:
                 )
                 if target_idx is None:
                     # Treat update on unknown id as append insert if safe
-                    op = PatchOperation(
+                    effective_op = PatchOperation(
                         op="insert",
                         block_id=op.block_id,
                         kind=op.kind,
@@ -4452,13 +4454,13 @@ class HarnessService:
                         modified_ids.append(existing_blk.block_id)
                     continue
 
-            if op.op == "insert":
+            if effective_op.op == "insert":
                 existing_ids = {b.block_id for b in working_blocks}
-                clean_bid = _slugify_id(op.block_id, f"blk-{len(working_blocks) + 1}")
+                clean_bid = _slugify_id(effective_op.block_id, f"blk-{len(working_blocks) + 1}")
                 if clean_bid in existing_ids:
                     clean_bid = f"{clean_bid}-{len(working_blocks) + 1}"
-                if op.kind == PageBlockKind.SANDBOX_IFRAME.value:
-                    clean_sb = self.site_service._sanitize_sandbox_html(op.html)
+                if effective_op.kind == PageBlockKind.SANDBOX_IFRAME.value:
+                    clean_sb = self.site_service._sanitize_sandbox_html(effective_op.html)
                     if not clean_sb:
                         continue
                     new_blk = PageBlockSpec(
@@ -4467,32 +4469,32 @@ class HarnessService:
                         order=len(working_blocks),
                         sandbox_iframe=SandboxIframeConfig(
                             enabled=True,
-                            title_es=op.title[:200] if op.title else None,
-                            title_en=op.title[:200] if op.title else None,
+                            title_es=effective_op.title[:200] if effective_op.title else None,
+                            title_en=effective_op.title[:200] if effective_op.title else None,
                             html_content=clean_sb,
-                            frameless=op.frameless,
+                            frameless=effective_op.frameless,
                         ),
                     )
                 else:
-                    clean_html = sanitize_free_html(op.html)
+                    clean_html = sanitize_free_html(effective_op.html)
                     if not clean_html:
                         continue
-                    safe_css = sanitize_scoped_css(op.scoped_css, clean_bid)
+                    safe_css = sanitize_scoped_css(effective_op.scoped_css, clean_bid)
                     new_blk = PageBlockSpec(
                         block_id=clean_bid,
                         kind=PageBlockKind.FREE_HTML,
                         order=len(working_blocks),
-                        source_section_id=op.source_section_id,
+                        source_section_id=effective_op.source_section_id,
                         html_i18n={default_loc: clean_html},
                         scoped_css=safe_css,
                     )
 
                 insert_at = len(working_blocks)
-                if op.after == "_start_":
+                if effective_op.after == "_start_":
                     insert_at = 0
-                elif op.after and op.after != "_end_":
+                elif effective_op.after and effective_op.after != "_end_":
                     anchor_idx = next(
-                        (i for i, b in enumerate(working_blocks) if b.block_id == op.after),
+                        (i for i, b in enumerate(working_blocks) if b.block_id == effective_op.after),
                         None,
                     )
                     if anchor_idx is not None:

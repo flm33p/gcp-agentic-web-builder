@@ -15,19 +15,19 @@ from scripts.generate_dart_models import generate_dart_source  # noqa: E402
 
 
 def test_exported_openapi_files_match_app_schema() -> None:
-    """Verify root and backend openapi.json files match live app.openapi()."""
+    """Verify backend/openapi.json matches live app.openapi()."""
     live_schema = app.openapi()
     assert live_schema["openapi"] == "3.1.0"
 
-    for openapi_path in [BACKEND_DIR / "openapi.json", REPO_ROOT / "openapi.json"]:
-        assert openapi_path.exists(), f"Missing exported contract: {openapi_path}"
-        disk_schema = json.loads(openapi_path.read_text(encoding="utf-8"))
-        assert disk_schema == live_schema
+    openapi_path = BACKEND_DIR / "openapi.json"
+    assert openapi_path.exists(), f"Missing exported contract: {openapi_path}"
+    disk_schema = json.loads(openapi_path.read_text(encoding="utf-8"))
+    assert disk_schema == live_schema
 
 
 def test_openapi_contains_sacred_domain_schemas_and_endpoints() -> None:
     """Ensure Astro and Flutter typed codegens have all required schemas and paths."""
-    schema = json.loads((REPO_ROOT / "openapi.json").read_text(encoding="utf-8"))
+    schema = json.loads((BACKEND_DIR / "openapi.json").read_text(encoding="utf-8"))
     components = schema["components"]["schemas"]
     paths = schema["paths"]
 

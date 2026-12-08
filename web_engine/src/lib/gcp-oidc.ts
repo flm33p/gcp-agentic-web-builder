@@ -129,6 +129,20 @@ export async function buildBackendAuthHeaders(
   return { Authorization: `Bearer ${token}` };
 }
 
+export function jsonErrorResponse(
+  status: number,
+  error: string,
+  message: string,
+): Response {
+  return new Response(JSON.stringify({ error, message }), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 export async function proxyDataPlaneRequest(
   upstreamPath: string,
   request: Request,
@@ -218,18 +232,10 @@ export async function proxyDataPlaneRequest(
       headers: respHeaders,
     });
   } catch (err) {
-    return new Response(
-      JSON.stringify({
-        error: "backend_unreachable",
-        message: err instanceof Error ? err.message : "Backend request failed",
-      }),
-      {
-        status: 502,
-        headers: {
-          "Content-Type": "application/json; charset=utf-8",
-          "Cache-Control": "no-store",
-        },
-      },
+    return jsonErrorResponse(
+      502,
+      "backend_unreachable",
+      err instanceof Error ? err.message : "Backend request failed",
     );
   }
 }

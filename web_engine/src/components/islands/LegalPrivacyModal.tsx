@@ -30,8 +30,6 @@ export function LegalPrivacyModal({
 
   if (!open) return null;
 
-  const ownerName = legal?.owner_name?.trim() || "";
-  const contactEmail = legal?.contact_email?.trim() || "";
   const retentionDays = legal?.retention_days ?? 30;
 
   return (
@@ -71,45 +69,12 @@ export function LegalPrivacyModal({
         </div>
 
         <div className="space-y-4 text-xs leading-relaxed text-awb-muted">
-          {(ownerName || contactEmail) && (
-            <section className="space-y-1 border border-awb-border bg-awb-bg/60 p-3.5" style={{ borderRadius: "var(--awb-radius)" }}>
-              <h3 className="font-semibold text-awb-text">
-                {t(spec, locale, "legal_owner_heading")}
-              </h3>
-              {ownerName && (
-                <p>
-                  <span className="font-medium text-awb-text">
-                    {t(spec, locale, "legal_owner_label")}:
-                  </span>{" "}
-                  {ownerName}
-                </p>
-              )}
-              {contactEmail && (
-                <p>
-                  <span className="font-medium text-awb-text">
-                    {t(spec, locale, "legal_contact_label")}:
-                  </span>{" "}
-                  <a
-                    href={`mailto:${contactEmail}`}
-                    className="text-awb-accent underline underline-offset-4"
-                  >
-                    {contactEmail}
-                  </a>
-                </p>
-              )}
-            </section>
-          )}
-
           <section className="space-y-1">
             <h3 className="font-semibold text-awb-text">
-              {t(spec, locale, "legal_cookies_heading")}
-            </h3>
-            <p>{t(spec, locale, "legal_cookies_body")}</p>
-          </section>
-
-          <section className="space-y-1">
-            <h3 className="font-semibold text-awb-text">
-              {t(spec, locale, "legal_telemetry_heading")}
+              {t(spec, locale, "legal_telemetry_heading").replace(
+                "{days}",
+                String(retentionDays),
+              )}
             </h3>
             <p>
               {t(spec, locale, "legal_telemetry_body").replace(
@@ -124,16 +89,6 @@ export function LegalPrivacyModal({
               {t(spec, locale, "legal_ai_heading")}
             </h3>
             <p>{t(spec, locale, "legal_ai_body")}</p>
-          </section>
-
-          <section className="space-y-1">
-            <h3 className="font-semibold text-awb-text">
-              {t(spec, locale, "legal_rights_heading")}
-            </h3>
-            <p>
-              {t(spec, locale, "legal_rights_body")}
-              {contactEmail ? ` (${contactEmail})` : "."}
-            </p>
           </section>
         </div>
       </div>

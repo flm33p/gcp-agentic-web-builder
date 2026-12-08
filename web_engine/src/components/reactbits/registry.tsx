@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export type ReactBitCategory = "text" | "card" | "background";
@@ -394,14 +394,18 @@ export function DotGridBackdrop({
       scheduleDraw();
     };
 
+    const onResize = () => {
+      resize();
+      scheduleDraw();
+    };
     host.addEventListener("mousemove", onMove);
     host.addEventListener("mouseleave", onLeave);
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", onResize);
     return () => {
       cancelAnimationFrame(rafId);
       host.removeEventListener("mousemove", onMove);
       host.removeEventListener("mouseleave", onLeave);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", onResize);
     };
   }, []);
 
@@ -532,5 +536,3 @@ export function resolvePreviewEffect(rawId: string | null | undefined): PreviewE
   const clean = (rawId ?? "").trim().toLowerCase() as ReactBitEffectId;
   return REACTBITS_REGISTRY[clean] ?? REACTBITS_REGISTRY["blur-text"];
 }
-
-export type { ComponentType };

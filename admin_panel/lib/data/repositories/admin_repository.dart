@@ -422,8 +422,12 @@ class AdminRepository {
   List<SecretStatusItem> get cachedSecrets =>
       List<SecretStatusItem>.unmodifiable(_cachedSecrets);
   CapabilityReadiness get cachedReadiness => _cachedReadiness;
-  bool get hasLoadedSettings => _hasLoadedSettings;
   bool get isDemoSession => _authService.session?.demoMode ?? false;
+
+  void dispose() {
+    settingsVersion.dispose();
+    stylesVersion.dispose();
+  }
 
   List<CustomStyleTheme> get cachedStyles {
     if (_cachedStyles.isNotEmpty) {
@@ -446,16 +450,6 @@ class AdminRepository {
       }
     }
     return null;
-  }
-
-  bool isSecretConfigured(SecretProviderKey key) {
-    for (final SecretStatusItem item in _cachedSecrets) {
-      if (item.secretKey == key) {
-        return item.configured && !item.expired;
-      }
-    }
-    final SecretStatusItem? demoItem = _demoSecrets[key];
-    return demoItem != null && demoItem.configured && !demoItem.expired;
   }
 
   void _seedDemoConnections() {
@@ -872,12 +866,6 @@ class AdminRepository {
     }
     return session;
   }
-
-  List<UploadedMediaRecord> mediaForSite(String siteId) =>
-      List<UploadedMediaRecord>.unmodifiable(
-          _siteMedia[siteId] ?? const <UploadedMediaRecord>[]);
-
-  SiteBlueprint? cachedBlueprintFor(String siteId) => _cachedBlueprints[siteId];
 
   static String _computeDemoFingerprint(String rawValue) {
     final List<int> bytes = utf8.encode(rawValue.trim());
@@ -3551,23 +3539,6 @@ class AdminRepository {
     );
   }
 
-  Future<ListRunsResponse> listHarnessRuns({String? siteId}) async {
-    final AdminSession session = _requireSession();
-    if (session.demoMode) {
-      final List<HarnessRunRecord> runs = _demoRuns.values
-          .where((HarnessRunRecord r) => siteId == null || r.siteId == siteId)
-          .toList()
-        ..sort((HarnessRunRecord a, HarnessRunRecord b) =>
-            b.startedAt.compareTo(a.startedAt));
-      return ListRunsResponse(runs: runs, total: runs.length);
-    }
-    return _apiClient.listHarnessRuns(
-      baseUrl: session.backendBaseUrl,
-      googleIdToken: session.googleIdToken,
-      siteId: siteId,
-    );
-  }
-
   Future<HarnessRunRecord> getHarnessRun(String runId) async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
@@ -4477,78 +4448,6 @@ class AdminRepository {
   }
 
   // ---------------------------------------------------------------------------
-  // Unified Global Sources & Harness Skills
-  // ---------------------------------------------------------------------------
-
-  Future<SiteSourcesResponse> getSiteSources(String siteId) async {
-    final AdminSession session = _requireSession();
-    if (session.demoMode) {
-      final SiteBlueprint? bp = _cachedBlueprints[siteId];
-      final SiteSpec? spec = _cachedSpecs[siteId];
-      final List<ContextSource> sources =
-          bp?.sources ?? spec?.sources ?? const <ContextSource>[];
-      return SiteSourcesResponse(
-        siteId: siteId,
-        sources: List<ContextSource>.unmodifiable(sources),
-        total: sources.length,
-      );
-    }
-    return _apiClient.getSiteSources(
-      baseUrl: session.backendBaseUrl,
-      googleIdToken: session.googleIdToken,
-      siteId: siteId,
-    );
-  }
-
-  Future<SiteSourcesResponse> updateSiteSources(
-    String siteId,
-    List<ContextSource> sources,
-  ) async {
-    final AdminSession session = _requireSession();
-    if (session.demoMode) {
-      final List<ContextSource> deduped = <ContextSource>[];
-      final Set<String> seen = <String>{};
-      for (final ContextSource s in sources) {
-        if (seen.add(s.sourceId)) {
-          deduped.add(s);
-        }
-      }
-      final List<String> ids = deduped.map((ContextSource s) => s.sourceId).toList();
-      final SiteBlueprint? bp = _cachedBlueprints[siteId];
-      if (bp != null) {
-        final SiteBlueprint updatedBp = bp.copyWith(
-          sources: deduped,
-          ragIndexes: bp.ragIndexes
-              .map((RagIndexConfig r) => r.copyWith(sourceIds: ids))
-              .toList(),
-          updatedAt: DateTime.now().toUtc(),
-        );
-        _cachedBlueprints[siteId] = updatedBp;
-        _demoPlans[updatedBp.blueprintId] = updatedBp;
-      }
-      final SiteSpec? spec = _cachedSpecs[siteId];
-      if (spec != null) {
-        _cachedSpecs[siteId] = spec.copyWith(
-          sources: deduped,
-          ragIndexes: spec.ragIndexes
-              .map((RagIndexConfig r) => r.copyWith(sourceIds: ids))
-              .toList(),
-        );
-      }
-      return SiteSourcesResponse(
-        siteId: siteId,
-        sources: deduped,
-        total: deduped.length,
-      );
-    }
-    return _apiClient.updateSiteSources(
-      baseUrl: session.backendBaseUrl,
-      googleIdToken: session.googleIdToken,
-      siteId: siteId,
-      request: UpdateSiteSourcesRequest(sources: sources),
-    );
-  }
-
   Future<List<HarnessSkillDescriptor>> listHarnessSkills() async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {

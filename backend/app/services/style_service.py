@@ -27,7 +27,7 @@ from app.schemas.common import (
     ModelTier,
     StyleTheme,
 )
-from app.schemas.inference import GenerativeSynthesisRequest, supported_efforts_for_model
+from app.schemas.inference import GenerativeSynthesisRequest, clamp_reasoning_effort
 from app.schemas.site_spec import CustomStyleTheme, DesignTokens
 from app.services.design_tokens_service import design_tokens_for_theme
 from app.services.guardrail_service import ControlPlaneStructuredHarness
@@ -492,12 +492,12 @@ class StyleService:
                 error_code="missing_prerequisites",
                 details={"missing": missing},
             )
-        effort = self.settings.creation_default_effort
-        allowed = supported_efforts_for_model(model_name, ModelTier.LOW, provider=provider.value)
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = allowed[0]
+        effort = clamp_reasoning_effort(
+            model_name,
+            self.settings.creation_default_effort,
+            model_tier=ModelTier.LOW,
+            provider=provider.value,
+        )
         return provider, model_name, effort, None
 
     @staticmethod

@@ -146,7 +146,6 @@ module "gcp_ops" {
   backend_service_name      = module.gcp_cloud_run.backend_service_name
   backend_url               = module.gcp_cloud_run.backend_deterministic_url
   scheduler_sa_email        = module.gcp_iam_oidc.scheduler_sa_email
-  scheduler_sync_site_ids   = var.scheduler_sync_site_ids
   scheduler_cron            = var.scheduler_cron
   enable_billing_budget     = var.enable_billing_budget
   billing_account_id        = var.billing_account_id

@@ -79,6 +79,14 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     if (_iterationInstructionsController.text != vm.iterationInstructions) {
       _iterationInstructionsController.text = vm.iterationInstructions;
     }
+    final Set<String> activeSectionIds =
+        vm.specialSections.map((SpecialSectionSpec s) => s.sectionId).toSet();
+    final List<String> staleSectionIds = _syncUrlCtrls.keys
+        .where((String id) => !activeSectionIds.contains(id))
+        .toList();
+    for (final String staleId in staleSectionIds) {
+      _syncUrlCtrls.remove(staleId)?.dispose();
+    }
   }
 
   @override
@@ -126,8 +134,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   Widget build(BuildContext context) {
     final ProjectWizardViewModel vm = widget.viewModel;
 
-    return AnimatedBuilder(
-      animation: vm,
+    return ListenableBuilder(
+      listenable: vm,
       builder: (BuildContext context, _) {
         return SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: 32),
@@ -214,7 +222,6 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               liveStreamOutputTokens: vm.liveStreamOutputTokens,
               liveStreamThinkingTokens: vm.liveStreamThinkingTokens,
               liveStreamTokPerSec: vm.liveStreamTokPerSec,
-              heartbeatHealthy: vm.heartbeatHealthy,
               onCancel: vm.cancelActiveRun,
               onResumeFromStep: vm.activeRunId == null
                   ? null

@@ -123,6 +123,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
 
   @override
   void dispose() {
+    widget.viewModel.closeCatalogEditor(notify: false);
     _tabController.dispose();
     _iteratePromptCtrl.dispose();
     super.dispose();

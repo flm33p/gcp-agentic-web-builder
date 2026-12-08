@@ -79,8 +79,7 @@ async def resolve_public_site(
     site_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> ResolveSiteResponse:
     """Resolve active or maintenance status for apex root portfolio or dynamic subdomain."""
-    if not vault_service.has_fresh_hydration():
-        await vault_service.ensure_hydrated()
+    await vault_service.ensure_hydrated()
     result = await site_service.resolve_public_site(
         subdomain=subdomain,
         root=root,

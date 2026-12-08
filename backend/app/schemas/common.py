@@ -1,8 +1,32 @@
 """Common strict Pydantic v2 base models and domain enumerations."""
 
+from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+def parse_utc_iso(raw_val: Any) -> datetime | None:
+    """Parse a datetime or ISO-8601 string (including 'Z' suffix) into a UTC-aware datetime."""
+    if isinstance(raw_val, datetime):
+        return raw_val.astimezone(UTC) if raw_val.tzinfo else raw_val.replace(tzinfo=UTC)
+    if isinstance(raw_val, str) and raw_val.strip():
+        try:
+            parsed = datetime.fromisoformat(raw_val.strip().replace("Z", "+00:00"))
+            return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            return None
+    return None
+
+
+def sync_rag_mode_fields(obj: Any) -> Any:
+    """Keep `rag_mode` and `latex_pdf_mode` synchronized across models."""
+    if obj.latex_pdf_mode and obj.rag_mode != RagMode.LATEX_DOCUMENT:
+        object.__setattr__(obj, "rag_mode", RagMode.LATEX_DOCUMENT)
+    elif obj.rag_mode == RagMode.LATEX_DOCUMENT and not obj.latex_pdf_mode:
+        object.__setattr__(obj, "latex_pdf_mode", True)
+    return obj
 
 
 class StrictBaseModel(BaseModel):

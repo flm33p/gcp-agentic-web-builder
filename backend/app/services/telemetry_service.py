@@ -24,7 +24,7 @@ from app.schemas.api import (
     TelemetrySiteCounters,
     TelemetrySummaryResponse,
 )
-from app.schemas.common import TelemetryEventType
+from app.schemas.common import TelemetryEventType, parse_utc_iso
 from app.services.guardrail_service import DataPlaneGuardrailService
 
 if TYPE_CHECKING:
@@ -60,18 +60,6 @@ def _truncate_and_scrub(raw: str | None) -> str | None:
     if len(scrubbed) > _MAX_TEXT_CHARS:
         return f"{scrubbed[: _MAX_TEXT_CHARS - 3]}..."
     return scrubbed
-
-
-def _parse_iso_dt(raw: Any) -> datetime | None:
-    if isinstance(raw, datetime):
-        return raw if raw.tzinfo is not None else raw.replace(tzinfo=UTC)
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw.strip())
-        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-    except ValueError:
-        return None
 
 
 def _extract_country(request: Request | None) -> str:
@@ -514,7 +502,7 @@ class TelemetryService:
                     if not isinstance(doc, dict):
                         continue
                     try:
-                        parsed_ts = _parse_iso_dt(doc.get("timestamp"))
+                        parsed_ts = parse_utc_iso(doc.get("timestamp"))
                         if parsed_ts is None:
                             continue
                         clean_doc = {

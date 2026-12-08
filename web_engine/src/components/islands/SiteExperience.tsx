@@ -13,7 +13,6 @@ import {
   getSelectableStyles,
   resolveStyleById,
 } from "../../lib/design-tokens.ts";
-import { CatalogIsland } from "./CatalogIsland.tsx";
 import { FilterableCardGrid } from "./FilterableCardGrid.tsx";
 import { LegalPrivacyModal } from "./LegalPrivacyModal.tsx";
 import { MediaGalleryIsland } from "./MediaGalleryIsland.tsx";
@@ -207,56 +206,27 @@ export function SiteExperience({
     );
     const binding = bindingById.get(comp.binding_id);
 
-    if (comp.component_kind === "CatalogIsland") {
-      const colName =
-        comp.collection_name ??
-        (typeof comp.props.collection_name === "string"
-          ? comp.props.collection_name
-          : "items");
+    const resolvedCollectionName =
+      comp.collection_name ??
+      (typeof comp.props.collection_name === "string"
+        ? comp.props.collection_name
+        : undefined);
+    if (
+      comp.component_kind === "CatalogIsland" ||
+      ((comp.component_kind === "FilterableCardGrid" ||
+        comp.engine_type === "DATABASE_ONLY") &&
+        Boolean(resolvedCollectionName))
+    ) {
+      const colName = resolvedCollectionName || "items";
       return (
         <div key={comp.component_id} data-awb-island="catalog">
-          <CatalogIsland
+          <FilterableCardGrid
             siteId={spec.site_id}
             collectionName={colName}
             title={compTitle}
             locale={locale}
             spec={spec}
-            items={initialCollections[colName] ?? []}
-            onEvaluateCard={
-              hasEvaluatorIsland
-                ? (summary) => {
-                    setPrefillEvaluatorText(summary);
-                    scrollToSlotKind("evaluator");
-                  }
-                : undefined
-            }
-            onAskRagCard={
-              hasRagIsland
-                ? (summary) => {
-                    setPrefillRagPrompt(summary);
-                    scrollToSlotKind("rag");
-                  }
-                : undefined
-            }
-          />
-        </div>
-      );
-    }
-
-    if (
-      (comp.component_kind === "FilterableCardGrid" ||
-        comp.engine_type === "DATABASE_ONLY") &&
-      comp.collection_name
-    ) {
-      return (
-        <div key={comp.component_id} data-awb-island="catalog">
-          <FilterableCardGrid
-            siteId={spec.site_id}
-            collectionName={comp.collection_name}
-            title={compTitle}
-            locale={locale}
-            spec={spec}
-            initialItems={initialCollections[comp.collection_name] ?? []}
+            initialItems={initialCollections[colName] ?? []}
             onEvaluateCard={
               hasEvaluatorIsland
                 ? (summary) => {
@@ -397,11 +367,13 @@ export function SiteExperience({
     return null;
   };
 
-  const blocks = [...(activePage?.blocks ?? [])].sort(
-    (a, b) => a.order - b.order,
+  const blocks = useMemo(
+    () => [...(activePage?.blocks ?? [])].sort((a, b) => a.order - b.order),
+    [activePage],
   );
-  const legacySections = [...(activePage?.sections ?? [])].sort(
-    (a, b) => a.order - b.order,
+  const legacySections = useMemo(
+    () => [...(activePage?.sections ?? [])].sort((a, b) => a.order - b.order),
+    [activePage],
   );
 
   useReactBitsEnhancer(mainRef, [blocks, locale, activeStyleId]);
@@ -521,10 +493,12 @@ export function SiteExperience({
             {navLinks[0] && (
               <a
                 href={navLinks[0].href}
+                aria-hidden={!scrolledPastHero}
+                tabIndex={scrolledPastHero ? undefined : -1}
                 className={`hidden whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 sm:inline-flex ${
                   scrolledPastHero
                     ? "opacity-100 translate-y-0"
-                    : "pointer-events-none opacity-0 -translate-y-1 sm:pointer-events-auto"
+                    : "pointer-events-none opacity-0 -translate-y-1"
                 }`}
                 style={{
                   backgroundColor: "var(--awb-active-bg)",
@@ -617,11 +591,11 @@ export function SiteExperience({
         </main>
       </div>
 
-      {/* Editorial Dark Footer (or slim legal bar if free_html already embeds a <footer>) */}
+      {/* Editorial Dark Footer (or slim bar if free_html already embeds a <footer>) */}
       {hasEmbeddedFooter ? (
         <div
           role="region"
-          aria-label={t(spec, locale, "footer_legal_link")}
+          aria-label={t(spec, locale, "footer_powered")}
           className="mt-8 border-t border-awb-border/70 bg-awb-surface/50 text-awb-muted"
         >
           <div
@@ -631,13 +605,6 @@ export function SiteExperience({
           >
             <span>{spec.subdomain}</span>
             <div className="flex flex-wrap items-center gap-4">
-              <button
-                type="button"
-                onClick={() => setLegalModalOpen(true)}
-                className="text-awb-text underline underline-offset-4 transition hover:opacity-80"
-              >
-                {t(spec, locale, "footer_legal_link")}
-              </button>
               <span>{t(spec, locale, "footer_powered")}</span>
             </div>
           </div>
@@ -679,13 +646,6 @@ export function SiteExperience({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-500">
               <span>{spec.subdomain}</span>
               <div className="flex flex-wrap items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => setLegalModalOpen(true)}
-                  className="text-zinc-400 underline underline-offset-4 transition hover:text-white"
-                >
-                  {t(spec, locale, "footer_legal_link")}
-                </button>
                 <span>{t(spec, locale, "footer_powered")}</span>
               </div>
             </div>

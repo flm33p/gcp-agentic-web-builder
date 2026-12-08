@@ -19,7 +19,7 @@ Módulos declarativos en **Terraform** (>= 1.8) para desplegar **AI Web & Portfo
 ### Defensa "Cloud Council": ¿Por qué Cloudflare Worker Load Balancer para `portfolio`?
 * **GCP External Application Load Balancer**: ~$18/mes fijos por la regla de reenvío (*forwarding rule*) incluso con 0 visitas.
 * **Cloudflare Load Balancing (add-on)**: ~$5/mes fijos.
-* **Cloudflare Worker LB ([`hybrid_lb.js`](modules/cloudflare_edge/worker/hybrid_lb.js))**: **$0.00/mes perpetuos** (100.000 peticiones/día gratis), reparto por peso configurable (`portfolio_gcp_weight`) entre **GCP Cloud Run** y **Cloudflare Pages**, *failover* automático (< 3.5 s o `HTTP >= 500`) y cabeceras de trazabilidad (`X-Served-By`, `X-LB-Strategy`, `X-Failover-Triggered`).
+* **Cloudflare Worker LB ([`hybrid_lb.js`](modules/cloudflare_edge/worker/hybrid_lb.js))**: **$0.00/mes perpetuos** (100.000 peticiones/día gratis), enrutamiento directo hacia **GCP Cloud Run** (`studio.`, `builder.`, apex y wildcard `*.<dominio>`), caché edge público y cabeceras de trazabilidad (`X-Served-By`, `X-LB-Strategy`, `X-Failover-Triggered`).
 
 ---
 

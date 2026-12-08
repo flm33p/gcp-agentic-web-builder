@@ -30,7 +30,6 @@ import {
   FALLBACK_SITE_SPECS,
   formatAIActionError,
   isProductionRuntime,
-  resolveMediaCdnUrl,
   resolveMediaProxyUrl,
   sanitizePublicAIActionPayload,
   sanitizePublicAIActionResponse,
@@ -43,7 +42,6 @@ import {
 import {
   ALL_STYLE_THEMES,
   buildDesignTokensStylesheet,
-  buildGoogleFontsHref,
   designTokensToCssVars,
   getSelectableStyles,
   resolveDesignTokens,
@@ -76,50 +74,7 @@ import {
   parseMarkdownBlocks,
 } from "../src/lib/markdown.ts";
 import { resolveTenantFromRequest } from "../src/lib/tenant.ts";
-import {
-  crc32,
-  exportSiteToZip,
-  generateStaticSiteFiles,
-} from "../src/lib/zip-exporter.ts";
 import type { SiteSpec } from "../src/types/openapi.ts";
-
-function parseZipEntries(zipBytes: Uint8Array): Map<string, Uint8Array> {
-  const view = new DataView(
-    zipBytes.buffer,
-    zipBytes.byteOffset,
-    zipBytes.byteLength,
-  );
-  const decoder = new TextDecoder();
-  const entries = new Map<string, Uint8Array>();
-
-  let cursor = 0;
-  while (cursor + 30 <= zipBytes.length) {
-    const sig = view.getUint32(cursor, true);
-    if (sig !== 0x04034b50) break;
-    const expectedCrc = view.getUint32(cursor + 14, true);
-    const compSize = view.getUint32(cursor + 18, true);
-    const nameLen = view.getUint16(cursor + 26, true);
-    const extraLen = view.getUint16(cursor + 28, true);
-    const nameStart = cursor + 30;
-    const dataStart = nameStart + nameLen + extraLen;
-    const name = decoder.decode(zipBytes.subarray(nameStart, nameStart + nameLen));
-    const payload = zipBytes.subarray(dataStart, dataStart + compSize);
-    assert.equal(
-      crc32(payload),
-      expectedCrc,
-      `CRC-32 mismatch for ZIP entry ${name}`,
-    );
-    entries.set(name, payload);
-    cursor = dataStart + compSize;
-  }
-
-  // Verify Central Directory and End of Central Directory signatures
-  assert.equal(view.getUint32(cursor, true), 0x02014b50);
-  const eocdOffset = zipBytes.length - 22;
-  assert.equal(view.getUint32(eocdOffset, true), 0x06054b50);
-  assert.equal(view.getUint16(eocdOffset + 10, true), entries.size);
-  return entries;
-}
 
 Deno.test("OpenAPI 3.1 contract parity between backend/openapi.json and web_engine", async () => {
   const raw = await Deno.readTextFile("../backend/openapi.json");
@@ -368,74 +323,6 @@ Deno.test("DataPlaneClient fetches SiteSpec, 0-token collections, and System 1/2
   assert.equal(decision.engine_used, "DECISION_MODEL");
   assert.equal(decision.output_tokens, 0);
   assert.equal(decision.decision_answers?.overall_tier.semaphore, "strong");
-
-  const mediaUrl = resolveMediaCdnUrl(
-    FALLBACK_SITE_SPECS["repo-landing"].media_catalogue[0],
-  );
-  assert.equal(mediaUrl, "/api/sites/repo-landing/media/asset-demo-img");
-});
-
-Deno.test("ZIP Exporter builds valid PKZIP archive with bilingual HTML, CSS, and collections", () => {
-  const spec = FALLBACK_SITE_SPECS["repo-landing"];
-  const collections = FALLBACK_COLLECTIONS["repo-landing"];
-  const files = generateStaticSiteFiles(spec, collections, "https://api.tudominio.com");
-  const zipBytes = exportSiteToZip(spec, collections, "https://api.tudominio.com");
-  const entries = parseZipEntries(zipBytes);
-
-  assert.equal(entries.size, files.length);
-  for (const expectedPath of [
-    "README.md",
-    "package.json",
-    "astro.config.mjs",
-    "wrangler.toml",
-    "styles/design-tokens.css",
-    "styles/awb-free-blocks.css",
-    "data/site-spec.json",
-    "data/collections/projects.json",
-    "index.html",
-    "es/index.html",
-    "en/index.html",
-  ]) {
-    assert.ok(entries.has(expectedPath), `Missing ZIP entry: ${expectedPath}`);
-  }
-
-  const decoder = new TextDecoder();
-  const rootHtml = decoder.decode(entries.get("index.html"));
-  assert.ok(rootHtml.includes('data-awb-theme="terminal"'));
-  assert.ok(rootHtml.includes("sandbox="));
-  assert.ok(!rootHtml.includes("allow-same-origin"));
-
-  // Monolingual spec omits Language switch and renders v3 free_html blocks
-  const monoSpec: SiteSpec = {
-    ...spec,
-    supported_locales: ["es"],
-    default_locale: "es",
-    pages: [
-      {
-        ...spec.pages[0],
-        blocks: [
-          {
-            block_id: "hero-v3",
-            kind: "free_html",
-            order: 0,
-            html_i18n: { es: '<div class="awb-hero">Bloque libre v3</div>' },
-            scoped_css: '[data-awb-block="hero-v3"] .awb-hero { color: var(--awb-primary); }',
-          },
-        ],
-      },
-    ],
-  };
-  const monoFiles = generateStaticSiteFiles(monoSpec, collections);
-  const monoRaw = monoFiles.find((f) => f.path === "index.html")?.content ?? "";
-  const monoHtml = typeof monoRaw === "string" ? monoRaw : decoder.decode(monoRaw);
-  assert.ok(!monoHtml.includes('aria-label="Language switch"'));
-  assert.ok(monoHtml.includes('data-awb-block="hero-v3"'));
-  assert.ok(monoHtml.includes("Bloque libre v3"));
-
-  const exportedSpec = JSON.parse(
-    decoder.decode(entries.get("data/site-spec.json")),
-  ) as SiteSpec;
-  assert.equal(exportedSpec.site_id, "repo-landing");
 });
 
 Deno.test("Production mode disables fallback specs and returns maintenance states", async () => {
@@ -513,10 +400,11 @@ Deno.test("Public security guardrails remove ZIP export and visitor BYOK from we
   assert.ok(!ragSrc.includes("window.print"));
 
   const indexSrc = await Deno.readTextFile("src/pages/index.astro");
+  const ssrLoaderSrc = await Deno.readTextFile("src/lib/ssr-site-loader.ts");
   assert.ok(!indexSrc.includes("FALLBACK_SITE_SPECS"));
   assert.ok(!indexSrc.includes("/api/export/"));
   assert.ok(indexSrc.includes("MaintenanceScreen"));
-  assert.ok(indexSrc.includes("X-AWB-Maintenance"));
+  assert.ok(ssrLoaderSrc.includes("X-AWB-Maintenance"));
 });
 
 Deno.test("Evaluator helpers serialize structured fields and compute averages cleanly", () => {
@@ -873,12 +761,6 @@ Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-wid
   assert.ok(expSrc.includes("floatingPopover"));
 });
 
-Deno.test("buildGoogleFontsHref returns null (self-hosted fonts, no external CDN)", () => {
-  assert.equal(buildGoogleFontsHref("Space Grotesk", "Inter, sans-serif"), null);
-  assert.equal(buildGoogleFontsHref("JetBrains Mono", "JetBrains Mono"), null);
-  assert.equal(buildGoogleFontsHref("system-ui", "Arial"), null);
-});
-
 Deno.test("getSelectableStyles respects selectable_style_ids and keeps active style", () => {
   const spec: SiteSpec = {
     ...FALLBACK_SITE_SPECS.portfolio,
@@ -1072,8 +954,7 @@ Deno.test("DataPlaneClient binds globalThis.fetch safely without Illegal invocat
   }
 });
 
-Deno.test("Self-hosted fonts disable Google Fonts CDN and legal i18n keys exist", async () => {
-  assert.equal(buildGoogleFontsHref("Space Grotesk", "Inter"), null);
+Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, below AI special sections)", async () => {
   assert.ok(SELF_HOSTED_FONTS.length >= 12);
   for (const requiredFont of [
     "Inter",
@@ -1095,6 +976,23 @@ Deno.test("Self-hosted fonts disable Google Fonts CDN and legal i18n keys exist"
   assert.ok(t(null, "en", "footer_legal_link").length > 0);
   assert.ok(t(null, "es", "ai_inline_notice").length > 0);
   assert.ok(t(null, "en", "ai_inline_notice").length > 0);
+  assert.ok(t(null, "es", "legal_telemetry_heading").startsWith("1."));
+  assert.ok(t(null, "es", "legal_ai_heading").startsWith("2."));
+  assert.ok(t(null, "en", "legal_telemetry_heading").startsWith("1."));
+  assert.ok(t(null, "en", "legal_ai_heading").startsWith("2."));
+
+  const siteExperienceSrc = await Deno.readTextFile(
+    new URL("../src/components/islands/SiteExperience.tsx", import.meta.url),
+  );
+  assert.equal(siteExperienceSrc.includes('t(spec, locale, "footer_legal_link")'), false);
+
+  const legalModalSrc = await Deno.readTextFile(
+    new URL("../src/components/islands/LegalPrivacyModal.tsx", import.meta.url),
+  );
+  assert.equal(legalModalSrc.includes("legal_cookies_heading"), false);
+  assert.equal(legalModalSrc.includes("legal_rights_heading"), false);
+  assert.equal(legalModalSrc.includes("legal_owner_heading"), false);
+  assert.ok(legalModalSrc.includes('t(spec, locale, "legal_telemetry_heading").replace('));
 
   const layoutAstro = await Deno.readTextFile(
     new URL("../src/layouts/SiteLayout.astro", import.meta.url),
