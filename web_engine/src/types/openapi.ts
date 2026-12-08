@@ -393,6 +393,8 @@ export interface InferenceBinding {
   primary_provider: DecisionProvider | GenerativeProvider | "firestore_native";
   connection_id?: string | null;
   connection_name?: string | null;
+  connection_ids?: string[];
+  connection_names?: string[];
   section_id?: string | null;
   model_name: string;
   model_tier: ModelTier;
@@ -447,6 +449,8 @@ export interface SiteSpec {
   creation_connection_name: string | null;
   web_connection_id: string | null;
   web_connection_name: string | null;
+  web_connection_ids: string[];
+  web_connection_names: string[];
   decision_connection_id: string | null;
   decision_connection_name: string | null;
   guardrail_connection_id: string | null;

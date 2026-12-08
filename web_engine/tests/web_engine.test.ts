@@ -1322,7 +1322,7 @@ Deno.test("awb-free-blocks.css keeps editorial sections frameless and scopes sho
   );
 });
 
-Deno.test("React Bits registry defines 10 curated effects and /preview/fx route exists", async () => {
+Deno.test("React Bits registry defines 18 curated effects and /preview/fx route exists", async () => {
   const registrySrc = await Deno.readTextFile(
     new URL("../src/components/reactbits/registry.tsx", import.meta.url),
   );
@@ -1338,11 +1338,19 @@ Deno.test("React Bits registry defines 10 curated effects and /preview/fx route 
     "shiny-text",
     "gradient-text",
     "count-up",
+    "decrypted-text",
+    "glitch-text",
+    "rotating-text",
     "spotlight-card",
     "tilted-card",
     "animated-content",
+    "glare-hover",
+    "star-border",
+    "magnet",
     "aurora",
     "dot-grid",
+    "squares",
+    "particles",
   ];
   for (const id of expectedIds) {
     assert.ok(registrySrc.includes(`id: "${id}"`), `Missing React Bits effect: ${id}`);
