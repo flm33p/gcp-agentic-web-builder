@@ -91,6 +91,8 @@ class AuthViewModel extends ChangeNotifier {
         sameOriginProxy: false,
         oidcRequired: false,
       );
+    } finally {
+      notifyListeners();
     }
   }
 
