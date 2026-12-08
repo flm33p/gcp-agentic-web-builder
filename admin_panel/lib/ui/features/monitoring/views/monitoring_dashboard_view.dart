@@ -45,17 +45,6 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
     super.dispose();
   }
 
-  String _tierLabel(String rawTier) {
-    final String lower = rawTier.trim().toLowerCase();
-    if (lower.contains('1') || lower.contains('decision')) {
-      return 'Decisión';
-    }
-    if (lower.contains('2') || lower.contains('gen')) {
-      return 'Generativo / RAG';
-    }
-    return rawTier;
-  }
-
   String _eventTypeLabel(TelemetryEventType kind) {
     return switch (kind) {
       TelemetryEventType.pageview => 'Visita',
@@ -308,8 +297,6 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                   const SizedBox(height: 16),
                   if (health != null) ...<Widget>[
                     _buildQuotaCards(health),
-                    const SizedBox(height: 16),
-                    _buildProvidersCard(health),
                     const SizedBox(height: 16),
                   ],
                   _buildChaosCard(vm),
@@ -702,13 +689,15 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
         final bool wide = box.maxWidth >= 760;
         final Widget controlCard = _QuotaPlaneCard(
           title: 'Plano de Control (Admin Studio)',
-          subtitle: 'Cuota privada · /plan, /build, /sync',
+          subtitle:
+              'Cuota privada · /plan, /build, /sync · En RAM de esta instancia (/health, se reinicia al escalar a 0)',
           snapshot: health.controlPlaneQuota,
           accent: AdminColors.primarySoft,
         );
         final Widget dataCard = _QuotaPlaneCard(
           title: 'Plano de Datos (Visitantes Públicos)',
-          subtitle: 'Cuota aislada · Rate Limit HTTP 429 + Caché SHA-256',
+          subtitle:
+              'Cuota aislada · Rate Limit HTTP 429 + Caché SHA-256 · En RAM de esta instancia (/health, se reinicia al escalar a 0)',
           snapshot: health.dataPlaneQuota,
           accent: AdminColors.accent,
         );
@@ -729,71 +718,6 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildProvidersCard(HealthResponse health) {
-    return AdminSectionCard(
-      title: 'Salud de Motores IA y Circuit Breakers',
-      icon: Icons.memory_outlined,
-      headerTrailing: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        children: <Widget>[
-          AdminTagChip(
-            label: health.useVertexAi
-                ? 'Vertex AI Activo'
-                : 'Google AI Studio Free Tier',
-            color: AdminColors.primarySoft,
-          ),
-          AdminTagChip(
-            label: 'Entorno: ${health.environment}',
-            color: AdminColors.accent,
-          ),
-        ],
-      ),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: health.providers.map((ProviderHealthStatus p) {
-          final Color statusColor = p.circuitOpen
-              ? AdminColors.danger
-              : (p.configured ? AdminColors.accent : AdminColors.warning);
-          return Container(
-            width: 225,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AdminColors.surfaceElevated,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: statusColor.withValues(alpha: 0.45)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  p.providerId,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${_tierLabel(p.systemTier)} · ${p.configured ? "Configurado" : "Sin clave / Fallback"}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AdminColors.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                AdminTagChip(
-                  label: p.circuitOpen
-                      ? 'CIRCUITO ABIERTO (${p.consecutiveFailures})'
-                      : 'Cerrado (${p.consecutiveFailures} fallos)',
-                  color: statusColor,
-                ),
-              ],
-            ),
-          );
-        }).toList(),
-      ),
     );
   }
 

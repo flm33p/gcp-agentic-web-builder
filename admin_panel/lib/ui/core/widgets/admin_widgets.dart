@@ -1,16 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../data/models/openapi_models.dart';
 import '../theme/admin_theme.dart';
-
-/// Human-readable label for supported deployment topologies (`gcp_primary` / `hybrid_load_balanced`).
-String deploymentTargetDisplayName(DeploymentTarget target) {
-  return switch (target) {
-    DeploymentTarget.gcpPrimary => 'GCP Primary (Cloud Run /sites/<id>)',
-    DeploymentTarget.hybridLoadBalanced =>
-      'Load Balancer Híbrido (GCP + Cloudflare)',
-  };
-}
 
 /// Wide, multi-line LLM instructions input with an expand-to-dialog editor.
 class AdminExpandableTextField extends StatefulWidget {

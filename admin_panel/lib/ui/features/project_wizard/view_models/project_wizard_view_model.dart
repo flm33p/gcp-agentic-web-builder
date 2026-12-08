@@ -93,6 +93,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   // Block 3: Named Connections, Rate Limit & Harness Budgets
   String? _creationConnectionId;
   String? _webConnectionId;
+  final List<String?> _webConnectionSlots = <String?>[null];
   String? _decisionConnectionId;
   String? _guardrailConnectionId;
   int _visitorRateLimitPerMin = 30;
@@ -113,6 +114,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   bool _isLoadingPublishedSpec = false;
   bool _isRunningHarness = false;
   bool _isProbingPlanner = false;
+  bool _isProbingWeb = false;
   bool _isProbingDecision = false;
   bool _requiresAiRegenerationPrompt = false;
 
@@ -135,7 +137,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   int _liveStreamOutputTokens = 0;
   int _liveStreamThinkingTokens = 0;
   double _liveStreamTokPerSec = 0.0;
-  bool _heartbeatHealthy = false;
 
   final Map<WizardFeedbackBlock, BlockFeedback> _blockFeedback =
       <WizardFeedbackBlock, BlockFeedback>{};
@@ -183,7 +184,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _liveStreamOutputTokens = 0;
     _liveStreamThinkingTokens = 0;
     _liveStreamTokPerSec = 0.0;
-    _heartbeatHealthy = false;
   }
 
   BlockFeedback? feedbackFor(WizardFeedbackBlock block) => _blockFeedback[block];
@@ -261,7 +261,30 @@ class ProjectWizardViewModel extends ChangeNotifier {
   void _reconcileSelectedConnections() {
     _creationConnectionId =
         _resolveOrPick(_creationConnectionId, creationConnections);
-    _webConnectionId = _resolveOrPick(_webConnectionId, webConnections);
+    final Set<String> validWebIds = webConnections
+        .map((InferenceConnectionItem c) => c.connectionId)
+        .toSet();
+    final List<String?> nextSlots = <String?>[];
+    for (final String? slot in _webConnectionSlots) {
+      if (slot == null) {
+        if (nextSlots.isNotEmpty) {
+          nextSlots.add(null);
+        }
+        continue;
+      }
+      if (validWebIds.contains(slot) && !nextSlots.contains(slot)) {
+        nextSlots.add(slot);
+      }
+    }
+    if (nextSlots.isEmpty) {
+      nextSlots.add(_resolveOrPick(_webConnectionId, webConnections));
+    } else if (nextSlots.first == null) {
+      nextSlots[0] = _resolveOrPick(_webConnectionId, webConnections);
+    }
+    _webConnectionSlots
+      ..clear()
+      ..addAll(nextSlots.take(3));
+    _webConnectionId = webConnectionId;
     _decisionConnectionId =
         _resolveOrPick(_decisionConnectionId, decisionConnections);
     _reconcileOptionalGuardrail();
@@ -356,7 +379,26 @@ class ProjectWizardViewModel extends ChangeNotifier {
       _repository.connectionsForRole(ConnectionRole.decision);
 
   String? get creationConnectionId => _creationConnectionId;
-  String? get webConnectionId => _webConnectionId;
+  String? get webConnectionId {
+    final List<String> ids = webConnectionIds;
+    return ids.isNotEmpty ? ids.first : _webConnectionId;
+  }
+
+  List<String?> get webConnectionSlots =>
+      List<String?>.unmodifiable(_webConnectionSlots);
+
+  List<String> get webConnectionIds {
+    final List<String> ids = <String>[];
+    for (final String? slot in _webConnectionSlots) {
+      if (slot != null && slot.isNotEmpty && !ids.contains(slot)) {
+        ids.add(slot);
+      }
+      if (ids.length >= 3) break;
+    }
+    return List<String>.unmodifiable(ids);
+  }
+
+  bool get canAddWebConnection => _webConnectionSlots.length < 3;
   String? get decisionConnectionId => _decisionConnectionId;
   String? get guardrailConnectionId => _guardrailConnectionId;
   int get visitorRateLimitPerMin => _visitorRateLimitPerMin;
@@ -365,8 +407,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
   HarnessBudgetLimits get harnessLimits => _harnessLimits;
 
   List<ContextSource> get sources => List<ContextSource>.unmodifiable(_sources);
-  List<UploadedMediaRecord> get uploadedMedia =>
-      List<UploadedMediaRecord>.unmodifiable(_uploadedMedia);
   List<MultimodalAttachment> get ephemeralReferenceImages =>
       List<MultimodalAttachment>.unmodifiable(_ephemeralReferenceImages);
   List<SpecialSectionSpec> get specialSections =>
@@ -383,8 +423,8 @@ class ProjectWizardViewModel extends ChangeNotifier {
   bool get isApplyingConfigNoAi => _isApplyingConfigNoAi;
   bool get isLoadingPublishedSpec => _isLoadingPublishedSpec;
   bool get isRunningHarness => _isRunningHarness;
-  bool get isGeneratingPlan => _isRunningHarness;
   bool get isProbingPlanner => _isProbingPlanner;
+  bool get isProbingWeb => _isProbingWeb;
   bool get isProbingDecision => _isProbingDecision;
   bool get requiresAiRegenerationPrompt => _requiresAiRegenerationPrompt;
 
@@ -405,17 +445,19 @@ class ProjectWizardViewModel extends ChangeNotifier {
   int get liveStreamOutputTokens => _liveStreamOutputTokens;
   int get liveStreamThinkingTokens => _liveStreamThinkingTokens;
   double get liveStreamTokPerSec => _liveStreamTokPerSec;
-  bool get heartbeatHealthy => _heartbeatHealthy;
 
   String? get statusMessage => _statusMessage;
   String? get errorMessage => _errorMessage;
   String? get runErrorMessage => _runErrorMessage;
-  SiteSpec? get lastPublishedSpec => _lastPublishedSpec;
 
   InferenceConnectionItem? get selectedCreationConnection =>
       _repository.connectionById(_creationConnectionId);
   InferenceConnectionItem? get selectedWebConnection =>
-      _repository.connectionById(_webConnectionId);
+      _repository.connectionById(webConnectionId);
+  List<InferenceConnectionItem> get selectedWebConnections => webConnectionIds
+      .map(_repository.connectionById)
+      .whereType<InferenceConnectionItem>()
+      .toList(growable: false);
   InferenceConnectionItem? get selectedDecisionConnection =>
       _repository.connectionById(_decisionConnectionId);
 
@@ -590,6 +632,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _runStatus = null;
     _lastPublishedSpec = null;
     _requiresAiRegenerationPrompt = false;
+    _webConnectionSlots
+      ..clear()
+      ..add(null);
     _reconcileSelectedConnections();
     _blockFeedback.clear();
     _errorMessage = null;
@@ -641,7 +686,18 @@ class ProjectWizardViewModel extends ChangeNotifier {
         ? bp.defaultLocale
         : _supportedLocales.first;
     _creationConnectionId = bp.creationConnectionId;
-    _webConnectionId = bp.webConnectionId;
+    final List<String> loadedWebPool = <String>[
+      ...bp.webConnectionIds,
+      if (bp.webConnectionId != null && bp.webConnectionId!.isNotEmpty)
+        bp.webConnectionId!,
+    ].fold<List<String>>(<String>[], (List<String> acc, String id) {
+      if (!acc.contains(id) && acc.length < 3) acc.add(id);
+      return acc;
+    });
+    _webConnectionSlots
+      ..clear()
+      ..addAll(loadedWebPool.isEmpty ? <String?>[null] : loadedWebPool);
+    _webConnectionId = loadedWebPool.isNotEmpty ? loadedWebPool.first : null;
     _decisionConnectionId = bp.decisionConnectionId;
     _guardrailConnectionId = bp.guardrailConnectionId;
     _visitorRateLimitPerMin = bp.visitorRateLimitPerMin;
@@ -847,11 +903,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
     _ephemeralReferenceImages.removeWhere(
       (MultimodalAttachment att) => att.sourceId == sourceId,
     );
-    notifyListeners();
-  }
-
-  void clearEphemeralReferenceImages() {
-    _ephemeralReferenceImages.clear();
     notifyListeners();
   }
 
@@ -1216,7 +1267,44 @@ class ProjectWizardViewModel extends ChangeNotifier {
   }
 
   void setWebConnection(String? connectionId) {
-    _webConnectionId = connectionId;
+    setWebConnectionAt(0, connectionId);
+  }
+
+  void setWebConnectionAt(int index, String? connectionId) {
+    if (index < 0 || index >= _webConnectionSlots.length) return;
+    if (connectionId != null && connectionId.isNotEmpty) {
+      for (int i = 0; i < _webConnectionSlots.length; i++) {
+        if (i != index && _webConnectionSlots[i] == connectionId) {
+          _webConnectionSlots[i] = null;
+        }
+      }
+    }
+    _webConnectionSlots[index] = connectionId;
+    _webConnectionId = webConnectionId;
+    _ragEffort = selectedWebConnection?.reasoningEffort;
+    _clampRagEffort();
+    notifyListeners();
+  }
+
+  void addWebConnectionSlot() {
+    if (_webConnectionSlots.length >= 3) return;
+    final Set<String> used = _webConnectionSlots.whereType<String>().toSet();
+    final InferenceConnectionItem? nextUnused = webConnections
+        .cast<InferenceConnectionItem?>()
+        .firstWhere(
+          (InferenceConnectionItem? c) =>
+              c != null && !used.contains(c.connectionId),
+          orElse: () => null,
+        );
+    _webConnectionSlots.add(nextUnused?.connectionId);
+    _webConnectionId = webConnectionId;
+    notifyListeners();
+  }
+
+  void removeWebConnectionSlot(int index) {
+    if (index <= 0 || index >= _webConnectionSlots.length) return;
+    _webConnectionSlots.removeAt(index);
+    _webConnectionId = webConnectionId;
     _ragEffort = selectedWebConnection?.reasoningEffort;
     _clampRagEffort();
     notifyListeners();
@@ -1224,14 +1312,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
 
   void setDecisionConnection(String? connectionId) {
     _decisionConnectionId = connectionId;
-    notifyListeners();
-  }
-
-  void setGuardrailConnection(String? connectionId) {
-    _guardrailConnectionId =
-        connectionId == null || connectionId.trim().isEmpty
-            ? null
-            : connectionId.trim();
     notifyListeners();
   }
 
@@ -1260,16 +1340,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
           : (maxOutputTokensPerCall ?? _harnessLimits.maxOutputTokensPerCall),
       streamSliceMaxSeconds: streamSliceMaxSeconds,
     );
-    notifyListeners();
-  }
-
-  void setPlannerEffort(ReasoningEffort? effort) {
-    _plannerEffort = effort;
-    notifyListeners();
-  }
-
-  void setRagEffort(ReasoningEffort? effort) {
-    _ragEffort = effort;
     notifyListeners();
   }
 
@@ -1744,6 +1814,71 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
   }
 
+  Future<EndpointProbeResponse?> probeWebEndpoint({
+    bool runSmokeTest = false,
+  }) async {
+    final List<InferenceConnectionItem> targets = selectedWebConnections;
+    if (targets.isEmpty) {
+      _setFeedback(
+        WizardFeedbackBlock.block3Connections,
+        'Selecciona primero al menos una conexión Web / RAG.',
+        FeedbackSeverity.error,
+      );
+      notifyListeners();
+      return null;
+    }
+    _isProbingWeb = true;
+    _clearFeedback(WizardFeedbackBlock.block3Connections);
+    notifyListeners();
+    try {
+      EndpointProbeResponse? primaryResp;
+      final List<String> summaries = <String>[];
+      int okCount = 0;
+      for (final InferenceConnectionItem conn in targets) {
+        final EndpointProbeResponse resp = await _repository.probeEndpoint(
+          EndpointProbeRequest(
+            provider: conn.provider,
+            connectionId: conn.connectionId,
+            endpointUrl: conn.endpointUrl,
+            modelName: conn.modelName,
+            reasoningEffort: _ragEffort,
+            testPrompt: runSmokeTest ? 'Responde OK en una palabra.' : null,
+          ),
+        );
+        primaryResp ??= resp;
+        if (resp.reachable) {
+          okCount += 1;
+          summaries.add('${conn.name}: OK (${resp.latencyMs.toStringAsFixed(0)} ms)');
+        } else {
+          summaries.add('${conn.name}: fallo (${resp.message})');
+        }
+      }
+      final FeedbackSeverity severity = okCount == targets.length
+          ? FeedbackSeverity.success
+          : (okCount > 0 ? FeedbackSeverity.warning : FeedbackSeverity.error);
+      _setFeedback(
+        WizardFeedbackBlock.block3Connections,
+        targets.length == 1
+            ? (primaryResp!.reachable
+                ? 'Conexión Web "${targets.first.name}" verificada (${primaryResp.latencyMs.toStringAsFixed(0)} ms).'
+                : 'No se pudo alcanzar "${targets.first.name}": ${primaryResp.message}')
+            : 'Pool Web ($okCount/${targets.length} OK): ${summaries.join(' · ')}',
+        severity,
+      );
+      return primaryResp;
+    } catch (e) {
+      _setFeedback(
+        WizardFeedbackBlock.block3Connections,
+        e.toString(),
+        FeedbackSeverity.error,
+      );
+      return null;
+    } finally {
+      _isProbingWeb = false;
+      notifyListeners();
+    }
+  }
+
   Future<EndpointProbeResponse?> probeDecisionEndpoint({
     bool runSmokeTest = false,
   }) async {
@@ -1799,7 +1934,9 @@ class ProjectWizardViewModel extends ChangeNotifier {
     final String safeTitle =
         _siteTitle.trim().isEmpty ? safeSiteId : _siteTitle.trim();
     final InferenceConnectionItem? creation = selectedCreationConnection;
-    final InferenceConnectionItem? web = selectedWebConnection;
+    final List<InferenceConnectionItem> webPool = selectedWebConnections;
+    final InferenceConnectionItem? web =
+        webPool.isNotEmpty ? webPool.first : selectedWebConnection;
     final InferenceConnectionItem? dec = selectedDecisionConnection;
 
     return SiteBlueprint(
@@ -1835,6 +1972,11 @@ class ProjectWizardViewModel extends ChangeNotifier {
       creationConnectionName: creation?.name,
       webConnectionId: web?.connectionId,
       webConnectionName: web?.name,
+      webConnectionIds: webPool
+          .map((InferenceConnectionItem c) => c.connectionId)
+          .toList(growable: false),
+      webConnectionNames:
+          webPool.map((InferenceConnectionItem c) => c.name).toList(growable: false),
       decisionConnectionId: dec?.connectionId,
       decisionConnectionName: dec?.name,
       guardrailConnectionId: _guardrailConnectionId,
@@ -2030,7 +2172,6 @@ class ProjectWizardViewModel extends ChangeNotifier {
         _outputTokens += event.outputTokens;
 
         if (event.kind == HarnessEventKind.heartbeat) {
-          _heartbeatHealthy = true;
           if (event.details['live_stream'] == true) {
             final String? phase = event.details['phase']?.toString();
             if (phase != null && phase.isNotEmpty) {

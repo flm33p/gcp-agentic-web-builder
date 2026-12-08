@@ -24,7 +24,7 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.core.retry import execute_with_retry
+from app.core.retry import execute_with_retry, format_httpx_error, post_json_with_retry
 from app.schemas.common import (
     GenerativeProvider,
     InferencePlane,
@@ -419,34 +419,7 @@ def _normalize_ollama_base_url(raw_url: str) -> str:
     return cleaned
 
 
-def _format_httpx_error(exc: Exception, url: str, timeout_s: float) -> str:
-    if isinstance(exc, httpx.TimeoutException):
-        logger.warning(
-            "Upstream provider HTTP timeout (%s) after %.0fs waiting for %s",
-            type(exc).__name__,
-            timeout_s,
-            url,
-        )
-        return f"{type(exc).__name__} after {timeout_s:.0f}s"
-    if isinstance(exc, httpx.HTTPStatusError):
-        try:
-            body = exc.response.text[:240].strip()
-        except httpx.ResponseNotRead:
-            body = ""
-        logger.warning(
-            "Upstream provider HTTP %s from %s: %s",
-            exc.response.status_code,
-            url,
-            body,
-        )
-        return f"HTTP {exc.response.status_code}"
-    logger.warning(
-        "Upstream provider HTTP error (%s) connecting to %s: %s",
-        type(exc).__name__,
-        url,
-        exc,
-    )
-    return f"{type(exc).__name__}"
+_format_httpx_error = format_httpx_error
 
 
 def _resolve_openai_chat_url(raw_url: str) -> str:
@@ -498,9 +471,9 @@ class GenerativeGateway:
         return None
 
     def _secret(self, key: SecretProviderKey) -> str | None:
-        if self._vault_service is not None:
-            return self._vault_service.get_secret_value(key)
-        return getattr(self._settings, key.value, None)
+        from app.services.readiness import resolve_secret
+
+        return resolve_secret(self._settings, self._vault_service, key)
 
     def resolve_default_provider(
         self,
@@ -1621,9 +1594,7 @@ class GenerativeGateway:
                 chat_url=chat_url,
                 headers=headers,
                 payload=payload,
-                prompt=prompt,
                 model_name=model_name,
-                system_instruction=system_instruction,
                 multimodal_images=multimodal_images,
                 on_stream_progress=on_stream_progress,
             )
@@ -1732,9 +1703,7 @@ class GenerativeGateway:
         chat_url: str,
         headers: dict[str, str],
         payload: dict[str, Any],
-        prompt: str,
         model_name: str,
-        system_instruction: str | None,
         multimodal_images: list[tuple[bytes, str]] | None,
         on_stream_progress: StreamProgressCallback,
     ) -> tuple[str, int, int, str | None]:
@@ -2109,48 +2078,12 @@ class GenerativeGateway:
             if timeout_seconds is not None
             else self._settings.request_timeout_seconds
         )
-        req_headers = {
-            "User-Agent": "AWB-ControlPlane/1.0",
-            "Accept": "application/json",
-            **headers,
-        }
-        client_timeout = httpx.Timeout(effective_timeout, connect=15.0)
-        try:
-            active_client = self._active_http_client()
-            if active_client is not None:
-                resp = await execute_with_retry(
-                    lambda: active_client.post(
-                        url,
-                        headers=req_headers,
-                        json=payload,
-                        timeout=effective_timeout,
-                    ),
-                    retry_on_timeout=retry_on_timeout,
-                )
-            else:
-                try:
-                    async with httpx.AsyncClient(timeout=client_timeout) as client:
-                        resp = await execute_with_retry(
-                            lambda: client.post(url, headers=req_headers, json=payload),
-                            retry_on_timeout=retry_on_timeout,
-                        )
-                except httpx.InvalidURL:
-                    async with httpx.AsyncClient(
-                        timeout=client_timeout,
-                        trust_env=False,
-                    ) as client:
-                        resp = await execute_with_retry(
-                            lambda: client.post(url, headers=req_headers, json=payload),
-                            retry_on_timeout=retry_on_timeout,
-                        )
-            resp.raise_for_status()
-            return dict(resp.json())
-        except Exception as exc:
-            err_details: dict[str, Any] = {"provider": provider.value}
-            if isinstance(exc, httpx.HTTPStatusError):
-                err_details["status_code"] = exc.response.status_code
-            raise ProviderExecutionError(
-                f"{provider.value} HTTP call failed: "
-                f"{_format_httpx_error(exc, url, effective_timeout)}",
-                details=err_details,
-            ) from exc
+        return await post_json_with_retry(
+            url,
+            headers,
+            payload,
+            provider_label=provider.value,
+            timeout_seconds=effective_timeout,
+            active_client=self._active_http_client(),
+            retry_on_timeout=retry_on_timeout,
+        )

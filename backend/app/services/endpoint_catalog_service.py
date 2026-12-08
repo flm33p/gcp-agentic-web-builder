@@ -5,17 +5,15 @@ from __future__ import annotations
 import logging
 import time
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 import httpx
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.core.retry import execute_with_retry
+from app.core.retry import execute_with_retry, format_httpx_error
 from app.gateways.decision_gateway import DecisionGateway, _is_native_ollama_decision_model
 from app.gateways.generative_gateway import (
     GenerativeGateway,
-    _format_httpx_error,
     _normalize_ollama_base_url,
 )
 from app.schemas.api import (
@@ -35,8 +33,10 @@ from app.schemas.inference import (
     DecisionEvaluationRequest,
     DecisionQuestionSpec,
     GenerativeSynthesisRequest,
+    clamp_reasoning_effort,
     supported_efforts_for_model,
 )
+from app.services.readiness import is_valid_http_url, resolve_secret
 
 if TYPE_CHECKING:
     from app.services.secret_vault_service import (
@@ -71,11 +71,6 @@ def _derive_jev_models_url(jev_api_url: str) -> str:
     return f"{cleaned}/models"
 
 
-def _is_valid_http_url(url: str) -> bool:
-    parsed = urlparse(url.strip())
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
-
-
 def _pick_default_effort(efforts: list[ReasoningEffort]) -> ReasoningEffort | None:
     if not efforts:
         return None
@@ -91,12 +86,13 @@ def _resolve_smoke_effort(
     model_name: str,
     provider: str,
 ) -> ReasoningEffort | None:
-    allowed = supported_efforts_for_model(model_name, provider=provider)
-    if not allowed:
-        return None
-    if requested is not None and requested in allowed:
-        return requested
-    return _pick_default_effort(allowed)
+    return clamp_reasoning_effort(
+        model_name,
+        requested,
+        provider=provider,
+        preferred_fallback=(ReasoningEffort.MEDIUM, ReasoningEffort.LOW),
+        default_if_none=True,
+    )
 
 
 class EndpointCatalogService:
@@ -118,9 +114,7 @@ class EndpointCatalogService:
         self._shared_http_client = client
 
     def _secret(self, key: SecretProviderKey) -> str | None:
-        if self._vault_service is not None:
-            return self._vault_service.get_secret_value(key)
-        return getattr(self._settings, key.value, None)
+        return resolve_secret(self._settings, self._vault_service, key)
 
     async def probe_endpoint(self, req: EndpointProbeRequest) -> EndpointProbeResponse:
         """Probe connectivity, discover models, and optionally run a quick smoke test."""
@@ -222,7 +216,7 @@ class EndpointCatalogService:
         base_url = _normalize_ollama_base_url(
             req.endpoint_url or (conn.endpoint_url if conn else None) or ""
         )
-        if not _is_valid_http_url(base_url):
+        if not is_valid_http_url(base_url):
             return EndpointProbeResponse(
                 provider=GenerativeProvider.OLLAMA_LOCAL.value,
                 endpoint_url=base_url,
@@ -428,7 +422,7 @@ class EndpointCatalogService:
             or (conn.endpoint_url if conn else None)
             or ""
         ).strip()
-        if not _is_valid_http_url(endpoint_url):
+        if not is_valid_http_url(endpoint_url):
             return EndpointProbeResponse(
                 provider=GenerativeProvider.BYOK_OPENAI_COMPATIBLE.value,
                 endpoint_url=endpoint_url,
@@ -859,7 +853,7 @@ class EndpointCatalogService:
             or (conn.endpoint_url if conn else None)
             or ""
         ).strip()
-        if not _is_valid_http_url(jev_url):
+        if not is_valid_http_url(jev_url):
             return EndpointProbeResponse(
                 provider=DecisionProvider.JEV_API.value,
                 endpoint_url=jev_url,
@@ -986,6 +980,6 @@ class EndpointCatalogService:
                 return resp.status_code, decoded, None
             return resp.status_code, {"data": decoded}, None
         except Exception as exc:
-            return None, None, _format_httpx_error(
+            return None, None, format_httpx_error(
                 exc, url, self._settings.request_timeout_seconds
             )

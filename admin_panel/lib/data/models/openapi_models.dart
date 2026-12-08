@@ -3761,6 +3761,7 @@ class EmbeddingRequest {
   const EmbeddingRequest({
     this.clientIp = 'global',
     this.connectionId,
+    this.connectionIds = const <String>[],
     this.modelName,
     this.plane = InferencePlane.controlPlane,
     this.provider,
@@ -3771,6 +3772,7 @@ class EmbeddingRequest {
 
   final String clientIp;
   final String? connectionId;
+  final List<String> connectionIds;
   final String? modelName;
   final InferencePlane plane;
   final GenerativeProvider? provider;
@@ -3782,6 +3784,7 @@ class EmbeddingRequest {
     return EmbeddingRequest(
       clientIp: json['client_ip'] as String? ?? 'global',
       connectionId: json['connection_id'] as String?,
+      connectionIds: json['connection_ids'] == null ? const <String>[] : (json['connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       modelName: json['model_name'] as String?,
       plane: json['plane'] == null ? InferencePlane.controlPlane : InferencePlane.fromJson(json['plane'] as String),
       provider: json['provider'] == null ? null : GenerativeProvider.fromJson(json['provider'] as String),
@@ -3795,6 +3798,7 @@ class EmbeddingRequest {
     return <String, dynamic>{
       'client_ip': clientIp,
       if (connectionId case final v?) 'connection_id': v,
+      'connection_ids': connectionIds,
       if (modelName case final v?) 'model_name': v,
       'plane': plane.toJson(),
       if (provider case final v?) 'provider': v.toJson(),
@@ -3807,6 +3811,7 @@ class EmbeddingRequest {
   EmbeddingRequest copyWith({
     String? clientIp,
     Object? connectionId = _unset,
+    List<String>? connectionIds,
     Object? modelName = _unset,
     InferencePlane? plane,
     Object? provider = _unset,
@@ -3817,6 +3822,7 @@ class EmbeddingRequest {
     return EmbeddingRequest(
       clientIp: clientIp ?? this.clientIp,
       connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
+      connectionIds: connectionIds ?? this.connectionIds,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
       plane: plane ?? this.plane,
       provider: identical(provider, _unset) ? this.provider : provider as GenerativeProvider?,
@@ -4601,6 +4607,7 @@ class GenerativeSynthesisRequest {
     this.byokApiKey,
     this.clientIp,
     this.connectionId,
+    this.connectionIds = const <String>[],
     this.fallbackProviders = const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.ollamaLocal],
     this.maxOutputTokens = 1024,
     this.modelName,
@@ -4625,6 +4632,7 @@ class GenerativeSynthesisRequest {
   final String? byokApiKey;
   final String? clientIp;
   final String? connectionId;
+  final List<String> connectionIds;
   final List<GenerativeProvider> fallbackProviders;
   final int maxOutputTokens;
   final String? modelName;
@@ -4650,6 +4658,7 @@ class GenerativeSynthesisRequest {
       byokApiKey: json['byok_api_key'] as String?,
       clientIp: json['client_ip'] as String?,
       connectionId: json['connection_id'] as String?,
+      connectionIds: json['connection_ids'] == null ? const <String>[] : (json['connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       fallbackProviders: json['fallback_providers'] == null ? const <GenerativeProvider>[GenerativeProvider.geminiAiStudio, GenerativeProvider.ollamaLocal] : (json['fallback_providers'] as List<dynamic>).map<GenerativeProvider>((dynamic e) => GenerativeProvider.fromJson(e as String)).toList(),
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
       modelName: json['model_name'] as String?,
@@ -4677,6 +4686,7 @@ class GenerativeSynthesisRequest {
       if (byokApiKey case final v?) 'byok_api_key': v,
       if (clientIp case final v?) 'client_ip': v,
       if (connectionId case final v?) 'connection_id': v,
+      'connection_ids': connectionIds,
       'fallback_providers': fallbackProviders.map((GenerativeProvider e) => e.toJson()).toList(),
       'max_output_tokens': maxOutputTokens,
       if (modelName case final v?) 'model_name': v,
@@ -4703,6 +4713,7 @@ class GenerativeSynthesisRequest {
     Object? byokApiKey = _unset,
     Object? clientIp = _unset,
     Object? connectionId = _unset,
+    List<String>? connectionIds,
     List<GenerativeProvider>? fallbackProviders,
     int? maxOutputTokens,
     Object? modelName = _unset,
@@ -4727,6 +4738,7 @@ class GenerativeSynthesisRequest {
       byokApiKey: identical(byokApiKey, _unset) ? this.byokApiKey : byokApiKey as String?,
       clientIp: identical(clientIp, _unset) ? this.clientIp : clientIp as String?,
       connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
+      connectionIds: connectionIds ?? this.connectionIds,
       fallbackProviders: fallbackProviders ?? this.fallbackProviders,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       modelName: identical(modelName, _unset) ? this.modelName : modelName as String?,
@@ -5406,7 +5418,9 @@ class InferenceBinding {
     required this.bindingId,
     this.cache = const CachePolicy(),
     this.connectionId,
+    this.connectionIds = const <String>[],
     this.connectionName,
+    this.connectionNames = const <String>[],
     this.decisionQuestions = const <DecisionQuestionSpec>[],
     required this.engineType,
     this.evaluatorInputSchema,
@@ -5440,7 +5454,9 @@ class InferenceBinding {
   final String bindingId;
   final CachePolicy cache;
   final String? connectionId;
+  final List<String> connectionIds;
   final String? connectionName;
+  final List<String> connectionNames;
   final List<DecisionQuestionSpec> decisionQuestions;
   final InferenceEngineType engineType;
   final EvaluatorInputSchema? evaluatorInputSchema;
@@ -5475,7 +5491,9 @@ class InferenceBinding {
       bindingId: json['binding_id'] as String,
       cache: json['cache'] == null ? const CachePolicy() : CachePolicy.fromJson(Map<String, dynamic>.from(json['cache'] as Map<dynamic, dynamic>)),
       connectionId: json['connection_id'] as String?,
+      connectionIds: json['connection_ids'] == null ? const <String>[] : (json['connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       connectionName: json['connection_name'] as String?,
+      connectionNames: json['connection_names'] == null ? const <String>[] : (json['connection_names'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       decisionQuestions: json['decision_questions'] == null ? const <DecisionQuestionSpec>[] : (json['decision_questions'] as List<dynamic>).map<DecisionQuestionSpec>((dynamic e) => DecisionQuestionSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       engineType: InferenceEngineType.fromJson(json['engine_type'] as String),
       evaluatorInputSchema: json['evaluator_input_schema'] == null ? null : EvaluatorInputSchema.fromJson(Map<String, dynamic>.from(json['evaluator_input_schema'] as Map<dynamic, dynamic>)),
@@ -5512,7 +5530,9 @@ class InferenceBinding {
       'binding_id': bindingId,
       'cache': cache.toJson(),
       if (connectionId case final v?) 'connection_id': v,
+      'connection_ids': connectionIds,
       if (connectionName case final v?) 'connection_name': v,
+      'connection_names': connectionNames,
       'decision_questions': decisionQuestions.map((DecisionQuestionSpec e) => e.toJson()).toList(),
       'engine_type': engineType.toJson(),
       if (evaluatorInputSchema case final v?) 'evaluator_input_schema': v.toJson(),
@@ -5548,7 +5568,9 @@ class InferenceBinding {
     String? bindingId,
     CachePolicy? cache,
     Object? connectionId = _unset,
+    List<String>? connectionIds,
     Object? connectionName = _unset,
+    List<String>? connectionNames,
     List<DecisionQuestionSpec>? decisionQuestions,
     InferenceEngineType? engineType,
     Object? evaluatorInputSchema = _unset,
@@ -5582,7 +5604,9 @@ class InferenceBinding {
       bindingId: bindingId ?? this.bindingId,
       cache: cache ?? this.cache,
       connectionId: identical(connectionId, _unset) ? this.connectionId : connectionId as String?,
+      connectionIds: connectionIds ?? this.connectionIds,
       connectionName: identical(connectionName, _unset) ? this.connectionName : connectionName as String?,
+      connectionNames: connectionNames ?? this.connectionNames,
       decisionQuestions: decisionQuestions ?? this.decisionQuestions,
       engineType: engineType ?? this.engineType,
       evaluatorInputSchema: identical(evaluatorInputSchema, _unset) ? this.evaluatorInputSchema : evaluatorInputSchema as EvaluatorInputSchema?,
@@ -7057,6 +7081,7 @@ class PlanSiteRequest {
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     this.visitorRateLimitPerMin,
     this.webConnectionId,
+    this.webConnectionIds = const <String>[],
   });
 
   final String? creationConnectionId;
@@ -7084,6 +7109,7 @@ class PlanSiteRequest {
   final List<LocaleCode> supportedLocales;
   final int? visitorRateLimitPerMin;
   final String? webConnectionId;
+  final List<String> webConnectionIds;
 
   factory PlanSiteRequest.fromJson(Map<String, dynamic> json) {
     return PlanSiteRequest(
@@ -7112,6 +7138,7 @@ class PlanSiteRequest {
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt(),
       webConnectionId: json['web_connection_id'] as String?,
+      webConnectionIds: json['web_connection_ids'] == null ? const <String>[] : (json['web_connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
     );
   }
 
@@ -7142,6 +7169,7 @@ class PlanSiteRequest {
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       if (visitorRateLimitPerMin case final v?) 'visitor_rate_limit_per_min': v,
       if (webConnectionId case final v?) 'web_connection_id': v,
+      'web_connection_ids': webConnectionIds,
     };
   }
 
@@ -7171,6 +7199,7 @@ class PlanSiteRequest {
     List<LocaleCode>? supportedLocales,
     Object? visitorRateLimitPerMin = _unset,
     Object? webConnectionId = _unset,
+    List<String>? webConnectionIds,
   }) {
     return PlanSiteRequest(
       creationConnectionId: identical(creationConnectionId, _unset) ? this.creationConnectionId : creationConnectionId as String?,
@@ -7198,6 +7227,7 @@ class PlanSiteRequest {
       supportedLocales: supportedLocales ?? this.supportedLocales,
       visitorRateLimitPerMin: identical(visitorRateLimitPerMin, _unset) ? this.visitorRateLimitPerMin : visitorRateLimitPerMin as int?,
       webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
+      webConnectionIds: webConnectionIds ?? this.webConnectionIds,
     );
   }
 }
@@ -8464,7 +8494,9 @@ class SiteBlueprint {
     this.visitorRateLimitPerMin = 30,
     this.visualEffectsMode = VisualEffectsMode.auto,
     this.webConnectionId,
+    this.webConnectionIds = const <String>[],
     this.webConnectionName,
+    this.webConnectionNames = const <String>[],
   });
 
   final String blueprintId;
@@ -8511,7 +8543,9 @@ class SiteBlueprint {
   final int visitorRateLimitPerMin;
   final VisualEffectsMode visualEffectsMode;
   final String? webConnectionId;
+  final List<String> webConnectionIds;
   final String? webConnectionName;
+  final List<String> webConnectionNames;
 
   factory SiteBlueprint.fromJson(Map<String, dynamic> json) {
     return SiteBlueprint(
@@ -8559,7 +8593,9 @@ class SiteBlueprint {
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
       visualEffectsMode: json['visual_effects_mode'] == null ? VisualEffectsMode.auto : VisualEffectsMode.fromJson(json['visual_effects_mode'] as String),
       webConnectionId: json['web_connection_id'] as String?,
+      webConnectionIds: json['web_connection_ids'] == null ? const <String>[] : (json['web_connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       webConnectionName: json['web_connection_name'] as String?,
+      webConnectionNames: json['web_connection_names'] == null ? const <String>[] : (json['web_connection_names'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
     );
   }
 
@@ -8609,7 +8645,9 @@ class SiteBlueprint {
       'visitor_rate_limit_per_min': visitorRateLimitPerMin,
       'visual_effects_mode': visualEffectsMode.toJson(),
       if (webConnectionId case final v?) 'web_connection_id': v,
+      'web_connection_ids': webConnectionIds,
       if (webConnectionName case final v?) 'web_connection_name': v,
+      'web_connection_names': webConnectionNames,
     };
   }
 
@@ -8658,7 +8696,9 @@ class SiteBlueprint {
     int? visitorRateLimitPerMin,
     VisualEffectsMode? visualEffectsMode,
     Object? webConnectionId = _unset,
+    List<String>? webConnectionIds,
     Object? webConnectionName = _unset,
+    List<String>? webConnectionNames,
   }) {
     return SiteBlueprint(
       blueprintId: blueprintId ?? this.blueprintId,
@@ -8705,7 +8745,9 @@ class SiteBlueprint {
       visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
       visualEffectsMode: visualEffectsMode ?? this.visualEffectsMode,
       webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
+      webConnectionIds: webConnectionIds ?? this.webConnectionIds,
       webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
+      webConnectionNames: webConnectionNames ?? this.webConnectionNames,
     );
   }
 }
@@ -8788,7 +8830,9 @@ class SiteSpec {
     this.version = 1,
     this.visitorRateLimitPerMin = 30,
     this.webConnectionId,
+    this.webConnectionIds = const <String>[],
     this.webConnectionName,
+    this.webConnectionNames = const <String>[],
   });
 
   final List<CustomStyleTheme> availableStyles;
@@ -8825,7 +8869,9 @@ class SiteSpec {
   final int version;
   final int visitorRateLimitPerMin;
   final String? webConnectionId;
+  final List<String> webConnectionIds;
   final String? webConnectionName;
+  final List<String> webConnectionNames;
 
   factory SiteSpec.fromJson(Map<String, dynamic> json) {
     return SiteSpec(
@@ -8863,7 +8909,9 @@ class SiteSpec {
       version: (json['version'] as num?)?.toInt() ?? 1,
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
       webConnectionId: json['web_connection_id'] as String?,
+      webConnectionIds: json['web_connection_ids'] == null ? const <String>[] : (json['web_connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       webConnectionName: json['web_connection_name'] as String?,
+      webConnectionNames: json['web_connection_names'] == null ? const <String>[] : (json['web_connection_names'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
     );
   }
 
@@ -8903,7 +8951,9 @@ class SiteSpec {
       'version': version,
       'visitor_rate_limit_per_min': visitorRateLimitPerMin,
       if (webConnectionId case final v?) 'web_connection_id': v,
+      'web_connection_ids': webConnectionIds,
       if (webConnectionName case final v?) 'web_connection_name': v,
+      'web_connection_names': webConnectionNames,
     };
   }
 
@@ -8942,7 +8992,9 @@ class SiteSpec {
     int? version,
     int? visitorRateLimitPerMin,
     Object? webConnectionId = _unset,
+    List<String>? webConnectionIds,
     Object? webConnectionName = _unset,
+    List<String>? webConnectionNames,
   }) {
     return SiteSpec(
       availableStyles: availableStyles ?? this.availableStyles,
@@ -8979,7 +9031,9 @@ class SiteSpec {
       version: version ?? this.version,
       visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
       webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
+      webConnectionIds: webConnectionIds ?? this.webConnectionIds,
       webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
+      webConnectionNames: webConnectionNames ?? this.webConnectionNames,
     );
   }
 }

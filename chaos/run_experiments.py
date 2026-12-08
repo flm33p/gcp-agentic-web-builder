@@ -502,7 +502,7 @@ def run_all_live_experiments(
         for idx in range(4):
             r = client.post(
                 "/api/v1/gateways/decision",
-                headers={"X-Forwarded-For": "203.0.113.200"},
+                headers={**admin_headers, "X-Forwarded-For": "203.0.113.200"},
                 json={
                     "site_id": site_id,
                     "widget_id": "system1-evaluator",

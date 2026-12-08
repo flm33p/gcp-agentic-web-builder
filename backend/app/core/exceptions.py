@@ -40,18 +40,6 @@ class RateLimitExceededError(DomainError):
         )
 
 
-class QuotaExhaustedError(DomainError):
-    """Raised when a plane or provider exhausts its configured daily quota."""
-
-    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
-        super().__init__(
-            message,
-            status_code=429,
-            error_code="quota_exhausted",
-            details=details,
-        )
-
-
 class ProviderExecutionError(DomainError):
     """Raised when all primary and fallback AI providers fail or are unreachable."""
 
@@ -115,6 +103,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             request_id,
             request.method,
             request.url.path,
+            exc_info=exc,
         )
         return JSONResponse(
             status_code=500,

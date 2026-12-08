@@ -30,12 +30,10 @@ class AuthViewModel extends ChangeNotifier {
   AdminAuthConfig? _authConfig;
   String? _errorMessage;
   bool _isConnecting = false;
-  bool _isLoadingConfig = false;
 
   AdminAuthConfig? get authConfig => _authConfig;
   String? get errorMessage => _errorMessage;
   bool get isConnecting => _isConnecting;
-  bool get isLoadingConfig => _isLoadingConfig;
 
   bool get passkeyAvailable =>
       isPasskeySupported && (_authConfig?.passkeyEnabled ?? false);
@@ -46,9 +44,6 @@ class AuthViewModel extends ChangeNotifier {
     final String? serverMode = _authConfig?.panelMode.trim().toLowerCase();
     if (serverMode == 'demo_isolated') {
       return true;
-    }
-    if (serverMode == 'private') {
-      return AuthService.isDemoIsolatedBuild;
     }
     return AuthService.isDemoIsolatedBuild;
   }
@@ -65,8 +60,6 @@ class AuthViewModel extends ChangeNotifier {
     if (_apiClient == null) {
       return;
     }
-    _isLoadingConfig = true;
-    notifyListeners();
     try {
       final String baseUrl =
           (baseUrlOverride ?? _authService.backendBaseUrl).trim();
@@ -99,7 +92,6 @@ class AuthViewModel extends ChangeNotifier {
         oidcRequired: false,
       );
     } finally {
-      _isLoadingConfig = false;
       notifyListeners();
     }
   }

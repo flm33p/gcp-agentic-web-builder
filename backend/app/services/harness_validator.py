@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.schemas.blueprint import CatalogItem, ContextSource
-from app.schemas.common import PageBlockKind, PlannedSectionType
+from app.schemas.common import PageBlockKind
 from app.schemas.site_spec import CustomStyleTheme, DesignTokens, PageBlockSpec, SiteSpec
 
 WCAG_AA_NORMAL_TEXT_RATIO = 4.5
@@ -845,30 +845,9 @@ def validate_free_blocks_deterministic(
     return ValidationReport(passed=not violations, violations=violations)
 
 
-def canonical_slot_for_section(section_type: PlannedSectionType) -> str:
-    """Return canonical [data-awb-slot] identifier for a PlannedSectionType."""
-    mapping = {
-        PlannedSectionType.CATALOG_DB: "catalog",
-        PlannedSectionType.DECISION_EVALUATOR: "decision",
-        PlannedSectionType.RAG_ASSISTANT: "rag",
-        PlannedSectionType.MEDIA_GALLERY: "media",
-        PlannedSectionType.SANDBOX_HTML: "sandbox",
-    }
-    return mapping[section_type]
-
-
 def sanitize_public_copy(text: str) -> str:
     """Strip internal technical badge suffixes from public section/site copy."""
     cleaned = (text or "").strip()
     cleaned = re.sub(r"\s*\(\s*0\s+Tokens?\s*\)", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bzero_tokens_badge\b", "", cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s{2,}", " ", cleaned).strip()
-
-
-def validate_raw_dict_against_model(model_cls: type[Any], raw: dict[str, Any]) -> list[str]:
-    """Validate a raw dictionary against a Pydantic v2 model returning formatted error lines."""
-    try:
-        model_cls.model_validate(raw)
-        return []
-    except ValidationError as exc:
-        return [str(err) for err in exc.errors()]

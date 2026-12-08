@@ -2,6 +2,37 @@ import { useEffect, type DependencyList, type RefObject } from "react";
 import { prefersReducedMotion } from "./registry.tsx";
 
 const NUMBER_TOKEN_RE = /^([^0-9-]*)(-?\d+(?:[.,]\d+)?)(.*)$/;
+const SCRAMBLE_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%*";
+
+function animateDecryptedText(el: HTMLElement): () => void {
+  const original = (el.dataset.awbFxOrig ?? el.textContent ?? "").trim();
+  el.dataset.awbFxOrig = original;
+  if (!original || prefersReducedMotion() || el.children.length > 0) {
+    return () => {};
+  }
+  let step = 0;
+  const total = Math.max(8, original.length);
+  const intervalId = window.setInterval(() => {
+    step += 1;
+    const next = original
+      .split("")
+      .map((ch, idx) => {
+        if (ch === " ") return " ";
+        if (idx < (step / total) * original.length) return ch;
+        return SCRAMBLE_GLYPHS[(idx + step * 3) % SCRAMBLE_GLYPHS.length];
+      })
+      .join("");
+    el.textContent = next;
+    if (step >= total) {
+      el.textContent = original;
+      window.clearInterval(intervalId);
+    }
+  }, 30);
+  return () => {
+    window.clearInterval(intervalId);
+    el.textContent = original;
+  };
+}
 
 function splitWordsIntoSpans(el: HTMLElement, spanClass: string, stepMs: number): void {
   if (el.dataset.awbFxSplitDone === "true") return;
@@ -77,7 +108,7 @@ export function useReactBitsEnhancer(
     // 1. Word-level & reveal effects via IntersectionObserver
     const revealEls = Array.from(
       root.querySelectorAll<HTMLElement>(
-        '[data-awb-fx="blur-text"], [data-awb-fx="split-text"], [data-awb-fx="count-up"], [data-awb-fx="animated-content"]',
+        '[data-awb-fx="blur-text"], [data-awb-fx="split-text"], [data-awb-fx="count-up"], [data-awb-fx="animated-content"], [data-awb-fx="decrypted-text"]',
       ),
     );
     const triggerReveal = (el: HTMLElement) => {
@@ -94,6 +125,10 @@ export function useReactBitsEnhancer(
         animateCountUp(el);
       } else if (fx === "animated-content") {
         el.classList.add("awb-fx-animated-content", "awb-fx-in");
+      } else if (fx === "decrypted-text") {
+        el.classList.add("awb-fx-decrypted-text");
+        const stop = animateDecryptedText(el);
+        cleanups.push(stop);
       }
     };
 
@@ -120,12 +155,59 @@ export function useReactBitsEnhancer(
       revealEls.forEach(triggerReveal);
     }
 
-    // 2. Continuous text CSS effects
+    // 2. Continuous text CSS & rotating effects
     root.querySelectorAll<HTMLElement>('[data-awb-fx="shiny-text"]').forEach((el) => {
       el.classList.add("awb-fx-shiny-text");
     });
     root.querySelectorAll<HTMLElement>('[data-awb-fx="gradient-text"]').forEach((el) => {
       el.classList.add("awb-fx-gradient-text");
+    });
+    root.querySelectorAll<HTMLElement>('[data-awb-fx="glitch-text"]').forEach((el) => {
+      el.classList.add("awb-fx-glitch-text");
+    });
+    root.querySelectorAll<HTMLElement>('[data-awb-fx="decrypted-text"]').forEach((el) => {
+      if (reduced) return;
+      let cancelHover: (() => void) | null = null;
+      const onEnter = () => {
+        if (cancelHover) cancelHover();
+        cancelHover = animateDecryptedText(el);
+      };
+      el.addEventListener("mouseenter", onEnter);
+      cleanups.push(() => {
+        el.removeEventListener("mouseenter", onEnter);
+        if (cancelHover) cancelHover();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-awb-fx="rotating-text"]').forEach((el) => {
+      const raw = (el.dataset.awbFxOrig ?? el.textContent ?? "").trim();
+      el.dataset.awbFxOrig = raw;
+      const parts = raw
+        .split("|")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length < 2) return;
+      el.classList.add("awb-fx-rotating-text");
+      if (reduced) {
+        el.textContent = parts[0];
+        return;
+      }
+      let idx = 0;
+      const renderPhrase = () => {
+        el.textContent = "";
+        const span = document.createElement("span");
+        span.className = "awb-fx-rotating-word";
+        span.textContent = parts[idx];
+        el.appendChild(span);
+      };
+      renderPhrase();
+      const timerId = window.setInterval(() => {
+        idx = (idx + 1) % parts.length;
+        renderPhrase();
+      }, 2200);
+      cleanups.push(() => {
+        window.clearInterval(timerId);
+        el.textContent = raw;
+      });
     });
 
     // 3. Spotlight cards
@@ -159,6 +241,36 @@ export function useReactBitsEnhancer(
         const rx = (-py * 10).toFixed(2);
         const ry = (px * 12).toFixed(2);
         el.style.transform = `perspective(700px) rotateX(${rx}deg) rotateY(${ry}deg) scale3d(1.01,1.01,1.01)`;
+      };
+      const onLeave = () => {
+        el.style.transform = "";
+      };
+      el.addEventListener("mousemove", onMove);
+      el.addEventListener("mouseleave", onLeave);
+      cleanups.push(() => {
+        el.removeEventListener("mousemove", onMove);
+        el.removeEventListener("mouseleave", onLeave);
+        el.style.transform = "";
+      });
+    });
+
+    // 4b. GlareHover, StarBorder & Magnet
+    root.querySelectorAll<HTMLElement>('[data-awb-fx="glare-hover"]').forEach((el) => {
+      el.classList.add("awb-fx-glare-hover");
+    });
+    root.querySelectorAll<HTMLElement>('[data-awb-fx="star-border"]').forEach((el) => {
+      el.classList.add("awb-fx-star-border-host");
+    });
+    root.querySelectorAll<HTMLElement>('[data-awb-fx="magnet"]').forEach((el) => {
+      el.classList.add("awb-fx-magnet");
+      if (reduced) return;
+      const onMove = (e: MouseEvent) => {
+        const rect = el.getBoundingClientRect();
+        const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.22;
+        const dy = (e.clientY - (rect.top + rect.height / 2)) * 0.22;
+        const cx = Math.max(-14, Math.min(14, dx)).toFixed(2);
+        const cy = Math.max(-10, Math.min(10, dy)).toFixed(2);
+        el.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
       };
       const onLeave = () => {
         el.style.transform = "";
@@ -256,6 +368,167 @@ export function useReactBitsEnhancer(
         el.removeEventListener("mousemove", onMove);
         el.removeEventListener("mouseleave", onLeave);
         window.removeEventListener("resize", onResize);
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-awb-bg="squares"]').forEach((el) => {
+      el.classList.add("awb-fx-bg-host");
+      let canvas = el.querySelector<HTMLCanvasElement>(":scope > canvas.awb-fx-squares-canvas");
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.className = "awb-fx-squares-canvas";
+        canvas.setAttribute("aria-hidden", "true");
+        el.prepend(canvas);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      let px = -9999;
+      let py = -9999;
+      let offset = 0;
+      let raf = 0;
+
+      const draw = () => {
+        if (!canvas) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = el.clientWidth || 320;
+        const h = el.clientHeight || 200;
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+          canvas.style.width = `${w}px`;
+          canvas.style.height = `${h}px`;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const primary = getComputedStyle(el).getPropertyValue("--awb-primary").trim() || "#2563EB";
+        const border = getComputedStyle(el).getPropertyValue("--awb-border").trim() || "#334155";
+        const size = 28;
+        if (!reduced) offset = (offset + 0.28) % size;
+        for (let x = -size + offset; x < w + size; x += size) {
+          for (let y = -size + offset; y < h + size; y += size) {
+            const hovered = px >= x && px <= x + size && py >= y && py <= y + size;
+            if (hovered) {
+              ctx.fillStyle = primary;
+              ctx.globalAlpha = 0.22;
+              ctx.fillRect(x, y, size, size);
+            }
+            ctx.strokeStyle = hovered ? primary : border;
+            ctx.globalAlpha = hovered ? 0.58 : 0.24;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x, y, size, size);
+          }
+        }
+        ctx.globalAlpha = 1;
+        if (!reduced) raf = requestAnimationFrame(draw);
+      };
+
+      raf = requestAnimationFrame(draw);
+      const onMove = (e: MouseEvent) => {
+        const rect = el.getBoundingClientRect();
+        px = e.clientX - rect.left;
+        py = e.clientY - rect.top;
+        if (reduced) draw();
+      };
+      const onLeave = () => {
+        px = -9999;
+        py = -9999;
+        if (reduced) draw();
+      };
+      const onResize = () => {
+        if (reduced) draw();
+      };
+      el.addEventListener("mousemove", onMove);
+      el.addEventListener("mouseleave", onLeave);
+      window.addEventListener("resize", onResize);
+      cleanups.push(() => {
+        cancelAnimationFrame(raf);
+        el.removeEventListener("mousemove", onMove);
+        el.removeEventListener("mouseleave", onLeave);
+        window.removeEventListener("resize", onResize);
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-awb-bg="particles"]').forEach((el) => {
+      el.classList.add("awb-fx-bg-host");
+      let canvas = el.querySelector<HTMLCanvasElement>(":scope > canvas.awb-fx-particles-canvas");
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.className = "awb-fx-particles-canvas";
+        canvas.setAttribute("aria-hidden", "true");
+        el.prepend(canvas);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      let px = -9999;
+      let py = -9999;
+      let raf = 0;
+      const pts = Array.from({ length: 24 }, (_, idx) => ({
+        x: ((idx * 53) % 100) / 100,
+        y: ((idx * 37 + 19) % 100) / 100,
+        vx: (((idx % 5) - 2) * 0.00055) || 0.0004,
+        vy: ((((idx + 2) % 5) - 2) * 0.00045) || -0.00035,
+        r: 1.5 + (idx % 3) * 0.85,
+        accent: idx % 3 === 0,
+      }));
+
+      const draw = () => {
+        if (!canvas) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = el.clientWidth || 320;
+        const h = el.clientHeight || 200;
+        if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+          canvas.width = Math.floor(w * dpr);
+          canvas.height = Math.floor(h * dpr);
+          canvas.style.width = `${w}px`;
+          canvas.style.height = `${h}px`;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const primary = getComputedStyle(el).getPropertyValue("--awb-primary").trim() || "#2563EB";
+        const accent = getComputedStyle(el).getPropertyValue("--awb-accent").trim() || "#10B981";
+        for (const p of pts) {
+          if (!reduced) {
+            p.x = (p.x + p.vx + 1) % 1;
+            p.y = (p.y + p.vy + 1) % 1;
+          }
+          let cx = p.x * w;
+          let cy = p.y * h;
+          const dx = cx - px;
+          const dy = cy - py;
+          const dist = Math.hypot(dx, dy);
+          if (!reduced && dist > 1 && dist < 95) {
+            const push = (1 - dist / 95) * 10;
+            cx += (dx / dist) * push;
+            cy += (dy / dist) * push;
+          }
+          ctx.beginPath();
+          ctx.arc(cx, cy, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = p.accent ? accent : primary;
+          ctx.globalAlpha = 0.5;
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        if (!reduced) raf = requestAnimationFrame(draw);
+      };
+
+      raf = requestAnimationFrame(draw);
+      const onMove = (e: MouseEvent) => {
+        const rect = el.getBoundingClientRect();
+        px = e.clientX - rect.left;
+        py = e.clientY - rect.top;
+      };
+      const onLeave = () => {
+        px = -9999;
+        py = -9999;
+      };
+      el.addEventListener("mousemove", onMove);
+      el.addEventListener("mouseleave", onLeave);
+      cleanups.push(() => {
+        cancelAnimationFrame(raf);
+        el.removeEventListener("mousemove", onMove);
+        el.removeEventListener("mouseleave", onLeave);
       });
     });
 

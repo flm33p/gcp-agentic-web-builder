@@ -1,8 +1,32 @@
 """Common strict Pydantic v2 base models and domain enumerations."""
 
+from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+def parse_utc_iso(raw_val: Any) -> datetime | None:
+    """Parse a datetime or ISO-8601 string (including 'Z' suffix) into a UTC-aware datetime."""
+    if isinstance(raw_val, datetime):
+        return raw_val.astimezone(UTC) if raw_val.tzinfo else raw_val.replace(tzinfo=UTC)
+    if isinstance(raw_val, str) and raw_val.strip():
+        try:
+            parsed = datetime.fromisoformat(raw_val.strip().replace("Z", "+00:00"))
+            return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            return None
+    return None
+
+
+def sync_rag_mode_fields(obj: Any) -> Any:
+    """Keep `rag_mode` and `latex_pdf_mode` synchronized across models."""
+    if obj.latex_pdf_mode and obj.rag_mode != RagMode.LATEX_DOCUMENT:
+        object.__setattr__(obj, "rag_mode", RagMode.LATEX_DOCUMENT)
+    elif obj.rag_mode == RagMode.LATEX_DOCUMENT and not obj.latex_pdf_mode:
+        object.__setattr__(obj, "latex_pdf_mode", True)
+    return obj
 
 
 class StrictBaseModel(BaseModel):
@@ -370,5 +394,44 @@ class VisualEffectsMode(StrEnum):
     OFF = "off"
     AUTO = "auto"
     CUSTOM = "custom"
+
+
+def sync_connection_pool(
+    primary_id: str | None,
+    primary_name: str | None,
+    pool_ids: list[str],
+    pool_names: list[str],
+    *,
+    max_size: int = 3,
+) -> tuple[str | None, str | None, list[str], list[str]]:
+    """Normalize and synchronize a primary connection ID/name with its ordered pool."""
+    clean_primary_id = (primary_id or "").strip() or None
+    clean_primary_name = (primary_name or "").strip() or None
+    dedup_ids: list[str] = []
+    dedup_names: list[str] = []
+    seen: set[str] = set()
+    for idx, raw_id in enumerate(pool_ids):
+        cid = (raw_id or "").strip()
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        dedup_ids.append(cid)
+        raw_name = (pool_names[idx] if idx < len(pool_names) else "") or ""
+        clean_name = raw_name.strip()
+        if clean_name:
+            dedup_names.append(clean_name)
+        elif cid == clean_primary_id and clean_primary_name:
+            dedup_names.append(clean_primary_name)
+        if len(dedup_ids) >= max_size:
+            break
+    if dedup_ids:
+        resolved_id = dedup_ids[0]
+        resolved_name = dedup_names[0] if dedup_names else clean_primary_name
+        return resolved_id, resolved_name, dedup_ids, dedup_names[: len(dedup_ids)]
+    if clean_primary_id:
+        ids = [clean_primary_id]
+        names = [clean_primary_name] if clean_primary_name else []
+        return clean_primary_id, clean_primary_name, ids, names
+    return None, None, [], []
 
 

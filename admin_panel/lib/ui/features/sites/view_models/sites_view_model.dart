@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/models/openapi_models.dart';
@@ -23,7 +21,6 @@ class SitesViewModel extends ChangeNotifier {
 
   List<SiteSummary> _sites = <SiteSummary>[];
   SiteFilterTab _filterTab = SiteFilterTab.all;
-  SiteSpec? _inspectedSpec;
   ListSiteVersionsResponse? _inspectedVersions;
   bool _isLoading = false;
   bool _isLoadingVersions = false;
@@ -40,7 +37,6 @@ class SitesViewModel extends ChangeNotifier {
 
   List<SiteSummary> get sites => List<SiteSummary>.unmodifiable(_sites);
   SiteFilterTab get filterTab => _filterTab;
-  SiteSpec? get inspectedSpec => _inspectedSpec;
   ListSiteVersionsResponse? get inspectedVersions => _inspectedVersions;
   bool get isLoading => _isLoading;
   bool get isLoadingVersions => _isLoadingVersions;
@@ -107,14 +103,6 @@ class SitesViewModel extends ChangeNotifier {
           .where((SiteSummary s) => s.maintenanceMode)
           .toList(growable: false),
     };
-  }
-
-  String get formattedInspectedSpec {
-    final SiteSpec? spec = _inspectedSpec;
-    if (spec == null) {
-      return '';
-    }
-    return const JsonEncoder.withIndent('  ').convert(spec.toJson());
   }
 
   List<String> urlsFor(SiteSummary site) {
@@ -253,23 +241,6 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> inspectSpec(String siteId) async {
-    _errorMessage = null;
-    try {
-      _inspectedSpec = await _repository.getPublishedSiteSpec(siteId);
-      _statusMessage =
-          'SiteSpec "$siteId" cargado (${_inspectedSpec!.specId}).';
-    } catch (err) {
-      _errorMessage = err.toString();
-    }
-    notifyListeners();
-  }
-
-  void clearInspectedSpec() {
-    _inspectedSpec = null;
-    notifyListeners();
-  }
-
   Future<void> loadVersions(String siteId) async {
     _isLoadingVersions = true;
     _errorMessage = null;
@@ -284,11 +255,6 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
-  void clearInspectedVersions() {
-    _inspectedVersions = null;
-    notifyListeners();
-  }
-
   Future<SiteSpec?> restoreVersion(String siteId, int version) async {
     _busySiteIds.add(siteId);
     _errorMessage = null;
@@ -297,7 +263,6 @@ class SitesViewModel extends ChangeNotifier {
     try {
       final RestoreVersionResponse resp =
           await _repository.restoreSiteVersion(siteId, version);
-      _inspectedSpec = resp.siteSpec;
       _inspectedVersions = await _repository.listSiteVersions(siteId);
       final ListSitesResponse listResp = await _repository.listSites();
       _sites = listResp.sites;
@@ -324,7 +289,6 @@ class SitesViewModel extends ChangeNotifier {
     try {
       final IterateSitePatchResponse resp =
           await _repository.iterateSitePatch(siteId, request);
-      _inspectedSpec = resp.siteSpec;
       final ListSitesResponse listResp = await _repository.listSites();
       _sites = listResp.sites;
       _statusMessage =
@@ -356,9 +320,6 @@ class SitesViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       await _repository.deleteSite(siteId);
-      if (_inspectedSpec?.siteId == siteId) {
-        _inspectedSpec = null;
-      }
       if (_activeCatalogSiteId == siteId) {
         _activeCatalogSiteId = null;
         _catalogItems = <CatalogItem>[];
@@ -427,11 +388,13 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
-  void closeCatalogEditor() {
+  void closeCatalogEditor({bool notify = true}) {
     _activeCatalogSiteId = null;
     _catalogItems = <CatalogItem>[];
     _activeCatalogMedia = <MediaAssetRef>[];
-    notifyListeners();
+    if (notify) {
+      notifyListeners();
+    }
   }
 
   Future<bool> saveCatalogItem(
@@ -534,7 +497,6 @@ class SitesViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       final SiteSpec spec = await _repository.getPublishedSiteSpec(siteId);
-      _inspectedSpec = spec;
       return spec;
     } catch (err) {
       _errorMessage = err.toString();
@@ -556,7 +518,6 @@ class SitesViewModel extends ChangeNotifier {
     try {
       final UpdateSiteContentResponse resp =
           await _repository.updateSiteContent(siteId, request);
-      _inspectedSpec = resp.siteSpec;
       final ListSitesResponse listResp = await _repository.listSites();
       _sites = listResp.sites;
       _statusMessage =

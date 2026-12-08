@@ -26,12 +26,6 @@ variable "scheduler_sa_email" {
   type = string
 }
 
-variable "scheduler_sync_site_ids" {
-  description = "Deprecated legacy list kept for backwards compatibility; single sync_dispatcher job handles all due sites."
-  type        = list(string)
-  default     = []
-}
-
 variable "scheduler_cron" {
   type = string
 }

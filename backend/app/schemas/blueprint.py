@@ -25,6 +25,8 @@ from app.schemas.common import (
     StyleTheme,
     SyncInterval,
     VisualEffectsMode,
+    sync_connection_pool,
+    sync_rag_mode_fields,
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
@@ -204,11 +206,7 @@ class RagSectionConfig(StrictBaseModel):
     @model_validator(mode="after")
     def sync_rag_mode(self) -> "RagSectionConfig":
         """Keep rag_mode and latex_pdf_mode synchronized."""
-        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
-            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
-        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
-            object.__setattr__(self, "latex_pdf_mode", True)
-        return self
+        return sync_rag_mode_fields(self)
 
 
 class SyncSourcesSectionConfig(StrictBaseModel):
@@ -337,11 +335,7 @@ class WidgetBlueprint(StrictBaseModel):
     @model_validator(mode="after")
     def sync_rag_mode(self) -> "WidgetBlueprint":
         """Keep rag_mode and latex_pdf_mode synchronized."""
-        if self.latex_pdf_mode and self.rag_mode != RagMode.LATEX_DOCUMENT:
-            object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
-        elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
-            object.__setattr__(self, "latex_pdf_mode", True)
-        return self
+        return sync_rag_mode_fields(self)
 
 
 class SectionBlueprint(StrictBaseModel):
@@ -411,6 +405,8 @@ class SiteBlueprint(StrictBaseModel):
     creation_connection_name: str | None = Field(default=None, max_length=128)
     web_connection_id: str | None = Field(default=None, max_length=128)
     web_connection_name: str | None = Field(default=None, max_length=128)
+    web_connection_ids: list[str] = Field(default_factory=list, max_length=3)
+    web_connection_names: list[str] = Field(default_factory=list, max_length=3)
     decision_connection_id: str | None = Field(default=None, max_length=128)
     decision_connection_name: str | None = Field(default=None, max_length=128)
     guardrail_connection_id: str | None = Field(default=None, max_length=128)
@@ -424,4 +420,18 @@ class SiteBlueprint(StrictBaseModel):
     estimated_monthly_cost_usd: float = Field(default=0.0, ge=0.0)
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def _sync_web_connection_pool(self) -> "SiteBlueprint":
+        cid, cname, cids, cnames = sync_connection_pool(
+            self.web_connection_id,
+            self.web_connection_name,
+            self.web_connection_ids,
+            self.web_connection_names,
+        )
+        object.__setattr__(self, "web_connection_id", cid)
+        object.__setattr__(self, "web_connection_name", cname)
+        object.__setattr__(self, "web_connection_ids", cids)
+        object.__setattr__(self, "web_connection_names", cnames)
+        return self
 

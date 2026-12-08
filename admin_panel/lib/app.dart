@@ -27,7 +27,6 @@ class AdminPanelApp extends StatefulWidget {
     this.apiClient,
     this.authService,
     this.pickFilesOverride,
-    this.referencePickFilesOverride,
     this.googleIdTokenProviderOverride,
     this.demoIsolatedOverride,
   });
@@ -35,7 +34,6 @@ class AdminPanelApp extends StatefulWidget {
   final AdminApiClient? apiClient;
   final AuthService? authService;
   final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
-  final Future<List<PickedLocalFile>> Function()? referencePickFilesOverride;
   final Future<String> Function(String clientId)? googleIdTokenProviderOverride;
   final bool? demoIsolatedOverride;
 
@@ -128,6 +126,10 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     _monitoringViewModel.dispose();
     _configurationViewModel.dispose();
     _authViewModel.dispose();
+    _repository.dispose();
+    if (widget.authService == null) {
+      _authService.dispose();
+    }
     if (widget.apiClient == null) {
       _apiClient.dispose();
     }
@@ -204,10 +206,6 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                         if (mounted) {
                           _onDestinationSelected(0);
                         }
-                      },
-                      onSitePublished: () {
-                        _sitesViewModel.loadSites();
-                        _monitoringViewModel.refreshDashboard();
                       },
                     ),
                     SitesView(

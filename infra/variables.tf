@@ -128,17 +128,6 @@ variable "firestore_vector_dimension" {
   default     = 768
 }
 
-variable "scheduler_sync_site_ids" {
-  description = "Deprecated legacy list kept for backwards .tfvars compatibility; single sync_dispatcher job polls all due sites dynamically."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.scheduler_sync_site_ids) <= 3
-    error_message = "Keep <= 3 Cloud Scheduler jobs to remain inside the GCP Always Free tier."
-  }
-}
-
 variable "scheduler_cron" {
   description = "Every-6h cron expression for the single $0/month sync_dispatcher job matching SyncInterval.EVERY_6H (< 3 Always Free Cloud Scheduler jobs/month)."
   type        = string
@@ -161,13 +150,6 @@ variable "monthly_budget_amount_usd" {
   description = "Monthly budget cap in USD for GCP billing notifications."
   type        = number
   default     = 2
-}
-
-variable "telegram_webhook_url" {
-  description = "Deprecated legacy webhook URL (alerts now route via Pub/Sub OIDC Push to /api/v1/admin/ops/monitoring-alert)."
-  type        = string
-  default     = ""
-  sensitive   = true
 }
 
 variable "alert_5xx_threshold" {
@@ -210,17 +192,6 @@ variable "cloudflare_admin_allowed_emails" {
   description = "Email list authorized by Cloudflare Zero Trust Access to reach the private Admin Panel."
   type        = list(string)
   default     = []
-}
-
-variable "portfolio_gcp_weight" {
-  description = "Deprecated legacy weight (root domain now routes directly to Cloud Run web_engine)."
-  type        = number
-  default     = 100
-
-  validation {
-    condition     = var.portfolio_gcp_weight >= 0 && var.portfolio_gcp_weight <= 100
-    error_message = "portfolio_gcp_weight must be between 0 and 100."
-  }
 }
 
 variable "web_engine_public_url" {

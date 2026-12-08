@@ -41,7 +41,7 @@ from app.schemas.inference import (
     DecisionQuestionSpec,
     GenerativeSynthesisRequest,
     InferenceBinding,
-    supported_efforts_for_model,
+    clamp_reasoning_effort,
 )
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.readiness import (
@@ -240,18 +240,17 @@ class PlannerService:
         if conn is not None:
             provider = GenerativeProvider(conn.provider)
             model = (body.planner_model or "").strip() or conn.model_name
-            allowed = supported_efforts_for_model(
-                model, body.planner_model_tier, provider=provider.value
-            )
             effort: ReasoningEffort | None = (
                 body.planner_effort
                 if "planner_effort" in body.model_fields_set
                 else conn.reasoning_effort
             )
-            if not allowed:
-                effort = None
-            elif effort is not None and effort not in allowed:
-                effort = allowed[0]
+            effort = clamp_reasoning_effort(
+                model,
+                effort,
+                model_tier=body.planner_model_tier,
+                provider=provider.value,
+            )
             return provider, model, effort, conn
 
         provider = body.planner_provider or self.settings.creation_default_provider
@@ -278,21 +277,13 @@ class PlannerService:
             if "planner_effort" in body.model_fields_set
             else self.settings.creation_default_effort
         )
-        allowed = supported_efforts_for_model(
-            model, body.planner_model_tier, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model,
+            effort,
+            model_tier=body.planner_model_tier,
+            provider=provider.value,
+            preferred_fallback=(ReasoningEffort.HIGH, ReasoningEffort.MEDIUM),
         )
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = (
-                ReasoningEffort.HIGH
-                if ReasoningEffort.HIGH in allowed
-                else (
-                    ReasoningEffort.MEDIUM
-                    if ReasoningEffort.MEDIUM in allowed
-                    else allowed[0]
-                )
-            )
         return provider, model, effort, None
 
     def _resolve_rag_engine(
@@ -303,30 +294,32 @@ class PlannerService:
         ReasoningEffort | None,
         ResolvedConnectionCredentials | None,
     ]:
+        primary_web_id = body.web_connection_id or (
+            body.web_connection_ids[0] if body.web_connection_ids else None
+        )
         explicit_override = (
-            body.web_connection_id is None
+            primary_web_id is None
             and (body.rag_provider is not None or bool(body.rag_model))
         )
         conn = self._resolve_role_connection(
-            body.web_connection_id,
+            primary_web_id,
             ConnectionRole.WEB,
             explicit_override=explicit_override,
         )
         if conn is not None:
             provider = GenerativeProvider(conn.provider)
             model = (body.rag_model or "").strip() or conn.model_name
-            allowed = supported_efforts_for_model(
-                model, ModelTier.LOW, provider=provider.value
-            )
             effort: ReasoningEffort | None = (
                 body.rag_effort
                 if "rag_effort" in body.model_fields_set
                 else conn.reasoning_effort
             )
-            if not allowed:
-                effort = None
-            elif effort is not None and effort not in allowed:
-                effort = allowed[0]
+            effort = clamp_reasoning_effort(
+                model,
+                effort,
+                model_tier=ModelTier.LOW,
+                provider=provider.value,
+            )
             return provider, model, effort, conn
 
         provider = body.rag_provider or self.settings.rag_default_provider
@@ -343,17 +336,13 @@ class PlannerService:
             if "rag_effort" in body.model_fields_set
             else self.settings.rag_default_effort
         )
-        allowed = supported_efforts_for_model(
-            model, ModelTier.LOW, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model,
+            effort,
+            model_tier=ModelTier.LOW,
+            provider=provider.value,
+            preferred_fallback=(ReasoningEffort.MEDIUM,),
         )
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = (
-                ReasoningEffort.MEDIUM
-                if ReasoningEffort.MEDIUM in allowed
-                else allowed[0]
-            )
         return provider, model, effort, None
 
     def _resolve_decision_engine(
@@ -916,6 +905,25 @@ class PlannerService:
         inference_bindings: list[InferenceBinding] = []
         seen_binding_ids: set[str] = set()
 
+        resolved_web_ids: list[str] = []
+        resolved_web_names: list[str] = []
+        raw_web_pool = list(
+            dict.fromkeys(
+                c
+                for c in (
+                    *(body.web_connection_ids or ()),
+                    body.web_connection_id,
+                    web_conn.connection_id if web_conn else None,
+                )
+                if c
+            )
+        )[:3]
+        for wid in raw_web_pool:
+            w_resolved = self._resolve_role_connection(wid, ConnectionRole.WEB)
+            if w_resolved is not None:
+                resolved_web_ids.append(w_resolved.connection_id)
+                resolved_web_names.append(w_resolved.name)
+
         for sec_type in ordered_types:
             defaults = _SECTION_DEFAULTS[sec_type]
             llm_entry = llm_sections_by_type.get(sec_type, {})
@@ -1002,6 +1010,8 @@ class PlannerService:
                             primary_provider=rag_provider,
                             connection_id=web_conn.connection_id if web_conn else None,
                             connection_name=web_conn.name if web_conn else None,
+                            connection_ids=resolved_web_ids,
+                            connection_names=resolved_web_names,
                             model_name=rag_model,
                             model_tier=rag_tier,
                             reasoning_effort=rag_effort,
@@ -1107,6 +1117,8 @@ class PlannerService:
             creation_connection_name=creation_conn.name if creation_conn else None,
             web_connection_id=web_conn.connection_id if web_conn else None,
             web_connection_name=web_conn.name if web_conn else None,
+            web_connection_ids=resolved_web_ids,
+            web_connection_names=resolved_web_names,
             decision_connection_id=decision_conn.connection_id if decision_conn else None,
             decision_connection_name=decision_conn.name if decision_conn else None,
             guardrail_connection_id=guardrail_conn.connection_id if guardrail_conn else None,

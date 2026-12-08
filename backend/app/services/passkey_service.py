@@ -37,6 +37,7 @@ from app.schemas.api import (
     PasskeyRegisterVerifyRequest,
     PasskeyStatusResponse,
 )
+from app.schemas.common import parse_utc_iso
 from app.services.site_service import FirestoreRepository
 
 logger = logging.getLogger(__name__)
@@ -80,18 +81,6 @@ def _b64url_decode(raw: str, *, field_name: str = "payload") -> bytes:
         return base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
     except (binascii.Error, ValueError, UnicodeEncodeError) as exc:
         raise UnauthorizedAdminError(f"Invalid base64url {field_name}.") from exc
-
-
-def _parse_dt(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
-    if isinstance(value, str) and value.strip():
-        try:
-            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-            return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
-        except ValueError:
-            return None
-    return None
 
 
 def _read_cbor_uint(data: bytes, offset: int, ai: int) -> tuple[int, int]:
@@ -408,7 +397,7 @@ class PasskeyService:
             raise UnauthorizedAdminError("WebAuthn challenge is missing or already used.")
         if doc.get("purpose") != expected_purpose:
             raise UnauthorizedAdminError("WebAuthn challenge purpose mismatch.")
-        expire_at = _parse_dt(doc.get("expire_at"))
+        expire_at = parse_utc_iso(doc.get("expire_at"))
         if expire_at is None or expire_at <= datetime.now(UTC):
             raise UnauthorizedAdminError("WebAuthn challenge expired.")
         return doc
@@ -469,8 +458,8 @@ class PasskeyService:
             email=str(doc["email"]),
             label=str(doc.get("label") or "Passkey"),
             alg=int(doc["alg"]),
-            created_at=_parse_dt(doc.get("created_at")) or datetime.now(UTC),
-            last_used_at=_parse_dt(doc.get("last_used_at")),
+            created_at=parse_utc_iso(doc.get("created_at")) or datetime.now(UTC),
+            last_used_at=parse_utc_iso(doc.get("last_used_at")),
         )
 
     async def get_status(

@@ -22,6 +22,7 @@ from app.schemas.common import (
     SemaphoreLevel,
     StrictBaseModel,
     WebSourceMode,
+    sync_connection_pool,
 )
 
 
@@ -106,6 +107,31 @@ def supported_efforts_for_model(
             ]
 
     return []
+
+
+def clamp_reasoning_effort(
+    model_name: str | None,
+    effort: ReasoningEffort | None,
+    *,
+    model_tier: ModelTier = ModelTier.LOW,
+    provider: str | None = None,
+    preferred_fallback: tuple[ReasoningEffort, ...] = (),
+    default_if_none: bool = False,
+) -> ReasoningEffort | None:
+    """Clamp an optional ReasoningEffort to options supported by model_name/provider."""
+    allowed = supported_efforts_for_model(
+        model_name, model_tier=model_tier, provider=provider
+    )
+    if not allowed:
+        return None
+    if effort is not None and effort in allowed:
+        return effort
+    if effort is None and not default_if_none:
+        return None
+    for candidate in preferred_fallback:
+        if candidate in allowed:
+            return candidate
+    return allowed[0]
 
 
 def validate_model_and_effort(
@@ -368,6 +394,8 @@ class InferenceBinding(StrictBaseModel):
     engine_type: InferenceEngineType
     connection_id: str | None = Field(default=None, max_length=128)
     connection_name: str | None = Field(default=None, max_length=128)
+    connection_ids: list[str] = Field(default_factory=list, max_length=3)
+    connection_names: list[str] = Field(default_factory=list, max_length=3)
     section_id: str | None = Field(default=None, max_length=128)
     primary_provider: DecisionProvider | GenerativeProvider | Literal["firestore_native"]
     model_name: str = Field(..., min_length=1, max_length=128)
@@ -415,6 +443,17 @@ class InferenceBinding(StrictBaseModel):
             object.__setattr__(self, "rag_mode", RagMode.LATEX_DOCUMENT)
         elif self.rag_mode == RagMode.LATEX_DOCUMENT and not self.latex_pdf_mode:
             object.__setattr__(self, "latex_pdf_mode", True)
+        if self.connection_ids or self.connection_id:
+            cid, cname, cids, cnames = sync_connection_pool(
+                self.connection_id,
+                self.connection_name,
+                self.connection_ids,
+                self.connection_names,
+            )
+            object.__setattr__(self, "connection_id", cid)
+            object.__setattr__(self, "connection_name", cname)
+            object.__setattr__(self, "connection_ids", cids)
+            object.__setattr__(self, "connection_names", cnames)
         if (
             self.reasoning_effort is not None
             and self.engine_type
@@ -514,6 +553,7 @@ class GenerativeSynthesisRequest(StrictBaseModel):
     widget_id: str = Field(default="generative-widget", min_length=1, max_length=128)
     plane: InferencePlane = Field(default=InferencePlane.DATA_PLANE)
     connection_id: str | None = Field(default=None, max_length=128)
+    connection_ids: list[str] = Field(default_factory=list, max_length=3)
     provider: GenerativeProvider | None = Field(default=None)
     model_name: str | None = Field(default=None, max_length=128)
     model_tier: ModelTier = Field(
@@ -587,6 +627,7 @@ class EmbeddingRequest(StrictBaseModel):
     site_id: str = Field(default="global", min_length=1, max_length=128)
     plane: InferencePlane = Field(default=InferencePlane.CONTROL_PLANE)
     connection_id: str | None = Field(default=None, max_length=128)
+    connection_ids: list[str] = Field(default_factory=list, max_length=3)
     provider: GenerativeProvider | None = Field(default=None)
     model_name: str | None = Field(default=None, max_length=128)
     texts: list[str] = Field(..., min_length=1, max_length=100)

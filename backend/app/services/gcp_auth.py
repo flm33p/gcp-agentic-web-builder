@@ -320,19 +320,3 @@ class GoogleOidcTokenVerifier:
             raise UnauthorizedAdminError("Invalid Google OIDC token.")
 
         return claims
-
-    async def verify_scheduler_id_token(
-        self,
-        token: str,
-        *,
-        expected_email: str,
-        expected_audiences: set[str],
-        now: datetime | None = None,
-    ) -> dict[str, Any]:
-        """Verify RS256 signature, issuer, expiry, audience, and Cloud Scheduler SA email."""
-        return await self.verify_google_id_token(
-            token,
-            allowed_emails={expected_email.strip().lower()} if expected_email else set(),
-            expected_audiences=expected_audiences,
-            now=now,
-        )

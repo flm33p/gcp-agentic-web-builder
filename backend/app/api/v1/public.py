@@ -79,8 +79,7 @@ async def resolve_public_site(
     site_id: Annotated[str | None, Query(max_length=128)] = None,
 ) -> ResolveSiteResponse:
     """Resolve active or maintenance status for apex root portfolio or dynamic subdomain."""
-    if not vault_service.has_fresh_hydration():
-        await vault_service.ensure_hydrated()
+    await vault_service.ensure_hydrated()
     result = await site_service.resolve_public_site(
         subdomain=subdomain,
         root=root,
@@ -819,7 +818,18 @@ async def execute_visitor_ai_action(
         if binding.primary_provider in {p.value for p in GenerativeProvider}
         else None
     )
-    web_connection_id = binding.connection_id or spec.web_connection_id
+    pool_candidates = [
+        c
+        for c in (
+            *binding.connection_ids,
+            *spec.web_connection_ids,
+            binding.connection_id,
+            spec.web_connection_id,
+        )
+        if c
+    ]
+    web_connection_pool: list[str] = list(dict.fromkeys(pool_candidates))[:3]
+    web_connection_id = web_connection_pool[0] if web_connection_pool else None
     try:
         raw_rag_context = (
             await rag_service.query(
@@ -827,6 +837,7 @@ async def execute_visitor_ai_action(
                 body.input_text,
                 top_k=binding.top_k,
                 connection_id=web_connection_id,
+                connection_ids=web_connection_pool,
                 section_id=binding.section_id,
                 rag_index_id=binding.rag_collection,
                 plane=InferencePlane.DATA_PLANE,
@@ -896,11 +907,12 @@ async def execute_visitor_ai_action(
         site_id=site_id,
         widget_id=body.widget_id,
         plane=InferencePlane.DATA_PLANE,
-        provider=gen_provider,
+        provider=(None if len(web_connection_pool) > 1 else gen_provider),
         connection_id=web_connection_id,
-        model_name=binding.model_name,
+        connection_ids=web_connection_pool,
+        model_name=(None if len(web_connection_pool) > 1 else binding.model_name),
         model_tier=binding.model_tier,
-        reasoning_effort=binding.reasoning_effort,
+        reasoning_effort=(None if len(web_connection_pool) > 1 else binding.reasoning_effort),
         use_vertex_ai=binding.use_vertex_ai,
         system_instruction=hardened_system_instruction,
         prompt=isolated_prompt,

@@ -17,9 +17,8 @@ from google.genai import types as genai_types
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderExecutionError
-from app.core.retry import execute_with_retry
+from app.core.retry import post_json_with_retry
 from app.gateways.generative_gateway import (
-    _format_httpx_error,
     _normalize_ollama_base_url,
     resolve_image_attachments,
 )
@@ -215,9 +214,9 @@ class DecisionGateway:
         return client
 
     def _secret(self, key: SecretProviderKey) -> str | None:
-        if self._vault_service is not None:
-            return self._vault_service.get_secret_value(key)
-        return getattr(self._settings, key.value, None)
+        from app.services.readiness import resolve_secret
+
+        return resolve_secret(self._settings, self._vault_service, key)
 
     def is_configured(self, provider: DecisionProvider) -> bool:
         """Check whether credentials or local execution are available for a provider."""
@@ -962,45 +961,14 @@ class DecisionGateway:
         payload: dict[str, Any],
         provider: DecisionProvider,
     ) -> dict[str, Any]:
-        req_headers = {
-            "User-Agent": "AWB-ControlPlane/1.0",
-            "Accept": "application/json",
-            **headers,
-        }
-        client_timeout = httpx.Timeout(self._settings.request_timeout_seconds, connect=15.0)
-        try:
-            active_client = self._active_http_client()
-            if active_client is not None:
-                resp = await execute_with_retry(
-                    lambda: active_client.post(
-                        url,
-                        headers=req_headers,
-                        json=payload,
-                        timeout=self._settings.request_timeout_seconds,
-                    )
-                )
-            else:
-                try:
-                    async with httpx.AsyncClient(timeout=client_timeout) as client:
-                        resp = await execute_with_retry(
-                            lambda: client.post(url, headers=req_headers, json=payload)
-                        )
-                except httpx.InvalidURL:
-                    async with httpx.AsyncClient(
-                        timeout=client_timeout,
-                        trust_env=False,
-                    ) as client:
-                        resp = await execute_with_retry(
-                            lambda: client.post(url, headers=req_headers, json=payload)
-                        )
-            resp.raise_for_status()
-            return dict(resp.json())
-        except Exception as exc:
-            raise ProviderExecutionError(
-                f"{provider.value} HTTP call failed: "
-                f"{_format_httpx_error(exc, url, self._settings.request_timeout_seconds)}",
-                details={"provider": provider.value},
-            ) from exc
+        return await post_json_with_retry(
+            url,
+            headers,
+            payload,
+            provider_label=provider.value,
+            timeout_seconds=self._settings.request_timeout_seconds,
+            active_client=self._active_http_client(),
+        )
 
     @staticmethod
     def _normalize_external_decision_payload(

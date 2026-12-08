@@ -2,8 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../data/models/openapi_models.dart';
-
 /// Parses a `#RRGGBB` hex string into a Flutter [Color], or returns `null`.
 Color? parseHexColor(String raw) {
   final String cleaned = raw.trim();
@@ -114,18 +112,6 @@ List<String> wcagViolationsForColors({
     );
   }
   return violations;
-}
-
-/// Evaluates WCAG AA contrast violations for a [CustomStyleTheme].
-List<String> wcagViolationsForStyle(CustomStyleTheme style) {
-  return wcagViolationsForColors(
-    backgroundColor: style.backgroundColor,
-    surfaceColor: style.surfaceColor,
-    textColor: style.textColor,
-    mutedTextColor: style.mutedTextColor,
-    activeBgColor: style.activeBgColor,
-    activeTextColor: style.activeTextColor,
-  );
 }
 
 /// Automatically adjusts foreground text, muted text, and active text colors to meet WCAG AA contrast.

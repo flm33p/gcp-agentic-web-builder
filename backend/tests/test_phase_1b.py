@@ -208,10 +208,11 @@ async def test_telegram_notifier_unconfigured_and_mocked_delivery() -> None:
         assert failing_notifier.audit_log[0]["delivered"] is False
 
 
-def test_media_service_v4_signed_urls_emulator_and_mime_validation() -> None:
+@pytest.mark.asyncio
+async def test_media_service_v4_signed_urls_emulator_and_mime_validation() -> None:
     """Verify cryptographic GOOG4-RSA-SHA256 V4 signatures, emulator routing, and MIME rejection."""
     gcs_service = MediaService(Settings(gcs_media_bucket="portfolio-assets"))
-    res = gcs_service.generate_signed_urls(
+    res = await gcs_service.generate_signed_urls_async(
         SignedUrlRequest(
             site_id="repo-landing",
             files=[
@@ -247,7 +248,7 @@ def test_media_service_v4_signed_urls_emulator_and_mime_validation() -> None:
             gcs_emulator_host="localhost:4443",
         )
     )
-    emu_res = emu_service.generate_signed_urls(
+    emu_res = await emu_service.generate_signed_urls_async(
         SignedUrlRequest(
             site_id="repo-landing",
             files=[
@@ -267,7 +268,7 @@ def test_media_service_v4_signed_urls_emulator_and_mime_validation() -> None:
     )
 
     with pytest.raises(DomainError) as exc_info:
-        gcs_service.generate_signed_urls(
+        await gcs_service.generate_signed_urls_async(
             SignedUrlRequest(
                 site_id="repo-landing",
                 files=[

@@ -46,6 +46,7 @@ from app.schemas.common import (
     ReasoningEffort,
     SecretProviderKey,
     SecretStorageTarget,
+    parse_utc_iso,
 )
 from app.schemas.inference import supported_efforts_for_model
 from app.services.readiness import check_connection_ready
@@ -284,18 +285,6 @@ class SecretVaultService:
         cleaned["demo_panel_isolated_network"] = True
         return cleaned
 
-    @staticmethod
-    def _parse_utc_iso(raw_val: Any) -> datetime | None:
-        if isinstance(raw_val, datetime):
-            return raw_val if raw_val.tzinfo is not None else raw_val.replace(tzinfo=UTC)
-        if not isinstance(raw_val, str) or not raw_val.strip():
-            return None
-        try:
-            parsed = datetime.fromisoformat(raw_val)
-            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-        except ValueError:
-            return None
-
     def has_fresh_hydration(self) -> bool:
         """Return True when remote hydration is unnecessary or within the 60s TTL window."""
         if not self.firestore.is_remote_enabled():
@@ -342,7 +331,7 @@ class SecretVaultService:
                 self._revoked_runtime_keys.add(key)
                 continue
 
-            expires_at = self._parse_utc_iso(doc.get("expires_at") or doc.get("expire_at"))
+            expires_at = parse_utc_iso(doc.get("expires_at") or doc.get("expire_at"))
             if expires_at is not None and expires_at <= now:
                 self._entries.pop(key, None)
                 self._revoked_runtime_keys.add(key)
@@ -358,7 +347,7 @@ class SecretVaultService:
                 logger.warning("Failed to decrypt vaulted secret '%s': %s", key.value, exc)
                 continue
 
-            updated_at = self._parse_utc_iso(doc.get("updated_at")) or now
+            updated_at = parse_utc_iso(doc.get("updated_at")) or now
             self._revoked_runtime_keys.discard(key)
             self._entries[key] = _EncryptedSecretEntry(
                 secret_key=key,
@@ -382,7 +371,7 @@ class SecretVaultService:
             if doc.get("deleted"):
                 self._connections.pop(cid, None)
                 continue
-            expires_at = self._parse_utc_iso(doc.get("expires_at") or doc.get("expire_at"))
+            expires_at = parse_utc_iso(doc.get("expires_at") or doc.get("expire_at"))
             if expires_at is not None and expires_at <= now:
                 self._connections.pop(cid, None)
                 continue
@@ -418,7 +407,7 @@ class SecretVaultService:
                     )
                     continue
 
-            updated_at = self._parse_utc_iso(doc.get("updated_at")) or now
+            updated_at = parse_utc_iso(doc.get("updated_at")) or now
             self._connections[cid] = _EncryptedConnectionEntry(
                 connection_id=cid,
                 name=str(doc.get("name") or cid).strip(),
@@ -771,21 +760,6 @@ class SecretVaultService:
             gcp_region=entry.gcp_region,
         )
 
-    def resolve_connection_by_name(
-        self,
-        name: str,
-        *,
-        role: ConnectionRole | None = None,
-    ) -> ResolvedConnectionCredentials | None:
-        """Resolve decrypted connection credentials by unique connection name."""
-        lowered = name.strip().lower()
-        for cid, entry in self._connections.items():
-            if role is not None and entry.role != role:
-                continue
-            if entry.name.strip().lower() == lowered:
-                return self.resolve_connection(cid)
-        return None
-
     def list_connections(
         self, *, role: ConnectionRole | None = None
     ) -> list[InferenceConnectionItem]:
@@ -898,29 +872,6 @@ class SecretVaultService:
             entry.nonce_b64,
             secret_key.value,
         )
-
-    async def get_secret_value_async(self, secret_key: SecretProviderKey) -> str | None:
-        """Ensure Firestore hydration (60s TTL) and resolve an internal decrypted secret."""
-        await self.ensure_hydrated()
-        return self.get_secret_value(secret_key)
-
-    def resolve_decrypted_secret(self, secret_key: SecretProviderKey) -> str | None:
-        """Backwards-compatible alias for `get_secret_value`."""
-        return self.get_secret_value(secret_key)
-
-    def get_encrypted_entry_metadata(
-        self, secret_key: SecretProviderKey
-    ) -> dict[str, str] | None:
-        """Diagnostic accessor for tests verifying AES-256-GCM ciphertext at rest."""
-        entry = self._entries.get(secret_key)
-        if entry is None:
-            return None
-        return {
-            "ciphertext_b64": entry.ciphertext_b64,
-            "nonce_b64": entry.nonce_b64,
-            "fingerprint_sha256": entry.fingerprint_sha256,
-            "storage_target": entry.storage_target.value,
-        }
 
     def _has_legacy_generative_env(self) -> bool:
         return bool(

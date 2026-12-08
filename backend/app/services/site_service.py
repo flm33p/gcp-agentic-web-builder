@@ -105,6 +105,7 @@ from app.schemas.inference import (
     GenerativeSynthesisRequest,
     InferenceBinding,
     MultimodalAttachment,
+    clamp_reasoning_effort,
     supported_efforts_for_model,
 )
 from app.schemas.site_spec import (
@@ -2051,27 +2052,6 @@ class SiteService:
             message=f"Site '{site_id}' deleted.",
         )
 
-    @staticmethod
-    def _build_maintenance_static_files(spec: SiteSpec) -> dict[str, tuple[bytes, str]]:
-        """Render lightweight static maintenance page when publishing maintenance state to Pages."""
-        title = html.escape(
-            spec.i18n_dictionary.get(spec.default_locale.value, {}).get("site_title")
-            or spec.subdomain
-        )
-        page = (
-            "<!doctype html>\n"
-            '<html lang="es">\n<head><meta charset="utf-8" />'
-            f"<title>{title} · En mantenimiento</title>"
-            "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
-            "background:#090d16;color:#f8fafc;font-family:system-ui,sans-serif;text-align:center;"
-            "padding:2rem}main{max-width:520px;padding:2rem;border:1px solid rgba(148,163,184,.25);"
-            "border-radius:16px;background:#111827}</style></head>\n"
-            f"<body><main><h1>{title}</h1>"
-            "<p>Sitio temporalmente en mantenimiento. Volveremos enseguida.</p>"
-            "</main></body></html>\n"
-        )
-        return {"index.html": (page.encode("utf-8"), "text/html; charset=utf-8")}
-
     async def _index_site_rag_chunks(
         self,
         site_id: str,
@@ -2263,17 +2243,13 @@ class SiteService:
                 return None
             effort = self.settings.creation_default_effort
 
-        allowed = supported_efforts_for_model(
-            model_name, ModelTier.LOW, provider=provider.value
+        effort = clamp_reasoning_effort(
+            model_name,
+            effort,
+            model_tier=ModelTier.LOW,
+            provider=provider.value,
+            preferred_fallback=(ReasoningEffort.MEDIUM,),
         )
-        if not allowed:
-            effort = None
-        elif effort is not None and effort not in allowed:
-            effort = (
-                ReasoningEffort.MEDIUM
-                if ReasoningEffort.MEDIUM in allowed
-                else allowed[0]
-            )
         try:
             synth_req = GenerativeSynthesisRequest(
                 site_id=site_id,
@@ -2919,6 +2895,8 @@ class SiteService:
                 creation_connection_name=bp.creation_connection_name,
                 web_connection_id=bp.web_connection_id,
                 web_connection_name=bp.web_connection_name,
+                web_connection_ids=list(bp.web_connection_ids),
+                web_connection_names=list(bp.web_connection_names),
                 decision_connection_id=bp.decision_connection_id,
                 decision_connection_name=bp.decision_connection_name,
                 guardrail_connection_id=bp.guardrail_connection_id,
@@ -3947,13 +3925,12 @@ class SiteService:
                     error_code="missing_prerequisites",
                     details={"missing": ["MODEL_NAME"]},
                 )
-            allowed_efforts = supported_efforts_for_model(
-                resolved_model, ModelTier.LOW, provider=provider.value
+            effort = clamp_reasoning_effort(
+                resolved_model,
+                effort,
+                model_tier=ModelTier.LOW,
+                provider=provider.value,
             )
-            if not allowed_efforts:
-                effort = None
-            elif effort is not None and effort not in allowed_efforts:
-                effort = allowed_efforts[0]
             synth_req = GenerativeSynthesisRequest(
                 site_id=site_id,
                 widget_id="catalog-batch-generate",
@@ -4257,6 +4234,7 @@ class SiteService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        connection_ids: list[str] | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
         plane: InferencePlane = InferencePlane.CONTROL_PLANE,
@@ -4271,11 +4249,21 @@ class SiteService:
         bounded_k = max(1, min(top_k, 20))
         spec = self.registry.specs.get(site_id)
         bp = self.registry.blueprints.get(site_id)
-        effective_conn_id = (
-            connection_id
-            or (spec.web_connection_id if spec else None)
-            or (bp.web_connection_id if bp else None)
-        )
+        effective_pool = list(
+            dict.fromkeys(
+                c
+                for c in (
+                    connection_id,
+                    *(connection_ids or ()),
+                    *(spec.web_connection_ids if spec else ()),
+                    *(bp.web_connection_ids if bp else ()),
+                    (spec.web_connection_id if spec else None),
+                    (bp.web_connection_id if bp else None),
+                )
+                if c
+            )
+        )[:3]
+        effective_conn_id = effective_pool[0] if effective_pool else None
 
         # Strict managed GCP Firestore path: server-side :runQuery findNearest without full scan
         if self.firestore.is_production_gcp():
@@ -4285,6 +4273,7 @@ class SiteService:
                     plane=plane,
                     client_ip=client_ip,
                     connection_id=effective_conn_id,
+                    connection_ids=effective_pool,
                     texts=[query],
                 )
             )
@@ -4687,78 +4676,6 @@ class SiteService:
             "staged_spec_sigs": staged_spec_sigs,
             "skipped_count": skipped_count,
         }
-
-    @staticmethod
-    def _build_surgical_patched_blocks(
-        raw_blocks: Any,
-        *,
-        section_id: str,
-        supported_locales: list[LocaleCode],
-        default_locale: LocaleCode,
-        used_other_block_ids: set[str],
-    ) -> list[PageBlockSpec]:
-        """Validate, sanitize with nh3, and normalize surgically patched free_html blocks."""
-        if not isinstance(raw_blocks, list) or not raw_blocks:
-            return []
-        locales = [loc.value for loc in supported_locales] or ["es"]
-        default_loc = default_locale.value
-        seen_ids = set(used_other_block_ids)
-        patched: list[PageBlockSpec] = []
-
-        for idx, entry in enumerate(raw_blocks[:8]):
-            if not isinstance(entry, dict):
-                continue
-            raw_id = str(entry.get("block_id") or f"sync-{section_id}-{idx + 1}")
-            clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_id).strip("-") or f"sync-{section_id}-{idx + 1}"
-            if clean_id in seen_ids:
-                clean_id = f"{clean_id}-{idx + 1}"
-            raw_i18n = entry.get("html_i18n") if isinstance(entry.get("html_i18n"), dict) else {}
-            raw_fallback = str(entry.get("html") or raw_i18n.get(default_loc) or "")
-            clean_i18n: dict[str, str] = {}
-            first_clean = ""
-            for loc in locales:
-                candidate = sanitize_free_html(str(raw_i18n.get(loc) or raw_fallback))
-                if candidate.strip():
-                    clean_i18n[loc] = candidate
-                    if not first_clean:
-                        first_clean = candidate
-            if not first_clean:
-                continue
-            for loc in locales:
-                clean_i18n.setdefault(loc, first_clean)
-            safe_css = sanitize_scoped_css(str(entry.get("scoped_css") or ""), clean_id)
-            seen_ids.add(clean_id)
-            patched.append(
-                PageBlockSpec(
-                    block_id=clean_id,
-                    kind=PageBlockKind.FREE_HTML,
-                    order=idx,
-                    source_section_id=section_id,
-                    html_i18n=clean_i18n,
-                    scoped_css=safe_css,
-                )
-            )
-        return patched
-
-    @staticmethod
-    def _splice_patched_blocks(
-        existing_blocks: list[PageBlockSpec],
-        section_id: str,
-        patched_blocks: list[PageBlockSpec],
-    ) -> list[PageBlockSpec]:
-        """Replace only blocks tagged with section_id while preserving all sibling blocks intact."""
-        inserted = False
-        rebuilt: list[PageBlockSpec] = []
-        for blk in existing_blocks:
-            if blk.kind == PageBlockKind.FREE_HTML and blk.source_section_id == section_id:
-                if not inserted:
-                    rebuilt.extend(patched_blocks)
-                    inserted = True
-                continue
-            rebuilt.append(blk)
-        if not inserted:
-            rebuilt.extend(patched_blocks)
-        return [blk.model_copy(update={"order": idx}) for idx, blk in enumerate(rebuilt)]
 
     @staticmethod
     def _merge_iterated_sync_blocks(
@@ -5708,6 +5625,16 @@ class SiteService:
                         update={
                             "connection_id": bp.web_connection_id or binding.connection_id,
                             "connection_name": bp.web_connection_name or binding.connection_name,
+                            "connection_ids": (
+                                list(bp.web_connection_ids)
+                                if bp.web_connection_ids
+                                else list(binding.connection_ids)
+                            ),
+                            "connection_names": (
+                                list(bp.web_connection_names)
+                                if bp.web_connection_names
+                                else list(binding.connection_names)
+                            ),
                             "task_guardrail_instructions": rg.task_guardrail_instructions,
                             "guardrail_system1_enabled": rg.guardrail_system1_enabled,
                             "guardrail_connection_id": rg.guardrail_connection_id
@@ -5815,6 +5742,8 @@ class SiteService:
                     "creation_connection_name": bp.creation_connection_name,
                     "web_connection_id": bp.web_connection_id,
                     "web_connection_name": bp.web_connection_name,
+                    "web_connection_ids": list(bp.web_connection_ids),
+                    "web_connection_names": list(bp.web_connection_names),
                     "decision_connection_id": bp.decision_connection_id,
                     "decision_connection_name": bp.decision_connection_name,
                     "guardrail_connection_id": bp.guardrail_connection_id,
@@ -5953,6 +5882,7 @@ class RAGService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        connection_ids: list[str] | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
         plane: InferencePlane = InferencePlane.CONTROL_PLANE,
@@ -5964,6 +5894,7 @@ class RAGService:
             query,
             top_k=top_k,
             connection_id=connection_id,
+            connection_ids=connection_ids,
             section_id=section_id,
             rag_index_id=rag_index_id,
             plane=plane,

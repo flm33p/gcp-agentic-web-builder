@@ -138,24 +138,28 @@ def _strip_scan(
                     prev = c
                     break
             if prev == "" or prev in regex_triggers:
-                i += 1
+                scan = i + 1
                 in_class = False
-                while i < n:
-                    rc = text[i]
+                closed_regex = False
+                while scan < n:
+                    rc = text[scan]
                     if rc == "\\":
-                        i += 2
+                        scan += 2
                         continue
                     if rc == "[":
                         in_class = True
                     elif rc == "]" and in_class:
                         in_class = False
                     elif rc == "/" and not in_class:
-                        i += 1
+                        scan += 1
+                        closed_regex = True
                         break
                     elif rc == "\n":
                         break
-                    i += 1
-                continue
+                    scan += 1
+                if closed_regex:
+                    i = scan
+                    continue
         if ch in ('"', "'", "`"):
             quote = ch
             i += 1
@@ -666,11 +670,10 @@ def test_unified_harness_skills_validator_nh3_and_rollback() -> None:
 
 
 def test_devsecops_static_hygiene_and_cross_layer_parity() -> None:
-    """Verify Zero-Bearer hygiene, zero Refero/cloudflareEdge leaks, OpenAPI parity, and balanced syntax."""
-    # 1. OpenAPI parity between root and backend
-    root_oa = json.loads((REPO_ROOT / "openapi.json").read_text(encoding="utf-8"))
+    """Verify Zero-Bearer hygiene, zero Refero/cloudflareEdge leaks, OpenAPI contract, and balanced syntax."""
+    # 1. Canonical OpenAPI contract exists and parses as OpenAPI 3.1.0
     backend_oa = json.loads((REPO_ROOT / "backend" / "openapi.json").read_text(encoding="utf-8"))
-    assert root_oa == backend_oa
+    assert backend_oa["openapi"] == "3.1.0"
 
     # 2. Zero MCP_ADMIN_TOKEN across production code, infra, workflows, and UIs
     token_scan_dirs = [

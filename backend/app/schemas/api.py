@@ -265,6 +265,7 @@ class PlanSiteRequest(StrictBaseModel):
     rag_model: str | None = Field(default=None, max_length=128)
     rag_effort: ReasoningEffort | None = Field(default=None)
     web_connection_id: str | None = Field(default=None, max_length=128)
+    web_connection_ids: list[str] = Field(default_factory=list, max_length=3)
     preferred_decision_provider: DecisionProvider | None = Field(default=None)
     decision_model: str | None = Field(default=None, max_length=128)
     decision_connection_id: str | None = Field(default=None, max_length=128)

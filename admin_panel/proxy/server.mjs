@@ -9,7 +9,7 @@
  * - Blocks `/api/*` completely when `PANEL_MODE=demo_isolated`.
  */
 
-import { createPublicKey, timingSafeEqual, verify as cryptoVerify } from "node:crypto";
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -20,8 +20,10 @@ import {
   PasskeyRateLimiter,
   PasskeyStatusCache,
   RevokedJtiStore,
+  base64UrlDecode,
   buildClearSessionCookies,
   buildSessionSetCookie,
+  constantTimeEmailMatch,
   extractSessionCookie,
   verifyPasskeySessionToken,
 } from "./passkey.mjs";
@@ -82,23 +84,6 @@ const MIME_TYPES = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-function base64UrlDecode(segment) {
-  const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
-  const padLen = (4 - (normalized.length % 4)) % 4;
-  return Buffer.from(normalized + "=".repeat(padLen), "base64");
-}
-
-function constantTimeEmailMatch(email, allowedList) {
-  const target = Buffer.from(email.trim().toLowerCase(), "utf8");
-  for (const candidate of allowedList) {
-    const buf = Buffer.from(candidate.trim().toLowerCase(), "utf8");
-    if (buf.length === target.length && timingSafeEqual(buf, target)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export class JwksCache {
   constructor(certsUrl = DEFAULT_CERTS_URL, fetchImpl = fetch) {
     this.certsUrl = certsUrl;
@@ -137,22 +122,13 @@ export class JwksCache {
   }
 }
 
-export async function verifyGoogleIdToken(
-  token,
-  {
-    jwksCache,
-    allowedEmails = [],
-    expectedClientId = "",
-    requireClientId = false,
-    nowMs = Date.now(),
-  } = {},
-) {
+async function verifyRs256Jwt(token, { label, cache, nowMs = Date.now() }) {
   if (!token || typeof token !== "string") {
-    throw new Error("Missing Google ID token");
+    throw new Error(`Missing ${label}`);
   }
   const parts = token.trim().split(".");
   if (parts.length !== 3) {
-    throw new Error("Malformed Google ID token");
+    throw new Error(`Malformed ${label}`);
   }
   const [headerB64, payloadB64, sigB64] = parts;
 
@@ -164,38 +140,57 @@ export async function verifyGoogleIdToken(
     claims = JSON.parse(base64UrlDecode(payloadB64).toString("utf8"));
     signature = base64UrlDecode(sigB64);
   } catch {
-    throw new Error("Unparseable Google ID token");
+    throw new Error(`Unparseable ${label}`);
   }
 
   if (header?.alg !== "RS256" || typeof header?.kid !== "string" || !header.kid) {
-    throw new Error("Unsupported Google ID token algorithm");
+    throw new Error(`Unsupported ${label} algorithm`);
   }
 
-  const cache = jwksCache ?? new JwksCache();
   let publicKey = await cache.getKey(header.kid, nowMs);
   if (!publicKey) {
     await cache.refresh(nowMs);
     publicKey = await cache.getKey(header.kid, nowMs);
   }
   if (!publicKey) {
-    throw new Error("Unknown Google ID token key ID");
+    throw new Error(`Unknown ${label} key ID`);
   }
 
   const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "ascii");
   const validSig = cryptoVerify("RSA-SHA256", signingInput, publicKey, signature);
   if (!validSig) {
-    throw new Error("Invalid Google ID token signature");
+    throw new Error(`Invalid ${label} signature`);
   }
 
   const nowSec = nowMs / 1000;
-  if (!ALLOWED_ISSUERS.has(String(claims?.iss ?? "").trim())) {
-    throw new Error("Invalid Google ID token issuer");
-  }
   if (typeof claims?.exp !== "number" || claims.exp <= nowSec - 30) {
-    throw new Error("Expired Google ID token");
+    throw new Error(`Expired ${label}`);
   }
   if (typeof claims?.iat === "number" && claims.iat > nowSec + 30) {
-    throw new Error("Google ID token issued in the future");
+    throw new Error(`${label} issued in the future`);
+  }
+
+  return claims;
+}
+
+export async function verifyGoogleIdToken(
+  token,
+  {
+    jwksCache,
+    allowedEmails = [],
+    expectedClientId = "",
+    requireClientId = false,
+    nowMs = Date.now(),
+  } = {},
+) {
+  const claims = await verifyRs256Jwt(token, {
+    label: "Google ID token",
+    cache: jwksCache ?? new JwksCache(),
+    nowMs,
+  });
+
+  if (!ALLOWED_ISSUERS.has(String(claims?.iss ?? "").trim())) {
+    throw new Error("Invalid Google ID token issuer");
   }
 
   const emailVerified =
@@ -260,58 +255,17 @@ export async function verifyCloudflareAccessJwt(
   if (!cleanAud || !cleanTeam) {
     throw new Error("Cloudflare Access audience/team domain is not configured");
   }
-  if (!token || typeof token !== "string") {
-    throw new Error("Missing Cloudflare Access JWT");
-  }
-  const parts = token.trim().split(".");
-  if (parts.length !== 3) {
-    throw new Error("Malformed Cloudflare Access JWT");
-  }
-  const [headerB64, payloadB64, sigB64] = parts;
-
-  let header;
-  let claims;
-  let signature;
-  try {
-    header = JSON.parse(base64UrlDecode(headerB64).toString("utf8"));
-    claims = JSON.parse(base64UrlDecode(payloadB64).toString("utf8"));
-    signature = base64UrlDecode(sigB64);
-  } catch {
-    throw new Error("Unparseable Cloudflare Access JWT");
-  }
-
-  if (header?.alg !== "RS256" || typeof header?.kid !== "string" || !header.kid) {
-    throw new Error("Unsupported Cloudflare Access JWT algorithm");
-  }
-
   const certsUrl = `https://${cleanTeam}/cdn-cgi/access/certs`;
-  const cache = jwksCache ?? new JwksCache(certsUrl);
-  let publicKey = await cache.getKey(header.kid, nowMs);
-  if (!publicKey) {
-    await cache.refresh(nowMs);
-    publicKey = await cache.getKey(header.kid, nowMs);
-  }
-  if (!publicKey) {
-    throw new Error("Unknown Cloudflare Access JWT key ID");
-  }
+  const claims = await verifyRs256Jwt(token, {
+    label: "Cloudflare Access JWT",
+    cache: jwksCache ?? new JwksCache(certsUrl),
+    nowMs,
+  });
 
-  const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "ascii");
-  const validSig = cryptoVerify("RSA-SHA256", signingInput, publicKey, signature);
-  if (!validSig) {
-    throw new Error("Invalid Cloudflare Access JWT signature");
-  }
-
-  const nowSec = nowMs / 1000;
   const expectedIssuer = `https://${cleanTeam}`;
   const iss = String(claims?.iss ?? "").trim().replace(/\/+$/, "");
   if (iss !== expectedIssuer) {
     throw new Error("Invalid Cloudflare Access JWT issuer");
-  }
-  if (typeof claims?.exp !== "number" || claims.exp <= nowSec - 30) {
-    throw new Error("Expired Cloudflare Access JWT");
-  }
-  if (typeof claims?.iat === "number" && claims.iat > nowSec + 30) {
-    throw new Error("Cloudflare Access JWT issued in the future");
   }
 
   const rawAud = claims?.aud;
@@ -807,7 +761,7 @@ export function createAdminServerHandler(options = {}) {
             ? rawAuth.slice(7).trim()
             : "";
 
-      if ((pathname.startsWith("/api/") || pathname === "/health") && requireUserGoogleAuth) {
+      if (requireUserGoogleAuth) {
         if (allowedEmails.length === 0) {
           sendJson(res, 403, {
             error: "admin_allowlist_empty",
@@ -1018,12 +972,23 @@ export function createAdminServerHandler(options = {}) {
     }
 
     // Serve Flutter Web SPA static files safely
-    let relPath = decodeURIComponent(pathname);
+    let relPath;
+    try {
+      relPath = decodeURIComponent(pathname);
+    } catch {
+      res.writeHead(400, SECURITY_HEADERS);
+      res.end("Bad Request");
+      return;
+    }
     if (relPath === "/") {
       relPath = "/index.html";
     }
-    let filePath = path.resolve(staticDir, `.${relPath}`);
-    if (!filePath.startsWith(staticDir)) {
+    const resolvedStaticRoot = path.resolve(staticDir);
+    let filePath = path.resolve(resolvedStaticRoot, `.${relPath}`);
+    if (
+      filePath !== resolvedStaticRoot &&
+      !filePath.startsWith(resolvedStaticRoot + path.sep)
+    ) {
       res.writeHead(403, SECURITY_HEADERS);
       res.end("Forbidden");
       return;
@@ -1036,7 +1001,7 @@ export function createAdminServerHandler(options = {}) {
         res.end("Not Found");
         return;
       }
-      filePath = path.join(staticDir, "index.html");
+      filePath = path.join(resolvedStaticRoot, "index.html");
       if (!existsSync(filePath)) {
         res.writeHead(404, SECURITY_HEADERS);
         res.end("Not Found");
@@ -1051,7 +1016,16 @@ export function createAdminServerHandler(options = {}) {
       "Cache-Control": resolveCacheControl(pathname),
       ...SECURITY_HEADERS,
     });
-    createReadStream(filePath).pipe(res);
+    const fileStream = createReadStream(filePath);
+    fileStream.on("error", () => {
+      if (!res.headersSent) {
+        res.writeHead(500, SECURITY_HEADERS);
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    fileStream.pipe(res);
   };
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import test from "node:test";
 
 import {
@@ -59,16 +60,11 @@ function signSessionJwt(privateKey, kid, overrides = {}) {
 }
 
 function makeReq({ method = "GET", url = "/", headers = {}, body = "", encrypted = false } = {}) {
-  const req = new EventEmitter();
+  const req = Readable.from(body ? [Buffer.from(body)] : []);
   req.method = method;
   req.url = url;
   req.headers = headers;
   req.socket = { remoteAddress: "127.0.0.1", encrypted };
-  req.destroy = () => {};
-  queueMicrotask(() => {
-    if (body) req.emit("data", Buffer.from(body));
-    req.emit("end");
-  });
   return req;
 }
 

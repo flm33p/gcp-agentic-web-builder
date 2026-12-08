@@ -13,7 +13,6 @@ class PlanDesignerView extends StatelessWidget {
     required this.viewModel,
     this.onNavigateToWizard,
     this.onOpenInEditor,
-    this.onSitePublished,
   });
 
   final PlanDesignerViewModel viewModel;
@@ -24,7 +23,6 @@ class PlanDesignerView extends StatelessWidget {
     int? resumeStep,
     bool hasPublishedSite,
   })? onOpenInEditor;
-  final VoidCallback? onSitePublished;
 
   Color _runStatusColor(HarnessRunStatus? status) {
     return switch (status) {
@@ -40,8 +38,8 @@ class PlanDesignerView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: viewModel,
+    return ListenableBuilder(
+      listenable: viewModel,
       builder: (BuildContext context, _) {
         final List<PlanSummary> plans = viewModel.plans;
         return Column(

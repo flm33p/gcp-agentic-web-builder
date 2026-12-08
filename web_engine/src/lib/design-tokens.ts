@@ -328,6 +328,28 @@ export function customStyleToDesignTokens(style: CustomStyleTheme): DesignTokens
   };
 }
 
+function presetToCustomStyle(preset: DesignThemePreset): CustomStyleTheme {
+  return {
+    style_id: preset.style_id,
+    name: preset.label,
+    description: preset.descriptionEn,
+    is_builtin: true,
+    base_preset: preset.theme,
+    primary_color: preset.primary_color,
+    accent_color: preset.accent_color,
+    background_color: preset.background_color,
+    surface_color: preset.surface_color,
+    text_color: preset.text_color,
+    muted_text_color: preset.muted_color,
+    active_bg_color: preset.active_bg_color,
+    active_text_color: preset.active_text_color,
+    font_heading: preset.font_heading,
+    font_body: preset.font_body,
+    border_radius_px: preset.border_radius_px,
+    color_scheme: preset.color_scheme,
+  };
+}
+
 export function getSelectableStyles(spec: SiteSpec): CustomStyleTheme[] {
   const byId = new Map<string, CustomStyleTheme>();
   const allowedIds = (spec.selectable_style_ids ?? [])
@@ -353,25 +375,7 @@ export function getSelectableStyles(spec: SiteSpec): CustomStyleTheme[] {
     for (const theme of ALL_STYLE_THEMES) {
       const preset = DESIGN_THEME_PRESETS[theme];
       if (allowedSet.has(preset.style_id) && !byId.has(preset.style_id)) {
-        byId.set(preset.style_id, {
-          style_id: preset.style_id,
-          name: preset.label,
-          description: preset.descriptionEn,
-          is_builtin: true,
-          base_preset: preset.theme,
-          primary_color: preset.primary_color,
-          accent_color: preset.accent_color,
-          background_color: preset.background_color,
-          surface_color: preset.surface_color,
-          text_color: preset.text_color,
-          muted_text_color: preset.muted_color,
-          active_bg_color: preset.active_bg_color,
-          active_text_color: preset.active_text_color,
-          font_heading: preset.font_heading,
-          font_body: preset.font_body,
-          border_radius_px: preset.border_radius_px,
-          color_scheme: preset.color_scheme,
-        });
+        byId.set(preset.style_id, presetToCustomStyle(preset));
       }
     }
     if (byId.size > 0) {
@@ -381,25 +385,7 @@ export function getSelectableStyles(spec: SiteSpec): CustomStyleTheme[] {
 
   for (const theme of ALL_STYLE_THEMES) {
     const preset = DESIGN_THEME_PRESETS[theme];
-    byId.set(preset.style_id, {
-      style_id: preset.style_id,
-      name: preset.label,
-      description: preset.descriptionEn,
-      is_builtin: true,
-      base_preset: preset.theme,
-      primary_color: preset.primary_color,
-      accent_color: preset.accent_color,
-      background_color: preset.background_color,
-      surface_color: preset.surface_color,
-      text_color: preset.text_color,
-      muted_text_color: preset.muted_color,
-      active_bg_color: preset.active_bg_color,
-      active_text_color: preset.active_text_color,
-      font_heading: preset.font_heading,
-      font_body: preset.font_body,
-      border_radius_px: preset.border_radius_px,
-      color_scheme: preset.color_scheme,
-    });
+    byId.set(preset.style_id, presetToCustomStyle(preset));
   }
   for (const custom of specAvailable) {
     byId.set(custom.style_id, custom);
@@ -524,14 +510,3 @@ export const SELF_HOSTED_FONTS: readonly string[] = [
   "Georgia",
   "Helvetica Neue",
 ];
-
-/**
- * External Google Fonts loading is disabled in favor of self-hosted @font-face bundles
- * (0 external requests to Google servers, GDPR-friendly by default).
- */
-export function buildGoogleFontsHref(
-  _fontHeading?: string | null,
-  _fontBody?: string | null,
-): string | null {
-  return null;
-}

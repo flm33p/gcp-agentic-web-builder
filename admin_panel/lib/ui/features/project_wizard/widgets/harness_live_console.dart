@@ -24,7 +24,6 @@ class HarnessLiveConsole extends StatefulWidget {
     this.liveStreamOutputTokens = 0,
     this.liveStreamThinkingTokens = 0,
     this.liveStreamTokPerSec = 0.0,
-    this.heartbeatHealthy = false,
     this.onCancel,
     this.onResumeFromStep,
     this.onClear,
@@ -46,7 +45,6 @@ class HarnessLiveConsole extends StatefulWidget {
   final int liveStreamOutputTokens;
   final int liveStreamThinkingTokens;
   final double liveStreamTokPerSec;
-  final bool heartbeatHealthy;
   final VoidCallback? onCancel;
   final ValueChanged<int>? onResumeFromStep;
   final VoidCallback? onClear;

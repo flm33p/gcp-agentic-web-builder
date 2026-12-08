@@ -67,30 +67,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
             trust_env=False,
         )
+        http_aware_services = (
+            application.state.firestore_repository,
+            application.state.media_service,
+            application.state.telegram_notifier,
+            application.state.dual_gateway,
+            application.state.ingestion_service,
+            application.state.endpoint_catalog_service,
+            application.state.web_context_service,
+            application.state.translation_service,
+            application.state.oidc_verifier,
+        )
         application.state.shared_http_client = shared_client
-        application.state.firestore_repository.set_shared_http_client(shared_client)
-        application.state.media_service.set_shared_http_client(shared_client)
-        application.state.telegram_notifier.set_shared_http_client(shared_client)
-        application.state.dual_gateway.set_shared_http_client(shared_client)
-        application.state.ingestion_service.set_shared_http_client(shared_client)
-        application.state.endpoint_catalog_service.set_shared_http_client(shared_client)
-        application.state.web_context_service.set_shared_http_client(shared_client)
-        application.state.translation_service.set_shared_http_client(shared_client)
-        if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
-            application.state.oidc_verifier.set_shared_http_client(shared_client)
+        for service in http_aware_services:
+            if hasattr(service, "set_shared_http_client"):
+                service.set_shared_http_client(shared_client)
         try:
             yield
         finally:
-            application.state.firestore_repository.set_shared_http_client(None)
-            application.state.media_service.set_shared_http_client(None)
-            application.state.telegram_notifier.set_shared_http_client(None)
-            application.state.dual_gateway.set_shared_http_client(None)
-            application.state.ingestion_service.set_shared_http_client(None)
-            application.state.endpoint_catalog_service.set_shared_http_client(None)
-            application.state.web_context_service.set_shared_http_client(None)
-            application.state.translation_service.set_shared_http_client(None)
-            if hasattr(application.state.oidc_verifier, "set_shared_http_client"):
-                application.state.oidc_verifier.set_shared_http_client(None)
+            for service in http_aware_services:
+                if hasattr(service, "set_shared_http_client"):
+                    service.set_shared_http_client(None)
             application.state.shared_http_client = None
             await shared_client.aclose()
 

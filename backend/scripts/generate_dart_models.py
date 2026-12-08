@@ -1,8 +1,8 @@
 """Generate deterministic Dart 3 models from backend/openapi.json (OpenAPI 3.1.0).
 
 Produces `admin_panel/lib/data/models/openapi_models.dart` with 1:1 parity against
-all FastAPI / Pydantic v2 schemas and enums. Designed to emit byte-for-byte
-identical output to `admin_panel/tool/generate_openapi_models.dart`.
+all FastAPI / Pydantic v2 schemas and enums. This script is the single canonical
+Dart model generator enforced by `backend/tests/test_openapi_contract.py`.
 """
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ from app.core.config import Settings
 from app.schemas.common import DecisionProvider, GenerativeProvider, SecretProviderKey
 
 
-def _resolve_secret(
+def resolve_secret(
     settings: Settings,
     vault_service: Any | None,
     key: SecretProviderKey,
@@ -109,7 +109,7 @@ def check_generative_provider_ready(
     """Return (ready, missing_keys) for a legacy/fallback Creation or Web generative provider."""
     missing: list[str] = []
     if provider == GenerativeProvider.GEMINI_AI_STUDIO:
-        if not (_resolve_secret(settings, vault_service, SecretProviderKey.GEMINI_API_KEY) or "").strip():
+        if not (resolve_secret(settings, vault_service, SecretProviderKey.GEMINI_API_KEY) or "").strip():
             missing.append("GEMINI_API_KEY")
     elif provider == GenerativeProvider.VERTEX_AI:
         project_id = (settings.gcp_project_id or "").strip()
@@ -119,7 +119,7 @@ def check_generative_provider_ready(
         if not is_valid_ollama_url(settings.ollama_base_url):
             missing.append("OLLAMA_BASE_URL")
     elif provider == GenerativeProvider.BYOK_OPENAI_COMPATIBLE:
-        if not (_resolve_secret(settings, vault_service, SecretProviderKey.BYOK_API_KEY) or "").strip():
+        if not (resolve_secret(settings, vault_service, SecretProviderKey.BYOK_API_KEY) or "").strip():
             missing.append("BYOK_API_KEY")
         if not is_valid_http_url(settings.byok_openai_base_url):
             missing.append("BYOK_OPENAI_BASE_URL")
@@ -135,15 +135,15 @@ def check_decision_provider_ready(
     """Return (ready, missing_keys) for a Decision Evaluator (System 1) provider."""
     missing: list[str] = []
     if provider == DecisionProvider.GEMINI_DECISIONS:
-        if not (_resolve_secret(settings, vault_service, SecretProviderKey.GEMINI_API_KEY) or "").strip():
+        if not (resolve_secret(settings, vault_service, SecretProviderKey.GEMINI_API_KEY) or "").strip():
             missing.append("GEMINI_API_KEY")
     elif provider == DecisionProvider.CLOUDFLARE_CLEF:
-        if not (_resolve_secret(settings, vault_service, SecretProviderKey.CLOUDFLARE_ACCOUNT_ID) or "").strip():
+        if not (resolve_secret(settings, vault_service, SecretProviderKey.CLOUDFLARE_ACCOUNT_ID) or "").strip():
             missing.append("CLOUDFLARE_ACCOUNT_ID")
-        if not (_resolve_secret(settings, vault_service, SecretProviderKey.CLOUDFLARE_API_TOKEN) or "").strip():
+        if not (resolve_secret(settings, vault_service, SecretProviderKey.CLOUDFLARE_API_TOKEN) or "").strip():
             missing.append("CLOUDFLARE_API_TOKEN")
     elif provider == DecisionProvider.JEV_API:
-        if not (_resolve_secret(settings, vault_service, SecretProviderKey.JEV_API_KEY) or "").strip():
+        if not (resolve_secret(settings, vault_service, SecretProviderKey.JEV_API_KEY) or "").strip():
             missing.append("JEV_API_KEY")
         if not is_valid_http_url(settings.jev_api_url):
             missing.append("JEV_API_URL")
