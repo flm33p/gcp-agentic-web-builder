@@ -614,6 +614,49 @@
   }
 }
 
+@keyframes awbFxGlitchJitter {
+  0%,
+  88%,
+  100% {
+    transform: translate3d(0, 0, 0);
+    text-shadow:
+      -1px 0 color-mix(in srgb, var(--awb-primary) 55%, transparent),
+      1px 0 color-mix(in srgb, var(--awb-accent) 55%, transparent);
+  }
+  91% {
+    transform: translate3d(-1px, 0.5px, 0);
+    text-shadow:
+      -2px -0.5px color-mix(in srgb, var(--awb-primary) 85%, transparent),
+      2px 0.5px color-mix(in srgb, var(--awb-accent) 85%, transparent);
+  }
+  94% {
+    transform: translate3d(1px, -0.5px, 0);
+    text-shadow:
+      2px 0 color-mix(in srgb, var(--awb-primary) 75%, transparent),
+      -2px 0 color-mix(in srgb, var(--awb-accent) 75%, transparent);
+  }
+}
+
+@keyframes awbFxRotateIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes awbFxStarSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
 .awb-fx-word,
 .awb-fx-split-word {
   display: inline-block;
@@ -707,11 +750,96 @@
   animation: awbFxAuroraDrift 14s ease-in-out infinite;
 }
 
-.awb-fx-dotgrid-canvas {
+.awb-fx-dotgrid-canvas,
+.awb-fx-squares-canvas,
+.awb-fx-particles-canvas {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 0;
+}
+
+.awb-fx-glitch-text {
+  display: inline-block;
+  animation: awbFxGlitchJitter 3.6s steps(2, end) infinite;
+}
+
+.awb-fx-rotating-text {
+  display: inline-flex;
+  align-items: baseline;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.awb-fx-rotating-word {
+  display: inline-block;
+  animation: awbFxRotateIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.awb-fx-glare-hover {
+  position: relative;
+  overflow: hidden;
+}
+
+.awb-fx-glare-hover::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -65%;
+  width: 48%;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%) skewX(-18deg);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.awb-fx-glare-hover:hover::after {
+  transform: translateX(380%) skewX(-18deg);
+}
+
+.awb-fx-star-border {
+  position: relative;
+  padding: 1.5px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--awb-border);
+}
+
+.awb-fx-star-border::before {
+  content: "";
+  position: absolute;
+  inset: -120%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 260deg,
+    var(--awb-primary) 305deg,
+    var(--awb-accent) 345deg,
+    transparent 360deg
+  );
+  animation: awbFxStarSpin 4.5s linear infinite;
+}
+
+.awb-fx-star-border-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: 12.5px;
+}
+
+.awb-fx-star-border-host {
+  border-color: color-mix(in srgb, var(--awb-primary) 55%, var(--awb-border)) !important;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--awb-accent) 28%, transparent),
+    0 8px 24px -12px color-mix(in srgb, var(--awb-primary) 45%, transparent);
+}
+
+.awb-fx-magnet {
+  display: inline-block;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -719,8 +847,18 @@
   .awb-fx-split-word,
   .awb-fx-shiny-text,
   .awb-fx-gradient-text,
-  .awb-fx-aurora-layer {
+  .awb-fx-aurora-layer,
+  .awb-fx-glitch-text,
+  .awb-fx-rotating-word,
+  .awb-fx-star-border::before {
     animation: none !important;
+  }
+  .awb-fx-glare-hover::after {
+    display: none;
+  }
+  .awb-fx-magnet {
+    transition: none !important;
+    transform: none !important;
   }
   .awb-fx-animated-content {
     opacity: 1 !important;

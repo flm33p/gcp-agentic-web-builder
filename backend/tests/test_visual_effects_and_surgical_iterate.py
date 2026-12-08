@@ -64,16 +64,19 @@ def test_visual_effects_catalog_endpoint_and_nh3_sanitization() -> None:
     assert payload["preview_base_url"] == "https://web.example.com"
     ids = {e["effect_id"] for e in payload["effects"]}
     assert ids == set(VALID_VISUAL_EFFECT_IDS)
-    assert len(ids) == 10
+    assert len(ids) == 18
+    assert {"decrypted-text", "glitch-text", "rotating-text", "glare-hover", "star-border", "magnet", "squares", "particles"} <= ids
 
     dirty = (
-        '<div class="awb-card" data-awb-fx="spotlight-card" data-awb-bg="aurora" '
-        'onclick="alert(1)"><script>evil()</script><h2 data-awb-fx="blur-text">Hola</h2></div>'
+        '<div class="awb-card" data-awb-fx="glare-hover" data-awb-bg="squares" '
+        'onclick="alert(1)"><script>evil()</script><h2 data-awb-fx="decrypted-text">Hola</h2>'
+        '<span data-awb-fx="rotating-text">A|B</span></div>'
     )
     cleaned = sanitize_free_html(dirty)
-    assert 'data-awb-fx="spotlight-card"' in cleaned
-    assert 'data-awb-bg="aurora"' in cleaned
-    assert 'data-awb-fx="blur-text"' in cleaned
+    assert 'data-awb-fx="glare-hover"' in cleaned
+    assert 'data-awb-bg="squares"' in cleaned
+    assert 'data-awb-fx="decrypted-text"' in cleaned
+    assert 'data-awb-fx="rotating-text"' in cleaned
     assert "onclick" not in cleaned
     assert "<script" not in cleaned
 

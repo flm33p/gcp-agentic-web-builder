@@ -396,3 +396,42 @@ class VisualEffectsMode(StrEnum):
     CUSTOM = "custom"
 
 
+def sync_connection_pool(
+    primary_id: str | None,
+    primary_name: str | None,
+    pool_ids: list[str],
+    pool_names: list[str],
+    *,
+    max_size: int = 3,
+) -> tuple[str | None, str | None, list[str], list[str]]:
+    """Normalize and synchronize a primary connection ID/name with its ordered pool."""
+    clean_primary_id = (primary_id or "").strip() or None
+    clean_primary_name = (primary_name or "").strip() or None
+    dedup_ids: list[str] = []
+    dedup_names: list[str] = []
+    seen: set[str] = set()
+    for idx, raw_id in enumerate(pool_ids):
+        cid = (raw_id or "").strip()
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        dedup_ids.append(cid)
+        raw_name = (pool_names[idx] if idx < len(pool_names) else "") or ""
+        clean_name = raw_name.strip()
+        if clean_name:
+            dedup_names.append(clean_name)
+        elif cid == clean_primary_id and clean_primary_name:
+            dedup_names.append(clean_primary_name)
+        if len(dedup_ids) >= max_size:
+            break
+    if dedup_ids:
+        resolved_id = dedup_ids[0]
+        resolved_name = dedup_names[0] if dedup_names else clean_primary_name
+        return resolved_id, resolved_name, dedup_ids, dedup_names[: len(dedup_ids)]
+    if clean_primary_id:
+        ids = [clean_primary_id]
+        names = [clean_primary_name] if clean_primary_name else []
+        return clean_primary_id, clean_primary_name, ids, names
+    return None, None, [], []
+
+

@@ -874,6 +874,10 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   }
 
   Widget _buildBlock3ConnectionsAndBudgets(ProjectWizardViewModel vm) {
+    final List<String?> webSlots = vm.webConnectionSlots;
+    final Set<String> validWebIds = vm.webConnections
+        .map((InferenceConnectionItem c) => c.connectionId)
+        .toSet();
     return AdminSectionCard(
       title: 'Bloque 3 · Conexiones de la Web Pública (Visitantes)',
       icon: Icons.hub_outlined,
@@ -884,27 +888,75 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
           Wrap(
             spacing: 12,
             runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              SizedBox(
-                width: 280,
-                child: DropdownButtonFormField<String?>(
-                  key: const Key('wizard_web_connection_dropdown'),
-                  isExpanded: true,
-                  value: vm.webConnectionId,
-                  decoration: const InputDecoration(labelText: 'Conexión Webs / RAG'),
-                  items: vm.webConnections
-                      .map((InferenceConnectionItem c) => DropdownMenuItem<String?>(
-                            value: c.connectionId,
-                            child: Text(
-                              '${c.name} (${c.modelName})',
-                              overflow: TextOverflow.ellipsis,
-                              maxLines: 1,
+              for (int i = 0; i < webSlots.length; i++)
+                SizedBox(
+                  width: i == 0 ? 280 : 316,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          key: i == 0
+                              ? const Key('wizard_web_connection_dropdown')
+                              : Key('wizard_web_connection_dropdown_$i'),
+                          isExpanded: true,
+                          value: (webSlots[i] != null &&
+                                  validWebIds.contains(webSlots[i]))
+                              ? webSlots[i]
+                              : null,
+                          decoration: InputDecoration(
+                            labelText: i == 0
+                                ? (webSlots.length > 1
+                                    ? 'Conexión Webs / RAG #1'
+                                    : 'Conexión Webs / RAG')
+                                : 'Conexión Webs / RAG #${i + 1}',
+                          ),
+                          items: <DropdownMenuItem<String?>>[
+                            if (i > 0)
+                              const DropdownMenuItem<String?>(
+                                value: null,
+                                child: Text(
+                                  'Sin asignar (opcional)',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ),
+                            ...vm.webConnections.map(
+                              (InferenceConnectionItem c) =>
+                                  DropdownMenuItem<String?>(
+                                value: c.connectionId,
+                                child: Text(
+                                  '${c.name} (${c.modelName})',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                ),
+                              ),
                             ),
-                          ))
-                      .toList(),
-                  onChanged: vm.setWebConnection,
+                          ],
+                          onChanged: (String? v) => vm.setWebConnectionAt(i, v),
+                        ),
+                      ),
+                      if (i > 0) ...<Widget>[
+                        const SizedBox(width: 4),
+                        IconButton(
+                          key: Key('wizard_remove_web_connection_$i'),
+                          tooltip: 'Quitar modelo Web/RAG #${i + 1}',
+                          onPressed: () => vm.removeWebConnectionSlot(i),
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
+              if (vm.canAddWebConnection)
+                TextButton.icon(
+                  key: const Key('wizard_add_web_connection_button'),
+                  onPressed: vm.addWebConnectionSlot,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('+ Añadir modelo Web/RAG (máx. 3)'),
+                ),
               SizedBox(
                 width: 280,
                 child: DropdownButtonFormField<String?>(
@@ -927,6 +979,13 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               ),
             ],
           ),
+          if (webSlots.length > 1) ...<Widget>[
+            const SizedBox(height: 6),
+            const Text(
+              'Pool Web/RAG activo (hasta 3 modelos): las consultas públicas reparten carga en round-robin y conmutan automáticamente si un proveedor falla.',
+              style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+            ),
+          ],
           const SizedBox(height: 10),
           Row(
             children: <Widget>[
@@ -949,12 +1008,31 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   ],
                 ),
               ),
-              OutlinedButton.icon(
-                onPressed: vm.isProbingDecision
-                    ? null
-                    : () => vm.probeDecisionEndpoint(runSmokeTest: true),
-                icon: const Icon(Icons.radar, size: 16),
-                label: Text(vm.isProbingDecision ? 'Probando...' : 'Probar Decisiones'),
+              const SizedBox(width: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  OutlinedButton.icon(
+                    key: const Key('wizard_probe_web_button'),
+                    onPressed: vm.isProbingWeb
+                        ? null
+                        : () => vm.probeWebEndpoint(runSmokeTest: true),
+                    icon: const Icon(Icons.wifi_tethering, size: 16),
+                    label: Text(
+                      vm.isProbingWeb ? 'Probando...' : 'Probar Conexión Web',
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: vm.isProbingDecision
+                        ? null
+                        : () => vm.probeDecisionEndpoint(runSmokeTest: true),
+                    icon: const Icon(Icons.radar, size: 16),
+                    label: Text(
+                      vm.isProbingDecision ? 'Probando...' : 'Probar Decisiones',
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

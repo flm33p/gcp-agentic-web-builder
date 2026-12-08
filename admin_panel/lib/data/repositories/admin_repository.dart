@@ -2094,6 +2094,94 @@ class AdminRepository {
           'Lightweight interactive 2D dot-matrix canvas background.',
       usageHint: '<div class="awb-showcase-stage" data-awb-bg="dot-grid">',
     ),
+    VisualEffectDescriptor(
+      effectId: 'decrypted-text',
+      name: 'DecryptedText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Decodificación progresiva carácter a carácter estilo terminal al entrar en pantalla o pasar el cursor.',
+      descriptionEn:
+          'Matrix/scramble character decode reveal on viewport entry and hover.',
+      usageHint: '<span data-awb-fx="decrypted-text">Arquitectura Edge</span>',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'glitch-text',
+      name: 'GlitchText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Desfase cromático sutil con los colores --awb-primary y --awb-accent sobre titulares o etiquetas.',
+      descriptionEn:
+          'Subtle chromatic split glitch effect tinted with --awb-primary and --awb-accent.',
+      usageHint: '<span data-awb-fx="glitch-text">SYSTEM 1</span>',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'rotating-text',
+      name: 'RotatingText',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Rota suavemente entre frases separadas por \'|\' con transición vertical elástica.',
+      descriptionEn:
+          'Cycles smoothly through \'|\'-separated phrases with vertical spring transition.',
+      usageHint: '<span data-awb-fx="rotating-text">Rápido|Serverless|\$0/mes</span>',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'glare-hover',
+      name: 'GlareHover',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Destello diagonal tipo cristal especular que recorre la tarjeta o botón al pasar el cursor.',
+      descriptionEn:
+          'Diagonal specular glass glare sweep across .awb-card or CTA surfaces on hover.',
+      usageHint: '<article class="awb-card" data-awb-fx="glare-hover">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'star-border',
+      name: 'StarBorder',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Haz luminoso orbital recorriendo el borde de una tarjeta destacada o botón CTA.',
+      descriptionEn:
+          'Animated luminous border beam orbiting around a highlighted card or CTA button.',
+      usageHint: '<div class="awb-card" data-awb-fx="star-border">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'magnet',
+      name: 'Magnet',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Atracción magnética sutil hacia el cursor con retorno elástico al salir.',
+      descriptionEn:
+          'Subtle magnetic pull toward the pointer on hover with smooth spring return.',
+      usageHint: '<a class="awb-btn" data-awb-fx="magnet">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'squares',
+      name: 'Squares',
+      category: 'background',
+      attrName: 'data-awb-bg',
+      descriptionEs:
+          'Cuadrícula geométrica animada en Canvas 2D que resalta la celda bajo el cursor.',
+      descriptionEn:
+          'Drifting 2D geometric square grid canvas highlighting the hovered cell with --awb-primary.',
+      usageHint: '<section class="awb-section" data-awb-bg="squares">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'particles',
+      name: 'Particles',
+      category: 'background',
+      attrName: 'data-awb-bg',
+      descriptionEs:
+          'Partículas ambientales ligeras en Canvas 2D con reacción suave al puntero.',
+      descriptionEn:
+          'Lightweight ambient floating 2D canvas particles reacting gently to pointer movement.',
+      usageHint: '<div class="awb-hero" data-awb-bg="particles">',
+    ),
   ];
 
   VisualEffectsCatalogResponse? _cachedVisualEffectsCatalog;
@@ -2727,6 +2815,23 @@ class AdminRepository {
             connectionsForRole(ConnectionRole.web)
                 .cast<InferenceConnectionItem?>()
                 .firstWhere((InferenceConnectionItem? c) => c != null, orElse: () => null);
+    final List<String> rawWebPool = <String>{
+      ...request.webConnectionIds,
+      if (request.webConnectionId != null) request.webConnectionId!,
+      if (webConn != null && request.webConnectionIds.isEmpty)
+        webConn.connectionId,
+    }.take(3).toList();
+    final List<InferenceConnectionItem> resolvedWebPool = rawWebPool
+        .map(connectionById)
+        .whereType<InferenceConnectionItem>()
+        .toList();
+    final InferenceConnectionItem? primaryWebConn =
+        resolvedWebPool.isNotEmpty ? resolvedWebPool.first : webConn;
+    final List<String> resolvedWebIds =
+        resolvedWebPool.map((InferenceConnectionItem c) => c.connectionId).toList();
+    final List<String> resolvedWebNames =
+        resolvedWebPool.map((InferenceConnectionItem c) => c.name).toList();
+
     final InferenceConnectionItem? decConn =
         connectionById(request.decisionConnectionId) ??
             connectionsForRole(ConnectionRole.decision)
@@ -3021,8 +3126,10 @@ class AdminRepository {
           widgetId: 'rag-assistant',
           engineType: InferenceEngineType.generativeRag,
           primaryProvider: ragProv.value,
-          connectionId: webConn?.connectionId,
-          connectionName: webConn?.name,
+          connectionId: primaryWebConn?.connectionId,
+          connectionName: primaryWebConn?.name,
+          connectionIds: resolvedWebIds,
+          connectionNames: resolvedWebNames,
           modelName: ragModel,
           modelTier: request.plannerModelTier,
           reasoningEffort: ragEffort,
@@ -3031,8 +3138,10 @@ class AdminRepository {
       ],
       creationConnectionId: creationConn?.connectionId,
       creationConnectionName: creationConn?.name,
-      webConnectionId: webConn?.connectionId,
-      webConnectionName: webConn?.name,
+      webConnectionId: primaryWebConn?.connectionId,
+      webConnectionName: primaryWebConn?.name,
+      webConnectionIds: resolvedWebIds,
+      webConnectionNames: resolvedWebNames,
       decisionConnectionId: decConn?.connectionId,
       decisionConnectionName: decConn?.name,
       guardrailConnectionId: guardConn?.connectionId,
@@ -3186,6 +3295,8 @@ class AdminRepository {
       creationConnectionName: bp.creationConnectionName,
       webConnectionId: bp.webConnectionId,
       webConnectionName: bp.webConnectionName,
+      webConnectionIds: bp.webConnectionIds,
+      webConnectionNames: bp.webConnectionNames,
       decisionConnectionId: bp.decisionConnectionId,
       decisionConnectionName: bp.decisionConnectionName,
       guardrailConnectionId: bp.guardrailConnectionId,

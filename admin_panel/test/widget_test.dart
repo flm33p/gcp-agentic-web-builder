@@ -10,6 +10,8 @@ import 'package:admin_panel/ui/core/utils/picked_local_file.dart';
 import 'package:admin_panel/ui/core/widgets/admin_widgets.dart';
 import 'package:admin_panel/ui/features/configuration/view_models/configuration_view_model.dart';
 import 'package:admin_panel/ui/features/configuration/views/configuration_view.dart';
+import 'package:admin_panel/ui/features/monitoring/view_models/monitoring_view_model.dart';
+import 'package:admin_panel/ui/features/monitoring/views/monitoring_dashboard_view.dart';
 import 'package:admin_panel/ui/features/project_wizard/view_models/project_wizard_view_model.dart';
 import 'package:admin_panel/ui/features/project_wizard/views/project_wizard_view.dart';
 import 'package:admin_panel/ui/features/project_wizard/widgets/harness_live_console.dart';
@@ -568,5 +570,87 @@ void main() {
     await tester.tap(find.byKey(const Key('fx_mode_off')));
     await tester.pumpAndSettle();
     expect(vm.visualEffectsMode, VisualEffectsMode.off);
+  });
+
+  testWidgets(
+      'MonitoringDashboardView clarifies RAM /health quotas and omits Salud de Motores IA card',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final AuthService auth = AuthService(initialBaseUrl: '')..signInDemo();
+    final AdminRepository repo = AdminRepository(
+      apiClient: AdminApiClient(),
+      authService: auth,
+    );
+    final MonitoringViewModel vm = MonitoringViewModel(repository: repo);
+    addTearDown(vm.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MonitoringDashboardView(viewModel: vm),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('En RAM de esta instancia (/health, se reinicia al escalar a 0)'),
+      findsNWidgets(2),
+    );
+    expect(find.text('Salud de Motores IA y Circuit Breakers'), findsNothing);
+  });
+
+  testWidgets(
+      'ProjectWizardView Bloque 3 supports up to 3 Web/RAG connections and Probar Conexión Web button',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final AuthService auth = AuthService(initialBaseUrl: '')..signInDemo();
+    final AdminRepository repo = AdminRepository(
+      apiClient: AdminApiClient(),
+      authService: auth,
+    );
+    final ProjectWizardViewModel vm = ProjectWizardViewModel(repository: repo);
+    addTearDown(vm.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProjectWizardView(
+              viewModel: vm,
+              onNavigateToConfiguration: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('wizard_probe_web_button')), findsOneWidget);
+    expect(find.text('Probar Conexión Web'), findsOneWidget);
+    expect(find.byKey(const Key('wizard_add_web_connection_button')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('wizard_add_web_connection_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('wizard_add_web_connection_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wizard_web_connection_dropdown_1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('wizard_add_web_connection_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wizard_web_connection_dropdown_2')), findsOneWidget);
+    expect(find.byKey(const Key('wizard_add_web_connection_button')), findsNothing);
+
+    await tester.ensureVisible(find.byKey(const Key('wizard_probe_web_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('wizard_probe_web_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('wizard_feedback_block3')), findsOneWidget);
   });
 }

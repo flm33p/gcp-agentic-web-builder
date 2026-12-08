@@ -8,11 +8,19 @@ export type ReactBitEffectId =
   | "shiny-text"
   | "gradient-text"
   | "count-up"
+  | "decrypted-text"
+  | "glitch-text"
+  | "rotating-text"
   | "spotlight-card"
   | "tilted-card"
   | "animated-content"
+  | "glare-hover"
+  | "star-border"
+  | "magnet"
   | "aurora"
-  | "dot-grid";
+  | "dot-grid"
+  | "squares"
+  | "particles";
 
 export interface ReactBitDescriptor {
   id: ReactBitEffectId;
@@ -114,6 +122,78 @@ export const REACTBITS_CATALOG: readonly ReactBitDescriptor[] = [
     replayable: false,
     hintEs: "Mueve el cursor sobre la malla Canvas 2D",
     hintEn: "Move pointer over interactive 2D dot canvas",
+  },
+  {
+    id: "decrypted-text",
+    name: "DecryptedText",
+    category: "text",
+    attrName: "data-awb-fx",
+    replayable: true,
+    hintEs: "Decodificación carácter a carácter al aparecer o pasar el cursor",
+    hintEn: "Scramble character decode reveal on entry or hover",
+  },
+  {
+    id: "glitch-text",
+    name: "GlitchText",
+    category: "text",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Desfase cromático sutil con --awb-primary y --awb-accent",
+    hintEn: "Subtle chromatic split glitch using theme tokens",
+  },
+  {
+    id: "rotating-text",
+    name: "RotatingText",
+    category: "text",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Rotación vertical continua entre frases separadas por '|'",
+    hintEn: "Smooth vertical cycle across '|'-separated phrases",
+  },
+  {
+    id: "glare-hover",
+    name: "GlareHover",
+    category: "card",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Pasa el cursor para ver el destello diagonal especular",
+    hintEn: "Hover over card to sweep a diagonal glass glare",
+  },
+  {
+    id: "star-border",
+    name: "StarBorder",
+    category: "card",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Haz luminoso continuo recorriendo el perímetro de la tarjeta",
+    hintEn: "Continuous luminous beam orbiting the card border",
+  },
+  {
+    id: "magnet",
+    name: "Magnet",
+    category: "card",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Mueve el cursor cerca del elemento para sentir el efecto magnético",
+    hintEn: "Move pointer near element for subtle magnetic pull",
+  },
+  {
+    id: "squares",
+    name: "Squares",
+    category: "background",
+    attrName: "data-awb-bg",
+    replayable: false,
+    hintEs: "Cuadrícula Canvas 2D animada que resalta la celda activa",
+    hintEn: "Drifting 2D square grid highlighting hovered cell",
+  },
+  {
+    id: "particles",
+    name: "Particles",
+    category: "background",
+    attrName: "data-awb-bg",
+    replayable: false,
+    hintEs: "Partículas ambientales en Canvas 2D reactivas al cursor",
+    hintEn: "Ambient 2D canvas particles reacting to pointer",
   },
 ] as const;
 
@@ -417,6 +497,342 @@ export function DotGridBackdrop({
   );
 }
 
+const SCRAMBLE_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%*";
+
+export function DecryptedText({
+  text,
+  className = "",
+}: {
+  text: string;
+  className?: string;
+}) {
+  const [rendered, setRendered] = useState(text);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setRendered(text);
+      return;
+    }
+    let step = 0;
+    const total = Math.max(8, text.length);
+    const id = window.setInterval(() => {
+      step += 1;
+      const next = text
+        .split("")
+        .map((ch, idx) => {
+          if (ch === " ") return " ";
+          if (idx < (step / total) * text.length) return ch;
+          return SCRAMBLE_GLYPHS[(idx + step * 3) % SCRAMBLE_GLYPHS.length];
+        })
+        .join("");
+      setRendered(next);
+      if (step >= total) {
+        setRendered(text);
+        window.clearInterval(id);
+      }
+    }, 32);
+    return () => window.clearInterval(id);
+  }, [text, nonce]);
+
+  return (
+    <span
+      className={`awb-fx-decrypted-text font-mono ${className}`}
+      onMouseEnter={() => setNonce((n) => n + 1)}
+    >
+      {rendered}
+    </span>
+  );
+}
+
+export function GlitchText({
+  text,
+  className = "",
+}: {
+  text: string;
+  className?: string;
+}) {
+  return (
+    <span className={`awb-fx-glitch-text ${className}`} data-text={text}>
+      {text}
+    </span>
+  );
+}
+
+export function RotatingText({
+  phrases,
+  className = "",
+}: {
+  phrases: string[];
+  className?: string;
+}) {
+  const safe = phrases.length > 0 ? phrases : ["Serverless"];
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    if (prefersReducedMotion() || safe.length <= 1) return;
+    const id = window.setInterval(() => {
+      setIndex((prev) => (prev + 1) % safe.length);
+    }, 2200);
+    return () => window.clearInterval(id);
+  }, [safe.length]);
+
+  return (
+    <span className={`awb-fx-rotating-text ${className}`}>
+      <span key={index} className="awb-fx-rotating-word">
+        {safe[index]}
+      </span>
+    </span>
+  );
+}
+
+export function GlareHover({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <div className={`awb-card awb-fx-glare-hover ${className}`}>{children}</div>;
+}
+
+export function StarBorder({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`awb-fx-star-border ${className}`}>
+      <div className="awb-fx-star-border-inner awb-card">{children}</div>
+    </div>
+  );
+}
+
+export function Magnet({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  return (
+    <div
+      className={`awb-fx-magnet ${className}`}
+      style={{ transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` }}
+      onMouseMove={(e) => {
+        if (prefersReducedMotion()) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.22;
+        const dy = (e.clientY - (rect.top + rect.height / 2)) * 0.22;
+        setOffset({
+          x: Math.max(-14, Math.min(14, dx)),
+          y: Math.max(-10, Math.min(10, dy)),
+        });
+      }}
+      onMouseLeave={() => setOffset({ x: 0, y: 0 })}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function SquaresBackdrop({
+  children,
+  className = "",
+}: {
+  children?: ReactNode;
+  className?: string;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const host = hostRef.current;
+    if (!canvas || !host) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let pointerX = -9999;
+    let pointerY = -9999;
+    let offset = 0;
+    let rafId = 0;
+    const reduced = prefersReducedMotion();
+
+    const draw = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = host.clientWidth || 320;
+      const h = host.clientHeight || 160;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const primary = getComputedStyle(host).getPropertyValue("--awb-primary").trim() || "#2563EB";
+      const border = getComputedStyle(host).getPropertyValue("--awb-border").trim() || "#334155";
+      const size = 28;
+      if (!reduced) {
+        offset = (offset + 0.28) % size;
+      }
+
+      for (let x = -size + offset; x < w + size; x += size) {
+        for (let y = -size + offset; y < h + size; y += size) {
+          const hovered =
+            pointerX >= x && pointerX <= x + size && pointerY >= y && pointerY <= y + size;
+          if (hovered) {
+            ctx.fillStyle = primary;
+            ctx.globalAlpha = 0.22;
+            ctx.fillRect(x, y, size, size);
+          }
+          ctx.strokeStyle = hovered ? primary : border;
+          ctx.globalAlpha = hovered ? 0.6 : 0.26;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x, y, size, size);
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (!reduced) {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+
+    rafId = requestAnimationFrame(draw);
+    const onMove = (e: MouseEvent) => {
+      const rect = host.getBoundingClientRect();
+      pointerX = e.clientX - rect.left;
+      pointerY = e.clientY - rect.top;
+      if (reduced) draw();
+    };
+    const onLeave = () => {
+      pointerX = -9999;
+      pointerY = -9999;
+      if (reduced) draw();
+    };
+    host.addEventListener("mousemove", onMove);
+    host.addEventListener("mouseleave", onLeave);
+    return () => {
+      cancelAnimationFrame(rafId);
+      host.removeEventListener("mousemove", onMove);
+      host.removeEventListener("mouseleave", onLeave);
+    };
+  }, []);
+
+  return (
+    <div ref={hostRef} className={`awb-fx-bg-host ${className}`}>
+      <canvas ref={canvasRef} className="awb-fx-squares-canvas" aria-hidden="true" />
+      <div className="relative z-10">{children}</div>
+    </div>
+  );
+}
+
+export function ParticlesBackdrop({
+  children,
+  className = "",
+}: {
+  children?: ReactNode;
+  className?: string;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const host = hostRef.current;
+    if (!canvas || !host) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const reduced = prefersReducedMotion();
+    let pointerX = -9999;
+    let pointerY = -9999;
+    let rafId = 0;
+
+    const pts = Array.from({ length: 24 }, (_, idx) => ({
+      x: ((idx * 53) % 100) / 100,
+      y: ((idx * 37 + 19) % 100) / 100,
+      vx: (((idx % 5) - 2) * 0.00055) || 0.0004,
+      vy: ((((idx + 2) % 5) - 2) * 0.00045) || -0.00035,
+      r: 1.5 + (idx % 3) * 0.85,
+      accent: idx % 3 === 0,
+    }));
+
+    const draw = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = host.clientWidth || 320;
+      const h = host.clientHeight || 160;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const primary = getComputedStyle(host).getPropertyValue("--awb-primary").trim() || "#2563EB";
+      const accent = getComputedStyle(host).getPropertyValue("--awb-accent").trim() || "#10B981";
+
+      for (const p of pts) {
+        if (!reduced) {
+          p.x = (p.x + p.vx + 1) % 1;
+          p.y = (p.y + p.vy + 1) % 1;
+        }
+        let cx = p.x * w;
+        let cy = p.y * h;
+        const dx = cx - pointerX;
+        const dy = cy - pointerY;
+        const dist = Math.hypot(dx, dy);
+        if (!reduced && dist > 1 && dist < 95) {
+          const push = (1 - dist / 95) * 10;
+          cx += (dx / dist) * push;
+          cy += (dy / dist) * push;
+        }
+        ctx.beginPath();
+        ctx.arc(cx, cy, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = p.accent ? accent : primary;
+        ctx.globalAlpha = 0.52;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      if (!reduced) {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+
+    rafId = requestAnimationFrame(draw);
+    const onMove = (e: MouseEvent) => {
+      const rect = host.getBoundingClientRect();
+      pointerX = e.clientX - rect.left;
+      pointerY = e.clientY - rect.top;
+    };
+    const onLeave = () => {
+      pointerX = -9999;
+      pointerY = -9999;
+    };
+    host.addEventListener("mousemove", onMove);
+    host.addEventListener("mouseleave", onLeave);
+    return () => {
+      cancelAnimationFrame(rafId);
+      host.removeEventListener("mousemove", onMove);
+      host.removeEventListener("mouseleave", onLeave);
+    };
+  }, []);
+
+  return (
+    <div ref={hostRef} className={`awb-fx-bg-host ${className}`}>
+      <canvas ref={canvasRef} className="awb-fx-particles-canvas" aria-hidden="true" />
+      <div className="relative z-10">{children}</div>
+    </div>
+  );
+}
+
 export interface PreviewEntry {
   descriptor: ReactBitDescriptor;
   renderPreview: (replayKey: number) => ReactNode;
@@ -515,6 +931,79 @@ function PreviewDemoShell({ effectId, replayKey }: { effectId: ReactBitEffectId;
             Mueve el puntero para iluminar la malla de puntos
           </div>
         </DotGridBackdrop>
+      );
+    case "decrypted-text":
+      return (
+        <h2 key={replayKey} className="text-xl font-bold text-awb-text text-center">
+          <DecryptedText text="EDGE SERVERLESS · ZERO COST" />
+        </h2>
+      );
+    case "glitch-text":
+      return (
+        <h2 className="font-heading text-2xl font-extrabold text-awb-text text-center">
+          <GlitchText text="SYSTEM 1 · FAST EVAL" />
+        </h2>
+      );
+    case "rotating-text":
+      return (
+        <h2 className="font-heading text-2xl font-extrabold text-awb-text text-center">
+          <span>Web </span>
+          <RotatingText phrases={["Rápida", "Serverless", "$0/mes"]} className="text-awb-primary" />
+        </h2>
+      );
+    case "glare-hover":
+      return (
+        <GlareHover className="max-w-xs w-full">
+          <div className="text-xs font-bold uppercase tracking-wider text-awb-accent mb-1">
+            GlareHover
+          </div>
+          <div className="font-heading text-base font-bold text-awb-text">
+            Reflejo especular al pasar el ratón
+          </div>
+          <p className="text-xs text-awb-muted mt-1">
+            Barrido diagonal limpio sobre tarjetas o botones CTA.
+          </p>
+        </GlareHover>
+      );
+    case "star-border":
+      return (
+        <StarBorder className="max-w-xs w-full">
+          <div className="text-xs font-bold uppercase tracking-wider text-awb-primary mb-1">
+            StarBorder
+          </div>
+          <div className="font-heading text-base font-bold text-awb-text">
+            Borde orbital luminoso
+          </div>
+          <p className="text-xs text-awb-muted mt-1">
+            Haz cónico animado con los colores primarios del tema.
+          </p>
+        </StarBorder>
+      );
+    case "magnet":
+      return (
+        <Magnet>
+          <span className="inline-flex items-center gap-2 rounded-xl border border-awb-primary bg-awb-surface px-5 py-2.5 text-sm font-bold text-awb-text shadow-sm">
+            Atracción Magnética →
+          </span>
+        </Magnet>
+      );
+    case "squares":
+      return (
+        <SquaresBackdrop className="w-full rounded-xl border border-awb-border p-6 text-center">
+          <div className="font-heading text-lg font-bold text-awb-text">Squares Grid 2D</div>
+          <div className="text-xs text-awb-muted mt-1">
+            Mueve el puntero para resaltar celdas en movimiento
+          </div>
+        </SquaresBackdrop>
+      );
+    case "particles":
+      return (
+        <ParticlesBackdrop className="w-full rounded-xl border border-awb-border p-6 text-center">
+          <div className="font-heading text-lg font-bold text-awb-text">Particles Canvas 2D</div>
+          <div className="text-xs text-awb-muted mt-1">
+            Partículas ambientales ligeras que esquivan el cursor
+          </div>
+        </ParticlesBackdrop>
       );
   }
 }

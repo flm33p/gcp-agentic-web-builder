@@ -2895,6 +2895,8 @@ class SiteService:
                 creation_connection_name=bp.creation_connection_name,
                 web_connection_id=bp.web_connection_id,
                 web_connection_name=bp.web_connection_name,
+                web_connection_ids=list(bp.web_connection_ids),
+                web_connection_names=list(bp.web_connection_names),
                 decision_connection_id=bp.decision_connection_id,
                 decision_connection_name=bp.decision_connection_name,
                 guardrail_connection_id=bp.guardrail_connection_id,
@@ -4232,6 +4234,7 @@ class SiteService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        connection_ids: list[str] | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
         plane: InferencePlane = InferencePlane.CONTROL_PLANE,
@@ -4246,11 +4249,21 @@ class SiteService:
         bounded_k = max(1, min(top_k, 20))
         spec = self.registry.specs.get(site_id)
         bp = self.registry.blueprints.get(site_id)
-        effective_conn_id = (
-            connection_id
-            or (spec.web_connection_id if spec else None)
-            or (bp.web_connection_id if bp else None)
-        )
+        effective_pool = list(
+            dict.fromkeys(
+                c
+                for c in (
+                    connection_id,
+                    *(connection_ids or ()),
+                    *(spec.web_connection_ids if spec else ()),
+                    *(bp.web_connection_ids if bp else ()),
+                    (spec.web_connection_id if spec else None),
+                    (bp.web_connection_id if bp else None),
+                )
+                if c
+            )
+        )[:3]
+        effective_conn_id = effective_pool[0] if effective_pool else None
 
         # Strict managed GCP Firestore path: server-side :runQuery findNearest without full scan
         if self.firestore.is_production_gcp():
@@ -4260,6 +4273,7 @@ class SiteService:
                     plane=plane,
                     client_ip=client_ip,
                     connection_id=effective_conn_id,
+                    connection_ids=effective_pool,
                     texts=[query],
                 )
             )
@@ -5611,6 +5625,16 @@ class SiteService:
                         update={
                             "connection_id": bp.web_connection_id or binding.connection_id,
                             "connection_name": bp.web_connection_name or binding.connection_name,
+                            "connection_ids": (
+                                list(bp.web_connection_ids)
+                                if bp.web_connection_ids
+                                else list(binding.connection_ids)
+                            ),
+                            "connection_names": (
+                                list(bp.web_connection_names)
+                                if bp.web_connection_names
+                                else list(binding.connection_names)
+                            ),
                             "task_guardrail_instructions": rg.task_guardrail_instructions,
                             "guardrail_system1_enabled": rg.guardrail_system1_enabled,
                             "guardrail_connection_id": rg.guardrail_connection_id
@@ -5718,6 +5742,8 @@ class SiteService:
                     "creation_connection_name": bp.creation_connection_name,
                     "web_connection_id": bp.web_connection_id,
                     "web_connection_name": bp.web_connection_name,
+                    "web_connection_ids": list(bp.web_connection_ids),
+                    "web_connection_names": list(bp.web_connection_names),
                     "decision_connection_id": bp.decision_connection_id,
                     "decision_connection_name": bp.decision_connection_name,
                     "guardrail_connection_id": bp.guardrail_connection_id,
@@ -5856,6 +5882,7 @@ class RAGService:
         top_k: int = 4,
         *,
         connection_id: str | None = None,
+        connection_ids: list[str] | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
         plane: InferencePlane = InferencePlane.CONTROL_PLANE,
@@ -5867,6 +5894,7 @@ class RAGService:
             query,
             top_k=top_k,
             connection_id=connection_id,
+            connection_ids=connection_ids,
             section_id=section_id,
             rag_index_id=rag_index_id,
             plane=plane,

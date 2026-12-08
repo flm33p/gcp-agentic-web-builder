@@ -148,6 +148,19 @@ class DualInferenceGateway:
             ttl_seconds=settings.gateway_cache_ttl_seconds,
         )
         self._circuits: dict[str, _CircuitState] = defaultdict(_CircuitState)
+        self._connection_rr_counters: dict[str, int] = defaultdict(int)
+
+    @staticmethod
+    def _build_connection_pool(
+        connection_id: str | None,
+        connection_ids: list[str] | tuple[str, ...],
+    ) -> list[str]:
+        candidates = [
+            c.strip()
+            for c in ([connection_id] if connection_id else []) + list(connection_ids)
+            if c and c.strip()
+        ]
+        return DualInferenceGateway._unique_ordered(candidates)[:3]
 
     def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
         """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
@@ -402,7 +415,119 @@ class DualInferenceGateway:
             limit_override=request.rate_limit_per_min_override,
         )
 
-        conn = self._resolve_connection(request.connection_id)
+        pool = self._build_connection_pool(request.connection_id, request.connection_ids)
+        if len(pool) > 1:
+            cache_key = self._compute_cache_key(
+                {
+                    "kind": "generative",
+                    "plane": request.plane.value,
+                    "connection_pool": sorted(pool),
+                    "model": request.model_name or "",
+                    "tier": request.model_tier.value,
+                    "effort": request.reasoning_effort.value if request.reasoning_effort else "",
+                    "response_mime_type": request.response_mime_type or "",
+                    "system": request.system_instruction or "",
+                    "prompt": request.prompt,
+                    "multimodal_ids": [m.source_id for m in request.multimodal_refs],
+                    "rag_context": request.rag_context,
+                    "locale": request.response_locale.value,
+                    "temperature": request.temperature,
+                }
+            )
+            if (
+                request.use_cache
+                and not request.byok_api_key
+                and cache_key in self._generative_cache
+            ):
+                quota.cache_hits += 1
+                cached_resp = self._generative_cache[cache_key]
+                return cached_resp.model_copy(
+                    update={
+                        "request_id": str(uuid.uuid4()),
+                        "cached": True,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "latency_ms": 0.0,
+                    }
+                )
+
+            rr_key = f"{request.site_id}:{request.widget_id}"
+            start_idx = self._connection_rr_counters[rr_key] % len(pool)
+            self._connection_rr_counters[rr_key] += 1
+            ordered_pool = pool[start_idx:] + pool[:start_idx]
+
+            started = time.perf_counter()
+            last_error: Exception | None = None
+            fallback_triggered = False
+
+            for pool_idx, conn_id in enumerate(ordered_pool):
+                try:
+                    conn = self._resolve_connection(conn_id)
+                except ProviderExecutionError as exc:
+                    fallback_triggered = True
+                    last_error = exc
+                    continue
+                if conn is None:
+                    fallback_triggered = True
+                    continue
+                provider = GenerativeProvider(conn.provider)
+                circuit_key = f"{provider.value}:{conn.connection_id}"
+                if self._is_circuit_open(circuit_key):
+                    fallback_triggered = True
+                    continue
+                model_name = (conn.model_name or "").strip() or (request.model_name or "").strip()
+                if not model_name:
+                    model_name = self.generative_gateway.default_model_for(
+                        provider, request.plane, request.model_tier
+                    )
+                if not (model_name or "").strip():
+                    fallback_triggered = True
+                    continue
+                try:
+                    raw_result = await self.generative_gateway.synthesize(
+                        request,
+                        provider,
+                        model_name,
+                        connection=conn,
+                        on_stream_progress=on_stream_progress,
+                    )
+                    if len(raw_result) == 4:
+                        text, in_tokens, out_tokens, finish_reason = raw_result
+                    else:
+                        text, in_tokens, out_tokens = raw_result
+                        finish_reason = None
+                    self._record_success(circuit_key)
+                    latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
+                    quota.total_input_tokens += in_tokens
+                    quota.total_output_tokens += out_tokens
+                    response = GenerativeSynthesisResponse(
+                        request_id=str(uuid.uuid4()),
+                        plane=request.plane,
+                        provider_used=provider,
+                        model_used=model_name,
+                        output_text=text,
+                        input_tokens=in_tokens,
+                        output_tokens=out_tokens,
+                        finish_reason=finish_reason,
+                        latency_ms=latency_ms,
+                        cached=False,
+                        cache_key_sha256=cache_key,
+                        fallback_triggered=fallback_triggered or pool_idx > 0,
+                    )
+                    if request.use_cache and not request.byok_api_key:
+                        self._generative_cache[cache_key] = response
+                    return response
+                except ProviderExecutionError as exc:
+                    self._record_failure(circuit_key)
+                    fallback_triggered = True
+                    last_error = exc
+
+            raise ProviderExecutionError(
+                f"All System 2 pooled connections failed: {last_error}",
+                details={"plane": request.plane.value, "connection_pool": ordered_pool},
+            )
+
+        conn = self._resolve_connection(pool[0] if pool else request.connection_id)
         primary = (
             GenerativeProvider(conn.provider)
             if conn is not None
@@ -538,6 +663,74 @@ class DualInferenceGateway:
             request.site_id,
             request.client_ip,
         )
+        pool = self._build_connection_pool(request.connection_id, request.connection_ids)
+        if len(pool) > 1:
+            cache_key = self._compute_cache_key(
+                {
+                    "kind": "embeddings",
+                    "plane": request.plane.value,
+                    "connection_pool": pool,
+                    "model": request.model_name or "",
+                    "texts": request.texts,
+                    "use_vertex_ai": request.use_vertex_ai,
+                }
+            )
+            cached = self._embedding_cache.get(cache_key)
+            if cached is not None:
+                cached_provider, cached_model, cached_vectors = cached
+                dims = len(cached_vectors[0]) if cached_vectors else 0
+                return EmbeddingResponse(
+                    provider_used=cached_provider,
+                    model_used=cached_model,
+                    dimensions=dims,
+                    vectors=cached_vectors,
+                    latency_ms=0.0,
+                )
+
+            started = time.perf_counter()
+            last_error: Exception | None = None
+            for conn_id in pool:
+                conn = (
+                    self._vault_service.resolve_connection(conn_id)
+                    if self._vault_service is not None
+                    else None
+                )
+                if conn is None:
+                    continue
+                resolved_provider = GenerativeProvider(conn.provider)
+                circuit_key = f"{resolved_provider.value}:{conn.connection_id}"
+                if self._is_circuit_open(circuit_key):
+                    continue
+                try:
+                    sub_req = request.model_copy(
+                        update={
+                            "connection_id": conn.connection_id,
+                            "connection_ids": [conn.connection_id],
+                            "model_name": request.model_name,
+                        }
+                    )
+                    provider, model_name, vectors = await self.generative_gateway.embed_texts(
+                        sub_req
+                    )
+                    self._record_success(circuit_key)
+                    self._embedding_cache.set(cache_key, (provider, model_name, vectors))
+                    latency_ms = round((time.perf_counter() - started) * 1000.0, 3)
+                    dimensions = len(vectors[0]) if vectors else 0
+                    return EmbeddingResponse(
+                        provider_used=provider,
+                        model_used=model_name,
+                        dimensions=dimensions,
+                        vectors=vectors,
+                        latency_ms=latency_ms,
+                    )
+                except ProviderExecutionError as exc:
+                    self._record_failure(circuit_key)
+                    last_error = exc
+            raise ProviderExecutionError(
+                f"All pooled embedding connections failed: {last_error}",
+                details={"plane": request.plane.value, "connection_pool": pool},
+            )
+
         conn = (
             self._vault_service.resolve_connection(request.connection_id)
             if (request.connection_id and self._vault_service is not None)

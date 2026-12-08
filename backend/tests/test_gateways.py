@@ -1250,5 +1250,156 @@ async def test_ollama_decision_alias_retries_systemone_on_400_generate_unsupport
     assert resp.input_tokens == 111
 
 
+@pytest.mark.asyncio
+async def test_web_connection_pool_round_robin_failover_and_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-model Web/RAG pool (up to 3) distributes load in round-robin, fails over, and shares cache."""
+    from app.schemas.common import ConnectionRole
+    from app.services.secret_vault_service import ResolvedConnectionCredentials
+
+    resolved_map = {
+        "web-1": ResolvedConnectionCredentials(
+            connection_id="web-1",
+            name="Web Primary",
+            role=ConnectionRole.WEB,
+            provider="gemini_ai_studio",
+            endpoint_url=None,
+            model_name="gemini-model-1",
+            reasoning_effort=None,
+            api_key="key-1",
+            cloudflare_account_id=None,
+            gcp_project_id=None,
+            gcp_region=None,
+        ),
+        "web-2": ResolvedConnectionCredentials(
+            connection_id="web-2",
+            name="Web Secondary",
+            role=ConnectionRole.WEB,
+            provider="byok_openai_compatible",
+            endpoint_url="https://api.example.com/v1",
+            model_name="qwen-model-2",
+            reasoning_effort=None,
+            api_key="key-2",
+            cloudflare_account_id=None,
+            gcp_project_id=None,
+            gcp_region=None,
+        ),
+        "web-3": ResolvedConnectionCredentials(
+            connection_id="web-3",
+            name="Web Tertiary",
+            role=ConnectionRole.WEB,
+            provider="ollama_local",
+            endpoint_url="http://localhost:11434",
+            model_name="llama-model-3",
+            reasoning_effort=None,
+            api_key=None,
+            cloudflare_account_id=None,
+            gcp_project_id=None,
+            gcp_region=None,
+        ),
+    }
+
+    class _FakeVault:
+        def resolve_connection(self, conn_id: str) -> ResolvedConnectionCredentials | None:
+            return resolved_map.get(conn_id)
+
+    called_connections: list[str] = []
+    failing_ids: set[str] = set()
+
+    async def _fake_synth(
+        req: GenerativeSynthesisRequest,
+        provider: GenerativeProvider,
+        model_name: str,
+        *,
+        connection: ResolvedConnectionCredentials | None = None,
+        on_stream_progress=None,
+    ):
+        assert connection is not None
+        called_connections.append(connection.connection_id)
+        if connection.connection_id in failing_ids:
+            raise ProviderExecutionError(f"Simulated failure on {connection.connection_id}")
+        return (f"ok:{connection.connection_id}:{model_name}", 12, 6, "stop")
+
+    gateway = DualInferenceGateway(Settings(), vault_service=_FakeVault())
+    monkeypatch.setattr(gateway.generative_gateway, "synthesize", _fake_synth)
+
+    pool = ["web-1", "web-2", "web-3"]
+    r1 = await gateway.synthesize(
+        GenerativeSynthesisRequest(
+            site_id="pool-site",
+            widget_id="rag-1",
+            plane=InferencePlane.DATA_PLANE,
+            connection_id="web-1",
+            connection_ids=pool,
+            prompt="Question 1",
+            use_cache=False,
+        )
+    )
+    r2 = await gateway.synthesize(
+        GenerativeSynthesisRequest(
+            site_id="pool-site",
+            widget_id="rag-1",
+            plane=InferencePlane.DATA_PLANE,
+            connection_id="web-1",
+            connection_ids=pool,
+            prompt="Question 2",
+            use_cache=False,
+        )
+    )
+    r3 = await gateway.synthesize(
+        GenerativeSynthesisRequest(
+            site_id="pool-site",
+            widget_id="rag-1",
+            plane=InferencePlane.DATA_PLANE,
+            connection_id="web-1",
+            connection_ids=pool,
+            prompt="Question 3",
+            use_cache=False,
+        )
+    )
+    assert called_connections == ["web-1", "web-2", "web-3"]
+    assert r1.output_text == "ok:web-1:gemini-model-1"
+    assert r2.output_text == "ok:web-2:qwen-model-2"
+    assert r3.output_text == "ok:web-3:llama-model-3"
+    assert r1.fallback_triggered is False
+    assert r2.fallback_triggered is False
+
+    # Failover when primary for the next turn (web-1) fails
+    called_connections.clear()
+    failing_ids.add("web-1")
+    failover_resp = await gateway.synthesize(
+        GenerativeSynthesisRequest(
+            site_id="pool-site",
+            widget_id="rag-1",
+            plane=InferencePlane.DATA_PLANE,
+            connection_id="web-1",
+            connection_ids=pool,
+            prompt="Failover question",
+            use_cache=True,
+        )
+    )
+    assert called_connections == ["web-1", "web-2"]
+    assert failover_resp.output_text == "ok:web-2:qwen-model-2"
+    assert failover_resp.fallback_triggered is True
+
+    # Identical prompt hits SHA-256 cache even on next round-robin rotation
+    called_connections.clear()
+    cached_resp = await gateway.synthesize(
+        GenerativeSynthesisRequest(
+            site_id="pool-site",
+            widget_id="rag-1",
+            plane=InferencePlane.DATA_PLANE,
+            connection_id="web-1",
+            connection_ids=pool,
+            prompt="Failover question",
+            use_cache=True,
+        )
+    )
+    assert called_connections == []
+    assert cached_resp.cached is True
+    assert cached_resp.output_text == "ok:web-2:qwen-model-2"
+
+
 
 
