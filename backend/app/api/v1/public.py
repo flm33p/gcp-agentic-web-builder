@@ -54,7 +54,11 @@ from app.schemas.inference import (
 from app.schemas.site_spec import SiteSpec
 from app.services.guardrail_service import DataPlaneGuardrailService
 from app.services.harness_skills import SkillRegistry
-from app.services.harness_validator import extract_clean_latex, validate_latex_document
+from app.services.harness_validator import (
+    extract_clean_latex,
+    preserve_template_preamble,
+    validate_latex_document,
+)
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
 from app.services.telemetry_service import TelemetryService
@@ -903,6 +907,20 @@ async def execute_visitor_ai_action(
         rag_context,
         body.locale,
     )
+    latex_template = (binding.latex_template or "").strip() if is_latex_mode else ""
+    if latex_template:
+        isolated_prompt = (
+            f"{isolated_prompt}\n\n"
+            "<latex_template>\n"
+            f"{latex_template}\n"
+            "</latex_template>\n"
+            "Edit ONLY the relevant body content of <latex_template> to fulfill the visitor request "
+            "using facts from <rag_context>. Preserve the exact preamble, documentclass, style, "
+            "personal metadata, and LaTeX command structure."
+        )
+    effective_max_tokens = (
+        max(binding.max_output_tokens, 2048) if latex_template else binding.max_output_tokens
+    )
     synth_req = GenerativeSynthesisRequest(
         site_id=site_id,
         widget_id=body.widget_id,
@@ -922,7 +940,7 @@ async def execute_visitor_ai_action(
         rag_context=rag_context,
         response_locale=body.locale,
         temperature=binding.temperature,
-        max_output_tokens=binding.max_output_tokens,
+        max_output_tokens=effective_max_tokens,
         use_cache=binding.cache.enabled,
         client_ip=client_ip,
         rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
@@ -932,22 +950,35 @@ async def execute_visitor_ai_action(
         scrubbed_text = DataPlaneGuardrailService.scrub_output(gen_resp.output_text)
         latex_source: str | None = None
         if is_latex_mode:
-            latex_source = extract_clean_latex(scrubbed_text)
+            latex_source = preserve_template_preamble(
+                extract_clean_latex(scrubbed_text),
+                latex_template,
+            )
+            scrubbed_text = latex_source
             tex_report = validate_latex_document(latex_source)
             if not tex_report.passed:
+                template_reminder = (
+                    "\nPreserve the exact preamble, documentclass, style, and macros from <latex_template>."
+                    if latex_template
+                    else ""
+                )
                 repair_prompt = (
                     f"{isolated_prompt}\n\n"
                     "REPAIR REQUIRED — Fix all LaTeX structure or security violations:\n"
                     f"{tex_report.error_summary()}\n"
                     "Output ONLY valid, self-contained LaTeX starting with \\documentclass and ending with \\end{document}."
+                    f"{template_reminder}"
                 )
                 repaired_resp = await gateway.synthesize(
                     synth_req.model_copy(
                         update={"prompt": repair_prompt, "temperature": 0.1, "use_cache": False}
                     )
                 )
-                repaired_clean = extract_clean_latex(
-                    DataPlaneGuardrailService.scrub_output(repaired_resp.output_text)
+                repaired_clean = preserve_template_preamble(
+                    extract_clean_latex(
+                        DataPlaneGuardrailService.scrub_output(repaired_resp.output_text)
+                    ),
+                    latex_template,
                 )
                 if validate_latex_document(repaired_clean).passed:
                     latex_source = repaired_clean

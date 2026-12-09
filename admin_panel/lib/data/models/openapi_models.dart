@@ -5459,6 +5459,7 @@ class InferenceBinding {
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
     this.latexPdfMode = false,
+    this.latexTemplate = '',
     this.maxOutputTokens = 1024,
     required this.modelName,
     this.modelTier = ModelTier.low,
@@ -5495,6 +5496,7 @@ class InferenceBinding {
   final GuardrailFailurePolicy guardrailFailurePolicy;
   final bool guardrailSystem1Enabled;
   final bool latexPdfMode;
+  final String latexTemplate;
   final int maxOutputTokens;
   final String modelName;
   final ModelTier modelTier;
@@ -5532,6 +5534,7 @@ class InferenceBinding {
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
+      latexTemplate: json['latex_template'] as String? ?? '',
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
       modelName: json['model_name'] as String,
       modelTier: json['model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['model_tier'] as String),
@@ -5571,6 +5574,7 @@ class InferenceBinding {
       'guardrail_failure_policy': guardrailFailurePolicy.toJson(),
       'guardrail_system1_enabled': guardrailSystem1Enabled,
       'latex_pdf_mode': latexPdfMode,
+      'latex_template': latexTemplate,
       'max_output_tokens': maxOutputTokens,
       'model_name': modelName,
       'model_tier': modelTier.toJson(),
@@ -5609,6 +5613,7 @@ class InferenceBinding {
     GuardrailFailurePolicy? guardrailFailurePolicy,
     bool? guardrailSystem1Enabled,
     bool? latexPdfMode,
+    String? latexTemplate,
     int? maxOutputTokens,
     String? modelName,
     ModelTier? modelTier,
@@ -5645,6 +5650,7 @@ class InferenceBinding {
       guardrailFailurePolicy: guardrailFailurePolicy ?? this.guardrailFailurePolicy,
       guardrailSystem1Enabled: guardrailSystem1Enabled ?? this.guardrailSystem1Enabled,
       latexPdfMode: latexPdfMode ?? this.latexPdfMode,
+      latexTemplate: latexTemplate ?? this.latexTemplate,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       modelName: modelName ?? this.modelName,
       modelTier: modelTier ?? this.modelTier,
@@ -7748,6 +7754,7 @@ class RagSectionConfig {
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
     this.latexPdfMode = false,
+    this.latexTemplate = '',
     this.passImagesAtRuntime = false,
     this.ragIndexId = '',
     this.ragMode = RagMode.markdownAssistant,
@@ -7760,6 +7767,7 @@ class RagSectionConfig {
   final GuardrailFailurePolicy guardrailFailurePolicy;
   final bool guardrailSystem1Enabled;
   final bool latexPdfMode;
+  final String latexTemplate;
   final bool passImagesAtRuntime;
   final String ragIndexId;
   final RagMode ragMode;
@@ -7773,6 +7781,7 @@ class RagSectionConfig {
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
+      latexTemplate: json['latex_template'] as String? ?? '',
       passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
       ragIndexId: json['rag_index_id'] as String? ?? '',
       ragMode: json['rag_mode'] == null ? RagMode.markdownAssistant : RagMode.fromJson(json['rag_mode'] as String),
@@ -7788,6 +7797,7 @@ class RagSectionConfig {
       'guardrail_failure_policy': guardrailFailurePolicy.toJson(),
       'guardrail_system1_enabled': guardrailSystem1Enabled,
       'latex_pdf_mode': latexPdfMode,
+      'latex_template': latexTemplate,
       'pass_images_at_runtime': passImagesAtRuntime,
       'rag_index_id': ragIndexId,
       'rag_mode': ragMode.toJson(),
@@ -7802,6 +7812,7 @@ class RagSectionConfig {
     GuardrailFailurePolicy? guardrailFailurePolicy,
     bool? guardrailSystem1Enabled,
     bool? latexPdfMode,
+    String? latexTemplate,
     bool? passImagesAtRuntime,
     String? ragIndexId,
     RagMode? ragMode,
@@ -7814,6 +7825,7 @@ class RagSectionConfig {
       guardrailFailurePolicy: guardrailFailurePolicy ?? this.guardrailFailurePolicy,
       guardrailSystem1Enabled: guardrailSystem1Enabled ?? this.guardrailSystem1Enabled,
       latexPdfMode: latexPdfMode ?? this.latexPdfMode,
+      latexTemplate: latexTemplate ?? this.latexTemplate,
       passImagesAtRuntime: passImagesAtRuntime ?? this.passImagesAtRuntime,
       ragIndexId: ragIndexId ?? this.ragIndexId,
       ragMode: ragMode ?? this.ragMode,

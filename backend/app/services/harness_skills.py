@@ -92,14 +92,15 @@ _SYSTEM1_RUBRIC_SKILL = SkillDefinition(
 _LATEX_CV_SKILL = SkillDefinition(
     skill_id=HarnessSkillId.LATEX_CV,
     title="Safe Self-Contained LaTeX Document Synthesis",
-    version="3.0.0",
-    description="Generates clean self-contained LaTeX documents compatible with client-side WASM compilers (BusyTeX / SwiftLaTeX) without dangerous system primitives.",
+    version="3.1.0",
+    description="Generates or updates clean self-contained LaTeX documents (including moderncv and article) compatible with the client-side PDF renderer without dangerous system primitives.",
     instructions=(
         "Skill: latex-cv\n"
         "- Output ONLY valid, self-contained LaTeX source code starting with \\documentclass and containing \\begin{document} ... \\end{document}.\n"
-        "- Restrict packages strictly to WASM-compatible standard packages: geometry, enumitem, hyperref, titlesec, xcolor, fontenc, inputenc.\n"
-        "- Ground all factual claims, dates, roles, projects, and metrics strictly in <rag_context> without inventing experience.\n"
-        "- Escape all LaTeX special characters inside text content: \\%, \\&, \\_, \\$, \\#.\n"
+        "- Support both standard `article` packages (geometry, enumitem, hyperref, titlesec, xcolor, fontenc, inputenc) and `\\documentclass[...]{moderncv}` (`\\moderncvstyle`, `\\moderncvcolor`, `\\name`, `\\title`, `\\address`, `\\phone`, `\\email`, `\\social`, `\\makecvtitle`, `\\cvitem`, `\\cventry`, `\\cvdoubleitem`, `\\cvlistitem`).\n"
+        "- When a `<latex_template>` block is provided, preserve its preamble (everything before \\begin{document}), documentclass, style/color, personal metadata, and macro structure verbatim; edit ONLY the document body content to satisfy the visitor request.\n"
+        "- Ground all factual claims, dates, roles, projects, and metrics strictly in <rag_context> and <latex_template> without inventing experience.\n"
+        "- Escape all LaTeX special characters inside text content (\\%, \\&, \\_, \\$, \\#) and keep all curly braces `{}` strictly balanced.\n"
         "- SECURITY PROHIBITION: NEVER emit \\write18, \\openout, \\openin, \\immediate, \\newwrite, \\catcode, \\directlua, \\ShellEscape, \\readline, or \\input{/etc/...} / absolute path includes."
     ),
     output_contract="Valid self-contained LaTeX document string starting with \\documentclass and ending with \\end{document}.",

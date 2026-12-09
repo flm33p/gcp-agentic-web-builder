@@ -267,8 +267,68 @@ def extract_clean_latex(raw_text: str) -> str:
     return cleaned
 
 
+def _has_balanced_latex_braces(latex_source: str) -> bool:
+    """Check whether curly braces `{}` are balanced outside escaped chars and `%` comments."""
+    depth = 0
+    i = 0
+    n = len(latex_source)
+    while i < n:
+        ch = latex_source[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "%":
+            nl = latex_source.find("\n", i)
+            if nl == -1:
+                break
+            i = nl + 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+        i += 1
+    return depth == 0
+
+
+_DOCUMENTCLASS_RE = re.compile(r"\\documentclass(?:\[[^\]]*\])?\{([^}]*)\}")
+
+
+def preserve_template_preamble(generated_tex: str, template_tex: str) -> str:
+    """Restore the template's exact preamble if the LLM dropped or altered documentclass/metadata."""
+    tmpl = extract_clean_latex(template_tex)
+    gen = extract_clean_latex(generated_tex)
+    if not tmpl or "\\begin{document}" not in tmpl:
+        return gen
+    gen_begin_idx = gen.find("\\begin{document}")
+    if gen_begin_idx == -1:
+        return gen
+    tmpl_begin_idx = tmpl.find("\\begin{document}")
+    tmpl_preamble = tmpl[: tmpl_begin_idx + len("\\begin{document}")]
+    gen_preamble = gen[: gen_begin_idx + len("\\begin{document}")]
+
+    tmpl_cls_match = _DOCUMENTCLASS_RE.search(tmpl_preamble)
+    gen_cls_match = _DOCUMENTCLASS_RE.search(gen_preamble)
+    tmpl_cls = tmpl_cls_match.group(1).strip() if tmpl_cls_match else ""
+    gen_cls = gen_cls_match.group(1).strip() if gen_cls_match else ""
+
+    needs_restore = (
+        not gen_cls
+        or (bool(tmpl_cls) and gen_cls != tmpl_cls)
+        or ("\\moderncvstyle" in tmpl_preamble and "\\moderncvstyle" not in gen_preamble)
+        or ("\\name" in tmpl_preamble and "\\name" not in gen_preamble)
+    )
+
+    if needs_restore:
+        gen_body = gen[gen_begin_idx + len("\\begin{document}") :]
+        return f"{tmpl_preamble}{gen_body}"
+    return gen
+
+
 def validate_latex_document(latex_source: str) -> ValidationReport:
-    """Verify required LaTeX structure and block dangerous system primitives."""
+    """Verify required LaTeX structure, balanced braces, and block dangerous system primitives."""
     cleaned = extract_clean_latex(latex_source)
     violations: list[ValidationViolation] = []
     if "\\documentclass" not in cleaned:
@@ -285,6 +345,14 @@ def validate_latex_document(latex_source: str) -> ValidationReport:
                 rule="latex_structure",
                 target="latex_source",
                 message="Missing \\begin{document} ... \\end{document} envelope.",
+            )
+        )
+    if not _has_balanced_latex_braces(cleaned):
+        violations.append(
+            ValidationViolation(
+                rule="latex_balanced_braces",
+                target="latex_source",
+                message="Unbalanced curly braces `{}` detected in LaTeX source.",
             )
         )
     for rule_name, pattern in _FORBIDDEN_LATEX_PRIMITIVES:

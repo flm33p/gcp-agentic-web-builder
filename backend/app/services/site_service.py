@@ -5868,6 +5868,9 @@ class SiteService:
                                 if bp.web_connection_names
                                 else list(binding.connection_names)
                             ),
+                            "rag_mode": rg.rag_mode,
+                            "latex_pdf_mode": rg.latex_pdf_mode,
+                            "latex_template": rg.latex_template,
                             "task_guardrail_instructions": rg.task_guardrail_instructions,
                             "guardrail_system1_enabled": rg.guardrail_system1_enabled,
                             "guardrail_connection_id": rg.guardrail_connection_id
