@@ -92,6 +92,7 @@ terraform.rc
 .terraform.lock.hcl.bk
 infra/terraform.tfvars
 infra/backend.hcl
+infra/modules/gcp_ops/functions/.build/
 
 # Guías locales de Onboarding GCP (no subir al repositorio)
 docs/GCP_SECURE_ONBOARDING.md

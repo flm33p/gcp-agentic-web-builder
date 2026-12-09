@@ -77,3 +77,33 @@ variable "alert_ai_latency_duration" {
   type        = string
   default     = "300s"
 }
+
+variable "media_bucket_name" {
+  description = "GCS bucket name used to store zipped Cloud Function source code when cloud_functions_alerts = true."
+  type        = string
+  default     = ""
+}
+
+variable "web_engine_uptime_host" {
+  description = "Public hostname monitored by Cloud Monitoring synthetic Uptime Check."
+  type        = string
+  default     = ""
+}
+
+variable "web_engine_uptime_path" {
+  description = "HTTP path probed by Cloud Monitoring synthetic Uptime Check."
+  type        = string
+  default     = "/healthz"
+}
+
+variable "enable_uptime_check" {
+  description = "Enable Cloud Monitoring synthetic HTTPS Uptime Check against awb-web-engine."
+  type        = bool
+  default     = true
+}
+
+variable "cloud_functions_alerts" {
+  description = "When true, deploy a decoupled Cloud Function v2 for Pub/Sub -> Telegram alerts instead of pushing to awb-backend."
+  type        = bool
+  default     = false
+}

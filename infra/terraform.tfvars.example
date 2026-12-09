@@ -40,5 +40,8 @@ cf_access_aud                   = ""
 cf_access_team_domain           = ""
 origin_verify_secret            = ""
 alert_5xx_threshold             = 3
+enable_uptime_check             = true
+# Set true to route Pub/Sub alerts through a standalone Cloud Function v2 (decoupled from awb-backend)
+cloud_functions_alerts          = false
 mcp_invoker_members             = []
 # web_engine_public_url         = ""

@@ -121,6 +121,12 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "demo_deny_egress" in cloud_run_tf
     assert "vpc_access" in cloud_run_tf
     assert 'timeout                          = "1800s"' in backend_section
+    web_engine_section = cloud_run_tf.split('resource "google_cloud_run_v2_service" "web_engine"')[1].split(
+        'resource "google_cloud_run_v2_service" "admin_panel"'
+    )[0]
+    assert "max_instance_count = 3" in web_engine_section
+    assert "liveness_probe" in web_engine_section
+    assert 'path = "/healthz"' in web_engine_section
 
     firestore_tf = (INFRA_DIR / "modules" / "gcp_firestore" / "main.tf").read_text(encoding="utf-8")
     assert 'field_path = "section_id"' in firestore_tf
@@ -149,6 +155,12 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert 'resource "google_monitoring_alert_policy" "backend_429_alert"' in ops_tf
     assert 'resource "google_monitoring_alert_policy" "ai_latency_alert"' in ops_tf
     assert 'resource "google_monitoring_dashboard" "awb_observability"' in ops_tf
+    assert 'resource "google_pubsub_topic" "alerts_dlq"' in ops_tf
+    assert "dead_letter_policy" in ops_tf
+    assert 'resource "google_monitoring_uptime_check_config" "web_engine_healthz"' in ops_tf
+    assert 'resource "google_monitoring_alert_policy" "web_engine_uptime_alert"' in ops_tf
+    assert 'resource "google_cloudfunctions2_function" "telegram_alerts"' in ops_tf
+    assert "var.cloud_functions_alerts" in ops_tf
 
     storage_tf = (INFRA_DIR / "modules" / "gcp_storage" / "main.tf").read_text(encoding="utf-8")
     assert "uniform_bucket_level_access = true" in storage_tf
@@ -228,6 +240,10 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
     assert "X-Served-By" in worker_js
     assert "X-Failover-Triggered" in worker_js
     assert "X-AWB-Edge-Cache" in worker_js
+    assert "STALE_CACHE_MAX_AGE_SECONDS" in worker_js
+    assert "buildStaleCacheKey" in worker_js
+    assert "tryServeStaleFallback" in worker_js
+    assert '"STALE"' in worker_js
     assert "caches.default" in worker_js
     assert "GCP_ORIGIN" in worker_js
     assert "ORIGIN_VERIFY_SECRET" in worker_js
@@ -270,3 +286,56 @@ def test_dockerfiles_non_root_and_cloud_run_port_8080() -> None:
     assert "/healthz" in proxy_mjs
     assert "x-admin-id-token" in proxy_mjs.lower()
     assert "BACKEND_API_URL" in proxy_mjs
+
+
+def test_telegram_alerts_cloud_function_formatter() -> None:
+    """Verify the optional Cloud Function v2 formats Monitoring, Budget, and generic Pub/Sub payloads."""
+    import base64
+    import importlib.util
+    import json
+
+    fn_path = INFRA_DIR / "modules" / "gcp_ops" / "functions" / "telegram_alerts" / "main.py"
+    assert fn_path.is_file()
+    spec = importlib.util.spec_from_file_location("awb_telegram_alerts_fn", fn_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    incident_payload = base64.b64encode(
+        json.dumps(
+            {
+                "incident": {
+                    "policy_name": "awb Web Engine Uptime Check Failed",
+                    "state": "open",
+                    "condition_name": "Web Engine /healthz probe failing",
+                    "resource_name": "awb-web-engine",
+                    "summary": "Uptime check failed across regions",
+                }
+            }
+        ).encode("utf-8")
+    ).decode("ascii")
+    kind, msg = module.format_pubsub_alert(incident_payload)
+    assert kind == "monitoring_incident"
+    assert "awb Web Engine Uptime Check Failed" in msg
+    assert "awb-web-engine" in msg
+
+    budget_payload = base64.b64encode(
+        json.dumps(
+            {
+                "budgetDisplayName": "awb-free-tier-guardrail",
+                "costAmount": 1.25,
+                "budgetAmount": 2.0,
+                "currencyCode": "USD",
+                "alertThresholdExceeded": 0.5,
+            }
+        ).encode("utf-8")
+    ).decode("ascii")
+    kind, msg = module.format_pubsub_alert(budget_payload)
+    assert kind == "billing_budget"
+    assert "awb-free-tier-guardrail" in msg
+    assert "50%" in msg
+
+    plain_payload = base64.b64encode(b"manual test alert").decode("ascii")
+    kind, msg = module.format_pubsub_alert(plain_payload)
+    assert kind == "pubsub_ops_alert"
+    assert "manual test alert" in msg

@@ -8,6 +8,28 @@ resource "google_pubsub_topic" "alerts" {
   labels  = var.labels
 }
 
+resource "google_pubsub_topic" "alerts_dlq" {
+  project = var.project_id
+  name    = "${var.project_prefix}-budget-and-ops-alerts-dlq"
+  labels  = var.labels
+}
+
+resource "google_pubsub_subscription" "alerts_dlq_pull" {
+  project = var.project_id
+  name    = "${var.project_prefix}-alerts-dlq-pull"
+  topic   = google_pubsub_topic.alerts_dlq.id
+  labels  = var.labels
+
+  message_retention_duration = "604800s"
+}
+
+resource "google_pubsub_topic_iam_member" "pubsub_dlq_publisher" {
+  project = var.project_id
+  topic   = google_pubsub_topic.alerts_dlq.name
+  role    = "roles/pubsub.publisher"
+  member  = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+}
+
 resource "google_pubsub_topic_iam_member" "monitoring_publisher" {
   project    = var.project_id
   topic      = google_pubsub_topic.alerts.name
@@ -17,6 +39,7 @@ resource "google_pubsub_topic_iam_member" "monitoring_publisher" {
 }
 
 resource "google_service_account_iam_member" "pubsub_push_oidc_token_creator" {
+  count              = var.cloud_functions_alerts ? 0 : 1
   service_account_id = "projects/${var.project_id}/serviceAccounts/${var.scheduler_sa_email}"
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
@@ -24,6 +47,7 @@ resource "google_service_account_iam_member" "pubsub_push_oidc_token_creator" {
 }
 
 resource "google_pubsub_subscription" "alerts_to_backend_telegram" {
+  count   = var.cloud_functions_alerts ? 0 : 1
   project = var.project_id
   name    = "${var.project_prefix}-alerts-to-telegram-push"
   topic   = google_pubsub_topic.alerts.id
@@ -41,12 +65,28 @@ resource "google_pubsub_subscription" "alerts_to_backend_telegram" {
     }
   }
 
+  dead_letter_policy {
+    dead_letter_topic     = google_pubsub_topic.alerts_dlq.id
+    max_delivery_attempts = 5
+  }
+
   retry_policy {
     minimum_backoff = "10s"
     maximum_backoff = "600s"
   }
 
-  depends_on = [google_service_account_iam_member.pubsub_push_oidc_token_creator]
+  depends_on = [
+    google_service_account_iam_member.pubsub_push_oidc_token_creator,
+    google_pubsub_topic_iam_member.pubsub_dlq_publisher,
+  ]
+}
+
+resource "google_pubsub_subscription_iam_member" "pubsub_dlq_subscriber" {
+  count        = var.cloud_functions_alerts ? 0 : 1
+  project      = var.project_id
+  subscription = google_pubsub_subscription.alerts_to_backend_telegram[0].name
+  role         = "roles/pubsub.subscriber"
+  member       = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
 }
 
 resource "google_cloud_scheduler_job" "sync_dispatcher" {
@@ -298,6 +338,193 @@ resource "google_monitoring_alert_policy" "ai_latency_alert" {
   alert_strategy {
     auto_close = "1800s"
   }
+}
+
+# ------------------------------------------------------------------------------
+# Synthetic Uptime Check for awb-web-engine ($0/month Always Free Tier)
+# ------------------------------------------------------------------------------
+
+resource "google_monitoring_uptime_check_config" "web_engine_healthz" {
+  count        = var.enable_uptime_check && trimspace(var.web_engine_uptime_host) != "" ? 1 : 0
+  project      = var.project_id
+  display_name = "${var.project_prefix}-web-engine-healthz-uptime"
+  timeout      = "10s"
+  period       = "300s"
+
+  http_check {
+    path         = var.web_engine_uptime_path
+    port         = 443
+    use_ssl      = true
+    validate_ssl = true
+  }
+
+  monitored_resource {
+    type = "uptime_url"
+    labels = {
+      project_id = var.project_id
+      host       = trimspace(var.web_engine_uptime_host)
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "web_engine_uptime_alert" {
+  count        = var.enable_uptime_check && trimspace(var.web_engine_uptime_host) != "" ? 1 : 0
+  project      = var.project_id
+  display_name = "${var.project_prefix} Web Engine Uptime Check Failed"
+  combiner     = "OR"
+  enabled      = true
+
+  conditions {
+    display_name = "Web Engine /healthz probe failing across multiple regions"
+    condition_threshold {
+      filter          = "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.labels.check_id=\"${google_monitoring_uptime_check_config.web_engine_healthz[0].uptime_check_id}\""
+      duration        = "300s"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 1
+
+      aggregations {
+        alignment_period     = "300s"
+        per_series_aligner   = "ALIGN_NEXT_OLDER"
+        cross_series_reducer = "REDUCE_COUNT_FALSE"
+        group_by_fields      = ["resource.label.*"]
+      }
+    }
+  }
+
+  notification_channels = [google_monitoring_notification_channel.pubsub_alerts.id]
+
+  alert_strategy {
+    auto_close = "1800s"
+  }
+}
+
+# ------------------------------------------------------------------------------
+# Optional Standalone Cloud Function v2 for Pub/Sub -> Telegram Alerts
+# ------------------------------------------------------------------------------
+
+resource "google_service_account" "alerts_function" {
+  count        = var.cloud_functions_alerts ? 1 : 0
+  project      = var.project_id
+  account_id   = "${var.project_prefix}-alerts-fn"
+  display_name = "AWB Standalone Telegram Alerts Cloud Function"
+}
+
+resource "google_project_iam_member" "alerts_function_logs" {
+  count   = var.cloud_functions_alerts ? 1 : 0
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.alerts_function[0].email}"
+}
+
+resource "google_secret_manager_secret" "telegram_bot_token" {
+  count     = var.cloud_functions_alerts ? 1 : 0
+  project   = var.project_id
+  secret_id = "${var.project_prefix}-alerts-telegram-bot-token"
+  labels    = var.labels
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret" "telegram_chat_id" {
+  count     = var.cloud_functions_alerts ? 1 : 0
+  project   = var.project_id
+  secret_id = "${var.project_prefix}-alerts-telegram-chat-id"
+  labels    = var.labels
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "alerts_fn_bot_token_accessor" {
+  count     = var.cloud_functions_alerts ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.telegram_bot_token[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.alerts_function[0].email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "alerts_fn_chat_id_accessor" {
+  count     = var.cloud_functions_alerts ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.telegram_chat_id[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.alerts_function[0].email}"
+}
+
+data "archive_file" "telegram_alerts_zip" {
+  count       = var.cloud_functions_alerts ? 1 : 0
+  type        = "zip"
+  source_dir  = "${path.module}/functions/telegram_alerts"
+  output_path = "${path.module}/functions/.build/telegram_alerts.zip"
+}
+
+resource "google_storage_bucket_object" "telegram_alerts_source" {
+  count  = var.cloud_functions_alerts ? 1 : 0
+  name   = "functions/telegram-alerts-${data.archive_file.telegram_alerts_zip[0].output_md5}.zip"
+  bucket = var.media_bucket_name
+  source = data.archive_file.telegram_alerts_zip[0].output_path
+}
+
+resource "google_cloudfunctions2_function" "telegram_alerts" {
+  count       = var.cloud_functions_alerts ? 1 : 0
+  project     = var.project_id
+  name        = "${var.project_prefix}-telegram-alerts"
+  location    = var.region
+  description = "Decoupled Cloud Function v2 forwarding Pub/Sub alerts to Telegram independently of awb-backend."
+  labels      = var.labels
+
+  build_config {
+    runtime     = "python312"
+    entry_point = "handle_pubsub_alert"
+
+    source {
+      storage_source {
+        bucket = var.media_bucket_name
+        object = google_storage_bucket_object.telegram_alerts_source[0].name
+      }
+    }
+  }
+
+  service_config {
+    min_instance_count             = 0
+    max_instance_count             = 2
+    available_memory               = "256M"
+    timeout_seconds                = 30
+    ingress_settings               = "ALLOW_INTERNAL_ONLY"
+    all_traffic_on_latest_revision = true
+    service_account_email          = google_service_account.alerts_function[0].email
+
+    secret_environment_variables {
+      key        = "TELEGRAM_BOT_TOKEN"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.telegram_bot_token[0].secret_id
+      version    = "latest"
+    }
+
+    secret_environment_variables {
+      key        = "TELEGRAM_CHAT_ID"
+      project_id = var.project_id
+      secret     = google_secret_manager_secret.telegram_chat_id[0].secret_id
+      version    = "latest"
+    }
+  }
+
+  event_trigger {
+    trigger_region        = var.region
+    event_type            = "google.cloud.pubsub.topic.v1.messagePublished"
+    pubsub_topic          = google_pubsub_topic.alerts.id
+    retry_policy          = "RETRY_POLICY_RETRY"
+    service_account_email = google_service_account.alerts_function[0].email
+  }
+
+  depends_on = [
+    google_project_iam_member.alerts_function_logs,
+    google_secret_manager_secret_iam_member.alerts_fn_bot_token_accessor,
+    google_secret_manager_secret_iam_member.alerts_fn_chat_id_accessor,
+  ]
 }
 
 # ------------------------------------------------------------------------------

@@ -8,6 +8,7 @@
  */
 const DIRECT_PROXY_TIMEOUT_MS = 20000;
 const AI_ACTION_PROXY_TIMEOUT_MS = 95000;
+const STALE_CACHE_MAX_AGE_SECONDS = 86400;
 
 export function resolveProxyTimeoutMs(pathname) {
   if (
@@ -57,6 +58,23 @@ const buildEdgeCacheKey = (incomingUrl, request) => {
     );
   }
   return new Request(cacheUrl.toString(), { method: "GET" });
+};
+
+const buildStaleCacheKey = (incomingUrl, request) => {
+  const primaryReq = buildEdgeCacheKey(incomingUrl, request);
+  const staleUrl = new URL(primaryReq.url);
+  staleUrl.searchParams.set("__awb_stale", "1");
+  return new Request(staleUrl.toString(), { method: "GET" });
+};
+
+const buildStaleCacheResponse = (resp) => {
+  const headers = new Headers(resp.headers);
+  headers.set("Cache-Control", `public, max-age=${STALE_CACHE_MAX_AGE_SECONDS}`);
+  return new Response(resp.body, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers,
+  });
 };
 
 const isCacheableOriginResponse = (resp) => {
@@ -178,12 +196,45 @@ export default {
       });
     };
 
+    const tryServeStaleFallback = async (
+      edgeCache,
+      staleKey,
+      servedBy,
+      strategy,
+    ) => {
+      if (!edgeCache || !staleKey) {
+        return null;
+      }
+      try {
+        const staleResp = await edgeCache.match(staleKey);
+        if (!staleResp) {
+          return null;
+        }
+        const staleHeaders = new Headers(staleResp.headers);
+        staleHeaders.set("X-Served-By", servedBy);
+        staleHeaders.set("X-LB-Strategy", strategy);
+        staleHeaders.set("X-Failover-Triggered", "true");
+        staleHeaders.set("X-AWB-Edge-Cache", "STALE");
+        staleHeaders.set("Warning", '110 - "Response is Stale"');
+        staleHeaders.set("Cache-Control", "public, max-age=30");
+        return new Response(request.method === "HEAD" ? null : staleResp.body, {
+          status: staleResp.status,
+          statusText: staleResp.statusText,
+          headers: staleHeaders,
+        });
+      } catch (staleErr) {
+        console.warn("Edge stale cache lookup failed", staleErr);
+        return null;
+      }
+    };
+
     const proxyDirect = async (baseOrigin, servedBy, strategy, cacheAllowed = false) => {
       const edgeCache =
         cacheAllowed && typeof caches !== "undefined" && caches && caches.default
           ? caches.default
           : null;
       const cacheKey = edgeCache ? buildEdgeCacheKey(incomingUrl, request) : null;
+      const staleKey = edgeCache ? buildStaleCacheKey(incomingUrl, request) : null;
 
       if (edgeCache && cacheKey) {
         try {
@@ -215,7 +266,11 @@ export default {
           const missResp = decorateResponse(resp, servedBy, strategy, "MISS");
           if (request.method === "GET") {
             const toStore = missResp.clone();
-            const putPromise = edgeCache.put(cacheKey, toStore).catch((err) => {
+            const toStoreStale = buildStaleCacheResponse(missResp.clone());
+            const putPromise = Promise.all([
+              edgeCache.put(cacheKey, toStore),
+              staleKey ? edgeCache.put(staleKey, toStoreStale) : Promise.resolve(),
+            ]).catch((err) => {
               console.warn("Edge cache store failed", err);
             });
             if (ctx && typeof ctx.waitUntil === "function") {
@@ -226,8 +281,30 @@ export default {
           }
           return missResp;
         }
+        if (resp.status >= 500 && edgeCache && staleKey) {
+          const staleFallback = await tryServeStaleFallback(
+            edgeCache,
+            staleKey,
+            servedBy,
+            strategy,
+          );
+          if (staleFallback) {
+            return staleFallback;
+          }
+        }
         return decorateResponse(resp, servedBy, strategy, "BYPASS");
       } catch (err) {
+        if (edgeCache && staleKey) {
+          const staleFallback = await tryServeStaleFallback(
+            edgeCache,
+            staleKey,
+            servedBy,
+            strategy,
+          );
+          if (staleFallback) {
+            return staleFallback;
+          }
+        }
         return buildErrorResponse(err, servedBy, strategy);
       }
     };
