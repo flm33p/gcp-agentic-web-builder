@@ -92,10 +92,7 @@ terraform.rc
 .terraform.lock.hcl.bk
 infra/terraform.tfvars
 infra/backend.hcl
-
-# Guías locales de Onboarding GCP (no subir al repositorio)
-docs/GCP_SECURE_ONBOARDING.md
-docs/GCP_SECURE_ONBOARDING_GUIDE.pdf
+infra/modules/gcp_ops/functions/.build/
 
 # Chaos Engineering & Logs
 /chaos/reports/
@@ -124,3 +121,6 @@ locust_report*.html
 ehthumbs.db
 Thumbs.db
 desktop.ini
+
+# Estudio Local de Animaciones y Vídeo (Remotion / Audio / B-Roll)
+/media_studio/

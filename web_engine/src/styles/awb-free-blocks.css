@@ -19,6 +19,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  width: fit-content;
+  max-width: 100%;
+  align-self: flex-start;
+  justify-self: start;
   padding: 0.28rem 0.78rem;
   font-size: 0.72rem;
   font-weight: 700;
@@ -28,6 +32,17 @@
   border: 1px solid var(--awb-border);
   background: var(--awb-surface);
   color: var(--awb-muted);
+}
+
+[data-awb-theme="showcase"] .awb-hero .awb-eyebrow,
+.awb-cta-band .awb-eyebrow,
+.awb-quote .awb-eyebrow,
+[style*="text-align: center"] .awb-eyebrow,
+[style*="text-align:center"] .awb-eyebrow {
+  align-self: center;
+  justify-self: center;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .awb-title {
@@ -111,19 +126,26 @@
 .awb-grid {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
 }
 
 .awb-grid-2 {
   display: grid;
   gap: 1.25rem;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
 }
 
 .awb-grid-3 {
   display: grid;
   gap: 1.15rem;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+}
+
+.awb-grid > *,
+.awb-grid-2 > *,
+.awb-grid-3 > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .awb-card {
@@ -147,6 +169,10 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  width: fit-content;
+  max-width: 100%;
+  align-self: flex-start;
+  justify-self: start;
   padding: 0.22rem 0.68rem;
   font-size: 0.75rem;
   font-weight: 600;
@@ -159,6 +185,10 @@
 .awb-step-badge {
   display: inline-flex;
   align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  align-self: flex-start;
+  justify-self: start;
   padding: 0.22rem 0.72rem;
   font-size: 0.75rem;
   font-weight: 600;
@@ -211,13 +241,18 @@
   display: grid;
   gap: 2rem;
   align-items: center;
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+}
+
+.awb-hero-split > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .awb-bento {
   display: grid;
   gap: 1.1rem;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
 }
 
 .awb-bento-1-2 {
@@ -264,11 +299,20 @@
 }
 
 .awb-window {
+  min-width: 0;
+  max-width: 100%;
   background: var(--awb-bg);
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius);
   overflow: hidden;
   box-shadow: 0 22px 48px -28px rgba(15, 23, 42, 0.25);
+}
+
+.awb-window pre,
+.awb-window code {
+  max-width: 100%;
+  overflow-x: auto;
+  font-size: clamp(0.72rem, 1.1vw, 0.85rem);
 }
 
 .awb-window-bar {
@@ -297,7 +341,12 @@
 .awb-prompt-grid {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+
+.awb-prompt-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .awb-prompt-card {
@@ -305,12 +354,23 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 1.5rem;
+  min-width: 0;
+  max-width: 100%;
   min-height: 158px;
   padding: 1.3rem;
+  overflow: hidden;
   background: var(--awb-bg);
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius);
   transition: border-color 0.18s ease, transform 0.18s ease;
+}
+
+.awb-prompt-card pre,
+.awb-prompt-card code {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .awb-prompt-card:hover {
@@ -327,6 +387,8 @@
 .awb-copy-btn {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  align-self: flex-start;
   gap: 0.35rem;
   padding: 0.32rem 0.72rem;
   font-size: 0.75rem;
@@ -366,12 +428,25 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  text-align: left;
   font-weight: 600;
   color: var(--awb-text);
 }
 
+.awb-faq summary::-webkit-details-marker,
+.awb-faq summary::marker {
+  display: none;
+  content: "";
+}
+
+.awb-faq summary::before {
+  content: none !important;
+  display: none !important;
+}
+
 .awb-faq summary::after {
   content: "+";
+  flex-shrink: 0;
   font-size: 1.15rem;
   color: var(--awb-muted);
   transition: transform 0.2s ease;
@@ -530,6 +605,22 @@
 [data-awb-block] video {
   max-width: 100%;
   border-radius: var(--awb-radius);
+}
+
+@media (max-width: 640px) {
+  [data-awb-block] figure:has(> svg),
+  [data-awb-block] .awb-window:has(> svg),
+  [data-awb-block] .awb-media-frame:has(> svg) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  [data-awb-block] figure:has(> svg) > svg,
+  [data-awb-block] .awb-window:has(> svg) > svg,
+  [data-awb-block] .awb-media-frame:has(> svg) > svg {
+    min-width: 520px;
+    height: auto;
+  }
 }
 
 [data-awb-block] footer nav,

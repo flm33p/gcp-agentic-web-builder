@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../../../data/models/openapi_models.dart';
@@ -13,6 +15,7 @@ import '../../../core/widgets/theme_preview_card.dart';
 import '../../../core/widgets/visual_effects_selector.dart';
 import '../view_models/project_wizard_view_model.dart';
 import '../widgets/harness_live_console.dart';
+import '../widgets/latex_template_analyzer.dart';
 
 /// Unified 1-Step Studio View (`Crear Proyecto`): 4 Blocks + Repeatable Special Sections
 /// + SSE Agentic Harness Console + Draft / No-AI Apply / AI Generate actions.
@@ -44,6 +47,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       TextEditingController();
   final TextEditingController _generalSourceController = TextEditingController();
   final Map<String, TextEditingController> _syncUrlCtrls =
+      <String, TextEditingController>{};
+  final Map<String, TextEditingController> _latexTemplateCtrls =
       <String, TextEditingController>{};
 
   @override
@@ -87,6 +92,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     for (final String staleId in staleSectionIds) {
       _syncUrlCtrls.remove(staleId)?.dispose();
     }
+    final List<String> staleLatexIds = _latexTemplateCtrls.keys
+        .where((String id) => !activeSectionIds.contains(id))
+        .toList();
+    for (final String staleId in staleLatexIds) {
+      _latexTemplateCtrls.remove(staleId)?.dispose();
+    }
+    for (final SpecialSectionSpec sec in vm.specialSections) {
+      final TextEditingController? ctrl = _latexTemplateCtrls[sec.sectionId];
+      final String nextTex = sec.ragConfig?.latexTemplate ?? '';
+      if (ctrl != null && ctrl.text != nextTex) {
+        ctrl.text = nextTex;
+      }
+    }
   }
 
   @override
@@ -98,6 +116,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     _iterationInstructionsController.dispose();
     _generalSourceController.dispose();
     for (final TextEditingController c in _syncUrlCtrls.values) {
+      c.dispose();
+    }
+    for (final TextEditingController c in _latexTemplateCtrls.values) {
       c.dispose();
     }
     super.dispose();
@@ -126,8 +147,163 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     );
   }
 
+  Future<List<PickedLocalFile>> _pickLatexTemplateFile() {
+    final Future<List<PickedLocalFile>> Function()? ov = widget.pickFilesOverride;
+    if (ov != null) {
+      return ov();
+    }
+    return pickLocalFiles(
+      accept: '.tex,.txt,text/plain',
+      multiple: false,
+    );
+  }
+
   TextEditingController _syncCtrlFor(String sectionId) {
     return _syncUrlCtrls.putIfAbsent(sectionId, TextEditingController.new);
+  }
+
+  TextEditingController _latexTemplateCtrlFor(
+    String sectionId,
+    String initialValue,
+  ) {
+    return _latexTemplateCtrls.putIfAbsent(
+      sectionId,
+      () => TextEditingController(text: initialValue),
+    );
+  }
+
+  Future<void> _showLatexStructurePreviewDialog(String rawTex) async {
+    final LatexTemplateAnalysis analysis = analyzeLatexTemplate(rawTex);
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) {
+        return AlertDialog(
+          title: const Row(
+            children: <Widget>[
+              Icon(Icons.article_outlined, size: 20),
+              SizedBox(width: 8),
+              Text('Vista previa de estructura LaTeX'),
+            ],
+          ),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: (analysis.isSafe
+                              ? AdminColors.accent
+                              : AdminColors.danger)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: analysis.isSafe
+                            ? AdminColors.accent
+                            : AdminColors.danger,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          analysis.isSafe
+                              ? 'Validación de estructura y seguridad: OK'
+                              : 'Se encontraron advertencias en la plantilla:',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: analysis.isSafe
+                                ? AdminColors.accent
+                                : AdminColors.danger,
+                          ),
+                        ),
+                        for (final String err in analysis.safetyErrors)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '• $err',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      Chip(
+                        label: Text('Clase: ${analysis.documentClass}',
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                      Chip(
+                        label: Text('Estilo: ${analysis.style}',
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                      Chip(
+                        label: Text('Color: ${analysis.color}',
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  if (analysis.headerFields.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Metadatos de cabecera detectados:',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    for (final MapEntry<String, String> entry
+                        in analysis.headerFields.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '${entry.key}: ${entry.value}',
+                          style: const TextStyle(
+                              fontSize: 12, fontFamily: 'monospace'),
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Secciones (\\section):',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  if (analysis.sections.isEmpty)
+                    const Text(
+                      'No se detectaron bloques \\section{...}.',
+                      style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
+                    )
+                  else
+                    for (int i = 0; i < analysis.sections.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '${i + 1}. ${analysis.sections[i]}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ),
+          actions: <Widget>[
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cerrar'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -1476,7 +1652,119 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ),
           ),
         ),
+        if (cfg.latexPdfMode || cfg.ragMode == RagMode.latexDocument) ...<Widget>[
+          const SizedBox(height: 10),
+          _buildLatexTemplateEditor(vm, sec, cfg),
+        ],
       ],
+    );
+  }
+
+  Widget _buildLatexTemplateEditor(
+    ProjectWizardViewModel vm,
+    SpecialSectionSpec sec,
+    RagSectionConfig cfg,
+  ) {
+    final TextEditingController ctrl =
+        _latexTemplateCtrlFor(sec.sectionId, cfg.latexTemplate);
+    return Container(
+      key: Key('rag_latex_template_card_${sec.sectionId}'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AdminColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Row(
+            children: <Widget>[
+              Icon(Icons.description_outlined,
+                  size: 16, color: AdminColors.accent),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Plantilla LaTeX base (.tex / .txt)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Pega tu plantilla o carga un archivo .tex/.txt. La IA conservará el preámbulo, clase (ej. moderncv), datos personales y comandos, modificando únicamente el contenido para adaptarlo a cada consulta.',
+            style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: <Widget>[
+              OutlinedButton.icon(
+                key: Key('rag_latex_upload_btn_${sec.sectionId}'),
+                onPressed: () async {
+                  final List<PickedLocalFile> files =
+                      await _pickLatexTemplateFile();
+                  if (files.isEmpty) return;
+                  final String content =
+                      utf8.decode(files.first.bytes, allowMalformed: true);
+                  ctrl.text = content;
+                  vm.updateSpecialSection(
+                    sec.copyWith(
+                      ragConfig: cfg.copyWith(latexTemplate: content),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.upload_file_outlined, size: 15),
+                label: const Text('Cargar .tex / .txt',
+                    style: TextStyle(fontSize: 11.5)),
+              ),
+              OutlinedButton.icon(
+                key: Key('rag_latex_preview_btn_${sec.sectionId}'),
+                onPressed: () => _showLatexStructurePreviewDialog(ctrl.text),
+                icon: const Icon(Icons.visibility_outlined, size: 15),
+                label: const Text('Vista previa de estructura',
+                    style: TextStyle(fontSize: 11.5)),
+              ),
+              TextButton.icon(
+                key: Key('rag_latex_clear_${sec.sectionId}'),
+                onPressed: ctrl.text.trim().isEmpty
+                    ? null
+                    : () {
+                        ctrl.clear();
+                        vm.updateSpecialSection(
+                          sec.copyWith(
+                            ragConfig: cfg.copyWith(latexTemplate: ''),
+                          ),
+                        );
+                      },
+                icon: const Icon(Icons.clear, size: 15),
+                label: const Text('Limpiar', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: Key('rag_latex_template_field_${sec.sectionId}'),
+            controller: ctrl,
+            minLines: 8,
+            maxLines: 16,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+            decoration: const InputDecoration(
+              labelText: 'Código LaTeX de plantilla (.tex)',
+              hintText:
+                  r'\documentclass[11pt,a4paper,sans]{moderncv} ... \begin{document} ... \end{document}',
+              alignLabelWithHint: true,
+            ),
+            onChanged: (String v) => vm.updateSpecialSection(
+              sec.copyWith(
+                ragConfig: cfg.copyWith(latexTemplate: v),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

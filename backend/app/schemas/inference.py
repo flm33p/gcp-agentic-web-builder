@@ -416,6 +416,7 @@ class InferenceBinding(StrictBaseModel):
     evaluator_input_schema: EvaluatorInputSchema | None = Field(default=None)
     rag_mode: RagMode = Field(default=RagMode.MARKDOWN_ASSISTANT)
     latex_pdf_mode: bool = Field(default=False)
+    latex_template: str = Field(default="", max_length=24000)
     reference_context_text: str | None = Field(default=None, max_length=16000)
     reference_images: list[MultimodalAttachment] = Field(default_factory=list)
     pass_images_at_runtime: bool = Field(default=False)

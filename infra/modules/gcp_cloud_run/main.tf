@@ -233,7 +233,7 @@ resource "google_cloud_run_v2_service" "backend" {
 }
 
 # ==============================================================================
-# 2. Public Astro + React Multisite Web Engine (scales 0..2, 512Mi)
+# 2. Public Astro + React Multisite Web Engine (scales 0..3, 512Mi)
 # ==============================================================================
 resource "google_cloud_run_v2_service" "web_engine" {
   project             = var.project_id
@@ -250,7 +250,7 @@ resource "google_cloud_run_v2_service" "web_engine" {
 
     scaling {
       min_instance_count = 0
-      max_instance_count = 2
+      max_instance_count = 3
     }
 
     containers {
@@ -306,6 +306,16 @@ resource "google_cloud_run_v2_service" "web_engine" {
         timeout_seconds       = 3
         period_seconds        = 5
         failure_threshold     = 5
+      }
+
+      liveness_probe {
+        http_get {
+          path = "/healthz"
+          port = 8080
+        }
+        timeout_seconds   = 3
+        period_seconds    = 30
+        failure_threshold = 3
       }
     }
   }

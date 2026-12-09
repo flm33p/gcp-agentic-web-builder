@@ -73,7 +73,7 @@ Este documento contiene las reglas de arquitectura, restricciones técnicas y di
 ---
 
 ## 7. Obligación de Memoria y Progreso
-* **Fuente de Verdad Arquitectónica**: Consultar `docs/PRD_MASTER.md` para todos los diagramas, esquemas y decisiones de diseño.
+* **Fuente de Verdad Arquitectónica**: Consultar `docs/ARCHITECTURE.md` para la arquitectura vigente v4 (los diseños fundacionales históricos se conservan en `docs/archive/PRD_MASTER.md` y `docs/archive/HARNESS_ARCHITECTURE.md`).
 * **Registro Vivo**: Al finalizar cada sesión o interacción significativa en el repositorio, el agente **DEBE actualizar el archivo `docs/PROGRESS.md`**, reflejando:
   1. Las tareas completadas y pendientes según el plan.
   2. Los nuevos endpoints creados y esquemas definidos.

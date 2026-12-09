@@ -24,6 +24,7 @@ from app.schemas.blueprint import ContextSource
 from app.schemas.common import SecretProviderKey, SourceType, StrictBaseModel
 
 if TYPE_CHECKING:
+    from app.services.media_service import MediaService
     from app.services.secret_vault_service import SecretVaultService
 
 logger = logging.getLogger(__name__)
@@ -715,14 +716,20 @@ class DocumentParser:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        media_service: MediaService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
         self._shared_http_client: httpx.AsyncClient | None = None
+        self.media_service = media_service
 
     def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
         """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
         self._shared_http_client = client
+
+    def set_media_service(self, media_service: MediaService | None) -> None:
+        """Attach or detach MediaService for authenticated GCS downloads."""
+        self.media_service = media_service
 
     async def extract(
         self,
@@ -753,6 +760,11 @@ class DocumentParser:
             or name_hint.endswith((".csv", ".json", ".txt", ".md", ".markdown"))
         )
         parsed_as_pdf = False
+        need_http_fallback = False
+        gcs_ref = str(source.metadata.get("gcs_object_path") or "").strip() or (
+            uri if uri.startswith("gs://") else ""
+        )
+        http_etag = None if force else (stored_etag or source.etag)
 
         if b64_payload:
             raw_bytes = self._decode_base64(b64_payload)
@@ -798,17 +810,45 @@ class DocumentParser:
         elif inline_content:
             raw_markdown = inline_content
             from_live = True
-        elif uri.startswith(("http://", "https://")):
-            fetched = await self._fetch_remote_document(
-                source, uri, stored_etag=None if force else (stored_etag or source.etag)
+        elif gcs_ref and self.media_service is not None:
+            downloaded = await self.media_service.download_object_async(
+                gcs_ref,
+                if_none_match=http_etag,
             )
-            if fetched is not None:
-                if fetched.not_modified:
-                    return fetched
-                raw_markdown = fetched.cleaned_markdown
-                etag = fetched.etag
-                last_modified = fetched.last_modified
+            if downloaded is not None and downloaded.not_modified:
+                return ExtractedSourceResult(
+                    source_id=source.source_id,
+                    source_type=source.source_type,
+                    not_modified=True,
+                    from_live_source=True,
+                    etag=downloaded.etag,
+                    content_sha256=source.content_sha256 or "",
+                    metadata=dict(source.metadata),
+                )
+            if downloaded is not None and downloaded.content:
+                raw_bytes = downloaded.content
+                if (
+                    raw_bytes.startswith(b"%PDF")
+                    or "pdf" in mime_hint
+                    or "pdf" in downloaded.content_type
+                    or name_hint.endswith(".pdf")
+                    or (
+                        source.source_type == SourceType.PDF_DOCUMENT
+                        and not is_explicit_text_format
+                    )
+                ):
+                    raw_markdown = await asyncio.to_thread(
+                        extract_text_from_pdf_bytes, raw_bytes
+                    )
+                    parsed_as_pdf = True
+                else:
+                    raw_markdown = raw_bytes.decode("utf-8", errors="replace")
+                etag = downloaded.etag or etag
                 from_live = True
+            elif uri.startswith(("http://", "https://")):
+                need_http_fallback = True
+        elif uri.startswith(("http://", "https://")):
+            need_http_fallback = True
         elif await asyncio.to_thread(self._is_readable_local_doc, uri):
             raw_markdown = await asyncio.to_thread(self._read_local_doc, uri)
             parsed_as_pdf = uri.lower().endswith(".pdf")
@@ -817,7 +857,24 @@ class DocumentParser:
             raw_markdown = uri
             from_live = True
 
+        if need_http_fallback:
+            fetched = await self._fetch_remote_document(
+                source, uri, stored_etag=http_etag
+            )
+            if fetched is not None:
+                if fetched.not_modified:
+                    return fetched
+                raw_markdown = fetched.cleaned_markdown
+                etag = fetched.etag
+                last_modified = fetched.last_modified
+                from_live = True
+
         if not raw_markdown.strip():
+            if parsed_as_pdf:
+                logger.warning(
+                    "PDF '%s' produced no extractable text (scanned/image-only?)",
+                    source.source_id,
+                )
             text = _fallback_source_text(source)
             sha = source.content_sha256 or compute_sha256(text)
             return ExtractedSourceResult(
@@ -955,14 +1012,20 @@ class MarkdownUrlExtractor:
         self,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        media_service: MediaService | None = None,
     ) -> None:
         self._settings = settings
         self._http_client = http_client
         self._shared_http_client: httpx.AsyncClient | None = None
+        self.media_service = media_service
 
     def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
         """Attach or detach the lifespan-managed shared httpx.AsyncClient."""
         self._shared_http_client = client
+
+    def set_media_service(self, media_service: MediaService | None) -> None:
+        """Attach or detach MediaService for authenticated GCS downloads."""
+        self.media_service = media_service
 
     def build_markdown_new_url(self, target_url: str) -> str:
         """Resolve URL through configured markdown.new proxy unless already normalized."""
@@ -1155,6 +1218,7 @@ class IngestionService:
         web_http_client: httpx.AsyncClient | None = None,
         doc_http_client: httpx.AsyncClient | None = None,
         vault_service: SecretVaultService | None = None,
+        media_service: MediaService | None = None,
     ) -> None:
         self.settings = settings
         self.github_extractor = GitHubRepoExtractor(
@@ -1162,7 +1226,11 @@ class IngestionService:
             http_client=github_http_client,
             vault_service=vault_service,
         )
-        self.document_parser = DocumentParser(settings, http_client=doc_http_client)
+        self.document_parser = DocumentParser(
+            settings,
+            http_client=doc_http_client,
+            media_service=media_service,
+        )
         self.markdown_extractor = MarkdownUrlExtractor(
             settings, http_client=web_http_client
         )

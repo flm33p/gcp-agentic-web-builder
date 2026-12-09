@@ -199,3 +199,15 @@ variable "web_engine_public_url" {
   type        = string
   default     = ""
 }
+
+variable "enable_uptime_check" {
+  description = "Enable Cloud Monitoring synthetic HTTPS Uptime Check against awb-web-engine /healthz (Always Free Tier)."
+  type        = bool
+  default     = true
+}
+
+variable "cloud_functions_alerts" {
+  description = "When true, deploy an independent Cloud Function v2 (Pub/Sub -> Telegram) decoupled from awb-backend while keeping the backend /ops/monitoring-alert endpoint intact."
+  type        = bool
+  default     = false
+}

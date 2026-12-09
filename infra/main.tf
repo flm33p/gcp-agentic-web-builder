@@ -24,9 +24,16 @@ locals {
     "translate.googleapis.com",
   ])
 
-  optional_vertex_api = var.use_vertex_ai ? toset(["aiplatform.googleapis.com"]) : toset([])
-  optional_budget_api = var.enable_billing_budget ? toset(["billingbudgets.googleapis.com"]) : toset([])
-  all_gcp_apis        = setunion(local.required_gcp_apis, local.optional_vertex_api, local.optional_budget_api)
+  optional_vertex_api           = var.use_vertex_ai ? toset(["aiplatform.googleapis.com"]) : toset([])
+  optional_budget_api           = var.enable_billing_budget ? toset(["billingbudgets.googleapis.com"]) : toset([])
+  optional_cloud_functions_apis = var.cloud_functions_alerts ? toset(["cloudfunctions.googleapis.com", "eventarc.googleapis.com"]) : toset([])
+  all_gcp_apis                  = setunion(local.required_gcp_apis, local.optional_vertex_api, local.optional_budget_api, local.optional_cloud_functions_apis)
+
+  web_engine_uptime_host = (
+    var.enable_cloudflare && trimspace(var.cloudflare_domain) != ""
+    ? trimspace(var.cloudflare_domain)
+    : replace(module.gcp_cloud_run.web_engine_url, "https://", "")
+  )
 
   cors_origins_effective = distinct(concat(
     var.allowed_cors_origins,
@@ -152,6 +159,10 @@ module "gcp_ops" {
   monthly_budget_amount_usd = var.monthly_budget_amount_usd
   alert_5xx_threshold       = var.alert_5xx_threshold
   alert_5xx_duration        = var.alert_5xx_duration
+  media_bucket_name         = module.gcp_storage.media_bucket_name
+  web_engine_uptime_host    = local.web_engine_uptime_host
+  enable_uptime_check       = var.enable_uptime_check
+  cloud_functions_alerts    = var.cloud_functions_alerts
 
   depends_on = [module.gcp_cloud_run]
 }

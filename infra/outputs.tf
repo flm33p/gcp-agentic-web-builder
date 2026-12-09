@@ -48,6 +48,21 @@ output "budget_alerts_pubsub_topic" {
   value       = module.gcp_ops.alerts_topic_id
 }
 
+output "alerts_dlq_pubsub_topic" {
+  description = "Dead-letter Pub/Sub topic capturing undeliverable monitoring/budget alerts."
+  value       = module.gcp_ops.alerts_dlq_topic_id
+}
+
+output "web_engine_uptime_check_id" {
+  description = "Cloud Monitoring synthetic Uptime Check ID for awb-web-engine /healthz."
+  value       = module.gcp_ops.web_engine_uptime_check_id
+}
+
+output "telegram_alerts_function_name" {
+  description = "Cloud Function v2 name for decoupled Pub/Sub -> Telegram alerts when cloud_functions_alerts = true."
+  value       = module.gcp_ops.telegram_alerts_function_name
+}
+
 output "grafana_reader_service_account_email" {
   description = "Least-privilege read-only Service Account for Grafana Cloud Free Tier data sources."
   value       = module.gcp_iam_oidc.grafana_reader_sa_email

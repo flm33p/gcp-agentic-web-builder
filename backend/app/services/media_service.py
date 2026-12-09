@@ -10,6 +10,7 @@ import uuid
 from collections import OrderedDict
 from datetime import UTC, datetime
 from functools import lru_cache
+from typing import NamedTuple
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -47,6 +48,15 @@ _EXT_MIME_MAP: dict[str, str] = {
     ".mov": "video/quicktime",
     ".pdf": "application/pdf",
 }
+
+
+class GcsObjectDownload(NamedTuple):
+    """Result of an authenticated GCS object download."""
+
+    content: bytes
+    etag: str | None
+    content_type: str
+    not_modified: bool = False
 
 
 def infer_mime_type_from_path(object_path: str) -> str:
@@ -441,6 +451,97 @@ class MediaService:
             except (httpx.HTTPError, ValueError) as exc:
                 logger.debug("GCS prefix lookup failed for prefix %s: %s", prefix, exc)
         return None
+
+    async def download_object_async(
+        self,
+        object_ref: str,
+        *,
+        if_none_match: str | None = None,
+        max_bytes: int = 20 * 1024 * 1024,
+    ) -> GcsObjectDownload | None:
+        """Download a private GCS object via JSON API (Metadata token / emulator) or Signed GET."""
+        raw_ref = object_ref.strip()
+        if not raw_ref:
+            return None
+
+        if raw_ref.startswith("gs://"):
+            remainder = raw_ref[len("gs://") :].lstrip("/")
+            if "/" not in remainder:
+                return None
+            bucket, path = remainder.split("/", 1)
+        elif raw_ref.startswith("https://storage.googleapis.com/"):
+            parsed = urlparse(raw_ref)
+            remainder = parsed.path.lstrip("/")
+            if "/" not in remainder:
+                return None
+            bucket, path = remainder.split("/", 1)
+        else:
+            bucket = self._settings.gcs_media_bucket
+            path = raw_ref.lstrip("/")
+
+        path = path.lstrip("/")
+        if not bucket or not path:
+            return None
+
+        headers: dict[str, str] = {}
+        if if_none_match:
+            headers["If-None-Match"] = if_none_match
+
+        try:
+            if self._settings.gcs_emulator_host:
+                origin, _ = self._resolve_origin_and_host()
+                url = (
+                    f"{origin}/storage/v1/b/{quote(bucket, safe='')}/o/"
+                    f"{quote(path, safe='')}?alt=media"
+                )
+            elif self._token_provider.is_enabled():
+                url = (
+                    f"https://storage.googleapis.com/storage/v1/b/"
+                    f"{quote(bucket, safe='')}/o/{quote(path, safe='')}?alt=media"
+                )
+                access_token = await self._token_provider.get_access_token()
+                headers["Authorization"] = f"Bearer {access_token}"
+            elif bucket == self._settings.gcs_media_bucket:
+                url = await self.generate_signed_get_url_async(path)
+            else:
+                return None
+
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda: active_client.get(url, headers=headers)
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.request_timeout_seconds
+                ) as client:
+                    resp = await execute_with_retry(
+                        lambda: client.get(url, headers=headers)
+                    )
+        except (DomainError, httpx.HTTPError) as exc:
+            logger.warning("GCS object download failed for '%s': %s", path, exc)
+            return None
+
+        if resp.status_code == 304:
+            return GcsObjectDownload(b"", if_none_match, "", not_modified=True)
+        if resp.status_code >= 400:
+            logger.warning(
+                "GCS object download returned HTTP %s for '%s'", resp.status_code, path
+            )
+            return None
+        if len(resp.content) > max_bytes:
+            logger.warning(
+                "GCS object '%s' exceeds max_bytes (%d > %d)",
+                path,
+                len(resp.content),
+                max_bytes,
+            )
+            return None
+        return GcsObjectDownload(
+            resp.content,
+            resp.headers.get("ETag"),
+            resp.headers.get("Content-Type", "").lower(),
+        )
 
     def _prepare_upload_items(
         self, body: SignedUrlRequest

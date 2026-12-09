@@ -106,7 +106,7 @@ export function SiteExperience({
     const onDelegatedClick = (event: MouseEvent) => {
       const eventEl = event.target as HTMLElement | null;
       const downloadAnchor = eventEl?.closest(
-        "a[download], a[href$='.pdf'], a[href*='.pdf?']",
+        "a[download], a[href$='.pdf'], a[href*='.pdf?'], a[href*='/media/']",
       ) as HTMLAnchorElement | null;
       if (downloadAnchor) {
         const href = downloadAnchor.getAttribute("href") ?? "";
@@ -412,20 +412,25 @@ export function SiteExperience({
               blk.component.props.title ??
               blk.slot_section_id ??
               blk.block_id,
-          );
-          links.push({
-            href: `#slot-${blk.slot_section_id ?? blk.block_id}`,
-            label: rawLabel,
-          });
+          ).trim();
+          if (rawLabel) {
+            links.push({
+              href: `#slot-${blk.slot_section_id ?? blk.block_id}`,
+              label: rawLabel,
+            });
+          }
         }
         if (links.length >= 4) break;
       }
       return links;
     }
-    return legacySections.slice(0, 4).map((s) => ({
-      href: `#${s.section_id}`,
-      label: pickLocalizedText(s.title_i18n, locale, s.section_id),
-    }));
+    return legacySections
+      .slice(0, 4)
+      .map((s) => ({
+        href: `#${s.section_id}`,
+        label: pickLocalizedText(s.title_i18n, locale, s.section_id).trim(),
+      }))
+      .filter((lnk) => lnk.label.length > 0);
   }, [blocks, legacySections, locale]);
 
   const initials = (pageTitle || spec.subdomain || "A")
@@ -464,7 +469,7 @@ export function SiteExperience({
           </a>
 
           {navLinks.length > 0 && (
-            <div className="hidden min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden lg:flex">
+            <div className="hidden min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden md:flex">
               {navLinks.map((lnk) => (
                 <a
                   key={lnk.href}
@@ -515,7 +520,7 @@ export function SiteExperience({
                 aria-controls="awb-mobile-nav"
                 aria-label={t(spec, locale, "menu_toggle_label")}
                 onClick={() => setMobileNavOpen((prev) => !prev)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-awb-border bg-awb-surface text-awb-text transition hover:opacity-85 lg:hidden"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-awb-border bg-awb-surface text-awb-text transition hover:opacity-85 md:hidden"
               >
                 <span aria-hidden="true" className="text-sm leading-none">
                   {mobileNavOpen ? "✕" : "☰"}
@@ -528,7 +533,7 @@ export function SiteExperience({
         {mobileNavOpen && navLinks.length > 0 && (
           <div
             id="awb-mobile-nav"
-            className="border-t border-awb-border bg-awb-bg/95 px-4 py-3 backdrop-blur-md lg:hidden"
+            className="border-t border-awb-border bg-awb-bg/95 px-4 py-3 backdrop-blur-md md:hidden"
           >
             <div className="mx-auto flex max-w-6xl flex-col gap-1">
               {navLinks.map((lnk) => (
@@ -562,7 +567,7 @@ export function SiteExperience({
           </header>
         )}
 
-        <main ref={mainRef} className="space-y-16 sm:space-y-20">
+        <main ref={mainRef} className="space-y-12 sm:space-y-14">
           {blocks.length > 0
             ? blocks.map((blk) => renderBlock(blk))
             : legacySections.map((section) => {
@@ -599,13 +604,57 @@ export function SiteExperience({
           className="mt-8 border-t border-awb-border/70 bg-awb-surface/50 text-awb-muted"
         >
           <div
-            className={`mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-[11px] sm:px-6 lg:px-8 ${
-              showThemes ? "pt-5 pb-20 sm:pr-52 lg:pr-56" : "py-5"
+            className={`mx-auto flex max-w-6xl flex-col gap-3 px-4 text-xs sm:px-6 lg:px-8 ${
+              showThemes ? "pt-6 pb-24 sm:pr-52 lg:pr-56" : "py-6"
             }`}
           >
-            <span>{spec.subdomain}</span>
-            <div className="flex flex-wrap items-center gap-4">
-              <span>{t(spec, locale, "footer_powered")}</span>
+            {navLinks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-awb-muted/80">
+                  {t(spec, locale, "footer_sections_label")}:
+                </span>
+                {navLinks.map((lnk) => (
+                  <a
+                    key={lnk.href}
+                    href={lnk.href}
+                    className="font-medium text-awb-text/80 transition hover:text-awb-text"
+                  >
+                    {lnk.label}
+                  </a>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 text-[11px]">
+              <span>
+                © {new Date().getFullYear()} {pageTitle}
+              </span>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setLegalModalOpen(true)}
+                  className="underline underline-offset-2 transition hover:text-awb-text"
+                >
+                  {t(spec, locale, "footer_legal_link")}
+                </button>
+                <a
+                  href="#"
+                  className="transition hover:text-awb-text"
+                >
+                  {t(spec, locale, "footer_back_to_top")} ↑
+                </a>
+                <span>
+                  {t(spec, locale, "footer_powered")}{" "}
+                  <a
+                    href="https://github.com/flm33p/gcp-agentic-web-builder"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 transition hover:text-awb-text"
+                  >
+                    gcp-agentic-web-builder
+                  </a>
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -613,7 +662,7 @@ export function SiteExperience({
         <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
           <div
             className={`mx-auto max-w-6xl space-y-8 px-4 sm:px-6 lg:px-8 ${
-              showThemes ? "pt-12 pb-20 sm:pr-52 lg:pr-56" : "py-12"
+              showThemes ? "pt-12 pb-24 sm:pr-52 lg:pr-56" : "py-12"
             }`}
           >
             <div className="flex flex-wrap items-start justify-between gap-6">
@@ -629,7 +678,10 @@ export function SiteExperience({
               </div>
 
               {navLinks.length > 0 && (
-                <div className="flex flex-wrap gap-4 text-xs">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    {t(spec, locale, "footer_sections_label")}:
+                  </span>
                   {navLinks.map((lnk) => (
                     <a
                       key={lnk.href}
@@ -643,10 +695,35 @@ export function SiteExperience({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-500">
-              <span>{spec.subdomain}</span>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-400">
+              <span>
+                © {new Date().getFullYear()} {pageTitle}
+              </span>
               <div className="flex flex-wrap items-center gap-4">
-                <span>{t(spec, locale, "footer_powered")}</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalModalOpen(true)}
+                  className="underline underline-offset-2 transition hover:text-white"
+                >
+                  {t(spec, locale, "footer_legal_link")}
+                </button>
+                <a
+                  href="#"
+                  className="transition hover:text-white"
+                >
+                  {t(spec, locale, "footer_back_to_top")} ↑
+                </a>
+                <span>
+                  {t(spec, locale, "footer_powered")}{" "}
+                  <a
+                    href="https://github.com/flm33p/gcp-agentic-web-builder"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 transition hover:text-white"
+                  >
+                    gcp-agentic-web-builder
+                  </a>
+                </span>
               </div>
             </div>
           </div>

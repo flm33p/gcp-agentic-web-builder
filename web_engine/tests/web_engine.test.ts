@@ -516,6 +516,52 @@ Deno.test("Markdown parser and LaTeX WASM->PDF compiler validate safety and gene
   assert.ok(compiled.pdfBytes.length > 100);
 });
 
+Deno.test("LaTeX PDF compiler faithfully renders moderncv banking/classic/casual with inline formatting and 3-arg cvitem", async () => {
+  const moderncvTex = `\\documentclass[11pt,a4paper,sans]{moderncv}
+\\moderncvstyle{banking}
+\\moderncvcolor{blue}
+\\usepackage[utf8]{inputenc}
+\\usepackage[scale=0.85]{geometry}
+\\name{Alex}{Rivera}
+\\title{Ingeniero de Software y Cloud}
+\\address{Madrid, España}{}{}
+\\phone[mobile]{+34 600 00 00 00}
+\\email{alex.rivera@example.com}
+\\social[linkedin]{alexrivera}
+\\begin{document}
+\\makecvtitle
+\\section{Habilidades Técnicas}
+\\cvitem{IA}{Machine Learning Operations (MLOps).}
+\\cvitem{Idiomas}{\\textbf{Español} (Nativo) | \\textbf{Inglés} (B2)}
+\\section{Educación}
+\\cvitem{2018-2026}{Grado en Ingeniería Informática}{Universidad Ejemplo}
+\\section{Experiencia}
+\\cventry{2025--2026}{Cloud Engineer}{Empresa Demo}{Madrid}{}{Despliegue en \\textit{Cloud Run} y Kubernetes.}
+\\end{document}`;
+
+  assert.equal(validateClientLatexSafety(moderncvTex).safe, true);
+  const compiled = await compileLatexToPdf(moderncvTex);
+  assert.equal(compiled.engine, "browser_pdf_fallback");
+  const pdfText = new TextDecoder().decode(compiled.pdfBytes);
+  assert.ok(pdfText.startsWith("%PDF-1.4"));
+  assert.ok(pdfText.includes("/F2"));
+  assert.ok(pdfText.includes("/F3"));
+  assert.ok(pdfText.includes("Alex Rivera"));
+  assert.ok(pdfText.includes("alex.rivera@example.com"));
+  assert.ok(pdfText.includes("IA:"));
+  assert.ok(pdfText.includes("Universidad Ejemplo"));
+
+  // Verify classic & casual styles also produce valid multi-column PDFs without error
+  for (const style of ["classic", "casual"] as const) {
+    const styledTex = moderncvTex.replace("\\moderncvstyle{banking}", `\\moderncvstyle{${style}}`);
+    const out = compileLatexToPdfFallback(styledTex);
+    const outText = new TextDecoder().decode(out);
+    assert.ok(outText.startsWith("%PDF-1.4"));
+    assert.ok(outText.includes("Alex Rivera"));
+    assert.ok(outText.includes("%%EOF"));
+  }
+});
+
 Deno.test("Catalog helpers resolve /api/sites media proxy, support 1-field items, and filter stably", () => {
   const spec: SiteSpec = {
     ...FALLBACK_SITE_SPECS["repo-landing"],
@@ -954,7 +1000,7 @@ Deno.test("DataPlaneClient binds globalThis.fetch safely without Illegal invocat
   }
 });
 
-Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, below AI special sections)", async () => {
+Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, shared footer modal trigger)", async () => {
   assert.ok(SELF_HOSTED_FONTS.length >= 12);
   for (const requiredFont of [
     "Inter",
@@ -984,7 +1030,7 @@ Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, below
   const siteExperienceSrc = await Deno.readTextFile(
     new URL("../src/components/islands/SiteExperience.tsx", import.meta.url),
   );
-  assert.equal(siteExperienceSrc.includes('t(spec, locale, "footer_legal_link")'), false);
+  assert.equal(siteExperienceSrc.includes('t(spec, locale, "footer_legal_link")'), true);
 
   const legalModalSrc = await Deno.readTextFile(
     new URL("../src/components/islands/LegalPrivacyModal.tsx", import.meta.url),
@@ -1360,6 +1406,29 @@ Deno.test("React Bits registry defines 18 curated effects and /preview/fx route 
   assert.ok(previewAstro.includes("Cache-Control"));
   assert.ok(freeBlocksCss.includes(".awb-fx-spotlight-card"));
   assert.ok(freeBlocksCss.includes("prefers-reduced-motion: reduce"));
+});
+
+Deno.test("resolveDesignTokens handles nullish baseTokens for /preview/fx SSR across all themes", () => {
+  const defaultTokens = resolveDesignTokens(undefined, undefined);
+  assert.equal(defaultTokens.theme, "bento");
+  assert.equal(defaultTokens.primary_color, "#2563EB");
+  assert.equal(defaultTokens.custom_design_md, null);
+  assert.deepEqual(defaultTokens.custom_css_vars, {});
+
+  const minimalFromNull = resolveDesignTokens(null, "minimal");
+  assert.equal(minimalFromNull.theme, "minimal");
+  assert.equal(minimalFromNull.style_id, "minimal");
+  assert.equal(minimalFromNull.primary_color, "#18181B");
+  assert.equal(minimalFromNull.custom_design_md, null);
+  assert.deepEqual(minimalFromNull.custom_css_vars, {});
+
+  for (const theme of ALL_STYLE_THEMES) {
+    const tokens = resolveDesignTokens(undefined, theme);
+    assert.equal(tokens.theme, theme);
+    const vars = designTokensToCssVars(tokens);
+    assert.ok(vars["--awb-primary"].length > 0);
+    assert.ok(vars["--awb-accent"].length > 0);
+  }
 });
 
 

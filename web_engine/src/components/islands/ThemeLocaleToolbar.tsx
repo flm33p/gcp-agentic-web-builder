@@ -163,7 +163,7 @@ export function ThemeLocaleToolbar({
           aria-haspopup="menu"
           aria-label={`${t(spec, locale, "theme_label")}: ${activeStyle?.name ?? ""}`}
           onClick={() => setPopoverOpen((prev) => !prev)}
-          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/95 px-2.5 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur transition hover:scale-[1.02] sm:px-3.5 sm:py-2"
+          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/95 px-2.5 py-1.5 text-xs font-semibold text-white opacity-90 shadow-lg backdrop-blur transition hover:scale-[1.02] hover:opacity-100 sm:px-3.5 sm:py-2"
           style={{
             backgroundColor: "rgba(9, 9, 11, 0.94)",
             color: "#ffffff",

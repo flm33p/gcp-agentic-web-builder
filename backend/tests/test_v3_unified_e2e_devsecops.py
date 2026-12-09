@@ -93,6 +93,7 @@ def _strip_scan(
     in_line_comment = False
     in_block_comment = False
     quote: str | None = None
+    in_raw_string = False
     brace_depth = 0
     regex_triggers = frozenset("([{:!=,&|?;+-*%~^")
     while i < n:
@@ -112,15 +113,18 @@ def _strip_scan(
                 i += 1
             continue
         if quote is not None:
-            if ch == "\\":
+            if not in_raw_string and ch == "\\":
                 i += 2
                 continue
             if is_js and quote == "`" and ch == "$" and nxt == "{":
                 sub, i = _strip_scan(text, is_js=True, start=i + 2, stop_on_brace=True)
                 out.append(sub)
                 continue
-            if ch == quote:
+            if text.startswith(quote, i):
+                i += len(quote)
                 quote = None
+                in_raw_string = False
+                continue
             i += 1
             continue
         if ch == "/" and nxt == "/":
@@ -160,8 +164,26 @@ def _strip_scan(
                 if closed_regex:
                     i = scan
                     continue
+        if not is_js and ch == "r" and nxt in ('"', "'") and (
+            i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_$")
+        ):
+            if text[i + 1 : i + 4] in ("'''", '"""'):
+                quote = text[i + 1 : i + 4]
+                in_raw_string = True
+                i += 4
+                continue
+            quote = nxt
+            in_raw_string = True
+            i += 2
+            continue
+        if not is_js and text[i : i + 3] in ("'''", '"""'):
+            quote = text[i : i + 3]
+            in_raw_string = False
+            i += 3
+            continue
         if ch in ('"', "'", "`"):
             quote = ch
+            in_raw_string = False
             i += 1
             continue
         if stop_on_brace:

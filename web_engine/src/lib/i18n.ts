@@ -65,7 +65,9 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     view_list: "Lista",
     suggested_prompts_label: "Pruebas sugeridas",
     explore_cta: "Explorar",
-    footer_powered: "Motor editorial modular",
+    footer_powered: "Creado con",
+    footer_back_to_top: "Volver arriba",
+    footer_sections_label: "Secciones",
     footer_legal_link: "Privacidad y Aviso Legal",
     ai_inline_notice:
       "Asistente IA: las consultas y respuestas se registran de forma anónima durante 30 días por seguridad y calidad. Evita introducir datos sensibles.",
@@ -142,7 +144,9 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     view_list: "List",
     suggested_prompts_label: "Suggested prompts",
     explore_cta: "Explore",
-    footer_powered: "Modular editorial engine",
+    footer_powered: "Built with",
+    footer_back_to_top: "Back to top",
+    footer_sections_label: "Sections",
     footer_legal_link: "Privacy & Legal Notice",
     ai_inline_notice:
       "AI-powered feature: prompts and responses are logged anonymously for 30 days for security and monitoring. Do not submit sensitive personal data.",

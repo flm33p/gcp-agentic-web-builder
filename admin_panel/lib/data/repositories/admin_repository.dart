@@ -4505,6 +4505,98 @@ class AdminRepository {
       updatedItems.add(nextItem);
     }
 
+    final List<CatalogItem> createdItems = <CatalogItem>[];
+    if (request.allowNewItems) {
+      final Set<String> existingTitles = list
+          .map((CatalogItem it) => (it.title ?? '').trim().toLowerCase())
+          .where((String t) => t.isNotEmpty)
+          .toSet();
+      final int count = request.newItemsCount.clamp(1, 20);
+      final int ts = DateTime.now().microsecondsSinceEpoch;
+      for (int idx = 0; idx < count; idx++) {
+        String candidateTitle = 'Propuesta IA #${idx + 1}';
+        if (existingTitles.contains(candidateTitle.toLowerCase())) {
+          candidateTitle = 'Propuesta IA #${idx + 1} ($ts)';
+        }
+        existingTitles.add(candidateTitle.toLowerCase());
+        final String newId = 'demo-ai-$ts-$idx';
+        final String? catVal = request.targetColumns
+                .contains(CatalogGeneratableField.category)
+            ? (hasClosedCategories
+                ? request.allowedCategories[idx % request.allowedCategories.length]
+                : 'Propuesta')
+            : null;
+        final String? sumVal = request.targetColumns
+                .contains(CatalogGeneratableField.summary)
+            ? (request.instructions.trim().isNotEmpty
+                ? 'Ficha propuesta por IA: ${request.instructions.trim()}'
+                : 'Ficha generada automáticamente para completar el catálogo.')
+            : null;
+        final String? descVal = request.targetColumns
+                .contains(CatalogGeneratableField.description)
+            ? 'Descripción generada automáticamente para $candidateTitle.'
+            : null;
+        final String? urlVal =
+            request.targetColumns.contains(CatalogGeneratableField.url)
+                ? 'https://example.com/$newId'
+                : null;
+        final List<String> tagsVal =
+            request.targetColumns.contains(CatalogGeneratableField.tags)
+                ? (hasClosedTags
+                    ? request.allowedTags.take(2).toList()
+                    : <String>['IA', 'Nuevo'])
+                : const <String>[];
+        final Map<String, dynamic> attrsVal =
+            request.targetColumns.contains(CatalogGeneratableField.attributes)
+                ? <String, dynamic>{'origen': 'ia'}
+                : const <String, dynamic>{};
+
+        final CatalogItem created = CatalogItem(
+          itemId: newId,
+          collectionName: col,
+          title: candidateTitle,
+          category: catVal,
+          summary: sumVal,
+          description: descVal,
+          url: urlVal,
+          tags: tagsVal,
+          attributes: attrsVal,
+          manuallyEdited: false,
+          updatedAt: DateTime.now().toUtc(),
+        );
+        createdItems.add(created);
+
+        final List<(CatalogGeneratableField, String)> diffPairs =
+            <(CatalogGeneratableField, String)>[
+          (CatalogGeneratableField.title, candidateTitle),
+          if (catVal != null) (CatalogGeneratableField.category, catVal),
+          if (sumVal != null) (CatalogGeneratableField.summary, sumVal),
+          if (descVal != null) (CatalogGeneratableField.description, descVal),
+          if (urlVal != null) (CatalogGeneratableField.url, urlVal),
+          if (tagsVal.isNotEmpty)
+            (CatalogGeneratableField.tags, tagsVal.join(', ')),
+          if (attrsVal.isNotEmpty)
+            (CatalogGeneratableField.attributes, jsonEncode(attrsVal)),
+        ];
+        for (final (CatalogGeneratableField f, String val) in diffPairs) {
+          changes.add(
+            CatalogBatchFieldDiff(
+              itemId: newId,
+              itemLabel: candidateTitle,
+              field: f,
+              beforeValue: '',
+              afterValue: val,
+              isNewItem: true,
+            ),
+          );
+          fieldsFilled += 1;
+        }
+        if (!request.dryRun) {
+          list.add(created);
+        }
+      }
+    }
+
     if (!request.dryRun) {
       _syncDemoCatalogIntoBlueprint(siteId, list);
     }
@@ -4513,8 +4605,10 @@ class AdminRepository {
       collectionName: col,
       dryRun: request.dryRun,
       updatedItems: updatedItems,
+      createdItems: createdItems,
       changes: changes,
-      itemsProcessed: processed,
+      itemsProcessed: processed + createdItems.length,
+      itemsCreated: createdItems.length,
       fieldsFilled: fieldsFilled,
       usedDecisionModelForTags:
           hasClosedTags && request.targetColumns.contains(CatalogGeneratableField.tags),

@@ -17,7 +17,9 @@ export function FxPreviewStage({ effectId, themeId }: FxPreviewStageProps) {
   const entry = useMemo(() => resolvePreviewEffect(effectId), [effectId]);
   const tokens = useMemo(() => {
     const safeTheme = (
-      themeId in DESIGN_THEME_PRESETS ? themeId : "bento"
+      Object.prototype.hasOwnProperty.call(DESIGN_THEME_PRESETS, themeId)
+        ? themeId
+        : "bento"
     ) as StyleTheme;
     return resolveDesignTokens(undefined, safeTheme);
   }, [themeId]);

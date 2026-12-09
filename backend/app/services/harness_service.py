@@ -3849,6 +3849,7 @@ class HarnessService:
                         system_instructions=rag_sys_instr[:4000],
                         rag_mode=cfg.rag_mode,
                         latex_pdf_mode=cfg.latex_pdf_mode,
+                        latex_template=cfg.latex_template,
                         reference_images=rag_imgs,
                         pass_images_at_runtime=cfg.pass_images_at_runtime,
                         task_guardrail_instructions=cfg.task_guardrail_instructions or sec.instructions,

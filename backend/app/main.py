@@ -129,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ingestion_service = IngestionService(
         resolved_settings,
         vault_service=secret_vault_service,
+        media_service=media_service,
     )
     endpoint_catalog_service = EndpointCatalogService(
         resolved_settings,

@@ -739,6 +739,9 @@ def test_web_engine_and_dart_static_contracts() -> None:
     cat_editor = (
         repo_root / "admin_panel" / "lib" / "ui" / "core" / "widgets" / "catalog_editor_panel.dart"
     )
+    admin_repo = (
+        repo_root / "admin_panel" / "lib" / "data" / "repositories" / "admin_repository.dart"
+    )
 
     assert "bg-zinc-950/92" not in toolbar_tsx.read_text(encoding="utf-8")
     assert "awb-sticky-nav" in exp_tsx.read_text(encoding="utf-8")
@@ -747,7 +750,10 @@ def test_web_engine_and_dart_static_contracts() -> None:
     assert 'event.key === "Escape"' in grid_tsx.read_text(encoding="utf-8")
     assert "bg-awb-bg/60" not in maint_tsx.read_text(encoding="utf-8")
     assert "catalog_translate_chip_" in wizard_view.read_text(encoding="utf-8")
-    assert "translations: Map<String, dynamic>.from(updated.translations)" in cat_editor.read_text(encoding="utf-8")
+    cat_editor_src = cat_editor.read_text(encoding="utf-8")
+    assert "translations: Map<String, dynamic>.from(updated.translations)" in cat_editor_src
+    assert "catalog_batch_allow_new_items" in cat_editor_src
+    assert "existingItemId: null" in cat_editor_src
 
     for path in (
         toolbar_tsx,
@@ -759,6 +765,153 @@ def test_web_engine_and_dart_static_contracts() -> None:
         web_test_ts,
         wizard_view,
         cat_editor,
+        admin_repo,
     ):
         _assert_balanced_delimiters(path.read_text(encoding="utf-8"), path)
+
+
+@pytest.mark.asyncio
+async def test_catalog_batch_generate_proposes_and_persists_new_items() -> None:
+    """Batch catalog AI generation can propose new items on empty catalogs and complement existing ones."""
+    from app.schemas.api import CatalogBatchGenerateRequest, UpsertCatalogItemRequest
+
+    settings = _make_settings()
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    bp = _base_blueprint(
+        site_id="v4-catalog-new-items",
+        blueprint_id="bp-v4-catalog-new-items",
+        special_sections=[
+            SpecialSectionSpec(
+                section_id="cat-1",
+                kind=SpecialSectionKind.CATALOG,
+                title="Catálogo",
+                catalog_config=CatalogSectionConfig(collection_name="projects"),
+            )
+        ],
+    )
+    await app.state.site_service.save_blueprint(bp)
+
+    # 1) Empty catalog + allow_new_items=True + dry_run=True
+    ctrl.raw_override_by_widget["catalog-batch-generate"] = json.dumps(
+        {
+            "items": [],
+            "new_items": [
+                {
+                    "title": "Motor Edge Serverless",
+                    "category": "Cloud",
+                    "summary": "Despliegue global a $0/mes.",
+                    "tags": ["Serverless", "Cloud"],
+                },
+                {
+                    "title": "Guardrail System 1",
+                    "category": "Seguridad",
+                    "summary": "Validación determinista en 100 ms.",
+                    "tags": ["IA"],
+                },
+                {
+                    "title": "Extra No Solicitado",
+                    "category": "Cloud",
+                    "summary": "Debe recortarse por new_items_count=2.",
+                },
+            ],
+        }
+    )
+
+    dry_res = await app.state.site_service.batch_generate_catalog_items(
+        bp.site_id,
+        CatalogBatchGenerateRequest(
+            collection_name="projects",
+            target_columns=[
+                CatalogGeneratableField.TITLE,
+                CatalogGeneratableField.CATEGORY,
+                CatalogGeneratableField.SUMMARY,
+                CatalogGeneratableField.TAGS,
+            ],
+            allow_new_items=True,
+            new_items_count=2,
+            allowed_categories=["Cloud", "Seguridad"],
+            allowed_tags=["Serverless", "Cloud", "IA"],
+            dry_run=True,
+        ),
+    )
+    assert dry_res.dry_run is True
+    assert dry_res.items_created == 2
+    assert len(dry_res.created_items) == 2
+    assert dry_res.items_processed == 2
+    assert [it.title for it in dry_res.created_items] == [
+        "Motor Edge Serverless",
+        "Guardrail System 1",
+    ]
+    assert all(d.is_new_item for d in dry_res.changes)
+    assert any(d.before_value == "" and d.after_value == "Motor Edge Serverless" for d in dry_res.changes)
+    # Dry run must not persist new items yet
+    empty_listing = await app.state.site_service.list_catalog_items(bp.site_id, collection_name="projects")
+    assert empty_listing.total == 0
+
+    # 2) Existing item + allow_new_items=True + dry_run=False -> enriches existing, deduplicates, persists both
+    existing = await app.state.site_service.create_catalog_item(
+        bp.site_id,
+        UpsertCatalogItemRequest(
+            collection_name="projects",
+            title="Motor Edge Serverless",
+            manually_edited=False,
+        ),
+    )
+    ctrl.raw_override_by_widget["catalog-batch-generate"] = json.dumps(
+        {
+            "items": [
+                {
+                    "item_id": existing.item_id,
+                    "summary": "Resumen enriquecido para ficha existente.",
+                }
+            ],
+            "new_items": [
+                {
+                    "title": "motor edge serverless",
+                    "category": "Cloud",
+                    "summary": "Duplicado que debe filtrarse.",
+                },
+                {
+                    "title": "Pipeline RAG Híbrido",
+                    "category": "Cloud",
+                    "summary": "Búsqueda vectorial nativa en Firestore.",
+                    "tags": ["IA", "Cloud"],
+                },
+            ],
+        }
+    )
+
+    apply_res = await app.state.site_service.batch_generate_catalog_items(
+        bp.site_id,
+        CatalogBatchGenerateRequest(
+            collection_name="projects",
+            target_columns=[
+                CatalogGeneratableField.CATEGORY,
+                CatalogGeneratableField.SUMMARY,
+                CatalogGeneratableField.TAGS,
+            ],
+            allow_new_items=True,
+            new_items_count=3,
+            allowed_categories=["Cloud", "Seguridad"],
+            allowed_tags=["Cloud", "IA"],
+            dry_run=False,
+        ),
+    )
+    assert apply_res.dry_run is False
+    assert len(apply_res.updated_items) == 1
+    assert apply_res.updated_items[0].summary == "Resumen enriquecido para ficha existente."
+    assert apply_res.items_created == 1
+    assert len(apply_res.created_items) == 1
+    assert apply_res.created_items[0].title == "Pipeline RAG Híbrido"
+    assert apply_res.items_processed == 2
+
+    final_listing = await app.state.site_service.list_catalog_items(bp.site_id, collection_name="projects")
+    assert final_listing.total == 2
+    assert {it.title for it in final_listing.items} == {
+        "Motor Edge Serverless",
+        "Pipeline RAG Híbrido",
+    }
 

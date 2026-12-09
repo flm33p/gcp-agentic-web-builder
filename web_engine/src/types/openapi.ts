@@ -405,6 +405,7 @@ export interface InferenceBinding {
   evaluator_input_schema?: EvaluatorInputSchema | null;
   rag_mode?: RagMode;
   latex_pdf_mode?: boolean;
+  latex_template?: string;
   reference_context_text?: string | null;
   reference_images?: MultimodalAttachment[];
   pass_images_at_runtime?: boolean;

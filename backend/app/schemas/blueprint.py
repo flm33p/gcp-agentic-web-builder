@@ -191,6 +191,7 @@ class RagSectionConfig(StrictBaseModel):
     rag_index_id: str = Field(default="", max_length=128)
     rag_mode: RagMode = Field(default=RagMode.MARKDOWN_ASSISTANT)
     latex_pdf_mode: bool = Field(default=False)
+    latex_template: str = Field(default="", max_length=24000)
     task_guardrail_instructions: str = Field(default="", max_length=4000)
     guardrail_system1_enabled: bool = Field(default=True)
     guardrail_connection_id: str | None = Field(default=None, max_length=128)
