@@ -11,7 +11,7 @@ function animateDecryptedText(el: HTMLElement): () => void {
     return () => {};
   }
   let step = 0;
-  const total = Math.max(8, original.length);
+  const total = Math.min(10, Math.max(6, Math.ceil(original.length / 3)));
   const intervalId = window.setInterval(() => {
     step += 1;
     const next = original
@@ -27,7 +27,7 @@ function animateDecryptedText(el: HTMLElement): () => void {
       el.textContent = original;
       window.clearInterval(intervalId);
     }
-  }, 30);
+  }, 22);
   return () => {
     window.clearInterval(intervalId);
     el.textContent = original;
@@ -164,19 +164,6 @@ export function useReactBitsEnhancer(
     });
     root.querySelectorAll<HTMLElement>('[data-awb-fx="glitch-text"]').forEach((el) => {
       el.classList.add("awb-fx-glitch-text");
-    });
-    root.querySelectorAll<HTMLElement>('[data-awb-fx="decrypted-text"]').forEach((el) => {
-      if (reduced) return;
-      let cancelHover: (() => void) | null = null;
-      const onEnter = () => {
-        if (cancelHover) cancelHover();
-        cancelHover = animateDecryptedText(el);
-      };
-      el.addEventListener("mouseenter", onEnter);
-      cleanups.push(() => {
-        el.removeEventListener("mouseenter", onEnter);
-        if (cancelHover) cancelHover();
-      });
     });
     root.querySelectorAll<HTMLElement>('[data-awb-fx="rotating-text"]').forEach((el) => {
       const raw = (el.dataset.awbFxOrig ?? el.textContent ?? "").trim();
