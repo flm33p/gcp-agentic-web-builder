@@ -226,14 +226,15 @@ export const ALL_STYLE_THEMES: StyleTheme[] = [
  * Merge a SiteSpec's DesignTokens with a selected preset override.
  */
 export function resolveDesignTokens(
-  baseTokens: DesignTokens,
+  baseTokens: Partial<DesignTokens> | null | undefined,
   themeOverride?: StyleTheme | null,
 ): DesignTokens {
-  const activeTheme = themeOverride ?? baseTokens.theme ?? "bento";
+  const base = baseTokens ?? {};
+  const activeTheme = themeOverride ?? base.theme ?? "bento";
   const preset = DESIGN_THEME_PRESETS[activeTheme] ?? DESIGN_THEME_PRESETS.bento;
-  if (themeOverride && themeOverride !== baseTokens.theme) {
+  if (themeOverride && themeOverride !== base.theme) {
     return {
-      ...baseTokens,
+      ...base,
       theme: activeTheme,
       style_id: activeTheme,
       style_name: preset.label,
@@ -251,40 +252,42 @@ export function resolveDesignTokens(
       font_body: preset.font_body,
       border_radius_px: preset.border_radius_px,
       color_scheme: preset.color_scheme,
+      custom_design_md: base.custom_design_md ?? null,
+      custom_css_vars: base.custom_css_vars ?? {},
     };
   }
   const muted =
-    baseTokens.muted_text_color || baseTokens.muted_color || preset.muted_color;
+    base.muted_text_color || base.muted_color || preset.muted_color;
   const genericBorders = new Set([
     "rgba(15, 23, 42, 0.14)",
     "rgba(148, 163, 184, 0.22)",
   ]);
-  const baseStyleId = (baseTokens.style_id ?? activeTheme).trim();
+  const baseStyleId = (base.style_id ?? activeTheme).trim();
   const resolvedBorder =
-    !baseTokens.border_color ||
-    (baseStyleId === activeTheme && genericBorders.has(baseTokens.border_color))
+    !base.border_color ||
+    (baseStyleId === activeTheme && genericBorders.has(base.border_color))
       ? preset.border_color
-      : baseTokens.border_color;
+      : base.border_color;
   return {
     theme: activeTheme,
-    style_id: baseTokens.style_id ?? activeTheme,
-    style_name: baseTokens.style_name ?? preset.label,
-    primary_color: baseTokens.primary_color || preset.primary_color,
-    accent_color: baseTokens.accent_color || preset.accent_color,
-    background_color: baseTokens.background_color || preset.background_color,
-    surface_color: baseTokens.surface_color || preset.surface_color,
-    text_color: baseTokens.text_color || preset.text_color,
+    style_id: base.style_id ?? activeTheme,
+    style_name: base.style_name ?? preset.label,
+    primary_color: base.primary_color || preset.primary_color,
+    accent_color: base.accent_color || preset.accent_color,
+    background_color: base.background_color || preset.background_color,
+    surface_color: base.surface_color || preset.surface_color,
+    text_color: base.text_color || preset.text_color,
     muted_color: muted,
     muted_text_color: muted,
     border_color: resolvedBorder,
-    active_bg_color: baseTokens.active_bg_color || preset.active_bg_color,
-    active_text_color: baseTokens.active_text_color || preset.active_text_color,
-    font_heading: baseTokens.font_heading || preset.font_heading,
-    font_body: baseTokens.font_body || preset.font_body,
-    border_radius_px: baseTokens.border_radius_px ?? preset.border_radius_px,
-    color_scheme: baseTokens.color_scheme ?? preset.color_scheme,
-    custom_design_md: baseTokens.custom_design_md ?? null,
-    custom_css_vars: baseTokens.custom_css_vars ?? {},
+    active_bg_color: base.active_bg_color || preset.active_bg_color,
+    active_text_color: base.active_text_color || preset.active_text_color,
+    font_heading: base.font_heading || preset.font_heading,
+    font_body: base.font_body || preset.font_body,
+    border_radius_px: base.border_radius_px ?? preset.border_radius_px,
+    color_scheme: base.color_scheme ?? preset.color_scheme,
+    custom_design_md: base.custom_design_md ?? null,
+    custom_css_vars: base.custom_css_vars ?? {},
   };
 }
 

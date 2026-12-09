@@ -12,7 +12,9 @@ const url = new URL(Astro.request.url);
 const rawId = url.searchParams.get("id") ?? "blur-text";
 const candidateTheme = (url.searchParams.get("theme") ?? "bento").trim().toLowerCase();
 const safeTheme = (
-  candidateTheme in DESIGN_THEME_PRESETS ? candidateTheme : "bento"
+  Object.prototype.hasOwnProperty.call(DESIGN_THEME_PRESETS, candidateTheme)
+    ? candidateTheme
+    : "bento"
 ) as StyleTheme;
 
 Astro.response.headers.set("Cache-Control", "public, max-age=3600");

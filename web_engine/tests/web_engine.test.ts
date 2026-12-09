@@ -1362,5 +1362,28 @@ Deno.test("React Bits registry defines 18 curated effects and /preview/fx route 
   assert.ok(freeBlocksCss.includes("prefers-reduced-motion: reduce"));
 });
 
+Deno.test("resolveDesignTokens handles nullish baseTokens for /preview/fx SSR across all themes", () => {
+  const defaultTokens = resolveDesignTokens(undefined, undefined);
+  assert.equal(defaultTokens.theme, "bento");
+  assert.equal(defaultTokens.primary_color, "#2563EB");
+  assert.equal(defaultTokens.custom_design_md, null);
+  assert.deepEqual(defaultTokens.custom_css_vars, {});
+
+  const minimalFromNull = resolveDesignTokens(null, "minimal");
+  assert.equal(minimalFromNull.theme, "minimal");
+  assert.equal(minimalFromNull.style_id, "minimal");
+  assert.equal(minimalFromNull.primary_color, "#18181B");
+  assert.equal(minimalFromNull.custom_design_md, null);
+  assert.deepEqual(minimalFromNull.custom_css_vars, {});
+
+  for (const theme of ALL_STYLE_THEMES) {
+    const tokens = resolveDesignTokens(undefined, theme);
+    assert.equal(tokens.theme, theme);
+    const vars = designTokensToCssVars(tokens);
+    assert.ok(vars["--awb-primary"].length > 0);
+    assert.ok(vars["--awb-accent"].length > 0);
+  }
+});
+
 
 
