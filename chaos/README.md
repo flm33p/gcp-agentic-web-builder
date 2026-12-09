@@ -13,7 +13,7 @@ python -m venv .venv-chaos
 pip install -r chaos/requirements.txt
 ```
 
-## 2. Los 3 Experimentos Soportados (`docs/PRD_MASTER.md`)
+## 2. Los 3 Experimentos Soportados (`docs/archive/PRD_MASTER.md`)
 
 1. **Experimento 1 — Aislamiento de Planos y Corte `HTTP 429`**:
    Ráfaga de peticiones sobre `POST /api/v1/sites/{site_id}/ai-action` (`Experiment1DataPlaneFloodUser`) comprobando cómo el *Rate Limiter* del Plano de Datos corta el abuso con `HTTP 429`, mientras `GET /api/v1/admin/sites` (`Experiment1ControlPlaneAdminUser`) mantiene disponibilidad `200 OK` y latencia normal en el Plano de Control.

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 880" width="1440" height="880" role="img" aria-label="04-zero-bearer-security-threat-model">
+  <defs>
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="116%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#020617" flood-opacity="0.35"/></filter>
+    <marker id="arrow-fb7185" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#FB7185"/></marker>
+    <marker id="arrow-34d399" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#34D399"/></marker>
+  </defs>
+  <rect width="1440" height="880" fill="#0B1120"/>
+  <pattern id="dot-grid" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="14" cy="14" r="1" fill="#1E293B"/></pattern><rect width="1440" height="880" fill="url(#dot-grid)"/>
+  <rect x="48" y="34" width="6" height="72" rx="3" fill="#E11D48"/>
+  <text x="68.0" y="50.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" fill="#38BDF8" letter-spacing="1.4">04 · SECURITY &amp; THREAT MODEL</text>
+  <text x="68.0" y="80.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="28" font-weight="800" fill="#F8FAFC">Zero-Bearer</text>
+  <rect x="251.8" y="53" width="247.2" height="36" rx="8" fill="#E11D48"/>
+  <text x="375.4" y="78.0" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="24" font-weight="800" fill="#FFFFFF">Defense Matrix</text>
+  <text x="511.0" y="80.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="28" font-weight="800" fill="#F8FAFC">&amp; Isolation</text>
+  <text x="68.0" y="106.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="500" fill="#94A3B8">Every threat vector is neutralized by dedicated hardware-backed, IAM, cryptographic, or network controls.</text>
+  <rect x="48.0" y="138.0" width="360.0" height="38.0" rx="10.0" fill="#2A121B" stroke="#881337" stroke-width="1.2"/>
+  <text x="228.0" y="162.0" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="800" fill="#FB7185" letter-spacing="1.1">ATTACK VECTOR / THREAT</text>
+  <rect x="456.0" y="138.0" width="510.0" height="38.0" rx="10.0" fill="#0F223A" stroke="#0369A1" stroke-width="1.2"/>
+  <text x="711.0" y="162.0" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="800" fill="#38BDF8" letter-spacing="1.1">ACTIVE SECURITY CONTROL</text>
+  <rect x="1014.0" y="138.0" width="378.0" height="38.0" rx="10.0" fill="#0D2622" stroke="#047857" stroke-width="1.2"/>
+  <text x="1203.0" y="162.0" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="800" fill="#34D399" letter-spacing="1.1">VERIFIED GUARANTEE</text>
+  <rect x="48.0" y="194.0" width="360.0" height="132.0" rx="14.0" fill="#1E1620" stroke="#9F1239" stroke-width="1.4" filter="url(#card-shadow)"/>
+  <rect x="51.4" y="211.0" width="165.2" height="22.0" rx="11.0" fill="#881337"/>
+  <text x="134.0" y="225.8" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="700" fill="#FFE4E6">1 · Perimeter &amp; Admin</text>
+  <text x="70.0" y="260.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#FFF1F2">Bots, Brute Force &amp; Session Hijack</text>
+  <text x="70.0" y="286.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#FDA4AF">Exposed admin endpoints &amp; stolen tokens</text>
+  <rect x="456.0" y="194.0" width="510.0" height="132.0" rx="14.0" fill="#162033" stroke="#06B6D4" stroke-width="1.6" filter="url(#card-shadow)"/>
+  <g transform="translate(478.0,236.0) scale(0.9583)"><rect x="3" y="3" width="42" height="42" rx="11" fill="#0D9488"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="19" cy="22" r="5"/><path d="M23.5 24 H35 V28 M31 24 V27.5"/></g></g>
+  <text x="540.0" y="246.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">WAF + OIDC + WebAuthn Passkeys</text>
+  <text x="540.0" y="272.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#CBD5E1">Hardware-bound keys on studio. + HttpOnly cookies</text>
+  <rect x="1014.0" y="194.0" width="378.0" height="132.0" rx="14.0" fill="#0D2622" stroke="#10B981" stroke-width="1.5" filter="url(#card-shadow)"/>
+  <g transform="translate(1034.0,238.0) scale(0.8750)"><rect x="3" y="3" width="42" height="42" rx="11" fill="#10B981"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 12 L34 16 V24 C34 30 29.5 34.5 24 36.5 C18.5 34.5 14 30 14 24 V16 Z"/><path d="M20 24 L23 27 L29 21"/></g></g>
+  <text x="1090.0" y="248.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#ECFDF5">Hardware-Locked Admin</text>
+  <text x="1090.0" y="272.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500" fill="#6EE7B7">Passkey login on studio. · 0 passwords</text>
+  <polyline points="408.0,260.0 456.0,260.0" fill="none" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-fb7185)"/>
+  <polyline points="966.0,260.0 1014.0,260.0" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-34d399)"/>
+  <rect x="48.0" y="344.0" width="360.0" height="132.0" rx="14.0" fill="#1E1620" stroke="#9F1239" stroke-width="1.4" filter="url(#card-shadow)"/>
+  <rect x="61.0" y="361.0" width="146.0" height="22.0" rx="11.0" fill="#881337"/>
+  <text x="134.0" y="375.9" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="700" fill="#FFE4E6">2 · Cloud Identity</text>
+  <text x="70.0" y="410.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#FFF1F2">Leaked Keys &amp; Lateral Movement</text>
+  <text x="70.0" y="436.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#FDA4AF">Static bearer tokens or over-privileged SAs</text>
+  <rect x="456.0" y="344.0" width="510.0" height="132.0" rx="14.0" fill="#162033" stroke="#818CF8" stroke-width="1.6" filter="url(#card-shadow)"/>
+  <g transform="translate(478.0,386.0) scale(0.9583)"><polygon points="13,5 35,5 46,24 35,43 13,43 2,24" fill="#1D4ED8"/><polygon points="13,5 35,5 46,24 24,24 13,5" fill="#93C5FD" fill-opacity="0.25"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="18" r="5"/><path d="M14 34 C14 28 34 28 34 34"/><path d="M31 16 L36 16 M33.5 13.5 L33.5 18.5"/></g></g>
+  <text x="540.0" y="396.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">Zero-Bearer IAM + 8 Scoped SAs</text>
+  <text x="540.0" y="422.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#CBD5E1">Private backend denies allUsers; MCP cannot hit REST</text>
+  <rect x="1014.0" y="344.0" width="378.0" height="132.0" rx="14.0" fill="#0D2622" stroke="#10B981" stroke-width="1.5" filter="url(#card-shadow)"/>
+  <g transform="translate(1034.0,388.0) scale(0.8750)"><rect x="3" y="3" width="42" height="42" rx="11" fill="#10B981"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 12 L34 16 V24 C34 30 29.5 34.5 24 36.5 C18.5 34.5 14 30 14 24 V16 Z"/><path d="M20 24 L23 27 L29 21"/></g></g>
+  <text x="1090.0" y="398.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#ECFDF5">Zero Static JSON Keys</text>
+  <text x="1090.0" y="422.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500" fill="#6EE7B7">Short-lived OIDC identity per service</text>
+  <polyline points="408.0,410.0 456.0,410.0" fill="none" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-fb7185)"/>
+  <polyline points="966.0,410.0 1014.0,410.0" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-34d399)"/>
+  <rect x="48.0" y="494.0" width="360.0" height="132.0" rx="14.0" fill="#1E1620" stroke="#9F1239" stroke-width="1.4" filter="url(#card-shadow)"/>
+  <rect x="61.0" y="511.0" width="146.0" height="22.0" rx="11.0" fill="#881337"/>
+  <text x="134.0" y="525.9" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="700" fill="#FFE4E6">3 · Data &amp; Secrets</text>
+  <text x="70.0" y="560.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#FFF1F2">API Key Exposure &amp; Bucket Scraping</text>
+  <text x="70.0" y="586.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#FDA4AF">Plaintext leakage or public media indexing</text>
+  <rect x="456.0" y="494.0" width="510.0" height="132.0" rx="14.0" fill="#162033" stroke="#A855F7" stroke-width="1.6" filter="url(#card-shadow)"/>
+  <g transform="translate(478.0,536.0) scale(0.9583)"><polygon points="13,5 35,5 46,24 35,43 13,43 2,24" fill="#6366F1"/><polygon points="13,5 35,5 46,24 24,24 13,5" fill="#93C5FD" fill-opacity="0.25"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="15" y="22" width="18" height="12" rx="2.5"/><path d="M19 22 V18 C19 14.5 29 14.5 29 18 V22"/><circle cx="24" cy="28" r="1.8" fill="#FFFFFF" stroke="none"/></g></g>
+  <text x="540.0" y="546.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">AES-256-GCM Vault + Signed GET URLs</text>
+  <text x="540.0" y="572.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#CBD5E1">Random nonces, AAD &amp; private Cloud Storage access</text>
+  <rect x="1014.0" y="494.0" width="378.0" height="132.0" rx="14.0" fill="#0D2622" stroke="#10B981" stroke-width="1.5" filter="url(#card-shadow)"/>
+  <g transform="translate(1034.0,538.0) scale(0.8750)"><rect x="3" y="3" width="42" height="42" rx="11" fill="#10B981"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 12 L34 16 V24 C34 30 29.5 34.5 24 36.5 C18.5 34.5 14 30 14 24 V16 Z"/><path d="M20 24 L23 27 L29 21"/></g></g>
+  <text x="1090.0" y="548.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#ECFDF5">Zero Plaintext Leaks</text>
+  <text x="1090.0" y="572.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500" fill="#6EE7B7">Never returns raw secrets or unmasked keys</text>
+  <polyline points="408.0,560.0 456.0,560.0" fill="none" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-fb7185)"/>
+  <polyline points="966.0,560.0 1014.0,560.0" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-34d399)"/>
+  <rect x="48.0" y="644.0" width="360.0" height="132.0" rx="14.0" fill="#1E1620" stroke="#9F1239" stroke-width="1.4" filter="url(#card-shadow)"/>
+  <rect x="61.0" y="661.0" width="146.0" height="22.0" rx="11.0" fill="#881337"/>
+  <text x="134.0" y="675.9" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="700" fill="#FFE4E6">4 · AI &amp; Sandbox</text>
+  <text x="70.0" y="710.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#FFF1F2">Prompt Injection, XSS &amp; SSRF</text>
+  <text x="70.0" y="736.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#FDA4AF">Malicious visitor prompts or untrusted HTML</text>
+  <rect x="456.0" y="644.0" width="510.0" height="132.0" rx="14.0" fill="#162033" stroke="#F59E0B" stroke-width="1.6" filter="url(#card-shadow)"/>
+  <g transform="translate(478.0,686.0) scale(0.9583)"><rect x="3" y="3" width="42" height="42" rx="11" fill="#E11D48"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 12 L34 16 V24 C34 30 29.5 34.5 24 36.5 C18.5 34.5 14 30 14 24 V16 Z"/><path d="M20 24 L23 27 L29 21"/></g></g>
+  <text x="540.0" y="696.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="700" fill="#F8FAFC">Scope Guardrail + nh3 + Demo VPC</text>
+  <text x="540.0" y="722.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500" fill="#CBD5E1">System 1 &lt;allowed_task&gt;, Rust sanitizer &amp; deny-all subnet</text>
+  <rect x="1014.0" y="644.0" width="378.0" height="132.0" rx="14.0" fill="#0D2622" stroke="#10B981" stroke-width="1.5" filter="url(#card-shadow)"/>
+  <g transform="translate(1034.0,688.0) scale(0.8750)"><rect x="3" y="3" width="42" height="42" rx="11" fill="#10B981"/><g fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 12 L34 16 V24 C34 30 29.5 34.5 24 36.5 C18.5 34.5 14 30 14 24 V16 Z"/><path d="M20 24 L23 27 L29 21"/></g></g>
+  <text x="1090.0" y="698.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="700" fill="#ECFDF5">Contained Blast Radius</text>
+  <text x="1090.0" y="722.0" text-anchor="start" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="500" fill="#6EE7B7">Demo has 0 IAM roles &amp; 0 secret access</text>
+  <polyline points="408.0,710.0 456.0,710.0" fill="none" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-fb7185)"/>
+  <polyline points="966.0,710.0 1014.0,710.0" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-34d399)"/>
+  <rect x="48.0" y="788.0" width="1344.0" height="62.0" rx="14.0" fill="#162033" stroke="#334155" stroke-width="1.2"/>
+  <rect x="106.0" y="802.0" width="220.0" height="34.0" rx="17.0" fill="#1E293B" stroke="#818CF8" stroke-width="1.2"/>
+  <text x="216.0" y="823.2" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Fail-Closed OIDC</text>
+  <rect x="426.0" y="802.0" width="220.0" height="34.0" rx="17.0" fill="#1E293B" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="536.0" y="823.2" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Strict CSP + HSTS Headers</text>
+  <rect x="774.0" y="802.0" width="220.0" height="34.0" rx="17.0" fill="#1E293B" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="884.0" y="823.2" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">Anti-SSRF IP Blocking</text>
+  <rect x="1086.0" y="802.0" width="260.1" height="34.0" rx="17.0" fill="#1E293B" stroke="#10B981" stroke-width="1.2"/>
+  <text x="1216.0" y="823.2" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="700" fill="#F8FAFC">CI Security Gates (Bandit/Trivy)</text>
+</svg>

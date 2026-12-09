@@ -1,5 +1,8 @@
 # PRD, Diseño Técnico y Plan de Ejecución — Generador Agéntico de Webs con IA (Flutter Web Admin + GCP + Astro/React)
 
+> [!NOTE]
+> Este es el **PRD fundacional del proyecto** (Fases 1–4 y evolución v3, archivado como referencia histórica). Para la arquitectura técnica vigente tras los endurecimientos y mejoras posteriores (v4 / **ADR-063+**), consulta [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md), [`docs/DEPLOYMENT.md`](../DEPLOYMENT.md), [`docs/SECURITY_AND_THREAT_MODEL.md`](../SECURITY_AND_THREAT_MODEL.md), [`docs/FINOPS_COST_ANALYSIS.md`](../FINOPS_COST_ANALYSIS.md) y [`docs/ADR_INDEX.md`](../ADR_INDEX.md).
+
 > [!IMPORTANT]
 > Este documento consolida **todas las secciones, tablas y los 7 diagramas de arquitectura** en un único documento maestro sin omitir ningún detalle de las iteraciones anteriores:
 > 1. **PRD y los 4 Casos de Uso Generados al Final** (Portfolio + CV, Repo de GitHub con imágenes/vídeos, Comparador con `Gemini Decisions API` / `Clef` / `Jev` y Radar de Noticias IA).

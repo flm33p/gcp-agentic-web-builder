@@ -1,7 +1,10 @@
 # Arquitectura del Harness Agéntico v3 (`HARNESS_ARCHITECTURE.md`)
 
+> [!NOTE]
+> Documento histórico de diseño del **Harness Agéntico v3**. Para ver su evolución actual en producción (1-shot delimited markup, Cloud Translation v3, Pool multi-modelo, 18 React Bits, `moderncv` PDF en cliente e iteración quirúrgica, hasta **ADR-063+**), consulta [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md).
+
 > [!IMPORTANT]
-> Este documento define el diseño arquitectónico completo del **Harness Agéntico v3** para **AI Web & Portfolio Engine** tras el proceso de diseño (`/grill-me`), manteniendo intactas las restricciones innegociables de [`AGENTS.md`](../AGENTS.md): **coste perpetuo \$0/mes** (GCP Free Tier + Cloudflare Free Tier), Python 3.12 (`uv`), Pydantic v2 estricto, Cloud Run ligero sin Chromium/Playwright (< 512 MiB RAM) y separación estricta entre **Plano de Control** y **Plano de Datos**.
+> Este documento define el diseño arquitectónico completo del **Harness Agéntico v3** para **AI Web & Portfolio Engine** tras el proceso de diseño (`/grill-me`), manteniendo intactas las restricciones innegociables de [`AGENTS.md`](../../AGENTS.md): **coste perpetuo \$0/mes** (GCP Free Tier + Cloudflare Free Tier), Python 3.12 (`uv`), Pydantic v2 estricto, Cloud Run ligero sin Chromium/Playwright (< 512 MiB RAM) y separación estricta entre **Plano de Control** y **Plano de Datos**.
 
 ---
 

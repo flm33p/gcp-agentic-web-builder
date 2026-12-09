@@ -200,7 +200,8 @@ def test_infra_free_tier_security_and_isolation_guardrails() -> None:
         (INFRA_DIR / "observability" / "grafana_dashboard.json").read_text(encoding="utf-8")
     )
     assert len(grafana_json["panels"]) >= 5
-    assert (REPO_ROOT / "docs" / "OBSERVABILITY_GRAFANA_GUIDE.md").is_file()
+    deployment_doc = (REPO_ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
+    assert "grafana_dashboard.json" in deployment_doc
 
     cf_tf = (INFRA_DIR / "modules" / "cloudflare_edge" / "main.tf").read_text(encoding="utf-8")
     assert "cloudflare_pages_project" not in cf_tf
