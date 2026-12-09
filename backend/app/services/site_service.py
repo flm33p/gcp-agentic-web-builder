@@ -1110,6 +1110,13 @@ class SiteService:
         self.vault_service = vault_service
         self.style_service = style_service
         self.media_service = media_service
+        parser = getattr(self.ingestion_service, "document_parser", None)
+        if (
+            media_service is not None
+            and parser is not None
+            and getattr(parser, "media_service", None) is None
+        ):
+            parser.set_media_service(media_service)
         self._sites_hydration_ttl_seconds: float = 60.0
         self._last_all_sites_hydrated_mono: float | None = None
 

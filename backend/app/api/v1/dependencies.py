@@ -130,6 +130,7 @@ def get_ingestion_service(request: Request) -> IngestionService:
         service = IngestionService(
             get_app_settings(request),
             vault_service=get_secret_vault_service(request),
+            media_service=get_media_service(request),
         )
         shared_client = getattr(request.app.state, "shared_http_client", None)
         if shared_client is not None:
