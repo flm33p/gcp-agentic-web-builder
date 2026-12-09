@@ -197,13 +197,13 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: (analysis.isSafe
-                              ? AdminColors.success
+                              ? AdminColors.accent
                               : AdminColors.danger)
                           .withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: analysis.isSafe
-                            ? AdminColors.success
+                            ? AdminColors.accent
                             : AdminColors.danger,
                       ),
                     ),
@@ -218,7 +218,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: analysis.isSafe
-                                ? AdminColors.success
+                                ? AdminColors.accent
                                 : AdminColors.danger,
                           ),
                         ),
@@ -280,7 +280,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   if (analysis.sections.isEmpty)
                     const Text(
                       'No se detectaron bloques \\section{...}.',
-                      style: TextStyle(fontSize: 12, color: AdminColors.muted),
+                      style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
                     )
                   else
                     for (int i = 0; i < analysis.sections.length; i++)
@@ -1671,19 +1671,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       key: Key('rag_latex_template_card_${sec.sectionId}'),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceAlt.withValues(alpha: 0.45),
+        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AdminColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
+          const Row(
             children: <Widget>[
-              const Icon(Icons.description_outlined,
+              Icon(Icons.description_outlined,
                   size: 16, color: AdminColors.accent),
-              const SizedBox(width: 6),
-              const Expanded(
+              SizedBox(width: 6),
+              Expanded(
                 child: Text(
                   'Plantilla LaTeX base (.tex / .txt)',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
@@ -1694,7 +1694,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
           const SizedBox(height: 4),
           const Text(
             'Pega tu plantilla o carga un archivo .tex/.txt. La IA conservará el preámbulo, clase (ej. moderncv), datos personales y comandos, modificando únicamente el contenido para adaptarlo a cada consulta.',
-            style: TextStyle(fontSize: 11.5, color: AdminColors.muted),
+            style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
           ),
           const SizedBox(height: 8),
           Wrap(

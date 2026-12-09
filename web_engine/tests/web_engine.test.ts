@@ -1000,7 +1000,7 @@ Deno.test("DataPlaneClient binds globalThis.fetch safely without Illegal invocat
   }
 });
 
-Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, below AI special sections)", async () => {
+Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, shared footer modal trigger)", async () => {
   assert.ok(SELF_HOSTED_FONTS.length >= 12);
   for (const requiredFont of [
     "Inter",
@@ -1030,7 +1030,7 @@ Deno.test("Self-hosted fonts and legal i18n keys exist (points 1 & 2 only, below
   const siteExperienceSrc = await Deno.readTextFile(
     new URL("../src/components/islands/SiteExperience.tsx", import.meta.url),
   );
-  assert.equal(siteExperienceSrc.includes('t(spec, locale, "footer_legal_link")'), false);
+  assert.equal(siteExperienceSrc.includes('t(spec, locale, "footer_legal_link")'), true);
 
   const legalModalSrc = await Deno.readTextFile(
     new URL("../src/components/islands/LegalPrivacyModal.tsx", import.meta.url),

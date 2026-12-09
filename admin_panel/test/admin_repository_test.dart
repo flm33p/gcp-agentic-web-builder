@@ -815,7 +815,8 @@ void main() {
       );
 
       final List<CatalogItem> beforeNewItems =
-          await repo.listCatalogItems('portfolio', collectionName: 'projects');
+          (await repo.listCatalogItems('portfolio', collectionName: 'projects'))
+              .items;
       final CatalogBatchGenerateResponse newItemsDryRun =
           await repo.batchGenerateSiteCatalog(
         'portfolio',
@@ -838,7 +839,8 @@ void main() {
         isTrue,
       );
       final List<CatalogItem> afterDryRun =
-          await repo.listCatalogItems('portfolio', collectionName: 'projects');
+          (await repo.listCatalogItems('portfolio', collectionName: 'projects'))
+              .items;
       expect(afterDryRun.length, equals(beforeNewItems.length));
 
       final CatalogBatchGenerateResponse newItemsApplied =
@@ -857,7 +859,8 @@ void main() {
       );
       expect(newItemsApplied.itemsCreated, equals(2));
       final List<CatalogItem> afterApply =
-          await repo.listCatalogItems('portfolio', collectionName: 'projects');
+          (await repo.listCatalogItems('portfolio', collectionName: 'projects'))
+              .items;
       expect(afterApply.length, equals(beforeNewItems.length + 2));
 
       final SiteStateUpdateResponse stateResp = await repo.updateSiteState(
