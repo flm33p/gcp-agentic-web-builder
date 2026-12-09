@@ -900,6 +900,7 @@ class CatalogBatchFieldDiff(StrictBaseModel):
     field: CatalogGeneratableField
     before_value: str = Field(default="")
     after_value: str = Field(default="")
+    is_new_item: bool = Field(default=False)
 
 
 class CatalogBatchGenerateRequest(StrictBaseModel):
@@ -909,6 +910,8 @@ class CatalogBatchGenerateRequest(StrictBaseModel):
     item_ids: list[str] = Field(default_factory=list)
     target_columns: list[CatalogGeneratableField] = Field(..., min_length=1)
     only_empty_fields: bool = Field(default=True)
+    allow_new_items: bool = Field(default=False)
+    new_items_count: int = Field(default=3, ge=1, le=20)
     allowed_categories: list[str] = Field(default_factory=list)
     allowed_tags: list[str] = Field(default_factory=list)
     instructions: str = Field(default="", max_length=2000)
@@ -923,8 +926,10 @@ class CatalogBatchGenerateResponse(StrictBaseModel):
     collection_name: str
     dry_run: bool = Field(default=False)
     updated_items: list[CatalogItem] = Field(default_factory=list)
+    created_items: list[CatalogItem] = Field(default_factory=list)
     changes: list[CatalogBatchFieldDiff] = Field(default_factory=list)
     items_processed: int = Field(..., ge=0)
+    items_created: int = Field(default=0, ge=0)
     fields_filled: int = Field(..., ge=0)
     used_decision_model_for_tags: bool = Field(default=False)
     used_decision_model_for_category: bool = Field(default=False)

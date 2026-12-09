@@ -601,6 +601,11 @@
           "field": {
             "$ref": "#/components/schemas/CatalogGeneratableField"
           },
+          "is_new_item": {
+            "default": false,
+            "title": "Is New Item",
+            "type": "boolean"
+          },
           "item_id": {
             "title": "Item Id",
             "type": "string"
@@ -622,6 +627,11 @@
         "additionalProperties": false,
         "description": "Batch AI enrichment request targeting selected columns of catalog items.",
         "properties": {
+          "allow_new_items": {
+            "default": false,
+            "title": "Allow New Items",
+            "type": "boolean"
+          },
           "allowed_categories": {
             "items": {
               "type": "string"
@@ -670,6 +680,13 @@
             "$ref": "#/components/schemas/LocaleCode",
             "default": "es"
           },
+          "new_items_count": {
+            "default": 3,
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "New Items Count",
+            "type": "integer"
+          },
           "only_empty_fields": {
             "default": true,
             "title": "Only Empty Fields",
@@ -705,6 +722,13 @@
             "title": "Collection Name",
             "type": "string"
           },
+          "created_items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogItem"
+            },
+            "title": "Created Items",
+            "type": "array"
+          },
           "dry_run": {
             "default": false,
             "title": "Dry Run",
@@ -713,6 +737,12 @@
           "fields_filled": {
             "minimum": 0.0,
             "title": "Fields Filled",
+            "type": "integer"
+          },
+          "items_created": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Items Created",
             "type": "integer"
           },
           "items_processed": {

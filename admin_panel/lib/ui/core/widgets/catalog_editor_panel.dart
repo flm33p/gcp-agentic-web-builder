@@ -72,6 +72,8 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
     CatalogGeneratableField.tags,
   };
   bool _onlyEmptyFields = true;
+  bool _allowNewItems = false;
+  int _newItemsCount = 3;
   bool _applyingPreview = false;
   final TextEditingController _allowedCategoriesController =
       TextEditingController();
@@ -162,9 +164,10 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
       });
       return;
     }
-    if (widget.items.isEmpty) {
+    if (widget.items.isEmpty && !_allowNewItems) {
       setState(() {
-        _localError = 'Añade al menos una ficha antes de ejecutar el lote IA.';
+        _localError =
+            'Añade al menos una ficha o activa "Permitir añadir nuevas fichas con IA".';
         _localInfo = null;
       });
       return;
@@ -190,6 +193,8 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
         collectionName: widget.collectionName,
         targetColumns: _selectedColumns.toList(),
         onlyEmptyFields: _onlyEmptyFields,
+        allowNewItems: _allowNewItems,
+        newItemsCount: _newItemsCount,
         allowedCategories: allowedCategories,
         allowedTags: allowedTags,
         instructions: _batchInstructionsController.text.trim(),
@@ -199,7 +204,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
     if (previewResp == null || !mounted) {
       return;
     }
-    if (previewResp.changes.isEmpty) {
+    if (previewResp.changes.isEmpty && previewResp.createdItems.isEmpty) {
       setState(() {
         _lastBatchResult = previewResp;
         _localInfo =
@@ -223,7 +228,8 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
     }
 
     setState(() => _applyingPreview = true);
-    int appliedCount = 0;
+    int updatedCount = 0;
+    int createdCount = 0;
     try {
       for (final CatalogItem updated in previewResp.updatedItems) {
         if (!confirmedItemIds.contains(updated.itemId)) {
@@ -246,14 +252,41 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
           existingItemId: updated.itemId,
         );
         if (ok) {
-          appliedCount += 1;
+          updatedCount += 1;
+        }
+      }
+      for (final CatalogItem created in previewResp.createdItems) {
+        if (!confirmedItemIds.contains(created.itemId)) {
+          continue;
+        }
+        final bool ok = await widget.onSaveItem(
+          UpsertCatalogItemRequest(
+            collectionName: widget.collectionName,
+            title: created.title,
+            category: created.category,
+            summary: created.summary,
+            description: created.description,
+            url: created.url,
+            tags: List<String>.from(created.tags),
+            mediaAssetIds: List<String>.from(created.mediaAssetIds),
+            attributes: Map<String, dynamic>.from(created.attributes),
+            translations: Map<String, dynamic>.from(created.translations),
+            manuallyEdited: false,
+          ),
+          existingItemId: null,
+        );
+        if (ok) {
+          createdCount += 1;
         }
       }
       if (mounted) {
         setState(() {
           _lastBatchResult = previewResp;
-          _localInfo =
-              'Se aplicaron cambios a $appliedCount de ${previewResp.updatedItems.length} fichas.';
+          _localInfo = createdCount > 0 && updatedCount > 0
+              ? 'Se actualizaron $updatedCount fichas y se añadieron $createdCount fichas nuevas.'
+              : (createdCount > 0
+                  ? 'Se añadieron $createdCount de ${previewResp.createdItems.length} fichas nuevas propuestas.'
+                  : 'Se aplicaron cambios a $updatedCount de ${previewResp.updatedItems.length} fichas.');
         });
       }
     } finally {
@@ -480,17 +513,91 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                 const SizedBox(height: 10),
                 Material(
                   type: MaterialType.transparency,
-                  child: SwitchListTile(
-                    key: Key('${widget.keyPrefix}catalog_batch_only_empty'),
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: const Text(
-                      'Solo rellenar campos vacíos (proteger texto manual)',
-                      style: TextStyle(fontSize: 12.5),
-                    ),
-                    value: _onlyEmptyFields,
-                    onChanged: (bool val) =>
-                        setState(() => _onlyEmptyFields = val),
+                  child: Column(
+                    children: <Widget>[
+                      SwitchListTile(
+                        key: Key('${widget.keyPrefix}catalog_batch_only_empty'),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text(
+                          'Solo rellenar campos vacíos (proteger texto manual)',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                        value: _onlyEmptyFields,
+                        onChanged: (bool val) =>
+                            setState(() => _onlyEmptyFields = val),
+                      ),
+                      SwitchListTile(
+                        key: Key(
+                            '${widget.keyPrefix}catalog_batch_allow_new_items'),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text(
+                          'Permitir añadir nuevas fichas con IA',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                        subtitle: const Text(
+                          'Propone nuevas fichas sin duplicar las existentes (se revisan en la previsualización antes de guardar).',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AdminColors.textMuted,
+                          ),
+                        ),
+                        value: _allowNewItems,
+                        onChanged: (bool val) =>
+                            setState(() => _allowNewItems = val),
+                      ),
+                      if (_allowNewItems)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4, bottom: 4),
+                          child: Row(
+                            children: <Widget>[
+                              const Expanded(
+                                child: Text(
+                                  'Máx. fichas nuevas a proponer',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: AdminColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                key: Key(
+                                    '${widget.keyPrefix}catalog_batch_new_items_dec'),
+                                tooltip: 'Reducir cantidad',
+                                iconSize: 18,
+                                onPressed: _newItemsCount <= 1
+                                    ? null
+                                    : () => setState(
+                                        () => _newItemsCount -= 1,
+                                      ),
+                                icon: const Icon(Icons.remove_circle_outline),
+                              ),
+                              Text(
+                                '$_newItemsCount',
+                                key: Key(
+                                    '${widget.keyPrefix}catalog_batch_new_items_count'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              IconButton(
+                                key: Key(
+                                    '${widget.keyPrefix}catalog_batch_new_items_inc'),
+                                tooltip: 'Aumentar cantidad',
+                                iconSize: 18,
+                                onPressed: _newItemsCount >= 20
+                                    ? null
+                                    : () => setState(
+                                        () => _newItemsCount += 1,
+                                      ),
+                                icon: const Icon(Icons.add_circle_outline),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -533,11 +640,12 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                 const SizedBox(height: 10),
                 AdminStatusBanner(
                   key: Key('${widget.keyPrefix}catalog_batch_summary_banner'),
-                  message: widget.items.isEmpty
-                      ? 'Añade al menos 1 ficha para calcular la generación en lote.'
-                      : 'Vista previa de alcance: se procesarán $eligibleCount de ${widget.items.length} fichas · '
-                          'Columnas: $columnsSummary (${_onlyEmptyFields ? "solo campos vacíos" : "sobrescribir seleccionadas"}).',
-                  color: eligibleCount > 0
+                  message: widget.items.isEmpty && !_allowNewItems
+                      ? 'Añade al menos 1 ficha o activa "Permitir añadir nuevas fichas con IA" para ejecutar el lote.'
+                      : 'Vista previa de alcance: se procesarán $eligibleCount de ${widget.items.length} fichas existentes'
+                          '${_allowNewItems ? " + hasta $_newItemsCount fichas nuevas" : ""}'
+                          ' · Columnas: $columnsSummary (${_onlyEmptyFields ? "solo campos vacíos" : "sobrescribir seleccionadas"}).',
+                  color: (eligibleCount > 0 || _allowNewItems)
                       ? AdminColors.primarySoft
                       : AdminColors.textMuted,
                   icon: Icons.info_outline,
@@ -566,8 +674,9 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                     ),
                     if (_lastBatchResult != null)
                       AdminTagChip(
-                        label:
-                            '${_lastBatchResult!.itemsProcessed} analizadas · ${_lastBatchResult!.changes.length} cambios',
+                        label: _lastBatchResult!.itemsCreated > 0
+                            ? '${_lastBatchResult!.itemsProcessed} procesadas · ${_lastBatchResult!.itemsCreated} nuevas · ${_lastBatchResult!.changes.length} cambios'
+                            : '${_lastBatchResult!.itemsProcessed} analizadas · ${_lastBatchResult!.changes.length} cambios',
                         color: AdminColors.accent,
                       ),
                   ],
@@ -1041,7 +1150,9 @@ class _CatalogBatchPreviewDialogState
     return AlertDialog(
       key: const Key('catalog_batch_preview_dialog'),
       title: Text(
-        'Cambios propuestos por IA (${grouped.length} fichas · ${widget.response.changes.length} campos)',
+        widget.response.itemsCreated > 0
+            ? 'Cambios propuestos por IA (${grouped.length} fichas · ${widget.response.itemsCreated} nuevas · ${widget.response.changes.length} campos)'
+            : 'Cambios propuestos por IA (${grouped.length} fichas · ${widget.response.changes.length} campos)',
       ),
       content: SizedBox(
         width: 760,
@@ -1053,6 +1164,8 @@ class _CatalogBatchPreviewDialogState
             final String itemId = entry.key;
             final List<CatalogBatchFieldDiff> diffs = entry.value;
             final String label = diffs.first.itemLabel;
+            final bool isNewItem =
+                diffs.any((CatalogBatchFieldDiff d) => d.isNewItem);
             final bool checked = _selectedIds.contains(itemId);
             return Card(
               margin: const EdgeInsets.only(bottom: 10),
@@ -1068,9 +1181,21 @@ class _CatalogBatchPreviewDialogState
                     }
                   });
                 },
-                title: Text(
-                  label,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                title: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Text(
+                      label,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    if (isNewItem)
+                      const AdminTagChip(
+                        label: 'Nueva ficha',
+                        color: AdminColors.accent,
+                      ),
+                  ],
                 ),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

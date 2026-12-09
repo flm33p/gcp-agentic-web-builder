@@ -3770,14 +3770,16 @@ class SiteService:
             if cols_for_item:
                 items_needing_work.append((item, cols_for_item))
 
-        if not items_needing_work:
+        if not items_needing_work and not body.allow_new_items:
             return CatalogBatchGenerateResponse(
                 site_id=site_id,
                 collection_name=listing.collection_name,
                 dry_run=body.dry_run,
                 updated_items=[],
+                created_items=[],
                 changes=[],
                 items_processed=0,
+                items_created=0,
                 fields_filled=0,
                 used_decision_model_for_tags=False,
                 used_decision_model_for_category=False,
@@ -3787,7 +3789,7 @@ class SiteService:
 
         system1_tags_map: dict[str, list[str]] = {}
         used_decision_for_tags = False
-        if CatalogGeneratableField.TAGS in target_set and body.allowed_tags:
+        if CatalogGeneratableField.TAGS in target_set and body.allowed_tags and items_needing_work:
             items_needing_tags = [
                 it for it, cols in items_needing_work if CatalogGeneratableField.TAGS in cols
             ]
@@ -3800,7 +3802,11 @@ class SiteService:
 
         system1_category_map: dict[str, str] = {}
         used_decision_for_category = False
-        if CatalogGeneratableField.CATEGORY in target_set and body.allowed_categories:
+        if (
+            CatalogGeneratableField.CATEGORY in target_set
+            and body.allowed_categories
+            and items_needing_work
+        ):
             items_needing_cat = [
                 it for it, cols in items_needing_work if CatalogGeneratableField.CATEGORY in cols
             ]
@@ -3886,10 +3892,11 @@ class SiteService:
             )
 
         ai_results_by_id: dict[str, dict[str, Any]] = {}
+        raw_new_items: list[dict[str, Any]] = []
         provider_used = "system1"
         model_used = "decision-tag-classifier"
 
-        if generative_items_payload:
+        if generative_items_payload or body.allow_new_items:
             skills = SkillRegistry()
             system_instruction = ControlPlaneStructuredHarness.hardened_json_system_instruction(
                 skills.build_system_instruction(
@@ -3897,14 +3904,53 @@ class SiteService:
                     include_output_contract=True,
                 )
             )
-            prompt = (
-                f"Generate catalog fields in locale '{body.locale.value}' for site '{site_id}'.\n"
-                f"Extra admin instructions: {body.instructions or 'None'}\n"
-                f"Allowed categories vocabulary (if non-empty): {json.dumps(body.allowed_categories, ensure_ascii=False)}\n"
-                f"Allowed tags vocabulary (if non-empty): {json.dumps(body.allowed_tags, ensure_ascii=False)}\n"
-                "Items to enrich (fill ONLY columns listed in columns_to_fill):\n"
-                f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_batch', json.dumps(generative_items_payload, ensure_ascii=False))}"
-            )
+            prompt_parts = [
+                f"Generate catalog fields in locale '{body.locale.value}' for site '{site_id}' (collection '{listing.collection_name}').",
+                f"Extra admin instructions: {body.instructions or 'None'}",
+                f"Allowed categories vocabulary (if non-empty): {json.dumps(body.allowed_categories, ensure_ascii=False)}",
+                f"Allowed tags vocabulary (if non-empty): {json.dumps(body.allowed_tags, ensure_ascii=False)}",
+            ]
+            if generative_items_payload:
+                prompt_parts.append(
+                    "Items to enrich (fill ONLY columns listed in columns_to_fill):\n"
+                    f"{ControlPlaneStructuredHarness.wrap_untrusted_source('catalog_batch', json.dumps(generative_items_payload, ensure_ascii=False))}"
+                )
+            else:
+                prompt_parts.append('Return "items": [] since no existing items require enrichment.')
+
+            if body.allow_new_items:
+                site_title = (
+                    bp.site_title
+                    if bp is not None
+                    else (spec.pages[0].title if spec is not None and spec.pages else site_id)
+                )
+                site_description = (
+                    (bp.site_description or bp.general_instructions)
+                    if bp is not None
+                    else (spec.pages[0].subtitle if spec is not None and spec.pages else "")
+                )
+                existing_catalog_titles = [
+                    {
+                        "title": (it.title or "").strip(),
+                        "category": (it.category or "").strip(),
+                    }
+                    for it in listing.items
+                    if (it.title or "").strip()
+                ]
+                site_ctx = {
+                    "site_title": site_title,
+                    "site_description": site_description[:1200],
+                    "collection_name": listing.collection_name,
+                    "existing_catalog_titles": existing_catalog_titles,
+                }
+                requested_cols = [c.value for c in body.target_columns]
+                prompt_parts.append(
+                    f"Propose up to {body.new_items_count} brand-new non-duplicate catalog items in key \"new_items\" "
+                    f"(locale '{body.locale.value}'). Always provide a concise unique \"title\" and populate the requested "
+                    f"target_columns {json.dumps(requested_cols, ensure_ascii=False)}. Never repeat titles in existing_catalog_titles.\n"
+                    f"{ControlPlaneStructuredHarness.wrap_untrusted_source('site_catalog_context', json.dumps(site_ctx, ensure_ascii=False))}"
+                )
+            prompt = "\n".join(prompt_parts)
             conn = self._resolve_creation_connection_for_site(
                 site_id=site_id, connection_id=creation_conn_id
             )
@@ -3945,7 +3991,7 @@ class SiteService:
                 multimodal_refs=multimodal_refs,
                 response_locale=body.locale,
                 temperature=0.2,
-                max_output_tokens=2048,
+                max_output_tokens=4096 if body.allow_new_items else 2048,
                 fallback_providers=[],
                 use_cache=False,
             )
@@ -3959,9 +4005,13 @@ class SiteService:
                 for entry in raw_out:
                     if isinstance(entry, dict) and entry.get("item_id"):
                         ai_results_by_id[str(entry["item_id"])] = entry
+            raw_new = parsed.get("new_items") if isinstance(parsed, dict) else None
+            if body.allow_new_items and isinstance(raw_new, list):
+                raw_new_items = [entry for entry in raw_new if isinstance(entry, dict)]
 
         now = datetime.now(UTC)
         updated_items: list[CatalogItem] = []
+        created_items: list[CatalogItem] = []
         changes: list[CatalogBatchFieldDiff] = []
         fields_filled = 0
 
@@ -4112,6 +4162,187 @@ class SiteService:
                     )
                 await self._sync_catalog_item_into_blueprint(site_id, updated)
 
+        if body.allow_new_items and raw_new_items:
+            existing_titles_lower = {
+                (it.title or "").strip().lower()
+                for it in listing.items
+                if (it.title or "").strip()
+            }
+            seen_new_titles: set[str] = set()
+            allowed_cat_map = {
+                c.strip().lower(): c.strip()
+                for c in body.allowed_categories
+                if c.strip()
+            }
+            allowed_tag_map = {t.strip().lower(): t.strip() for t in body.allowed_tags if t.strip()}
+
+            candidate_new_items: list[CatalogItem] = []
+            for entry in raw_new_items:
+                if len(candidate_new_items) >= body.new_items_count:
+                    break
+                title_val = (
+                    entry["title"].strip()[:256]
+                    if isinstance(entry.get("title"), str)
+                    else ""
+                )
+                title_key = title_val.lower()
+                if title_key and (
+                    title_key in existing_titles_lower or title_key in seen_new_titles
+                ):
+                    continue
+
+                cat_val = (
+                    entry["category"].strip()[:120]
+                    if isinstance(entry.get("category"), str)
+                    else ""
+                )
+                if cat_val and allowed_cat_map and cat_val.lower() in allowed_cat_map:
+                    cat_val = allowed_cat_map[cat_val.lower()]
+                summary_val = (
+                    entry["summary"].strip()[:4000]
+                    if isinstance(entry.get("summary"), str)
+                    else ""
+                )
+                desc_val = (
+                    entry["description"].strip()[:10000]
+                    if isinstance(entry.get("description"), str)
+                    else ""
+                )
+                url_val = (
+                    entry["url"].strip()[:2048]
+                    if isinstance(entry.get("url"), str)
+                    else ""
+                )
+                raw_tags = entry.get("tags")
+                tags_val = (
+                    [str(t).strip() for t in raw_tags if str(t).strip()][:12]
+                    if isinstance(raw_tags, list)
+                    else []
+                )
+                if tags_val and allowed_tag_map:
+                    tags_val = [
+                        allowed_tag_map[t.lower()]
+                        for t in tags_val
+                        if t.lower() in allowed_tag_map
+                    ]
+                raw_attrs = entry.get("attributes")
+                attrs_val = (
+                    {str(k).strip(): v for k, v in raw_attrs.items() if str(k).strip()}
+                    if isinstance(raw_attrs, dict)
+                    else {}
+                )
+                raw_media = entry.get("media_asset_ids")
+                media_ids_val = (
+                    [
+                        str(mid).strip()
+                        for mid in raw_media
+                        if isinstance(mid, str) and str(mid).strip() in media_by_id
+                    ]
+                    if isinstance(raw_media, list)
+                    else []
+                )
+
+                if not any(
+                    [title_val, cat_val, summary_val, desc_val, url_val, tags_val, attrs_val]
+                ):
+                    continue
+                if title_key:
+                    seen_new_titles.add(title_key)
+
+                candidate_new_items.append(
+                    CatalogItem(
+                        item_id=f"ai-{uuid.uuid4().hex[:10]}",
+                        collection_name=listing.collection_name,
+                        title=title_val or None,
+                        category=cat_val or None,
+                        summary=summary_val or None,
+                        description=desc_val or None,
+                        url=url_val or None,
+                        tags=tags_val,
+                        media_asset_ids=media_ids_val,
+                        attributes=attrs_val,
+                        manually_edited=False,
+                        updated_at=now,
+                    )
+                )
+
+            if candidate_new_items:
+                new_cat_map: dict[str, str] = {}
+                if CatalogGeneratableField.CATEGORY in target_set and body.allowed_categories:
+                    new_cat_map, new_cat_used = await self._classify_category_with_system1(
+                        site_id=site_id,
+                        items_to_categorize=candidate_new_items,
+                        allowed_categories=body.allowed_categories,
+                        decision_connection_id=decision_conn_id,
+                    )
+                    used_decision_for_category = used_decision_for_category or new_cat_used
+
+                new_tags_map: dict[str, list[str]] = {}
+                if CatalogGeneratableField.TAGS in target_set and body.allowed_tags:
+                    new_tags_map, new_tags_used = await self._classify_tags_with_system1(
+                        site_id=site_id,
+                        items_to_tag=candidate_new_items,
+                        allowed_tags=body.allowed_tags,
+                        decision_connection_id=decision_conn_id,
+                    )
+                    used_decision_for_tags = used_decision_for_tags or new_tags_used
+
+                for new_item in candidate_new_items:
+                    item_updates: dict[str, Any] = {}
+                    if new_item.item_id in new_cat_map:
+                        item_updates["category"] = new_cat_map[new_item.item_id]
+                    if new_item.item_id in new_tags_map:
+                        item_updates["tags"] = new_tags_map[new_item.item_id]
+                    finalized = (
+                        new_item.model_copy(update=item_updates) if item_updates else new_item
+                    )
+                    created_items.append(finalized)
+
+                    item_label = (finalized.title or finalized.item_id).strip() or finalized.item_id
+                    field_values: list[tuple[CatalogGeneratableField, str]] = [
+                        (CatalogGeneratableField.TITLE, finalized.title or ""),
+                        (CatalogGeneratableField.CATEGORY, finalized.category or ""),
+                        (CatalogGeneratableField.SUMMARY, finalized.summary or ""),
+                        (CatalogGeneratableField.DESCRIPTION, finalized.description or ""),
+                        (CatalogGeneratableField.URL, finalized.url or ""),
+                        (CatalogGeneratableField.TAGS, ", ".join(finalized.tags)),
+                        (
+                            CatalogGeneratableField.ATTRIBUTES,
+                            json.dumps(finalized.attributes, ensure_ascii=False)
+                            if finalized.attributes
+                            else "",
+                        ),
+                    ]
+                    for field_enum, field_str in field_values:
+                        if field_str.strip():
+                            fields_filled += 1
+                            changes.append(
+                                CatalogBatchFieldDiff(
+                                    item_id=finalized.item_id,
+                                    item_label=item_label,
+                                    field=field_enum,
+                                    before_value="",
+                                    after_value=field_str,
+                                    is_new_item=True,
+                                )
+                            )
+
+                    if not body.dry_run:
+                        rec = self._catalog_item_to_record(finalized)
+                        self._upsert_in_memory_collection_record(
+                            site_id, listing.collection_name, rec
+                        )
+                        if remote:
+                            catalog_writes.append(
+                                self.firestore.build_update_write(
+                                    firestore_collection_item_doc_path(
+                                        site_id, listing.collection_name, finalized.item_id
+                                    ),
+                                    rec,
+                                )
+                            )
+                        await self._sync_catalog_item_into_blueprint(site_id, finalized)
+
         if not body.dry_run and remote and catalog_writes:
             await self.firestore.commit_writes(catalog_writes)
 
@@ -4120,8 +4351,10 @@ class SiteService:
             collection_name=listing.collection_name,
             dry_run=body.dry_run,
             updated_items=updated_items,
+            created_items=created_items,
             changes=changes,
-            items_processed=len(updated_items),
+            items_processed=len(updated_items) + len(created_items),
+            items_created=len(created_items),
             fields_filled=fields_filled,
             used_decision_model_for_tags=used_decision_for_tags,
             used_decision_model_for_category=used_decision_for_category,

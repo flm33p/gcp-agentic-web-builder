@@ -814,6 +814,52 @@ void main() {
         isNotNull,
       );
 
+      final List<CatalogItem> beforeNewItems =
+          await repo.listCatalogItems('portfolio', collectionName: 'projects');
+      final CatalogBatchGenerateResponse newItemsDryRun =
+          await repo.batchGenerateSiteCatalog(
+        'portfolio',
+        const CatalogBatchGenerateRequest(
+          collectionName: 'projects',
+          targetColumns: <CatalogGeneratableField>[
+            CatalogGeneratableField.title,
+            CatalogGeneratableField.category,
+            CatalogGeneratableField.summary,
+          ],
+          allowNewItems: true,
+          newItemsCount: 2,
+          dryRun: true,
+        ),
+      );
+      expect(newItemsDryRun.itemsCreated, equals(2));
+      expect(newItemsDryRun.createdItems.length, equals(2));
+      expect(
+        newItemsDryRun.changes.any((CatalogBatchFieldDiff d) => d.isNewItem),
+        isTrue,
+      );
+      final List<CatalogItem> afterDryRun =
+          await repo.listCatalogItems('portfolio', collectionName: 'projects');
+      expect(afterDryRun.length, equals(beforeNewItems.length));
+
+      final CatalogBatchGenerateResponse newItemsApplied =
+          await repo.batchGenerateSiteCatalog(
+        'portfolio',
+        const CatalogBatchGenerateRequest(
+          collectionName: 'projects',
+          targetColumns: <CatalogGeneratableField>[
+            CatalogGeneratableField.title,
+            CatalogGeneratableField.summary,
+          ],
+          allowNewItems: true,
+          newItemsCount: 2,
+          dryRun: false,
+        ),
+      );
+      expect(newItemsApplied.itemsCreated, equals(2));
+      final List<CatalogItem> afterApply =
+          await repo.listCatalogItems('portfolio', collectionName: 'projects');
+      expect(afterApply.length, equals(beforeNewItems.length + 2));
+
       final SiteStateUpdateResponse stateResp = await repo.updateSiteState(
         'portfolio',
         const UpdateSiteStateRequest(showThemeSelector: false),

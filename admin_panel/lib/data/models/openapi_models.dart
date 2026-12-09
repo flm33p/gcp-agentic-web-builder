@@ -1755,6 +1755,7 @@ class CatalogBatchFieldDiff {
     this.afterValue = '',
     this.beforeValue = '',
     required this.field,
+    this.isNewItem = false,
     required this.itemId,
     required this.itemLabel,
   });
@@ -1762,6 +1763,7 @@ class CatalogBatchFieldDiff {
   final String afterValue;
   final String beforeValue;
   final CatalogGeneratableField field;
+  final bool isNewItem;
   final String itemId;
   final String itemLabel;
 
@@ -1770,6 +1772,7 @@ class CatalogBatchFieldDiff {
       afterValue: json['after_value'] as String? ?? '',
       beforeValue: json['before_value'] as String? ?? '',
       field: CatalogGeneratableField.fromJson(json['field'] as String),
+      isNewItem: json['is_new_item'] as bool? ?? false,
       itemId: json['item_id'] as String,
       itemLabel: json['item_label'] as String,
     );
@@ -1780,6 +1783,7 @@ class CatalogBatchFieldDiff {
       'after_value': afterValue,
       'before_value': beforeValue,
       'field': field.toJson(),
+      'is_new_item': isNewItem,
       'item_id': itemId,
       'item_label': itemLabel,
     };
@@ -1789,6 +1793,7 @@ class CatalogBatchFieldDiff {
     String? afterValue,
     String? beforeValue,
     CatalogGeneratableField? field,
+    bool? isNewItem,
     String? itemId,
     String? itemLabel,
   }) {
@@ -1796,6 +1801,7 @@ class CatalogBatchFieldDiff {
       afterValue: afterValue ?? this.afterValue,
       beforeValue: beforeValue ?? this.beforeValue,
       field: field ?? this.field,
+      isNewItem: isNewItem ?? this.isNewItem,
       itemId: itemId ?? this.itemId,
       itemLabel: itemLabel ?? this.itemLabel,
     );
@@ -1805,6 +1811,7 @@ class CatalogBatchFieldDiff {
 /// Batch AI enrichment request targeting selected columns of catalog items.
 class CatalogBatchGenerateRequest {
   const CatalogBatchGenerateRequest({
+    this.allowNewItems = false,
     this.allowedCategories = const <String>[],
     this.allowedTags = const <String>[],
     this.collectionName,
@@ -1812,10 +1819,12 @@ class CatalogBatchGenerateRequest {
     this.instructions = '',
     this.itemIds = const <String>[],
     this.locale = LocaleCode.es,
+    this.newItemsCount = 3,
     this.onlyEmptyFields = true,
     required this.targetColumns,
   });
 
+  final bool allowNewItems;
   final List<String> allowedCategories;
   final List<String> allowedTags;
   final String? collectionName;
@@ -1823,11 +1832,13 @@ class CatalogBatchGenerateRequest {
   final String instructions;
   final List<String> itemIds;
   final LocaleCode locale;
+  final int newItemsCount;
   final bool onlyEmptyFields;
   final List<CatalogGeneratableField> targetColumns;
 
   factory CatalogBatchGenerateRequest.fromJson(Map<String, dynamic> json) {
     return CatalogBatchGenerateRequest(
+      allowNewItems: json['allow_new_items'] as bool? ?? false,
       allowedCategories: json['allowed_categories'] == null ? const <String>[] : (json['allowed_categories'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       allowedTags: json['allowed_tags'] == null ? const <String>[] : (json['allowed_tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       collectionName: json['collection_name'] as String?,
@@ -1835,6 +1846,7 @@ class CatalogBatchGenerateRequest {
       instructions: json['instructions'] as String? ?? '',
       itemIds: json['item_ids'] == null ? const <String>[] : (json['item_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       locale: json['locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['locale'] as String),
+      newItemsCount: (json['new_items_count'] as num?)?.toInt() ?? 3,
       onlyEmptyFields: json['only_empty_fields'] as bool? ?? true,
       targetColumns: (json['target_columns'] as List<dynamic>).map<CatalogGeneratableField>((dynamic e) => CatalogGeneratableField.fromJson(e as String)).toList(),
     );
@@ -1842,6 +1854,7 @@ class CatalogBatchGenerateRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'allow_new_items': allowNewItems,
       'allowed_categories': allowedCategories,
       'allowed_tags': allowedTags,
       if (collectionName case final v?) 'collection_name': v,
@@ -1849,12 +1862,14 @@ class CatalogBatchGenerateRequest {
       'instructions': instructions,
       'item_ids': itemIds,
       'locale': locale.toJson(),
+      'new_items_count': newItemsCount,
       'only_empty_fields': onlyEmptyFields,
       'target_columns': targetColumns.map((CatalogGeneratableField e) => e.toJson()).toList(),
     };
   }
 
   CatalogBatchGenerateRequest copyWith({
+    bool? allowNewItems,
     List<String>? allowedCategories,
     List<String>? allowedTags,
     Object? collectionName = _unset,
@@ -1862,10 +1877,12 @@ class CatalogBatchGenerateRequest {
     String? instructions,
     List<String>? itemIds,
     LocaleCode? locale,
+    int? newItemsCount,
     bool? onlyEmptyFields,
     List<CatalogGeneratableField>? targetColumns,
   }) {
     return CatalogBatchGenerateRequest(
+      allowNewItems: allowNewItems ?? this.allowNewItems,
       allowedCategories: allowedCategories ?? this.allowedCategories,
       allowedTags: allowedTags ?? this.allowedTags,
       collectionName: identical(collectionName, _unset) ? this.collectionName : collectionName as String?,
@@ -1873,6 +1890,7 @@ class CatalogBatchGenerateRequest {
       instructions: instructions ?? this.instructions,
       itemIds: itemIds ?? this.itemIds,
       locale: locale ?? this.locale,
+      newItemsCount: newItemsCount ?? this.newItemsCount,
       onlyEmptyFields: onlyEmptyFields ?? this.onlyEmptyFields,
       targetColumns: targetColumns ?? this.targetColumns,
     );
@@ -1884,8 +1902,10 @@ class CatalogBatchGenerateResponse {
   const CatalogBatchGenerateResponse({
     this.changes = const <CatalogBatchFieldDiff>[],
     required this.collectionName,
+    this.createdItems = const <CatalogItem>[],
     this.dryRun = false,
     required this.fieldsFilled,
+    this.itemsCreated = 0,
     required this.itemsProcessed,
     required this.modelUsed,
     required this.providerUsed,
@@ -1897,8 +1917,10 @@ class CatalogBatchGenerateResponse {
 
   final List<CatalogBatchFieldDiff> changes;
   final String collectionName;
+  final List<CatalogItem> createdItems;
   final bool dryRun;
   final int fieldsFilled;
+  final int itemsCreated;
   final int itemsProcessed;
   final String modelUsed;
   final String providerUsed;
@@ -1911,8 +1933,10 @@ class CatalogBatchGenerateResponse {
     return CatalogBatchGenerateResponse(
       changes: json['changes'] == null ? const <CatalogBatchFieldDiff>[] : (json['changes'] as List<dynamic>).map<CatalogBatchFieldDiff>((dynamic e) => CatalogBatchFieldDiff.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       collectionName: json['collection_name'] as String,
+      createdItems: json['created_items'] == null ? const <CatalogItem>[] : (json['created_items'] as List<dynamic>).map<CatalogItem>((dynamic e) => CatalogItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       dryRun: json['dry_run'] as bool? ?? false,
       fieldsFilled: (json['fields_filled'] as num).toInt(),
+      itemsCreated: (json['items_created'] as num?)?.toInt() ?? 0,
       itemsProcessed: (json['items_processed'] as num).toInt(),
       modelUsed: json['model_used'] as String,
       providerUsed: json['provider_used'] as String,
@@ -1927,8 +1951,10 @@ class CatalogBatchGenerateResponse {
     return <String, dynamic>{
       'changes': changes.map((CatalogBatchFieldDiff e) => e.toJson()).toList(),
       'collection_name': collectionName,
+      'created_items': createdItems.map((CatalogItem e) => e.toJson()).toList(),
       'dry_run': dryRun,
       'fields_filled': fieldsFilled,
+      'items_created': itemsCreated,
       'items_processed': itemsProcessed,
       'model_used': modelUsed,
       'provider_used': providerUsed,
@@ -1942,8 +1968,10 @@ class CatalogBatchGenerateResponse {
   CatalogBatchGenerateResponse copyWith({
     List<CatalogBatchFieldDiff>? changes,
     String? collectionName,
+    List<CatalogItem>? createdItems,
     bool? dryRun,
     int? fieldsFilled,
+    int? itemsCreated,
     int? itemsProcessed,
     String? modelUsed,
     String? providerUsed,
@@ -1955,8 +1983,10 @@ class CatalogBatchGenerateResponse {
     return CatalogBatchGenerateResponse(
       changes: changes ?? this.changes,
       collectionName: collectionName ?? this.collectionName,
+      createdItems: createdItems ?? this.createdItems,
       dryRun: dryRun ?? this.dryRun,
       fieldsFilled: fieldsFilled ?? this.fieldsFilled,
+      itemsCreated: itemsCreated ?? this.itemsCreated,
       itemsProcessed: itemsProcessed ?? this.itemsProcessed,
       modelUsed: modelUsed ?? this.modelUsed,
       providerUsed: providerUsed ?? this.providerUsed,
