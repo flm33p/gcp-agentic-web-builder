@@ -105,6 +105,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
   // Block 4: Repeatable Special Sections (0..N) & Draft Catalog Items
   final List<SpecialSectionSpec> _specialSections = <SpecialSectionSpec>[];
   List<CatalogItem> _catalogItems = <CatalogItem>[];
+  int _catalogItemSeq = 0;
   bool _isGeneratingCatalogBatch = false;
 
   // Execution & Console State
@@ -1066,7 +1067,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
     }
     final String itemId = existingItemId != null && existingItemId.isNotEmpty
         ? existingItemId
-        : 'item-${DateTime.now().microsecondsSinceEpoch}';
+        : 'item-${DateTime.now().microsecondsSinceEpoch}-${++_catalogItemSeq}';
     final CatalogItem next = CatalogItem(
       itemId: itemId,
       collectionName: request.collectionName,
@@ -1078,6 +1079,7 @@ class ProjectWizardViewModel extends ChangeNotifier {
       tags: List<String>.from(request.tags),
       mediaAssetIds: List<String>.from(request.mediaAssetIds),
       attributes: Map<String, dynamic>.from(request.attributes),
+      translations: Map<String, dynamic>.from(request.translations),
       manuallyEdited: request.manuallyEdited,
       updatedAt: DateTime.now().toUtc(),
     );

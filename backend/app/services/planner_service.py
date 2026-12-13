@@ -16,14 +16,20 @@ from app.core.exceptions import DomainError
 from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import PlanSiteRequest, PlanSiteResponse
 from app.schemas.blueprint import (
+    CatalogSectionConfig,
     CollectionFieldSpec,
+    EvaluatorCriterionSpec,
+    EvaluatorSectionConfig,
     FirestoreCollectionSchema,
     RagIndexConfig,
+    RagSectionConfig,
     SectionBlueprint,
     SiteBlueprint,
+    SpecialSectionSpec,
     WidgetBlueprint,
 )
 from app.schemas.common import (
+    CatalogMode,
     ConnectionRole,
     DecisionProvider,
     DecisionQuestionType,
@@ -35,7 +41,9 @@ from app.schemas.common import (
     PlannedSectionType,
     ReasoningEffort,
     SourceType,
+    SpecialSectionKind,
     StorageStrategy,
+    StyleTheme,
 )
 from app.schemas.inference import (
     DecisionQuestionSpec,
@@ -43,6 +51,7 @@ from app.schemas.inference import (
     InferenceBinding,
     clamp_reasoning_effort,
 )
+from app.services.design_tokens_service import THEME_PRESETS
 from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.readiness import (
     check_connection_ready,
@@ -828,8 +837,8 @@ class PlannerService:
 
         has_media_sources = any(s.source_type == SourceType.MEDIA_ASSET for s in body.sources)
         raw_sections = plan_json.get("sections")
-        llm_sections_by_type: dict[PlannedSectionType, dict[str, Any]] = {}
-        ordered_types: list[PlannedSectionType] = []
+        llm_sections_by_type: dict[PlannedSectionType, list[dict[str, Any]]] = {}
+        llm_ordered_slots: list[tuple[PlannedSectionType, int]] = []
         if isinstance(raw_sections, list):
             for entry in raw_sections:
                 if not isinstance(entry, dict):
@@ -839,36 +848,54 @@ class PlannerService:
                     sec_type = PlannedSectionType(raw_type)
                 except ValueError:
                     continue
-                if sec_type not in llm_sections_by_type:
-                    llm_sections_by_type[sec_type] = entry
-                    ordered_types.append(sec_type)
+                bucket = llm_sections_by_type.setdefault(sec_type, [])
+                bucket.append(entry)
+                llm_ordered_slots.append((sec_type, len(bucket)))
 
+        ordered_slots: list[tuple[PlannedSectionType, int]] = []
+        req_counts: dict[PlannedSectionType, int] = {}
         if body.requested_sections:
             for req_type in body.requested_sections:
-                if req_type not in ordered_types:
-                    ordered_types.append(req_type)
-        elif not ordered_types:
-            ordered_types = [
-                PlannedSectionType.CATALOG_DB,
-                PlannedSectionType.RAG_ASSISTANT,
-                PlannedSectionType.DECISION_EVALUATOR,
+                next_idx = req_counts.get(req_type, 0) + 1
+                req_counts[req_type] = next_idx
+                ordered_slots.append((req_type, next_idx))
+            for slot in llm_ordered_slots:
+                if slot[0] not in req_counts and slot not in ordered_slots:
+                    ordered_slots.append(slot)
+        elif llm_ordered_slots:
+            ordered_slots = list(llm_ordered_slots)
+        else:
+            ordered_slots = [
+                (PlannedSectionType.CATALOG_DB, 1),
+                (PlannedSectionType.RAG_ASSISTANT, 1),
+                (PlannedSectionType.DECISION_EVALUATOR, 1),
             ]
 
-        if has_media_sources and PlannedSectionType.MEDIA_GALLERY not in ordered_types:
-            ordered_types.append(PlannedSectionType.MEDIA_GALLERY)
+        if has_media_sources and not any(
+            sec_t == PlannedSectionType.MEDIA_GALLERY for sec_t, _ in ordered_slots
+        ):
+            ordered_slots.append((PlannedSectionType.MEDIA_GALLERY, 1))
 
         # Compute enabled flags honoring explicit requested_sections and media_asset rule
-        enabled_by_type: dict[PlannedSectionType, bool] = {}
-        for sec_type in ordered_types:
+        enabled_by_slot: dict[tuple[PlannedSectionType, int], bool] = {}
+        for sec_type, instance_idx in ordered_slots:
             if body.requested_sections:
-                enabled_by_type[sec_type] = (
-                    sec_type in body.requested_sections
-                    or (has_media_sources and sec_type == PlannedSectionType.MEDIA_GALLERY)
+                enabled_by_slot[(sec_type, instance_idx)] = (
+                    sec_type in req_counts and instance_idx <= req_counts[sec_type]
+                ) or (
+                    has_media_sources
+                    and sec_type == PlannedSectionType.MEDIA_GALLERY
+                    and instance_idx == 1
                 )
             else:
-                llm_entry = llm_sections_by_type.get(sec_type, {})
-                enabled_by_type[sec_type] = bool(llm_entry.get("enabled", True)) or (
-                    has_media_sources and sec_type == PlannedSectionType.MEDIA_GALLERY
+                llm_list = llm_sections_by_type.get(sec_type, [])
+                llm_entry = llm_list[instance_idx - 1] if instance_idx <= len(llm_list) else {}
+                enabled_by_slot[(sec_type, instance_idx)] = bool(
+                    llm_entry.get("enabled", True)
+                ) or (
+                    has_media_sources
+                    and sec_type == PlannedSectionType.MEDIA_GALLERY
+                    and instance_idx == 1
                 )
 
         # If AI auto-detected RAG or Evaluator, validate their prerequisites now
@@ -885,9 +912,13 @@ class PlannerService:
                 decision_model=decision_model,
                 decision_conn=decision_conn,
                 guardrail_conn=guardrail_conn,
-                check_rag=enabled_by_type.get(PlannedSectionType.RAG_ASSISTANT, False),
-                check_decision=enabled_by_type.get(
-                    PlannedSectionType.DECISION_EVALUATOR, False
+                check_rag=any(
+                    enabled and sec_t == PlannedSectionType.RAG_ASSISTANT
+                    for (sec_t, _), enabled in enabled_by_slot.items()
+                ),
+                check_decision=any(
+                    enabled and sec_t == PlannedSectionType.DECISION_EVALUATOR
+                    for (sec_t, _), enabled in enabled_by_slot.items()
                 ),
             )
 
@@ -902,8 +933,10 @@ class PlannerService:
         sandbox_binding_id = f"{body.site_id}-binding-sandbox"
 
         sections: list[SectionBlueprint] = []
+        special_sections: list[SpecialSectionSpec] = []
         inference_bindings: list[InferenceBinding] = []
         seen_binding_ids: set[str] = set()
+        known_collection_names: set[str] = {c.collection_name for c in collections}
 
         resolved_web_ids: list[str] = []
         resolved_web_names: list[str] = []
@@ -924,15 +957,20 @@ class PlannerService:
                 resolved_web_ids.append(w_resolved.connection_id)
                 resolved_web_names.append(w_resolved.name)
 
-        for sec_type in ordered_types:
+        for sec_type, instance_idx in ordered_slots:
             defaults = _SECTION_DEFAULTS[sec_type]
-            llm_entry = llm_sections_by_type.get(sec_type, {})
-            is_enabled = enabled_by_type[sec_type]
+            llm_list = llm_sections_by_type.get(sec_type, [])
+            llm_entry = llm_list[instance_idx - 1] if instance_idx <= len(llm_list) else {}
+            is_enabled = enabled_by_slot[(sec_type, instance_idx)]
             if not is_enabled and sec_type in {
                 PlannedSectionType.MEDIA_GALLERY,
                 PlannedSectionType.SANDBOX_HTML,
             } and sec_type not in llm_sections_by_type:
                 continue
+
+            suffix = "" if instance_idx == 1 else f"-{instance_idx}"
+            section_id = f"{defaults['section_id']}{suffix}"
+            widget_id = f"{defaults['widget_id']}{suffix}"
 
             title_es = str(llm_entry.get("title_es") or defaults["title_es"]).strip()[:256]
             title_en = str(llm_entry.get("title_en") or defaults["title_en"]).strip()[:256]
@@ -953,24 +991,47 @@ class PlannerService:
             ).strip()[:1000]
 
             if sec_type == PlannedSectionType.CATALOG_DB:
-                binding_id = db_binding_id
-                col_ref: str | None = primary_collection
+                binding_id = f"{db_binding_id}{suffix}"
+                if instance_idx <= len(collections):
+                    col_name = collections[instance_idx - 1].collection_name
+                else:
+                    col_name = _sanitize_identifier(
+                        f"{primary_collection}_{instance_idx}",
+                        f"catalog_{instance_idx}",
+                    )
+                    while col_name in known_collection_names:
+                        col_name = _sanitize_identifier(
+                            f"{col_name}_extra", f"catalog_{len(known_collection_names) + 1}"
+                        )
+                    known_collection_names.add(col_name)
+                    collections.append(
+                        FirestoreCollectionSchema(
+                            collection_name=col_name,
+                            firestore_path_template=firestore_collection_items_path(
+                                body.site_id, col_name
+                            ),
+                            purpose="Zero-token filterable item catalog served directly from Firestore.",
+                            fields=list(collections[0].fields),
+                            zero_token_runtime=True,
+                        )
+                    )
+                col_ref: str | None = col_name
                 rag_idx_ref: str | None = None
                 if binding_id not in seen_binding_ids:
                     seen_binding_ids.add(binding_id)
                     inference_bindings.append(
                         InferenceBinding(
                             binding_id=binding_id,
-                            widget_id=defaults["widget_id"],
+                            widget_id=widget_id,
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.DATABASE_ONLY,
                             primary_provider="firestore_native",
                             model_name="firestore-query-v1",
-                            rag_collection=primary_collection,
+                            rag_collection=col_name,
                         )
                     )
             elif sec_type == PlannedSectionType.DECISION_EVALUATOR:
-                binding_id = dec_binding_id
+                binding_id = f"{dec_binding_id}{suffix}"
                 col_ref = None
                 rag_idx_ref = None
                 if binding_id not in seen_binding_ids:
@@ -978,7 +1039,7 @@ class PlannerService:
                     inference_bindings.append(
                         InferenceBinding(
                             binding_id=binding_id,
-                            widget_id=defaults["widget_id"],
+                            widget_id=widget_id,
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.DECISION_MODEL,
                             primary_provider=decision_provider,
@@ -990,9 +1051,22 @@ class PlannerService:
                         )
                     )
             elif sec_type == PlannedSectionType.RAG_ASSISTANT:
-                binding_id = rag_binding_id
+                binding_id = f"{rag_binding_id}{suffix}"
                 col_ref = None
-                rag_idx_ref = rag_index_id
+                rag_idx_ref = f"{rag_index_id}{suffix}"
+                if instance_idx > 1:
+                    rag_indexes.append(
+                        RagIndexConfig(
+                            index_id=rag_idx_ref,
+                            collection_name="rag_chunks",
+                            section_id=section_id,
+                            embedding_model=self.settings.gemini_embedding_model,
+                            dimensions=768,
+                            distance_measure="COSINE",
+                            top_k_default=4,
+                            source_ids=[s.source_id for s in body.sources],
+                        )
+                    )
                 rag_lower = rag_model.lower()
                 rag_tier = (
                     ModelTier.HIGH
@@ -1004,7 +1078,7 @@ class PlannerService:
                     inference_bindings.append(
                         InferenceBinding(
                             binding_id=binding_id,
-                            widget_id=defaults["widget_id"],
+                            widget_id=widget_id,
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.GENERATIVE_RAG,
                             primary_provider=rag_provider,
@@ -1022,7 +1096,7 @@ class PlannerService:
                         )
                     )
             elif sec_type == PlannedSectionType.MEDIA_GALLERY:
-                binding_id = media_binding_id
+                binding_id = f"{media_binding_id}{suffix}"
                 col_ref = None
                 rag_idx_ref = None
                 if binding_id not in seen_binding_ids:
@@ -1030,7 +1104,7 @@ class PlannerService:
                     inference_bindings.append(
                         InferenceBinding(
                             binding_id=binding_id,
-                            widget_id=defaults["widget_id"],
+                            widget_id=widget_id,
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.DATABASE_ONLY,
                             primary_provider="firestore_native",
@@ -1038,7 +1112,7 @@ class PlannerService:
                         )
                     )
             else:
-                binding_id = sandbox_binding_id
+                binding_id = f"{sandbox_binding_id}{suffix}"
                 col_ref = None
                 rag_idx_ref = None
                 if binding_id not in seen_binding_ids:
@@ -1046,7 +1120,7 @@ class PlannerService:
                     inference_bindings.append(
                         InferenceBinding(
                             binding_id=binding_id,
-                            widget_id=defaults["widget_id"],
+                            widget_id=widget_id,
                             plane=InferencePlane.DATA_PLANE,
                             engine_type=InferenceEngineType.DATABASE_ONLY,
                             primary_provider="firestore_native",
@@ -1055,13 +1129,15 @@ class PlannerService:
                         )
                     )
 
+            resolved_title_es = title_es or defaults["title_es"]
+            resolved_title_en = title_en or defaults["title_en"]
             sections.append(
                 SectionBlueprint(
-                    section_id=defaults["section_id"],
+                    section_id=section_id,
                     section_type=sec_type,
                     order=len(sections),
-                    title_es=title_es or defaults["title_es"],
-                    title_en=title_en or defaults["title_en"],
+                    title_es=resolved_title_es,
+                    title_en=resolved_title_en,
                     layout_variant=layout_variant or defaults["layout_variant"],
                     storage_strategy=defaults["storage_strategy"],
                     purpose_instructions=purpose_instructions,
@@ -1069,7 +1145,7 @@ class PlannerService:
                     recommended_by_ai=(sec_type in llm_sections_by_type) or is_enabled,
                     widgets=[
                         WidgetBlueprint(
-                            widget_id=defaults["widget_id"],
+                            widget_id=widget_id,
                             widget_type=defaults["widget_type"],
                             title_es=widget_title_es or defaults["widget_title_es"],
                             title_en=widget_title_en or defaults["widget_title_en"],
@@ -1084,6 +1160,61 @@ class PlannerService:
                     ],
                 )
             )
+            if is_enabled:
+                spec_title = (resolved_title_es or resolved_title_en)[:200]
+                if sec_type in {
+                    PlannedSectionType.CATALOG_DB,
+                    PlannedSectionType.MEDIA_GALLERY,
+                }:
+                    special_sections.append(
+                        SpecialSectionSpec(
+                            section_id=section_id,
+                            kind=SpecialSectionKind.CATALOG,
+                            title=spec_title,
+                            instructions=purpose_instructions,
+                            catalog_config=CatalogSectionConfig(
+                                mode=CatalogMode.AI_AUTO,
+                                collection_name=col_ref or primary_collection,
+                            ),
+                        )
+                    )
+                elif sec_type == PlannedSectionType.DECISION_EVALUATOR:
+                    special_sections.append(
+                        SpecialSectionSpec(
+                            section_id=section_id,
+                            kind=SpecialSectionKind.EVALUATOR,
+                            title=spec_title,
+                            instructions=purpose_instructions,
+                            evaluator_config=EvaluatorSectionConfig(
+                                decisions_prompt=purpose_instructions,
+                                criteria=[
+                                    EvaluatorCriterionSpec(
+                                        question=q,
+                                        weight=min(max(float(q.weight), 0.0), 100.0),
+                                    )
+                                    for q in evaluator_questions
+                                ],
+                            ),
+                        )
+                    )
+                elif sec_type == PlannedSectionType.RAG_ASSISTANT:
+                    special_sections.append(
+                        SpecialSectionSpec(
+                            section_id=section_id,
+                            kind=SpecialSectionKind.RAG,
+                            title=spec_title,
+                            instructions=purpose_instructions,
+                            rag_config=RagSectionConfig(
+                                rag_index_id=rag_idx_ref or rag_index_id,
+                            ),
+                        )
+                    )
+
+        resolved_design_tokens = THEME_PRESETS.get(
+            body.preferred_theme, THEME_PRESETS[StyleTheme.BENTO]
+        ).model_copy(deep=True)
+        if body.style_id:
+            resolved_design_tokens.style_id = body.style_id
 
         site_description = str(
             plan_json.get("site_description") or body.goal_prompt
@@ -1102,9 +1233,12 @@ class PlannerService:
             subdomain=effective_subdomain,
             site_title=body.site_title,
             site_description=site_description or body.goal_prompt[:1000],
+            general_instructions=body.goal_prompt,
+            general_reference_sources=list(body.sources),
             recommended_theme=body.preferred_theme,
             style_id=body.style_id,
             show_theme_selector=body.show_theme_selector,
+            design_tokens=resolved_design_tokens,
             deployment_target=body.deployment_target,
             supported_locales=body.supported_locales,
             default_locale=body.supported_locales[0],
@@ -1112,6 +1246,7 @@ class PlannerService:
             collections=collections,
             rag_indexes=rag_indexes,
             sections=sections,
+            special_sections=special_sections,
             inference_bindings=inference_bindings,
             creation_connection_id=creation_conn.connection_id if creation_conn else None,
             creation_connection_name=creation_conn.name if creation_conn else None,

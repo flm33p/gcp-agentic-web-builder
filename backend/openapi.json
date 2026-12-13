@@ -665,7 +665,7 @@
           },
           "instructions": {
             "default": "",
-            "maxLength": 2000,
+            "maxLength": 6000,
             "title": "Instructions",
             "type": "string"
           },
