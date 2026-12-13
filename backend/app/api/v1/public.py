@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 
 from app.api.v1.dependencies import (
     get_dual_gateway,
@@ -26,6 +29,11 @@ from app.core.exceptions import (
 )
 from app.core.security import extract_client_ip
 from app.gateways.dual_gateway import DualInferenceGateway
+from app.gateways.generative_gateway import (
+    StreamProgressCallback,
+    StreamProgressUpdate,
+    StreamTextDeltaCallback,
+)
 from app.schemas.api import (
     CollectionQueryResponse,
     PublicLegalConfig,
@@ -51,7 +59,7 @@ from app.schemas.inference import (
     DecisionEvaluationRequest,
     GenerativeSynthesisRequest,
 )
-from app.schemas.site_spec import SiteSpec
+from app.schemas.site_spec import InferenceBinding, SiteSpec
 from app.services.guardrail_service import DataPlaneGuardrailService
 from app.services.harness_skills import SkillRegistry
 from app.services.harness_validator import (
@@ -740,7 +748,41 @@ async def execute_visitor_ai_action(
             ),
         )
 
-    # GENERATIVE_RAG / SCHEDULED_EXTRACTOR
+    return await _execute_generative_rag_action(
+        site_id=site_id,
+        spec=spec,
+        binding=binding,
+        body=body,
+        http_request=http_request,
+        client_ip=client_ip,
+        started=started,
+        gateway=gateway,
+        rag_service=rag_service,
+        effective_vault=effective_vault,
+        web_context_service=web_context_service,
+        telemetry_service=telemetry_service,
+    )
+
+
+async def _execute_generative_rag_action(
+    *,
+    site_id: str,
+    spec: SiteSpec,
+    binding: InferenceBinding,
+    body: VisitorAIActionRequest,
+    http_request: Request,
+    client_ip: str,
+    started: float,
+    gateway: DualInferenceGateway,
+    rag_service: RAGService,
+    effective_vault: SecretVaultService | None,
+    web_context_service: SafeWebContextService | None,
+    telemetry_service: TelemetryService | None,
+    on_status: Callable[[str, bool], Awaitable[None]] | None = None,
+    on_text_delta: StreamTextDeltaCallback | None = None,
+    on_stream_progress: StreamProgressCallback | None = None,
+) -> VisitorAIActionResponse:
+    """Execute Data Plane GENERATIVE_RAG / SCHEDULED_EXTRACTOR flow with optional streaming hooks."""
     det_guardrail = DataPlaneGuardrailService.screen_deterministic(body.input_text)
     if det_guardrail.blocked:
         await _record_ai_telemetry(
@@ -834,6 +876,13 @@ async def execute_visitor_ai_action(
     ]
     web_connection_pool: list[str] = list(dict.fromkeys(pool_candidates))[:3]
     web_connection_id = web_connection_pool[0] if web_connection_pool else None
+    rag_web_cfg = binding.web_context_config
+    if on_status is not None and (
+        binding.engine_type == InferenceEngineType.GENERATIVE_RAG
+        or rag_web_cfg.enable_url_fetch
+        or rag_web_cfg.enable_web_search
+    ):
+        await on_status("retrieving", False)
     try:
         raw_rag_context = (
             await rag_service.query(
@@ -865,7 +914,6 @@ async def execute_visitor_ai_action(
         ) from exc
     rag_context = DataPlaneGuardrailService.sanitize_rag_chunks(raw_rag_context)
     rag_web_enrichment = None
-    rag_web_cfg = binding.web_context_config
     if web_context_service is not None and (
         rag_web_cfg.enable_url_fetch or rag_web_cfg.enable_web_search
     ):
@@ -945,8 +993,14 @@ async def execute_visitor_ai_action(
         client_ip=client_ip,
         rate_limit_per_min_override=spec.visitor_rate_limit_per_min,
     )
+    active_text_delta = None if is_latex_mode else on_text_delta
+    synth_kwargs: dict[str, Any] = {}
+    if on_stream_progress is not None:
+        synth_kwargs["on_stream_progress"] = on_stream_progress
+    if active_text_delta is not None:
+        synth_kwargs["on_text_delta"] = active_text_delta
     try:
-        gen_resp = await gateway.synthesize(synth_req)
+        gen_resp = await gateway.synthesize(synth_req, **synth_kwargs)
         scrubbed_text = DataPlaneGuardrailService.scrub_output(gen_resp.output_text)
         latex_source: str | None = None
         if is_latex_mode:
@@ -958,6 +1012,8 @@ async def execute_visitor_ai_action(
             scrubbed_text = latex_source
             tex_report = validate_latex_document(latex_source)
             if not tex_report.passed:
+                if on_status is not None:
+                    await on_status("repairing", True)
                 template_reminder = (
                     "\nPreserve the exact preamble, documentclass, style, and macros from <latex_template>."
                     if latex_template
@@ -970,10 +1026,14 @@ async def execute_visitor_ai_action(
                     "Output ONLY valid, self-contained LaTeX starting with \\documentclass and ending with \\end{document}."
                     f"{template_reminder}"
                 )
+                repair_kwargs: dict[str, Any] = {}
+                if on_stream_progress is not None:
+                    repair_kwargs["on_stream_progress"] = on_stream_progress
                 repaired_resp = await gateway.synthesize(
                     synth_req.model_copy(
                         update={"prompt": repair_prompt, "temperature": 0.1, "use_cache": False}
-                    )
+                    ),
+                    **repair_kwargs,
                 )
                 repaired_clean = preserve_template_preamble(
                     extract_clean_latex(
@@ -1087,4 +1147,199 @@ async def execute_visitor_ai_action(
         retrieved_sources=rag_web_enrichment.sources if rag_web_enrichment else [],
         extracted_summary=rag_web_enrichment.extracted_summary if rag_web_enrichment else None,
         web_enrichment_used=bool(rag_web_enrichment and rag_web_enrichment.used),
+    )
+
+
+def _format_sse_event(event_name: str, payload: dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+_STREAM_SAFETY_HOLDBACK_CHARS = 32
+
+
+@router.post(
+    "/{site_id}/ai-action/stream",
+    summary="Stream Public Visitor Widget Action via SSE (Data Plane)",
+)
+async def stream_visitor_ai_action(
+    site_id: str,
+    body: VisitorAIActionRequest,
+    http_request: Request,
+    gateway: Annotated[DualInferenceGateway, Depends(get_dual_gateway)],
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    rag_service: Annotated[RAGService, Depends(get_rag_service)],
+    vault_service: Annotated[
+        SecretVaultService | None, Depends(get_secret_vault_service)
+    ] = None,
+    web_context_service: Annotated[
+        SafeWebContextService | None, Depends(get_web_context_service)
+    ] = None,
+    telemetry_service: Annotated[
+        TelemetryService | None, Depends(get_telemetry_service)
+    ] = None,
+) -> StreamingResponse:
+    """Stream visitor RAG synthesis or status transitions over SSE on the Data Plane."""
+    spec = await site_service.get_published_spec(site_id)
+    if spec.maintenance_mode:
+        raise DomainError(
+            f"Site '{site_id}' is currently in maintenance mode.",
+            status_code=503,
+            error_code="site_in_maintenance",
+        )
+
+    binding = next(
+        (b for b in spec.inference_bindings if b.widget_id == body.widget_id),
+        None,
+    )
+    if binding is None:
+        raise ResourceNotFoundError(
+            f"InferenceBinding for widget '{body.widget_id}' not found in site '{site_id}'."
+        )
+
+    client_ip = extract_client_ip(http_request)
+    effective_vault = vault_service or getattr(gateway, "_vault_service", None)
+    if effective_vault is not None:
+        await effective_vault.ensure_hydrated()
+    started = time.perf_counter()
+
+    async def event_generator() -> AsyncIterator[str]:
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        raw_acc = ""
+        emitted_len = 0
+        last_phase: str | None = None
+
+        async def _emit_status(phase: str, reset: bool = False) -> None:
+            nonlocal raw_acc, emitted_len, last_phase
+            if reset:
+                raw_acc = ""
+                emitted_len = 0
+            if not reset and phase == last_phase:
+                return
+            last_phase = phase
+            await queue.put(
+                _format_sse_event("status", {"phase": phase, "reset": reset})
+            )
+
+        async def _on_stream_progress(update: StreamProgressUpdate) -> None:
+            if update.phase == "waiting":
+                return
+            await _emit_status(update.phase, reset=(update.phase == "retrying"))
+
+        async def _on_text_delta(chunk: str) -> None:
+            nonlocal raw_acc, emitted_len
+            if not chunk:
+                return
+            raw_acc += chunk
+            scrubbed = DataPlaneGuardrailService.scrub_output_fragment(raw_acc)
+            safe_end = max(emitted_len, len(scrubbed) - _STREAM_SAFETY_HOLDBACK_CHARS)
+            if safe_end > emitted_len:
+                delta_text = scrubbed[emitted_len:safe_end]
+                emitted_len = safe_end
+                await queue.put(_format_sse_event("delta", {"text": delta_text}))
+
+        async def _worker() -> None:
+            try:
+                if binding.engine_type in {
+                    InferenceEngineType.DATABASE_ONLY,
+                    InferenceEngineType.DECISION_MODEL,
+                }:
+                    result = await execute_visitor_ai_action(
+                        site_id=site_id,
+                        body=body,
+                        http_request=http_request,
+                        gateway=gateway,
+                        site_service=site_service,
+                        rag_service=rag_service,
+                        vault_service=effective_vault,
+                        web_context_service=web_context_service,
+                        telemetry_service=telemetry_service,
+                    )
+                else:
+                    result = await _execute_generative_rag_action(
+                        site_id=site_id,
+                        spec=spec,
+                        binding=binding,
+                        body=body,
+                        http_request=http_request,
+                        client_ip=client_ip,
+                        started=started,
+                        gateway=gateway,
+                        rag_service=rag_service,
+                        effective_vault=effective_vault,
+                        web_context_service=web_context_service,
+                        telemetry_service=telemetry_service,
+                        on_status=_emit_status,
+                        on_text_delta=_on_text_delta,
+                        on_stream_progress=_on_stream_progress,
+                    )
+                await queue.put(
+                    _format_sse_event("done", result.model_dump(mode="json"))
+                )
+            except RateLimitExceededError as exc:
+                await queue.put(
+                    _format_sse_event(
+                        "error",
+                        {
+                            "error": exc.error_code,
+                            "message": exc.message,
+                            "status_code": 429,
+                        },
+                    )
+                )
+            except DomainError as exc:
+                await queue.put(
+                    _format_sse_event(
+                        "error",
+                        {
+                            "error": exc.error_code,
+                            "message": exc.message,
+                            "status_code": exc.status_code,
+                        },
+                    )
+                )
+            except Exception:
+                logger.exception(
+                    "Unexpected Data Plane SSE stream failure on site='%s' widget='%s'",
+                    site_id,
+                    body.widget_id,
+                )
+                await queue.put(
+                    _format_sse_event(
+                        "error",
+                        {
+                            "error": "internal_error",
+                            "message": "Internal error while streaming response.",
+                            "status_code": 500,
+                        },
+                    )
+                )
+            finally:
+                await queue.put(None)
+
+        worker_task = asyncio.create_task(_worker())
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except TimeoutError:
+                    if worker_task.done() and queue.empty():
+                        break
+                    yield ": keepalive\n\n"
+                    continue
+                if item is None:
+                    break
+                yield item
+        finally:
+            if not worker_task.done():
+                worker_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await worker_task
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store",
+            "X-Accel-Buffering": "no",
+        },
     )

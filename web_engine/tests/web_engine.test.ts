@@ -33,6 +33,7 @@ import {
   resolveMediaProxyUrl,
   sanitizePublicAIActionPayload,
   sanitizePublicAIActionResponse,
+  sanitizePublicAIActionSseStream,
 } from "../src/lib/api-client.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
 import {
@@ -1649,7 +1650,175 @@ Deno.test("Responsive header, scroll-reveal failsafe, quick-view markdown, and O
   assert.ok(layoutSrc.includes('name="twitter:card"'));
   assert.ok(cssSrc.includes(".awb-hero:has(.awb-hero-split)"));
   assert.ok(cssSrc.includes(".awb-bento-1-2 > :first-child:nth-last-child(2)"));
-  assert.ok(cssSrc.includes("[data-awb-copy][data-awb-copied=\"true\"]"));
+  assert.ok(cssSrc.includes('[data-awb-copy][data-awb-copied="true"]'));
+});
+
+Deno.test("sanitizePublicAIActionSseStream strips internal telemetry from done while preserving status/delta", async () => {
+  const sseChunks = [
+    'event: status\ndata: {"phase":"retrieving","reset":false}\n\n',
+    'event: delta\ndata: {"text":"Hola "}\n\n',
+    'event: delta\ndata: {"text":"mundo"}\n\n',
+    `event: done\ndata: ${JSON.stringify({
+      site_id: "demo",
+      widget_id: "rag-1",
+      engine_used: "GENERATIVE_RAG",
+      provider_used: "byok_openai_compatible",
+      model_used: "secret-model",
+      cached: false,
+      latency_ms: 321.5,
+      input_tokens: 100,
+      output_tokens: 50,
+      rag_mode: "markdown_assistant",
+      latex_source: null,
+      generated_text: "Hola mundo",
+      retrieved_sources: [],
+      web_enrichment_used: false,
+    })}\n\n`,
+  ];
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of sseChunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+
+  const sanitizedResp = sanitizePublicAIActionSseStream(
+    new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+    }),
+  );
+  assert.ok(sanitizedResp.headers.get("content-type")?.includes("text/event-stream"));
+  const bodyText = await sanitizedResp.text();
+  assert.ok(bodyText.includes('event: status\ndata: {"phase":"retrieving","reset":false}'));
+  assert.ok(bodyText.includes('event: delta\ndata: {"text":"Hola "}'));
+  assert.equal(bodyText.includes("secret-model"), false);
+  assert.equal(bodyText.includes("provider_used"), false);
+  assert.equal(bodyText.includes("latency_ms"), false);
+  assert.ok(bodyText.includes('"generated_text":"Hola mundo"'));
+});
+
+Deno.test("DataPlaneClient.streamVisitorAIAction parses chunk-split SSE, handles error, and falls back to JSON", async () => {
+  const originalFetch = globalThis.fetch;
+  const encoder = new TextEncoder();
+  let mode: "sse" | "error" | "json" = "sse";
+
+  globalThis.fetch = (() => {
+    if (mode === "json") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            site_id: "demo",
+            widget_id: "rag-1",
+            engine_used: "GENERATIVE_RAG",
+            cached: false,
+            latency_ms: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            rag_mode: "markdown_assistant",
+            latex_source: null,
+            generated_text: "JSON fallback ok",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    const frames =
+      mode === "error"
+        ? ['event: error\ndata: {"error":"rate_limited","message":"Too fast","status_code":429}\n\n']
+        : [
+            'event: status\ndata: {"phase":"retrieving",',
+            '"reset":false}\n\nevent: delta\ndata: {"text":"Parte 1 "}\n\n',
+            'event: status\ndata: {"phase":"retrying","reset":true}\n\n',
+            'event: delta\ndata: {"text":"Final"}\n\n',
+            `event: done\ndata: ${JSON.stringify({
+              site_id: "demo",
+              widget_id: "rag-1",
+              engine_used: "GENERATIVE_RAG",
+              cached: false,
+              latency_ms: 0,
+              input_tokens: 0,
+              output_tokens: 0,
+              rag_mode: "markdown_assistant",
+              latex_source: null,
+              generated_text: "Final",
+            })}\n\n`,
+          ];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const f of frames) {
+          controller.enqueue(encoder.encode(f));
+        }
+        controller.close();
+      },
+    });
+    return Promise.resolve(
+      new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+      }),
+    );
+  }) as typeof fetch;
+
+  try {
+    const client = new DataPlaneClient({
+      baseUrl: "https://api.example.test",
+      allowFallback: false,
+    });
+    const statuses: Array<{ phase: string; reset?: boolean }> = [];
+    let acc = "";
+    const res = await client.streamVisitorAIAction(
+      "demo",
+      { widget_id: "rag-1", locale: "es", input_text: "Hola" },
+      {
+        onStatus: (phase, reset) => {
+          statuses.push({ phase, reset });
+          if (reset) acc = "";
+        },
+        onDelta: (text) => {
+          acc += text;
+        },
+      },
+    );
+    assert.deepEqual(statuses, [
+      { phase: "retrieving", reset: false },
+      { phase: "retrying", reset: true },
+    ]);
+    assert.equal(acc, "Final");
+    assert.equal(res.generated_text, "Final");
+
+    mode = "error";
+    let caughtCode = "";
+    let caughtStatus = 0;
+    try {
+      await client.streamVisitorAIAction("demo", {
+        widget_id: "rag-1",
+        locale: "es",
+        input_text: "Hola",
+      });
+    } catch (err) {
+      if (err instanceof DataPlaneHttpError) {
+        caughtCode = err.code ?? "";
+        caughtStatus = err.status;
+      }
+    }
+    assert.equal(caughtCode, "rate_limited");
+    assert.equal(caughtStatus, 429);
+
+    mode = "json";
+    const jsonRes = await client.streamVisitorAIAction("demo", {
+      widget_id: "rag-1",
+      locale: "es",
+      input_text: "Hola",
+    });
+    assert.equal(jsonRes.generated_text, "JSON fallback ok");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 

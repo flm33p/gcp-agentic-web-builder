@@ -973,6 +973,38 @@ export function formatAIActionError(
 
 export type AuthHeadersProvider = () => Promise<Record<string, string>>;
 
+export interface VisitorAIActionStreamCallbacks {
+  onStatus?: (phase: string, reset?: boolean) => void;
+  onDelta?: (text: string) => void;
+}
+
+function parseSseFrame(rawFrame: string): {
+  eventName: string;
+  dataText: string;
+  isCommentOnly: boolean;
+} {
+  let eventName = "message";
+  const dataLines: string[] = [];
+  let hasField = false;
+  for (const line of rawFrame.split("\n")) {
+    if (!line) continue;
+    if (line.startsWith(":")) {
+      continue;
+    }
+    hasField = true;
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim() || "message";
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+  return {
+    eventName,
+    dataText: dataLines.join("\n"),
+    isCommentOnly: !hasField,
+  };
+}
+
 export class DataPlaneClient {
   private readonly baseUrl: string;
   private readonly allowFallback: boolean;
@@ -1221,6 +1253,129 @@ export class DataPlaneClient {
     const details = await extractErrorDetails(resp);
     throw new DataPlaneHttpError(details.message, resp.status, details.code);
   }
+
+  async streamVisitorAIAction(
+    siteId: string,
+    payload: VisitorAIActionRequest,
+    callbacks?: VisitorAIActionStreamCallbacks,
+    signal?: AbortSignal,
+  ): Promise<VisitorAIActionResponse> {
+    const url = this.buildUrl(`/sites/${encodeURIComponent(siteId)}/ai-action`);
+    const headers = await this.buildHeaders({
+      Accept: "text/event-stream",
+      "Content-Type": "application/json",
+    });
+    const resp = await this.fetchImpl(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!resp.ok) {
+      const details = await extractErrorDetails(resp);
+      throw new DataPlaneHttpError(details.message, resp.status, details.code);
+    }
+    const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.includes("application/json") || !resp.body) {
+      return (await resp.json()) as VisitorAIActionResponse;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let doneResult: VisitorAIActionResponse | null = null;
+
+    const handleFrame = (rawFrame: string): void => {
+      if (!rawFrame.trim()) return;
+      const { eventName, dataText, isCommentOnly } = parseSseFrame(rawFrame);
+      if (isCommentOnly || !dataText) return;
+      if (eventName === "status") {
+        try {
+          const parsed = JSON.parse(dataText) as {
+            phase?: unknown;
+            reset?: unknown;
+          };
+          if (typeof parsed.phase === "string" && parsed.phase) {
+            callbacks?.onStatus?.(parsed.phase, Boolean(parsed.reset));
+          }
+        } catch {
+          // Ignore malformed status frame
+        }
+        return;
+      }
+      if (eventName === "delta") {
+        try {
+          const parsed = JSON.parse(dataText) as { text?: unknown };
+          if (typeof parsed.text === "string" && parsed.text) {
+            callbacks?.onDelta?.(parsed.text);
+          }
+        } catch {
+          // Ignore malformed delta frame
+        }
+        return;
+      }
+      if (eventName === "done") {
+        doneResult = JSON.parse(dataText) as VisitorAIActionResponse;
+        return;
+      }
+      if (eventName === "error") {
+        let errCode = "stream_error";
+        let errMsg = "Streaming error";
+        let statusCode = 500;
+        try {
+          const parsed = JSON.parse(dataText) as {
+            error?: unknown;
+            message?: unknown;
+            status_code?: unknown;
+          };
+          if (typeof parsed.error === "string" && parsed.error.trim()) {
+            errCode = parsed.error.trim();
+          }
+          if (typeof parsed.message === "string" && parsed.message.trim()) {
+            errMsg = parsed.message.trim();
+          }
+          if (typeof parsed.status_code === "number" && Number.isFinite(parsed.status_code)) {
+            statusCode = parsed.status_code;
+          }
+        } catch {
+          errMsg = dataText;
+        }
+        throw new DataPlaneHttpError(errMsg, statusCode, errCode);
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode().replace(/\r\n/g, "\n");
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const rawFrame = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          handleFrame(rawFrame);
+          sepIdx = buffer.indexOf("\n\n");
+        }
+      }
+      if (buffer.trim()) {
+        handleFrame(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!doneResult) {
+      throw new DataPlaneHttpError(
+        "SSE stream closed before completion.",
+        502,
+        "incomplete_stream",
+      );
+    }
+    return doneResult;
+  }
 }
 
 const INTERNAL_AI_TELEMETRY_FIELDS = [
@@ -1269,6 +1424,66 @@ export async function sanitizePublicAIActionResponse(
       headers: resp.headers,
     });
   }
+}
+
+export function sanitizePublicAIActionSseStream(resp: Response): Response {
+  const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
+  if (!resp.ok || !resp.body || !contentType.includes("text/event-stream")) {
+    return resp;
+  }
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  const processFrame = (rawFrame: string): string => {
+    if (!rawFrame) return "";
+    const { eventName, dataText, isCommentOnly } = parseSseFrame(rawFrame);
+    if (!isCommentOnly && eventName === "done" && dataText) {
+      try {
+        const parsed = JSON.parse(dataText) as unknown;
+        const sanitized = sanitizePublicAIActionPayload(parsed);
+        return `event: done\ndata: ${JSON.stringify(sanitized)}\n\n`;
+      } catch {
+        return `${rawFrame}\n\n`;
+      }
+    }
+    return `${rawFrame}\n\n`;
+  };
+
+  const transform = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      buffer += decoder.decode(chunk, { stream: true }).replace(/\r\n/g, "\n");
+      let sepIdx = buffer.indexOf("\n\n");
+      while (sepIdx !== -1) {
+        const rawFrame = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        const out = processFrame(rawFrame);
+        if (out) controller.enqueue(encoder.encode(out));
+        sepIdx = buffer.indexOf("\n\n");
+      }
+    },
+    flush(controller) {
+      buffer += decoder.decode().replace(/\r\n/g, "\n");
+      if (buffer.trim()) {
+        const out = processFrame(buffer.replace(/\n+$/, ""));
+        if (out) controller.enqueue(encoder.encode(out));
+      }
+    },
+  });
+
+  const headers = new Headers(resp.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.set("Content-Type", "text/event-stream; charset=utf-8");
+  headers.set("Cache-Control", "no-cache, no-store");
+  headers.set("X-Accel-Buffering", "no");
+
+  return new Response(resp.body.pipeThrough(transform), {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers,
+  });
 }
 
 export function sendVisitorEvent(

@@ -13010,6 +13010,57 @@
         ]
       }
     },
+    "/api/v1/sites/{site_id}/ai-action/stream": {
+      "post": {
+        "description": "Stream visitor RAG synthesis or status transitions over SSE on the Data Plane.",
+        "operationId": "stream_visitor_ai_action_api_v1_sites__site_id__ai_action_stream_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitorAIActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Public Visitor Widget Action via SSE (Data Plane)",
+        "tags": [
+          "Data Plane (Public Web Engine)"
+        ]
+      }
+    },
     "/api/v1/sites/{site_id}/collections/{name}": {
       "get": {
         "description": "Query structured collection entries directly at zero AI token cost.",

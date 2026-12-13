@@ -376,15 +376,20 @@ class DataPlaneGuardrailService:
         )
 
     @staticmethod
-    def scrub_output(text: str) -> str:
-        """Redact leaked credentials/tokens and strip dangerous script/iframe/javascript payloads."""
+    def scrub_output_fragment(text: str) -> str:
+        """Redact credentials and dangerous payloads while preserving chunk boundary whitespace."""
         cleaned = text or ""
         for pattern in _OUTPUT_SECRET_PATTERNS:
             cleaned = pattern.sub("[REDACTED]", cleaned)
         for pattern in _OUTPUT_UNSAFE_HTML_PATTERNS:
             cleaned = pattern.sub("", cleaned)
         cleaned = _JAVASCRIPT_URI_RE.sub("", cleaned)
-        return cleaned.strip()
+        return cleaned
+
+    @classmethod
+    def scrub_output(cls, text: str) -> str:
+        """Redact leaked credentials/tokens and strip dangerous script/iframe/javascript payloads."""
+        return cls.scrub_output_fragment(text).strip()
 
 
 class ControlPlaneStructuredHarness:

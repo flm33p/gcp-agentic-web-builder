@@ -29,6 +29,11 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     latex_submit_cta: "Generar documento",
     thinking_label: "Pensando...",
     thinking_sublabel: "Consultando contexto y generando respuesta...",
+    streaming_phase_retrieving: "Buscando en el contexto...",
+    streaming_phase_thinking: "Razonando...",
+    streaming_phase_generating: "Generando respuesta...",
+    streaming_phase_repairing: "Validando y ajustando documento LaTeX...",
+    cancel_stream_cta: "Detener",
     timeout_error:
       "El servidor tardó demasiado en responder. Inténtalo de nuevo en unos segundos.",
     provider_unavailable_error:
@@ -111,6 +116,11 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     latex_submit_cta: "Generate document",
     thinking_label: "Thinking...",
     thinking_sublabel: "Reviewing context and generating response...",
+    streaming_phase_retrieving: "Searching context...",
+    streaming_phase_thinking: "Reasoning...",
+    streaming_phase_generating: "Generating response...",
+    streaming_phase_repairing: "Validating and refining LaTeX document...",
+    cancel_stream_cta: "Stop",
     timeout_error:
       "The server took too long to respond. Please try again in a few seconds.",
     provider_unavailable_error:
