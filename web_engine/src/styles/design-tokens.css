@@ -216,3 +216,39 @@ body {
 [data-awb-theme="brutalist"] .awb-cta-secondary {
   border-radius: 0px;
 }
+
+.awb-maintenance-shell {
+  color-scheme: light dark;
+  --awb-m-bg: #fafaf9;
+  --awb-m-surface: #ffffff;
+  --awb-m-text: #18181b;
+  --awb-m-muted: #52525b;
+  --awb-m-border: #e4e4e7;
+  --awb-m-subtle: #f4f4f5;
+  --awb-m-accent: #18181b;
+  --awb-m-dot: #d97706;
+  --awb-m-btn-bg: #18181b;
+  --awb-m-btn-text: #ffffff;
+  background-color: var(--awb-m-bg);
+  color: var(--awb-m-text);
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  .awb-maintenance-shell {
+    --awb-m-bg: #0c0c0e;
+    --awb-m-surface: #141418;
+    --awb-m-text: #fafafa;
+    --awb-m-muted: #a1a1aa;
+    --awb-m-border: #27272a;
+    --awb-m-subtle: #1c1c21;
+    --awb-m-accent: #fafafa;
+    --awb-m-dot: #f59e0b;
+    --awb-m-btn-bg: #fafafa;
+    --awb-m-btn-text: #09090b;
+  }
+}
+
+.awb-maintenance-heading {
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+}

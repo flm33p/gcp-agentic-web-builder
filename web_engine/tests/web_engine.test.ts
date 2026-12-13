@@ -73,6 +73,12 @@ import {
   parseInlineMarkdown,
   parseMarkdownBlocks,
 } from "../src/lib/markdown.ts";
+import {
+  buildSiteFaviconDataUri,
+  buildSiteFaviconSvg,
+  extractSiteInitials,
+  pickContrastingInk,
+} from "../src/lib/favicon.ts";
 import { resolveTenantFromRequest } from "../src/lib/tenant.ts";
 import type { SiteSpec } from "../src/types/openapi.ts";
 
@@ -791,20 +797,23 @@ Deno.test("Catalog helpers accept relative proxy media_url, hide internal fields
   assert.equal(relativeOnly.media[0].src, "/api/sites/mascotas/media/fiz999");
 });
 
-Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-width bar", async () => {
+Deno.test("ThemeLocaleToolbar renders compact header style and locale controls without floating popover", async () => {
   const toolbarSrc = await Deno.readTextFile(
     "src/components/islands/ThemeLocaleToolbar.tsx",
   );
   assert.ok(toolbarSrc.includes("compact?: boolean"));
+  assert.ok(toolbarSrc.includes('aria-haspopup="menu"'));
+  assert.ok(toolbarSrc.includes("linear-gradient(135deg"));
+  assert.ok(!toolbarSrc.includes("floatingPopover"));
+  assert.ok(!toolbarSrc.includes("fixed bottom-3"));
   assert.ok(!toolbarSrc.includes(") : (\n        <div />\n      )}"));
 
   const expSrc = await Deno.readTextFile(
     "src/components/islands/SiteExperience.tsx",
   );
-  assert.ok(expSrc.includes("{showLocales && ("));
-  assert.ok(expSrc.includes("{showThemes && ("));
+  assert.ok(expSrc.includes("{(showThemes || showLocales) && ("));
   assert.ok(expSrc.includes("compact"));
-  assert.ok(expSrc.includes("floatingPopover"));
+  assert.ok(!expSrc.includes("floatingPopover"));
 });
 
 Deno.test("getSelectableStyles respects selectable_style_ids and keeps active style", () => {
@@ -1430,6 +1439,85 @@ Deno.test("resolveDesignTokens handles nullish baseTokens for /preview/fx SSR ac
     assert.ok(vars["--awb-accent"].length > 0);
   }
 });
+
+Deno.test("dynamic site favicon helpers extract initials, contrast ink, and safe SVG data URIs", () => {
+  assert.equal(extractSiteInitials("Francisco Pérez · AI Engineer"), "FP");
+  assert.equal(extractSiteInitials("Francisco"), "F");
+  assert.equal(extractSiteInitials("Álvaro García - Portfolio"), "ÁG");
+  assert.equal(extractSiteInitials("  ---  "), "W");
+
+  assert.equal(pickContrastingInk("#0B0F19"), "#FFFFFF");
+  assert.equal(pickContrastingInk("#FFFFFF"), "#09090B");
+  assert.equal(pickContrastingInk("#22C55E"), "#09090B");
+  assert.equal(pickContrastingInk("#2563EB"), "#FFFFFF");
+
+  for (const theme of ["minimal", "terminal", "bento", "brutalist"] as const) {
+    const tokens = resolveDesignTokens(undefined, theme);
+    const svg = buildSiteFaviconSvg("Francisco Pérez · Portfolio", tokens);
+    assert.ok(svg.startsWith("<svg "));
+    assert.ok(svg.includes(">FP</text>"));
+    assert.ok(!svg.includes("⚡"));
+
+    const uri = buildSiteFaviconDataUri("Francisco Pérez · Portfolio", tokens);
+    assert.ok(uri.startsWith("data:image/svg+xml,"));
+    assert.ok(!uri.includes("#"));
+  }
+
+  const maliciousTokens = {
+    ...resolveDesignTokens(undefined, "bento"),
+    primary_color: '" onload="alert(1)',
+    accent_color: "<script>alert(1)</script>",
+  };
+  const safeSvg = buildSiteFaviconSvg('<img src=x onerror="alert(1)">', maliciousTokens);
+  assert.ok(!safeSvg.includes("<script>"));
+  assert.ok(!safeSvg.includes("onload="));
+  assert.ok(safeSvg.includes('fill="#2563EB"'));
+});
+
+Deno.test("MaintenanceScreen uses clean visitor-facing copy, adaptive shell, and simple reload", async () => {
+  const maintenanceSrc = await Deno.readTextFile(
+    "src/components/islands/MaintenanceScreen.tsx",
+  );
+  const ssrLoaderSrc = await Deno.readTextFile("src/lib/ssr-site-loader.ts");
+  const cssSrc = await Deno.readTextFile("src/styles/design-tokens.css");
+
+  for (const reason of [
+    "maintenance",
+    "root_unassigned",
+    "not_found",
+    "backend_unreachable",
+  ]) {
+    assert.ok(
+      maintenanceSrc.includes(`${reason}:`),
+      `Expected reason copy for '${reason}'`,
+    );
+  }
+
+  assert.ok(maintenanceSrc.includes("window.location.reload()"));
+  assert.ok(maintenanceSrc.includes("awb-maintenance-shell"));
+  assert.ok(cssSrc.includes("prefers-color-scheme: dark"));
+
+  for (const forbidden of [
+    "Cloud Run",
+    "Firestore",
+    "Data Plane",
+    "HTTP 503",
+    "/api/sites/resolve",
+    "AI Web & Portfolio Engine",
+    "Orbital",
+    "Studio",
+  ]) {
+    assert.ok(
+      !maintenanceSrc.includes(forbidden),
+      `MaintenanceScreen should not expose internal jargon '${forbidden}'`,
+    );
+  }
+
+  assert.ok(!ssrLoaderSrc.includes("· 503"));
+  assert.ok(ssrLoaderSrc.includes("response.status = 503"));
+  assert.ok(ssrLoaderSrc.includes("X-AWB-Maintenance"));
+});
+
 
 
 

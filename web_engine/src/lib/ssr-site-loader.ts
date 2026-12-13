@@ -19,18 +19,18 @@ export interface SsrSitePageData {
 }
 
 const MAINTENANCE_TOKENS: DesignTokens = {
-  theme: "bento",
-  primary_color: DESIGN_THEME_PRESETS.bento.primary_color,
-  accent_color: DESIGN_THEME_PRESETS.bento.accent_color,
-  background_color: DESIGN_THEME_PRESETS.bento.background_color,
-  surface_color: DESIGN_THEME_PRESETS.bento.surface_color,
-  text_color: DESIGN_THEME_PRESETS.bento.text_color,
-  muted_color: DESIGN_THEME_PRESETS.bento.muted_color,
-  border_color: DESIGN_THEME_PRESETS.bento.border_color,
-  font_heading: DESIGN_THEME_PRESETS.bento.font_heading,
-  font_body: DESIGN_THEME_PRESETS.bento.font_body,
-  border_radius_px: DESIGN_THEME_PRESETS.bento.border_radius_px,
-  color_scheme: DESIGN_THEME_PRESETS.bento.color_scheme,
+  theme: "minimal",
+  primary_color: DESIGN_THEME_PRESETS.minimal.primary_color,
+  accent_color: DESIGN_THEME_PRESETS.minimal.accent_color,
+  background_color: DESIGN_THEME_PRESETS.minimal.background_color,
+  surface_color: DESIGN_THEME_PRESETS.minimal.surface_color,
+  text_color: DESIGN_THEME_PRESETS.minimal.text_color,
+  muted_color: DESIGN_THEME_PRESETS.minimal.muted_color,
+  border_color: DESIGN_THEME_PRESETS.minimal.border_color,
+  font_heading: DESIGN_THEME_PRESETS.minimal.font_heading,
+  font_body: DESIGN_THEME_PRESETS.minimal.font_body,
+  border_radius_px: DESIGN_THEME_PRESETS.minimal.border_radius_px,
+  color_scheme: DESIGN_THEME_PRESETS.minimal.color_scheme,
   custom_css_vars: {},
 };
 
@@ -118,12 +118,19 @@ export async function loadSsrSitePage(params: {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }
 
+  const fallbackStatusTitle =
+    resolution.reason === "not_found"
+      ? t(null, tenant.locale, "not_found_doc_title")
+      : resolution.reason === "root_unassigned"
+        ? t(null, tenant.locale, "coming_soon_doc_title")
+        : t(null, tenant.locale, "maintenance_doc_title");
+
   const page = resolvedSpec?.pages[0];
   const docTitle = resolvedSpec
     ? pickLocalizedText(page?.title_i18n, tenant.locale, resolvedSpec.subdomain)
     : resolution.site_title
-      ? `${resolution.site_title} · 503`
-      : t(null, tenant.locale, "maintenance_doc_title");
+      ? `${resolution.site_title} · ${fallbackStatusTitle}`
+      : fallbackStatusTitle;
   const docDesc = resolvedSpec
     ? pickLocalizedText(page?.meta_description_i18n, tenant.locale, "")
     : t(null, tenant.locale, "maintenance_doc_desc");

@@ -14,7 +14,12 @@ export interface ThemeLocaleToolbarProps {
   onStyleChange: (styleId: string) => void;
   onLocaleChange: (locale: LocaleCode) => void;
   compact?: boolean;
-  floatingPopover?: boolean;
+}
+
+function getStyleSwatchBackground(style?: CustomStyleTheme): string {
+  const bg = style?.background_color ?? "#ffffff";
+  const primary = style?.primary_color ?? "#111111";
+  return `linear-gradient(135deg, ${bg} 50%, ${primary} 50%)`;
 }
 
 export function ThemeLocaleToolbar({
@@ -25,7 +30,6 @@ export function ThemeLocaleToolbar({
   onStyleChange,
   onLocaleChange,
   compact = false,
-  floatingPopover = false,
 }: ThemeLocaleToolbarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -99,90 +103,96 @@ export function ThemeLocaleToolbar({
     </div>
   ) : null;
 
-  if (compact || !showThemes) {
-    return localeButtons;
-  }
-
   const activeStyle =
     styles.find((s) => s.style_id === activeStyleId) ?? styles[0];
 
-  if (floatingPopover) {
+  if (compact) {
     return (
-      <div
-        ref={popoverRef}
-        className="fixed bottom-3 right-3 z-40 flex max-w-[calc(100vw-1.5rem)] flex-col items-end gap-2 sm:bottom-5 sm:right-5"
-      >
-        {popoverOpen && (
-          <div
-            role="menu"
-            aria-label={t(spec, locale, "theme_label")}
-            className="w-64 rounded-2xl border border-zinc-800 bg-zinc-950/95 p-2 text-zinc-100 shadow-2xl backdrop-blur-md"
-          >
-            <p className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-              {t(spec, locale, "theme_label")}
-            </p>
-            <div className="max-h-72 space-y-1 overflow-y-auto">
-              {styles.map((styleItem) => {
-                const isSelected = activeStyleId === styleItem.style_id;
-                return (
-                  <button
-                    key={styleItem.style_id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={isSelected}
-                    onClick={() => {
-                      onStyleChange(styleItem.style_id);
-                      setPopoverOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
-                      isSelected
-                        ? "bg-white/15 font-semibold text-white"
-                        : "text-zinc-300 hover:bg-white/10 hover:text-white"
-                    }`}
-                    title={styleItem.description || styleItem.name}
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-3 w-3 shrink-0 rounded-full border border-white/30"
-                        style={{ backgroundColor: styleItem.primary_color }}
-                      />
-                      <span className="truncate">{styleItem.name}</span>
-                    </span>
-                    {isSelected && <span aria-hidden="true">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
+      <div className="inline-flex items-center gap-1.5">
+        {showThemes && (
+          <div ref={popoverRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={popoverOpen}
+              aria-haspopup="menu"
+              aria-label={`${t(spec, locale, "theme_label")}: ${activeStyle?.name ?? ""}`}
+              onClick={() => setPopoverOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-awb-border bg-awb-surface px-2.5 py-1 text-xs font-semibold text-awb-text transition hover:opacity-85"
+            >
+              <span>{t(spec, locale, "theme_label")}</span>
+              <span
+                aria-hidden="true"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-awb-border"
+                style={{ background: getStyleSwatchBackground(activeStyle) }}
+              />
+              <span aria-hidden="true" className="text-[10px] text-awb-muted">
+                {popoverOpen ? "▴" : "▾"}
+              </span>
+            </button>
+
+            {popoverOpen && (
+              <div
+                role="menu"
+                aria-label={t(spec, locale, "theme_label")}
+                className="absolute right-0 top-full z-40 mt-2 w-56 rounded-2xl border border-awb-border bg-awb-bg p-2 text-awb-text shadow-2xl"
+              >
+                <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-awb-muted">
+                  {t(spec, locale, "theme_label")}
+                </p>
+                <div className="max-h-72 space-y-1 overflow-y-auto">
+                  {styles.map((styleItem) => {
+                    const isSelected = activeStyleId === styleItem.style_id;
+                    return (
+                      <button
+                        key={styleItem.style_id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        onClick={() => {
+                          onStyleChange(styleItem.style_id);
+                          setPopoverOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                          isSelected
+                            ? "font-semibold"
+                            : "text-awb-text hover:bg-awb-surface"
+                        }`}
+                        style={
+                          isSelected
+                            ? {
+                                backgroundColor: "var(--awb-active-bg)",
+                                color: "var(--awb-active-text)",
+                              }
+                            : undefined
+                        }
+                        title={styleItem.description || styleItem.name}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <span
+                            aria-hidden="true"
+                            className="inline-block h-3 w-3 shrink-0 rounded-full border border-awb-border"
+                            style={{
+                              background: getStyleSwatchBackground(styleItem),
+                            }}
+                          />
+                          <span className="truncate">{styleItem.name}</span>
+                        </span>
+                        {isSelected && <span aria-hidden="true">✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
-
-        <button
-          type="button"
-          aria-expanded={popoverOpen}
-          aria-haspopup="menu"
-          aria-label={`${t(spec, locale, "theme_label")}: ${activeStyle?.name ?? ""}`}
-          onClick={() => setPopoverOpen((prev) => !prev)}
-          className="inline-flex items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-950/95 px-2.5 py-1.5 text-xs font-semibold text-white opacity-90 shadow-lg backdrop-blur transition hover:scale-[1.02] hover:opacity-100 sm:px-3.5 sm:py-2"
-          style={{
-            backgroundColor: "rgba(9, 9, 11, 0.94)",
-            color: "#ffffff",
-          }}
-        >
-          <span
-            aria-hidden="true"
-            className="inline-block h-2.5 w-2.5 rounded-full border border-white/40"
-            style={{ backgroundColor: activeStyle?.primary_color ?? "#111111" }}
-          />
-          <span className="hidden sm:inline">
-            {activeStyle?.name ?? t(spec, locale, "theme_label")}
-          </span>
-          <span aria-hidden="true" className="text-[10px] text-zinc-400">
-            {popoverOpen ? "▾" : "▴"}
-          </span>
-        </button>
+        {localeButtons}
       </div>
     );
+  }
+
+  if (!showThemes) {
+    return localeButtons;
   }
 
   return (
@@ -222,8 +232,8 @@ export function ThemeLocaleToolbar({
             >
               <span
                 aria-hidden="true"
-                className="inline-block h-2.5 w-2.5 rounded-full border border-white/30"
-                style={{ backgroundColor: styleItem.primary_color }}
+                className="inline-block h-2.5 w-2.5 rounded-full border border-awb-border"
+                style={{ background: getStyleSwatchBackground(styleItem) }}
               />
               <span>{styleItem.name}</span>
             </button>
