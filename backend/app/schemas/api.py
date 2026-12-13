@@ -914,7 +914,7 @@ class CatalogBatchGenerateRequest(StrictBaseModel):
     new_items_count: int = Field(default=3, ge=1, le=20)
     allowed_categories: list[str] = Field(default_factory=list)
     allowed_tags: list[str] = Field(default_factory=list)
-    instructions: str = Field(default="", max_length=2000)
+    instructions: str = Field(default="", max_length=6000)
     locale: LocaleCode = Field(default=LocaleCode.ES)
     dry_run: bool = Field(default=False)
 
