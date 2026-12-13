@@ -803,7 +803,9 @@ Deno.test("ThemeLocaleToolbar renders compact header style and locale controls w
   );
   assert.ok(toolbarSrc.includes("compact?: boolean"));
   assert.ok(toolbarSrc.includes('aria-haspopup="menu"'));
-  assert.ok(toolbarSrc.includes("linear-gradient(135deg"));
+  assert.ok(toolbarSrc.includes("function StyleSwatch"));
+  assert.ok(!toolbarSrc.includes("linear-gradient(135deg"));
+  assert.ok(toolbarSrc.includes("awb-thin-scroll"));
   assert.ok(!toolbarSrc.includes("floatingPopover"));
   assert.ok(!toolbarSrc.includes("fixed bottom-3"));
   assert.ok(!toolbarSrc.includes(") : (\n        <div />\n      )}"));

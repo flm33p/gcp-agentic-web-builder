@@ -16,10 +16,37 @@ export interface ThemeLocaleToolbarProps {
   compact?: boolean;
 }
 
-function getStyleSwatchBackground(style?: CustomStyleTheme): string {
+function StyleSwatch({
+  style,
+  sizeClass = "h-3.5 w-3.5",
+}: {
+  style?: CustomStyleTheme;
+  sizeClass?: string;
+}) {
   const bg = style?.background_color ?? "#ffffff";
   const primary = style?.primary_color ?? "#111111";
-  return `linear-gradient(135deg, ${bg} 50%, ${primary} 50%)`;
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      className={`${sizeClass} shrink-0 overflow-visible`}
+    >
+      <circle cx="8" cy="8" r="6.75" fill={bg} />
+      <path
+        d="M 12.773 3.227 A 6.75 6.75 0 0 1 3.227 12.773 Z"
+        fill={primary}
+      />
+      <circle
+        cx="8"
+        cy="8"
+        r="6.75"
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity="0.22"
+        strokeWidth="1.2"
+      />
+    </svg>
+  );
 }
 
 export function ThemeLocaleToolbar({
@@ -120,11 +147,7 @@ export function ThemeLocaleToolbar({
               className="inline-flex items-center gap-1.5 rounded-full border border-awb-border bg-awb-surface px-2.5 py-1 text-xs font-semibold text-awb-text transition hover:opacity-85"
             >
               <span>{t(spec, locale, "theme_label")}</span>
-              <span
-                aria-hidden="true"
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-awb-border"
-                style={{ background: getStyleSwatchBackground(activeStyle) }}
-              />
+              <StyleSwatch style={activeStyle} sizeClass="h-3.5 w-3.5" />
               <span aria-hidden="true" className="text-[10px] text-awb-muted">
                 {popoverOpen ? "▴" : "▾"}
               </span>
@@ -139,7 +162,7 @@ export function ThemeLocaleToolbar({
                 <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-awb-muted">
                   {t(spec, locale, "theme_label")}
                 </p>
-                <div className="max-h-72 space-y-1 overflow-y-auto">
+                <div className="awb-thin-scroll max-h-[min(22rem,70vh)] space-y-0.5 overflow-y-auto overscroll-contain">
                   {styles.map((styleItem) => {
                     const isSelected = activeStyleId === styleItem.style_id;
                     return (
@@ -152,7 +175,7 @@ export function ThemeLocaleToolbar({
                           onStyleChange(styleItem.style_id);
                           setPopoverOpen(false);
                         }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
                           isSelected
                             ? "font-semibold"
                             : "text-awb-text hover:bg-awb-surface"
@@ -168,13 +191,7 @@ export function ThemeLocaleToolbar({
                         title={styleItem.description || styleItem.name}
                       >
                         <span className="flex items-center gap-2 truncate">
-                          <span
-                            aria-hidden="true"
-                            className="inline-block h-3 w-3 shrink-0 rounded-full border border-awb-border"
-                            style={{
-                              background: getStyleSwatchBackground(styleItem),
-                            }}
-                          />
+                          <StyleSwatch style={styleItem} sizeClass="h-3.5 w-3.5" />
                           <span className="truncate">{styleItem.name}</span>
                         </span>
                         {isSelected && <span aria-hidden="true">✓</span>}
@@ -230,11 +247,7 @@ export function ThemeLocaleToolbar({
               }
               title={styleItem.description || styleItem.name}
             >
-              <span
-                aria-hidden="true"
-                className="inline-block h-2.5 w-2.5 rounded-full border border-awb-border"
-                style={{ background: getStyleSwatchBackground(styleItem) }}
-              />
+              <StyleSwatch style={styleItem} sizeClass="h-3 w-3" />
               <span>{styleItem.name}</span>
             </button>
           );
