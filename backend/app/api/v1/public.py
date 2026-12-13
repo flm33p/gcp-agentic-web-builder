@@ -919,7 +919,7 @@ async def execute_visitor_ai_action(
             "personal metadata, and LaTeX command structure."
         )
     effective_max_tokens = (
-        max(binding.max_output_tokens, 2048) if latex_template else binding.max_output_tokens
+        max(binding.max_output_tokens, 2048) if is_latex_mode else binding.max_output_tokens
     )
     synth_req = GenerativeSynthesisRequest(
         site_id=site_id,
@@ -950,6 +950,7 @@ async def execute_visitor_ai_action(
         scrubbed_text = DataPlaneGuardrailService.scrub_output(gen_resp.output_text)
         latex_source: str | None = None
         if is_latex_mode:
+            scrubbed_markdown = scrubbed_text
             latex_source = preserve_template_preamble(
                 extract_clean_latex(scrubbed_text),
                 latex_template,
@@ -980,7 +981,15 @@ async def execute_visitor_ai_action(
                     ),
                     latex_template,
                 )
-                if validate_latex_document(repaired_clean).passed:
+                repaired_report = validate_latex_document(repaired_clean)
+                has_latex_markers = (
+                    "\\documentclass" in repaired_clean
+                    or "\\begin{document}" in repaired_clean
+                )
+                if repaired_report.passed or (
+                    has_latex_markers
+                    and len(repaired_report.violations) < len(tex_report.violations)
+                ):
                     latex_source = repaired_clean
                     scrubbed_text = repaired_clean
                 gen_resp = repaired_resp.model_copy(
@@ -990,6 +999,12 @@ async def execute_visitor_ai_action(
                         "latency_ms": round(gen_resp.latency_ms + repaired_resp.latency_ms, 3),
                     }
                 )
+            if not latex_source or (
+                "\\documentclass" not in latex_source
+                and "\\begin{document}" not in latex_source
+            ):
+                latex_source = None
+                scrubbed_text = scrubbed_markdown
     except RateLimitExceededError as exc:
         await _record_ai_telemetry(
             telemetry_service,

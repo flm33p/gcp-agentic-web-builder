@@ -65,9 +65,11 @@ import {
 import {
   compileLatexToPdf,
   compileLatexToPdfFallback,
+  extractCleanLatex,
   looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../src/lib/latex-wasm.ts";
+import { buildSiteSeoMeta } from "../src/lib/seo.ts";
 import {
   isSafeMarkdownUrl,
   parseInlineMarkdown,
@@ -1518,6 +1520,136 @@ Deno.test("MaintenanceScreen uses clean visitor-facing copy, adaptive shell, and
   assert.ok(!ssrLoaderSrc.includes("· 503"));
   assert.ok(ssrLoaderSrc.includes("response.status = 503"));
   assert.ok(ssrLoaderSrc.includes("X-AWB-Maintenance"));
+});
+
+Deno.test("extractCleanLatex extracts fenced and prose-wrapped LaTeX and preserves pure prose rejection", () => {
+  const fencedWithProse =
+    "Aquí tienes tu CV adaptado:\n\n```latex\n\\documentclass{article}\n\\begin{document}\nTerraform + GCP\n\\end{document}\n```\n\nSaludos.";
+  const extracted = extractCleanLatex(fencedWithProse);
+  assert.ok(extracted.startsWith("\\documentclass{article}"));
+  assert.ok(extracted.endsWith("\\end{document}"));
+  assert.equal(looksLikeLatexDocument(fencedWithProse), true);
+  assert.equal(validateClientLatexSafety(extracted).safe, true);
+
+  const unfencedWithProse =
+    "Resumen previo:\n\\documentclass{article}\n\\begin{document}\nContenido\n\\end{document}\nNota final.";
+  const extractedUnfenced = extractCleanLatex(unfencedWithProse);
+  assert.ok(extractedUnfenced.startsWith("\\documentclass{article}"));
+  assert.ok(extractedUnfenced.endsWith("\\end{document}"));
+
+  const unclosedFence =
+    "Inicio:\n```tex\n\\documentclass{article}\n\\begin{document}\nCorte por límite";
+  const extractedUnclosed = extractCleanLatex(unclosedFence);
+  assert.ok(extractedUnclosed.startsWith("\\documentclass{article}"));
+  assert.equal(extractedUnclosed.includes("```"), false);
+
+  const pureProse = "No dispongo de información suficiente para generar el CV.";
+  assert.equal(looksLikeLatexDocument(pureProse), false);
+});
+
+Deno.test("parseMarkdownBlocks preserves line breaks when requested and detects unfenced ASCII/box diagrams", () => {
+  const md = "1. Arquitectura:\nPrimera línea\nSegunda línea\n\n┌─────────┐\n│ Gateway │\n└─────────┘";
+  const blocks = parseMarkdownBlocks(md, { preserveLineBreaks: true });
+  const para = blocks.find((b) => b.kind === "paragraph");
+  const code = blocks.find((b) => b.kind === "code");
+  assert.ok(para && para.kind === "paragraph");
+  assert.ok(para.text.includes("\n"));
+  assert.ok(code && code.kind === "code");
+  assert.ok(code.code.includes("┌─────────┐"));
+});
+
+Deno.test("buildSiteSeoMeta constructs canonical URL, locale, and selects image/* over PDF for og:image", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS.portfolio,
+    media_catalogue: [
+      {
+        asset_id: "cv-pdf",
+        gcs_object_path: "sites/portfolio/cv.pdf",
+        cdn_url: "/api/sites/portfolio/media/cv-pdf",
+        mime_type: "application/pdf",
+        size_bytes: 1024,
+        alt_text_es: "CV PDF",
+        alt_text_en: "CV PDF",
+      },
+      {
+        asset_id: "hero-img",
+        gcs_object_path: "sites/portfolio/hero.png",
+        cdn_url: "/api/sites/portfolio/media/hero-img",
+        mime_type: "image/png",
+        size_bytes: 4096,
+        alt_text_es: "Hero",
+        alt_text_en: "Hero",
+      },
+    ],
+  };
+
+  const seo = buildSiteSeoMeta({
+    requestHost: "portfolio-flm33p.flm33p.com",
+    forwardedProto: "https",
+    pathname: "/",
+    title: "Francisco Latorre — Cloud Engineer",
+    description: "Portfolio técnico",
+    locale: "es",
+    spec,
+  });
+  assert.equal(seo.canonicalUrl, "https://portfolio-flm33p.flm33p.com/");
+  assert.equal(seo.ogLocale, "es_ES");
+  assert.equal(seo.ogSiteName, "Francisco Latorre");
+  assert.equal(
+    seo.ogImage,
+    "https://portfolio-flm33p.flm33p.com/api/sites/portfolio/media/hero-img",
+  );
+  assert.equal(seo.twitterCard, "summary_large_image");
+
+  const noImgSeo = buildSiteSeoMeta({
+    requestHost: "localhost:4321",
+    pathname: "/",
+    title: "Demo",
+    description: "Desc",
+    locale: "en",
+    spec: { ...spec, media_catalogue: [spec.media_catalogue[0]] },
+  });
+  assert.equal(noImgSeo.canonicalUrl, "http://localhost:4321/");
+  assert.equal(noImgSeo.ogImage, null);
+  assert.equal(noImgSeo.twitterCard, "summary");
+});
+
+Deno.test("buildSandboxSrcDoc avoids forcing transparent body background and injects auto-height script", () => {
+  const srcDoc = buildSandboxSrcDoc(
+    {
+      enabled: true,
+      html_content: "<style>body{background:#0f172a;color:#f8fafc;}</style><h1>Mapa</h1>",
+      sandbox_attributes: ["allow-scripts"],
+    },
+    FALLBACK_SITE_SPECS.portfolio.design_tokens,
+    { locale: "es", frameId: "frame-1" },
+  );
+  assert.ok(srcDoc.includes('<html lang="es"'));
+  assert.equal(srcDoc.includes('style="padding:1rem;background:transparent;"'), false);
+  assert.ok(srcDoc.includes("awb:sandbox-height"));
+});
+
+Deno.test("Responsive header, scroll-reveal failsafe, quick-view markdown, and OG layout contracts hold", async () => {
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  const toolbarSrc = await Deno.readTextFile("src/components/islands/ThemeLocaleToolbar.tsx");
+  const enhancerSrc = await Deno.readTextFile("src/components/reactbits/useReactBitsEnhancer.ts");
+  const gridSrc = await Deno.readTextFile("src/components/islands/FilterableCardGrid.tsx");
+  const layoutSrc = await Deno.readTextFile("src/layouts/SiteLayout.astro");
+  const cssSrc = await Deno.readTextFile("src/styles/awb-free-blocks.css");
+
+  assert.ok(expSrc.includes("navBrandTitle"));
+  assert.ok(expSrc.includes('aria-live="polite"'));
+  assert.ok(expSrc.includes("lg:hidden"));
+  assert.ok(toolbarSrc.includes("hidden sm:inline"));
+  assert.ok(toolbarSrc.includes("max-w-[calc(100vw-1.5rem)]"));
+  assert.ok(enhancerSrc.includes("isInOrAboveViewport"));
+  assert.ok(enhancerSrc.includes("checkPending"));
+  assert.ok(gridSrc.includes("MarkdownBlocksView"));
+  assert.ok(layoutSrc.includes('property="og:title"'));
+  assert.ok(layoutSrc.includes('name="twitter:card"'));
+  assert.ok(cssSrc.includes(".awb-hero:has(.awb-hero-split)"));
+  assert.ok(cssSrc.includes(".awb-bento-1-2 > :first-child:nth-last-child(2)"));
+  assert.ok(cssSrc.includes("[data-awb-copy][data-awb-copied=\"true\"]"));
 });
 
 

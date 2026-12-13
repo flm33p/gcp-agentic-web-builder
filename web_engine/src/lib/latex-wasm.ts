@@ -67,8 +67,61 @@ const FORBIDDEN_LATEX_PATTERNS: Array<{ id: string; pattern: RegExp }> = [
   { id: "parent_traversal", pattern: /\\(?:input|include)\s*\{[^}]*\.\.\//i },
 ];
 
+export function extractCleanLatex(rawText: string | null | undefined): string {
+  const cleaned = (rawText ?? "").trim();
+  if (!cleaned) return "";
+
+  let candidate = "";
+  const taggedFence = /```(?:latex|tex)\s*\n([\s\S]*?)```/i.exec(cleaned);
+  if (taggedFence) {
+    candidate = taggedFence[1].trim();
+  } else {
+    const genericFenceRe = /```[^\n]*\n([\s\S]*?)```/g;
+    let match: RegExpExecArray | null;
+    while ((match = genericFenceRe.exec(cleaned)) !== null) {
+      const body = match[1].trim();
+      if (body.includes("\\documentclass") || body.includes("\\begin{document}")) {
+        candidate = body;
+        break;
+      }
+    }
+  }
+
+  if (!candidate) {
+    const unclosedFence = /```(?:latex|tex)?\s*\n([\s\S]*)/i.exec(cleaned);
+    if (unclosedFence) {
+      const body = unclosedFence[1].trim();
+      if (body.includes("\\documentclass") || body.includes("\\begin{document}")) {
+        candidate = body;
+      }
+    }
+  }
+
+  if (!candidate) {
+    candidate = cleaned;
+  }
+
+  const docIdx = candidate.indexOf("\\documentclass");
+  const beginIdx = candidate.indexOf("\\begin{document}");
+  const startIdx = docIdx !== -1 ? docIdx : beginIdx;
+  if (startIdx !== -1) {
+    const endIdx = candidate.lastIndexOf("\\end{document}");
+    if (endIdx > startIdx) {
+      candidate = candidate.slice(startIdx, endIdx + "\\end{document}".length).trim();
+    } else {
+      candidate = candidate.slice(startIdx).trim();
+    }
+  }
+
+  if (!candidate.includes("\\end{document}")) {
+    candidate = candidate.replace(/\n?```\s*$/, "").trim();
+  }
+
+  return candidate;
+}
+
 export function looksLikeLatexDocument(text: string | null | undefined): boolean {
-  const trimmed = (text ?? "").trim();
+  const trimmed = extractCleanLatex(text);
   if (!trimmed) return false;
   return (
     trimmed.includes("\\documentclass") ||

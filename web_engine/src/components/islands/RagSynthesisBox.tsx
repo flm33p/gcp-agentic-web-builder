@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import type {
   ComponentSpec,
   InferenceBinding,
@@ -14,14 +14,12 @@ import {
 import { t } from "../../lib/i18n.ts";
 import {
   compileLatexToPdf,
+  extractCleanLatex,
   looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../../lib/latex-wasm.ts";
-import {
-  type MarkdownBlock,
-  parseInlineMarkdown,
-  parseMarkdownBlocks,
-} from "../../lib/markdown.ts";
+import { parseMarkdownBlocks } from "../../lib/markdown.ts";
+import { MarkdownBlocksView } from "./MarkdownBlocksView.tsx";
 import {
   EuAiActNotice,
   RetrievedWebSourcesList,
@@ -38,134 +36,6 @@ export interface RagSynthesisBoxProps {
   binding?: InferenceBinding;
   prefillPrompt?: string;
   onOpenLegal?: () => void;
-}
-
-function renderInlineNodes(text: string): ReactNode[] {
-  return parseInlineMarkdown(text).map((tok, idx) => {
-    if (tok.kind === "bold") {
-      return <strong key={idx}>{tok.text}</strong>;
-    }
-    if (tok.kind === "italic") {
-      return <em key={idx}>{tok.text}</em>;
-    }
-    if (tok.kind === "code") {
-      return <code key={idx}>{tok.text}</code>;
-    }
-    if (tok.kind === "link") {
-      return (
-        <a
-          key={idx}
-          href={tok.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-awb-accent underline underline-offset-4"
-        >
-          {tok.label}
-        </a>
-      );
-    }
-    return <span key={idx}>{tok.text}</span>;
-  });
-}
-
-function renderMarkdownBlock(block: MarkdownBlock, key: number): ReactNode {
-  if (block.kind === "heading") {
-    if (block.level === 1) {
-      return (
-        <h3 key={key} className="text-lg font-bold">
-          {renderInlineNodes(block.text)}
-        </h3>
-      );
-    }
-    if (block.level === 2) {
-      return (
-        <h4 key={key} className="text-base font-bold">
-          {renderInlineNodes(block.text)}
-        </h4>
-      );
-    }
-    return (
-      <h5 key={key} className="text-sm font-bold">
-        {renderInlineNodes(block.text)}
-      </h5>
-    );
-  }
-  if (block.kind === "list") {
-    const ListTag = block.ordered ? "ol" : "ul";
-    return (
-      <ListTag
-        key={key}
-        className={`space-y-1 pl-5 text-sm ${block.ordered ? "list-decimal" : "list-disc"}`}
-      >
-        {block.items.map((item, idx) => (
-          <li key={idx}>{renderInlineNodes(item)}</li>
-        ))}
-      </ListTag>
-    );
-  }
-  if (block.kind === "blockquote") {
-    return (
-      <blockquote
-        key={key}
-        className="border-l-2 border-awb-accent pl-3 text-sm italic text-awb-muted"
-      >
-        {renderInlineNodes(block.text)}
-      </blockquote>
-    );
-  }
-  if (block.kind === "code") {
-    return (
-      <pre
-        key={key}
-        className="overflow-x-auto border border-awb-border bg-black/25 p-3 font-mono text-xs text-awb-text"
-        style={{ borderRadius: "var(--awb-radius)" }}
-      >
-        <code>{block.code}</code>
-      </pre>
-    );
-  }
-  if (block.kind === "table") {
-    return (
-      <div key={key} className="overflow-x-auto">
-        <table className="w-full border-collapse border border-awb-border text-xs">
-          <thead>
-            <tr className="bg-awb-surface">
-              {block.headers.map((header, idx) => (
-                <th
-                  key={idx}
-                  className="border border-awb-border px-2.5 py-1.5 text-left font-semibold"
-                >
-                  {renderInlineNodes(header)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {block.rows.map((row, rIdx) => (
-              <tr key={rIdx}>
-                {row.map((cell, cIdx) => (
-                  <td
-                    key={cIdx}
-                    className="border border-awb-border px-2.5 py-1.5"
-                  >
-                    {renderInlineNodes(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-  if (block.kind === "hr") {
-    return <hr key={key} className="border-awb-border" />;
-  }
-  return (
-    <p key={key} className="text-sm leading-relaxed">
-      {renderInlineNodes(block.text)}
-    </p>
-  );
 }
 
 export function RagSynthesisBox({
@@ -242,12 +112,11 @@ export function RagSynthesisBox({
         URL.revokeObjectURL(pdfPreviewUrl);
         setPdfPreviewUrl(null);
       }
-      if (
-        res.latex_source ||
-        (res.rag_mode === "latex_document" &&
-          looksLikeLatexDocument(res.generated_text))
-      ) {
-        setEditedLatex(res.latex_source ?? res.generated_text ?? "");
+      const candidateLatex = extractCleanLatex(
+        res.latex_source ?? res.generated_text,
+      );
+      if (looksLikeLatexDocument(candidateLatex)) {
+        setEditedLatex(candidateLatex);
       } else {
         setEditedLatex("");
       }
@@ -469,13 +338,13 @@ export function RagSynthesisBox({
           </div>
         )}
 
-        {(!isLatexMode || !editedLatex) && markdownBlocks.length > 0 && (
+        {(!isLatexMode || !editedLatex) && markdownBlocks.length > 0 && result?.generated_text && (
           <div
             aria-live="polite"
-            className="awb-markdown space-y-2.5 border border-awb-border bg-awb-surface/70 p-4"
+            className="border border-awb-border bg-awb-surface/70 p-4"
             style={{ borderRadius: "var(--awb-radius)" }}
           >
-            {markdownBlocks.map((block, idx) => renderMarkdownBlock(block, idx))}
+            <MarkdownBlocksView markdown={result.generated_text} />
           </div>
         )}
 

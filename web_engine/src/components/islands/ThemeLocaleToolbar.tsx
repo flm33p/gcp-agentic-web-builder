@@ -109,7 +109,7 @@ export function ThemeLocaleToolbar({
             type="button"
             aria-pressed={isSelected}
             onClick={() => onLocaleChange(loc)}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase transition ${
+            className={`rounded-full px-2 py-1 text-[11px] font-bold uppercase transition sm:px-2.5 ${
               isSelected
                 ? "shadow-sm"
                 : "bg-transparent text-awb-muted hover:text-awb-text"
@@ -144,9 +144,9 @@ export function ThemeLocaleToolbar({
               aria-haspopup="menu"
               aria-label={`${t(spec, locale, "theme_label")}: ${activeStyle?.name ?? ""}`}
               onClick={() => setPopoverOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-awb-border bg-awb-surface px-2.5 py-1 text-xs font-semibold text-awb-text transition hover:opacity-85"
+              className="inline-flex items-center gap-1.5 rounded-full border border-awb-border bg-awb-surface px-2 py-1 text-xs font-semibold text-awb-text transition hover:opacity-85 sm:px-2.5"
             >
-              <span>{t(spec, locale, "theme_label")}</span>
+              <span className="hidden sm:inline">{t(spec, locale, "theme_label")}</span>
               <StyleSwatch style={activeStyle} sizeClass="h-3.5 w-3.5" />
               <span aria-hidden="true" className="text-[10px] text-awb-muted">
                 {popoverOpen ? "▴" : "▾"}
@@ -157,7 +157,7 @@ export function ThemeLocaleToolbar({
               <div
                 role="menu"
                 aria-label={t(spec, locale, "theme_label")}
-                className="absolute right-0 top-full z-40 mt-2 w-56 rounded-2xl border border-awb-border bg-awb-bg p-2 text-awb-text shadow-2xl"
+                className="absolute right-0 top-full z-40 mt-2 w-56 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-awb-border bg-awb-bg p-2 text-awb-text shadow-2xl"
               >
                 <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-awb-muted">
                   {t(spec, locale, "theme_label")}
