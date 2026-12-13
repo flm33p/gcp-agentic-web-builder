@@ -484,7 +484,7 @@ export function SiteExperience({
           )}
 
           <div className="flex shrink-0 items-center gap-2">
-            {showLocales && (
+            {(showThemes || showLocales) && (
               <ThemeLocaleToolbar
                 spec={spec}
                 styles={selectableStyles}
@@ -603,11 +603,7 @@ export function SiteExperience({
           aria-label={t(spec, locale, "footer_powered")}
           className="mt-8 border-t border-awb-border/70 bg-awb-surface/50 text-awb-muted"
         >
-          <div
-            className={`mx-auto flex max-w-6xl flex-col gap-3 px-4 text-xs sm:px-6 lg:px-8 ${
-              showThemes ? "pt-6 pb-24 sm:pr-52 lg:pr-56" : "py-6"
-            }`}
-          >
+          <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-xs sm:px-6 lg:px-8">
             {navLinks.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-awb-muted/80">
@@ -660,11 +656,7 @@ export function SiteExperience({
         </div>
       ) : (
         <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
-          <div
-            className={`mx-auto max-w-6xl space-y-8 px-4 sm:px-6 lg:px-8 ${
-              showThemes ? "pt-12 pb-24 sm:pr-52 lg:pr-56" : "py-12"
-            }`}
-          >
+          <div className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6 lg:px-8">
             <div className="flex flex-wrap items-start justify-between gap-6">
               <div className="max-w-md space-y-2">
                 <p className="font-heading text-base font-bold text-white">
@@ -737,18 +729,6 @@ export function SiteExperience({
         locale={locale}
         legal={legal}
       />
-
-      {showThemes && (
-        <ThemeLocaleToolbar
-          spec={spec}
-          styles={selectableStyles}
-          activeStyleId={activeStyleId}
-          locale={locale}
-          onStyleChange={setActiveStyleId}
-          onLocaleChange={setLocale}
-          floatingPopover
-        />
-      )}
     </div>
   );
 }

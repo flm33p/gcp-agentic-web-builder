@@ -797,20 +797,23 @@ Deno.test("Catalog helpers accept relative proxy media_url, hide internal fields
   assert.equal(relativeOnly.media[0].src, "/api/sites/mascotas/media/fiz999");
 });
 
-Deno.test("ThemeLocaleToolbar renders compact locale pill without empty full-width bar", async () => {
+Deno.test("ThemeLocaleToolbar renders compact header style and locale controls without floating popover", async () => {
   const toolbarSrc = await Deno.readTextFile(
     "src/components/islands/ThemeLocaleToolbar.tsx",
   );
   assert.ok(toolbarSrc.includes("compact?: boolean"));
+  assert.ok(toolbarSrc.includes('aria-haspopup="menu"'));
+  assert.ok(toolbarSrc.includes("linear-gradient(135deg"));
+  assert.ok(!toolbarSrc.includes("floatingPopover"));
+  assert.ok(!toolbarSrc.includes("fixed bottom-3"));
   assert.ok(!toolbarSrc.includes(") : (\n        <div />\n      )}"));
 
   const expSrc = await Deno.readTextFile(
     "src/components/islands/SiteExperience.tsx",
   );
-  assert.ok(expSrc.includes("{showLocales && ("));
-  assert.ok(expSrc.includes("{showThemes && ("));
+  assert.ok(expSrc.includes("{(showThemes || showLocales) && ("));
   assert.ok(expSrc.includes("compact"));
-  assert.ok(expSrc.includes("floatingPopover"));
+  assert.ok(!expSrc.includes("floatingPopover"));
 });
 
 Deno.test("getSelectableStyles respects selectable_style_ids and keeps active style", () => {
