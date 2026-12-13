@@ -9,6 +9,10 @@
 const DIRECT_PROXY_TIMEOUT_MS = 20000;
 const AI_ACTION_PROXY_TIMEOUT_MS = 95000;
 const STALE_CACHE_MAX_AGE_SECONDS = 86400;
+const inFlightRevalidations = new Set();
+
+const isStaleEligiblePath = (incomingUrl) =>
+  !incomingUrl.pathname.includes("/media/");
 
 export function resolveProxyTimeoutMs(pathname) {
   if (
@@ -118,11 +122,13 @@ export default {
       baseOrigin,
       originKind,
       timeoutMs = DIRECT_PROXY_TIMEOUT_MS,
+      methodOverride = null,
     ) => {
       if (!baseOrigin) {
         throw new Error(`Missing origin configuration for ${originKind}`);
       }
 
+      const effectiveMethod = methodOverride || request.method;
       const targetUrl = new URL(
         incomingUrl.pathname + incomingUrl.search,
         baseOrigin,
@@ -138,10 +144,10 @@ export default {
       }
 
       const upstreamReq = new Request(targetUrl.toString(), {
-        method: request.method,
+        method: effectiveMethod,
         headers,
         body:
-          request.method === "GET" || request.method === "HEAD"
+          effectiveMethod === "GET" || effectiveMethod === "HEAD"
             ? undefined
             : request.body,
         redirect: "manual",
@@ -196,6 +202,32 @@ export default {
       });
     };
 
+    const buildStaleResponse = (
+      staleResp,
+      servedBy,
+      strategy,
+      { failoverTriggered, revalidating },
+    ) => {
+      const staleHeaders = new Headers(staleResp.headers);
+      staleHeaders.set("X-Served-By", servedBy);
+      staleHeaders.set("X-LB-Strategy", strategy);
+      staleHeaders.set(
+        "X-Failover-Triggered",
+        failoverTriggered ? "true" : "false",
+      );
+      staleHeaders.set("X-AWB-Edge-Cache", "STALE");
+      staleHeaders.set("Warning", '110 - "Response is Stale"');
+      staleHeaders.set("Cache-Control", "public, max-age=30");
+      if (revalidating) {
+        staleHeaders.set("X-AWB-Revalidate", "background");
+      }
+      return new Response(request.method === "HEAD" ? null : staleResp.body, {
+        status: staleResp.status,
+        statusText: staleResp.statusText,
+        headers: staleHeaders,
+      });
+    };
+
     const tryServeStaleFallback = async (
       edgeCache,
       staleKey,
@@ -210,17 +242,9 @@ export default {
         if (!staleResp) {
           return null;
         }
-        const staleHeaders = new Headers(staleResp.headers);
-        staleHeaders.set("X-Served-By", servedBy);
-        staleHeaders.set("X-LB-Strategy", strategy);
-        staleHeaders.set("X-Failover-Triggered", "true");
-        staleHeaders.set("X-AWB-Edge-Cache", "STALE");
-        staleHeaders.set("Warning", '110 - "Response is Stale"');
-        staleHeaders.set("Cache-Control", "public, max-age=30");
-        return new Response(request.method === "HEAD" ? null : staleResp.body, {
-          status: staleResp.status,
-          statusText: staleResp.statusText,
-          headers: staleHeaders,
+        return buildStaleResponse(staleResp, servedBy, strategy, {
+          failoverTriggered: true,
+          revalidating: false,
         });
       } catch (staleErr) {
         console.warn("Edge stale cache lookup failed", staleErr);
@@ -228,13 +252,36 @@ export default {
       }
     };
 
+    const shouldPurgeStaleResponse = (resp) =>
+      (resp.headers.get("x-awb-maintenance") || "").toLowerCase() === "true" ||
+      resp.status === 404 ||
+      resp.status === 410;
+
     const proxyDirect = async (baseOrigin, servedBy, strategy, cacheAllowed = false) => {
       const edgeCache =
         cacheAllowed && typeof caches !== "undefined" && caches && caches.default
           ? caches.default
           : null;
+      const allowStale = isStaleEligiblePath(incomingUrl);
       const cacheKey = edgeCache ? buildEdgeCacheKey(incomingUrl, request) : null;
-      const staleKey = edgeCache ? buildStaleCacheKey(incomingUrl, request) : null;
+      const staleKey = edgeCache && allowStale ? buildStaleCacheKey(incomingUrl, request) : null;
+
+      const storeOriginResponse = (respToStore, returnDecorated = true) => {
+        const decorated = decorateResponse(respToStore, servedBy, strategy, "MISS");
+        const puts = [];
+        if (staleKey && respToStore.status === 200) {
+          puts.push(
+            edgeCache.put(staleKey, buildStaleCacheResponse(decorated.clone())),
+          );
+        }
+        puts.push(
+          edgeCache.put(cacheKey, returnDecorated ? decorated.clone() : decorated),
+        );
+        const putPromise = Promise.all(puts).catch((err) => {
+          console.warn("Edge cache store failed", err);
+        });
+        return { decorated, putPromise };
+      };
 
       if (edgeCache && cacheKey) {
         try {
@@ -254,6 +301,51 @@ export default {
         } catch (cacheErr) {
           console.warn("Edge cache lookup failed", cacheErr);
         }
+
+        if (staleKey && ctx && typeof ctx.waitUntil === "function") {
+          try {
+            const staleResp = await edgeCache.match(staleKey);
+            if (staleResp) {
+              if (!inFlightRevalidations.has(cacheKey.url)) {
+                inFlightRevalidations.add(cacheKey.url);
+                const revalidatePromise = (async () => {
+                  try {
+                    const freshResp = await forwardToOrigin(
+                      baseOrigin,
+                      servedBy,
+                      resolveProxyTimeoutMs(incomingUrl.pathname),
+                      "GET",
+                    );
+                    if (isCacheableOriginResponse(freshResp)) {
+                      const { putPromise } = storeOriginResponse(freshResp, false);
+                      await putPromise;
+                    } else if (shouldPurgeStaleResponse(freshResp)) {
+                      await Promise.all([
+                        edgeCache.delete(cacheKey),
+                        edgeCache.delete(staleKey),
+                      ]);
+                    } else {
+                      console.warn("Background SWR received non-cacheable origin response", {
+                        status: freshResp.status,
+                      });
+                    }
+                  } catch (revalidateErr) {
+                    console.warn("Background SWR origin refresh failed", revalidateErr);
+                  } finally {
+                    inFlightRevalidations.delete(cacheKey.url);
+                  }
+                })();
+                ctx.waitUntil(revalidatePromise);
+              }
+              return buildStaleResponse(staleResp, servedBy, strategy, {
+                failoverTriggered: false,
+                revalidating: true,
+              });
+            }
+          } catch (staleLookupErr) {
+            console.warn("Edge proactive stale lookup failed", staleLookupErr);
+          }
+        }
       }
 
       try {
@@ -263,25 +355,23 @@ export default {
           resolveProxyTimeoutMs(incomingUrl.pathname),
         );
         if (edgeCache && cacheKey && isCacheableOriginResponse(resp)) {
-          const missResp = decorateResponse(resp, servedBy, strategy, "MISS");
           if (request.method === "GET") {
-            const toStore = missResp.clone();
-            const toStoreStale = buildStaleCacheResponse(missResp.clone());
-            const putPromise = Promise.all([
-              edgeCache.put(cacheKey, toStore),
-              staleKey ? edgeCache.put(staleKey, toStoreStale) : Promise.resolve(),
-            ]).catch((err) => {
-              console.warn("Edge cache store failed", err);
-            });
+            const { decorated, putPromise } = storeOriginResponse(resp, true);
             if (ctx && typeof ctx.waitUntil === "function") {
               ctx.waitUntil(putPromise);
             } else {
               await putPromise;
             }
+            return decorated;
           }
-          return missResp;
+          return decorateResponse(resp, servedBy, strategy, "MISS");
         }
-        if (resp.status >= 500 && edgeCache && staleKey) {
+        if (
+          resp.status >= 500 &&
+          edgeCache &&
+          staleKey &&
+          (resp.headers.get("x-awb-maintenance") || "").toLowerCase() !== "true"
+        ) {
           const staleFallback = await tryServeStaleFallback(
             edgeCache,
             staleKey,
