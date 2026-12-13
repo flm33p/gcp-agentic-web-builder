@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="awb-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#0B0F19" />
+    </linearGradient>
+    <linearGradient id="awb-accent" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#awb-bg)" stroke="#1E293B" stroke-width="2" />
+  <path d="M16 46 L27 18 H33 L44 46 H37.6 L35.2 39.2 H24.8 L22.4 46 H16 Z M26.7 33.6 H33.3 L30 24.4 L26.7 33.6 Z" fill="#F8FAFC" />
+  <path d="M46 15 L47.7 19.3 L52 21 L47.7 22.7 L46 27 L44.3 22.7 L40 21 L44.3 19.3 Z" fill="url(#awb-accent)" />
+</svg>

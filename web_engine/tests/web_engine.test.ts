@@ -73,6 +73,12 @@ import {
   parseInlineMarkdown,
   parseMarkdownBlocks,
 } from "../src/lib/markdown.ts";
+import {
+  buildSiteFaviconDataUri,
+  buildSiteFaviconSvg,
+  extractSiteInitials,
+  pickContrastingInk,
+} from "../src/lib/favicon.ts";
 import { resolveTenantFromRequest } from "../src/lib/tenant.ts";
 import type { SiteSpec } from "../src/types/openapi.ts";
 
@@ -1430,6 +1436,41 @@ Deno.test("resolveDesignTokens handles nullish baseTokens for /preview/fx SSR ac
     assert.ok(vars["--awb-accent"].length > 0);
   }
 });
+
+Deno.test("dynamic site favicon helpers extract initials, contrast ink, and safe SVG data URIs", () => {
+  assert.equal(extractSiteInitials("Francisco Pérez · AI Engineer"), "FP");
+  assert.equal(extractSiteInitials("Francisco"), "F");
+  assert.equal(extractSiteInitials("Álvaro García - Portfolio"), "ÁG");
+  assert.equal(extractSiteInitials("  ---  "), "W");
+
+  assert.equal(pickContrastingInk("#0B0F19"), "#FFFFFF");
+  assert.equal(pickContrastingInk("#FFFFFF"), "#09090B");
+  assert.equal(pickContrastingInk("#22C55E"), "#09090B");
+  assert.equal(pickContrastingInk("#2563EB"), "#FFFFFF");
+
+  for (const theme of ["minimal", "terminal", "bento", "brutalist"] as const) {
+    const tokens = resolveDesignTokens(undefined, theme);
+    const svg = buildSiteFaviconSvg("Francisco Pérez · Portfolio", tokens);
+    assert.ok(svg.startsWith("<svg "));
+    assert.ok(svg.includes(">FP</text>"));
+    assert.ok(!svg.includes("⚡"));
+
+    const uri = buildSiteFaviconDataUri("Francisco Pérez · Portfolio", tokens);
+    assert.ok(uri.startsWith("data:image/svg+xml,"));
+    assert.ok(!uri.includes("#"));
+  }
+
+  const maliciousTokens = {
+    ...resolveDesignTokens(undefined, "bento"),
+    primary_color: '" onload="alert(1)',
+    accent_color: "<script>alert(1)</script>",
+  };
+  const safeSvg = buildSiteFaviconSvg('<img src=x onerror="alert(1)">', maliciousTokens);
+  assert.ok(!safeSvg.includes("<script>"));
+  assert.ok(!safeSvg.includes("onload="));
+  assert.ok(safeSvg.includes('fill="#2563EB"'));
+});
+
 
 
 
