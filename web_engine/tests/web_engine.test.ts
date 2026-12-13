@@ -1474,6 +1474,50 @@ Deno.test("dynamic site favicon helpers extract initials, contrast ink, and safe
   assert.ok(safeSvg.includes('fill="#2563EB"'));
 });
 
+Deno.test("MaintenanceScreen uses clean visitor-facing copy, adaptive shell, and simple reload", async () => {
+  const maintenanceSrc = await Deno.readTextFile(
+    "src/components/islands/MaintenanceScreen.tsx",
+  );
+  const ssrLoaderSrc = await Deno.readTextFile("src/lib/ssr-site-loader.ts");
+  const cssSrc = await Deno.readTextFile("src/styles/design-tokens.css");
+
+  for (const reason of [
+    "maintenance",
+    "root_unassigned",
+    "not_found",
+    "backend_unreachable",
+  ]) {
+    assert.ok(
+      maintenanceSrc.includes(`${reason}:`),
+      `Expected reason copy for '${reason}'`,
+    );
+  }
+
+  assert.ok(maintenanceSrc.includes("window.location.reload()"));
+  assert.ok(maintenanceSrc.includes("awb-maintenance-shell"));
+  assert.ok(cssSrc.includes("prefers-color-scheme: dark"));
+
+  for (const forbidden of [
+    "Cloud Run",
+    "Firestore",
+    "Data Plane",
+    "HTTP 503",
+    "/api/sites/resolve",
+    "AI Web & Portfolio Engine",
+    "Orbital",
+    "Studio",
+  ]) {
+    assert.ok(
+      !maintenanceSrc.includes(forbidden),
+      `MaintenanceScreen should not expose internal jargon '${forbidden}'`,
+    );
+  }
+
+  assert.ok(!ssrLoaderSrc.includes("· 503"));
+  assert.ok(ssrLoaderSrc.includes("response.status = 503"));
+  assert.ok(ssrLoaderSrc.includes("X-AWB-Maintenance"));
+});
+
 
 
 
