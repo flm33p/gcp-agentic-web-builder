@@ -5,15 +5,17 @@ import "../styles/awb-free-blocks.css";
 import type { DesignTokens, LocaleCode } from "../types/openapi.ts";
 import { designTokensToCssVars, resolveDesignTokens } from "../lib/design-tokens.ts";
 import { buildSiteFaviconDataUri, sanitizeHexColor } from "../lib/favicon.ts";
+import type { SiteSeoMeta } from "../lib/seo.ts";
 
 export interface Props {
   title: string;
   description: string;
   locale: LocaleCode;
   tokens: DesignTokens;
+  seo?: SiteSeoMeta;
 }
 
-const { title, description, locale, tokens } = Astro.props;
+const { title, description, locale, tokens, seo } = Astro.props;
 const resolvedTokens = resolveDesignTokens(tokens);
 const cssVars = designTokensToCssVars(resolvedTokens);
 const inlineVarStyle = Object.entries(cssVars)
@@ -21,6 +23,11 @@ const inlineVarStyle = Object.entries(cssVars)
   .join("; ");
 const faviconHref = buildSiteFaviconDataUri(title, resolvedTokens);
 const themeColor = sanitizeHexColor(resolvedTokens.background_color, "#0B0F19");
+const ogTitle = seo?.ogTitle ?? title;
+const ogDescription = seo?.ogDescription ?? description;
+const ogLocale = seo?.ogLocale ?? (locale === "en" ? "en_US" : "es_ES");
+const ogSiteName = seo?.ogSiteName ?? title;
+const twitterCard = seo?.twitterCard ?? (seo?.ogImage ? "summary_large_image" : "summary");
 ---
 
 <!doctype html>
@@ -31,6 +38,18 @@ const themeColor = sanitizeHexColor(resolvedTokens.background_color, "#0B0F19");
     <meta name="theme-color" content={themeColor} />
     <title>{title}</title>
     <meta name="description" content={description} />
+    {seo?.canonicalUrl && <link rel="canonical" href={seo.canonicalUrl} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={ogTitle} />
+    <meta property="og:description" content={ogDescription} />
+    <meta property="og:locale" content={ogLocale} />
+    <meta property="og:site_name" content={ogSiteName} />
+    {seo?.canonicalUrl && <meta property="og:url" content={seo.canonicalUrl} />}
+    {seo?.ogImage && <meta property="og:image" content={seo.ogImage} />}
+    <meta name="twitter:card" content={twitterCard} />
+    <meta name="twitter:title" content={ogTitle} />
+    <meta name="twitter:description" content={ogDescription} />
+    {seo?.ogImage && <meta name="twitter:image" content={seo.ogImage} />}
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
   </head>
   <body class="min-h-screen antialiased selection:bg-awb-primary selection:text-white">

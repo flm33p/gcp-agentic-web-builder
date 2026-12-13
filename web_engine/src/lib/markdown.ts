@@ -81,7 +81,26 @@ function isTableSeparatorLine(line: string): boolean {
     /^\|?\s*:?-{3,}:?\s*\|$/.test(trimmed);
 }
 
-export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
+const BOX_DRAWING_RE = /[┌┐└┘├┤┬┴┼─│▼▲►◄═║╔╗╚╝]/;
+const ASCII_BOX_LINE_RE = /^\s*[+|][-+=]{2,}[+|]\s*$/;
+
+function isDiagramLine(line: string): boolean {
+  return BOX_DRAWING_RE.test(line) || ASCII_BOX_LINE_RE.test(line);
+}
+
+function isDiagramContinuationLine(line: string): boolean {
+  return (
+    isDiagramLine(line) ||
+    /^\s{2,}\S/.test(line) ||
+    /^\s*[+|│║]/.test(line)
+  );
+}
+
+export function parseMarkdownBlocks(
+  markdown: string,
+  options?: { preserveLineBreaks?: boolean },
+): MarkdownBlock[] {
+  const preserveLineBreaks = options?.preserveLineBreaks ?? false;
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   let i = 0;
@@ -138,6 +157,29 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
+    if (isDiagramLine(line)) {
+      const hasBoxChars = BOX_DRAWING_RE.test(line);
+      const diagramLines: string[] = [line];
+      let j = i + 1;
+      while (
+        j < lines.length &&
+        lines[j].trim().length > 0 &&
+        isDiagramContinuationLine(lines[j])
+      ) {
+        diagramLines.push(lines[j]);
+        j++;
+      }
+      if (diagramLines.length >= 2 || hasBoxChars) {
+        blocks.push({
+          kind: "code",
+          language: "text",
+          code: diagramLines.join("\n"),
+        });
+        i = j;
+        continue;
+      }
+    }
+
     if (trimmed.startsWith(">")) {
       const quoteLines: string[] = [];
       while (i < lines.length && lines[i].trim().startsWith(">")) {
@@ -170,7 +212,8 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
 
     const paraLines: string[] = [];
     while (i < lines.length) {
-      const cur = lines[i].trim();
+      const rawLine = lines[i];
+      const cur = rawLine.trim();
       if (
         !cur ||
         cur.startsWith("```") ||
@@ -178,7 +221,8 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
         cur.startsWith(">") ||
         /^[-*]\s+/.test(cur) ||
         /^\d+\.\s+/.test(cur) ||
-        /^(-{3,}|\*{3,}|_{3,})$/.test(cur)
+        /^(-{3,}|\*{3,}|_{3,})$/.test(cur) ||
+        isDiagramLine(rawLine)
       ) {
         break;
       }
@@ -186,7 +230,10 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       i++;
     }
     if (paraLines.length > 0) {
-      blocks.push({ kind: "paragraph", text: paraLines.join(" ") });
+      blocks.push({
+        kind: "paragraph",
+        text: paraLines.join(preserveLineBreaks ? "\n" : " "),
+      });
     }
   }
 

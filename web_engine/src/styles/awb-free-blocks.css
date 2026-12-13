@@ -109,6 +109,27 @@
   justify-content: center;
 }
 
+[data-awb-theme="showcase"] .awb-hero:has(.awb-hero-split) {
+  text-align: left;
+}
+
+[data-awb-theme="showcase"] .awb-hero:has(.awb-hero-split) .awb-hero-split .awb-eyebrow {
+  align-self: flex-start;
+  justify-self: start;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+[data-awb-theme="showcase"] .awb-hero:has(.awb-hero-split) .awb-hero-split .awb-title,
+[data-awb-theme="showcase"] .awb-hero:has(.awb-hero-split) .awb-hero-split .awb-subtitle {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+[data-awb-theme="showcase"] .awb-hero:has(.awb-hero-split) .awb-hero-split .awb-actions {
+  justify-content: flex-start;
+}
+
 .awb-section {
   background-color: transparent;
   border: none;
@@ -273,6 +294,14 @@
   grid-column: span 2;
 }
 
+.awb-bento-1-2 > :first-child:nth-last-child(2) {
+  grid-column: span 1;
+}
+
+.awb-bento-1-2 > :nth-child(2n):last-child:not(:nth-child(2)) {
+  grid-column: span 2;
+}
+
 .awb-bento-tall {
   grid-row: span 2;
 }
@@ -281,7 +310,8 @@
   .awb-bento > .awb-bento-wide,
   .awb-bento-1-2,
   .awb-bento-1-2 > .awb-bento-wide,
-  .awb-bento-1-2 > :first-child {
+  .awb-bento-1-2 > :first-child,
+  .awb-bento-1-2 > :nth-child(2n):last-child:not(:nth-child(2)) {
     grid-template-columns: 1fr;
     grid-column: span 1;
   }
@@ -401,7 +431,8 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.awb-copy-btn[data-awb-copied="true"] {
+.awb-copy-btn[data-awb-copied="true"],
+[data-awb-copy][data-awb-copied="true"] {
   background: var(--awb-active-bg, var(--awb-primary));
   color: var(--awb-active-text, #ffffff);
   border-color: var(--awb-active-bg, var(--awb-primary));
@@ -515,6 +546,7 @@
 .awb-timeline {
   position: relative;
   display: grid;
+  min-width: 0;
   gap: 1rem;
   padding-left: 1.35rem;
   border-left: 2px solid color-mix(in srgb, var(--awb-primary) 42%, var(--awb-border));
@@ -522,6 +554,8 @@
 
 .awb-timeline-item {
   position: relative;
+  min-width: 0;
+  overflow-wrap: break-word;
   background: var(--awb-surface);
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius);
@@ -812,10 +846,12 @@
   will-change: transform;
 }
 
-.awb-fx-animated-content {
-  opacity: 0;
-  transform: translateY(14px);
-  transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+@media (prefers-reduced-motion: no-preference) {
+  .awb-fx-animated-content {
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 .awb-fx-animated-content.awb-fx-in {

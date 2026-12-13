@@ -45,8 +45,10 @@ export function SiteExperience({
   const [prefillRagPrompt, setPrefillRagPrompt] = useState<string>("");
   const [legalModalOpen, setLegalModalOpen] = useState<boolean>(false);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const [copyAnnouncement, setCopyAnnouncement] = useState<string>("");
   const pageviewSentRef = useRef<boolean>(false);
   const mainRef = useRef<HTMLElement | null>(null);
+  const copyResetTimersRef = useRef<WeakMap<HTMLElement, number>>(new WeakMap());
 
   const activeTokens = useMemo(
     () =>
@@ -126,14 +128,75 @@ export function SiteExperience({
       const target = eventEl?.closest("[data-awb-copy]") as HTMLElement | null;
       if (!target) return;
       const value = target.getAttribute("data-awb-copy") ?? "";
-      if (!value || typeof navigator === "undefined" || !navigator.clipboard) {
-        return;
-      }
-      void navigator.clipboard.writeText(value).then(() => {
+      if (!value) return;
+
+      const copyWithFallback = async (text: string): Promise<boolean> => {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch {
+            // Fall through to execCommand fallback
+          }
+        }
+        if (typeof document === "undefined") return false;
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        textarea.style.pointerEvents = "none";
+        document.body.appendChild(textarea);
+        textarea.select();
+        let ok = false;
+        try {
+          ok = document.execCommand("copy");
+        } catch {
+          ok = false;
+        } finally {
+          textarea.remove();
+        }
+        return ok;
+      };
+
+      void copyWithFallback(value).then((ok) => {
+        if (!ok) return;
+        const copiedLabel = t(spec, locale, "copied_prompt_label");
+        const labelContainer =
+          target.children.length > 0
+            ? (Array.from(target.querySelectorAll<HTMLElement>("span")).find(
+                (el) =>
+                  el.children.length === 0 &&
+                  el.getAttribute("aria-hidden") !== "true" &&
+                  (el.textContent ?? "").trim().length > 0,
+              ) ?? null)
+            : target;
+
+        if (labelContainer) {
+          if (target.dataset.awbCopyOrigLabel === undefined) {
+            target.dataset.awbCopyOrigLabel = labelContainer.textContent ?? "";
+          }
+          labelContainer.textContent = copiedLabel;
+        }
+
         target.setAttribute("data-awb-copied", "true");
-        window.setTimeout(() => {
+        setCopyAnnouncement(copiedLabel);
+
+        const prevTimer = copyResetTimersRef.current.get(target);
+        if (prevTimer !== undefined) {
+          window.clearTimeout(prevTimer);
+        }
+        const nextTimer = window.setTimeout(() => {
           target.removeAttribute("data-awb-copied");
+          if (
+            labelContainer &&
+            target.dataset.awbCopyOrigLabel !== undefined
+          ) {
+            labelContainer.textContent = target.dataset.awbCopyOrigLabel;
+          }
+          copyResetTimersRef.current.delete(target);
         }, 2000);
+        copyResetTimersRef.current.set(target, nextTimer);
       });
     };
     document.addEventListener("click", onDelegatedClick);
@@ -151,9 +214,21 @@ export function SiteExperience({
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.title = pageTitle;
+    document
+      .querySelector('meta[property="og:title"]')
+      ?.setAttribute("content", pageTitle);
+    document
+      .querySelector('meta[name="twitter:title"]')
+      ?.setAttribute("content", pageTitle);
     if (pageDesc) {
       document
         .querySelector('meta[name="description"]')
+        ?.setAttribute("content", pageDesc);
+      document
+        .querySelector('meta[property="og:description"]')
+        ?.setAttribute("content", pageDesc);
+      document
+        .querySelector('meta[name="twitter:description"]')
         ?.setAttribute("content", pageDesc);
     }
   }, [pageTitle, pageDesc]);
@@ -433,6 +508,8 @@ export function SiteExperience({
       .filter((lnk) => lnk.label.length > 0);
   }, [blocks, legacySections, locale]);
 
+  const navBrandTitle =
+    pageTitle.split(/\s+[—–|]\s+/)[0]?.trim() || pageTitle;
   const initials = (pageTitle || spec.subdomain || "A")
     .trim()
     .charAt(0)
@@ -445,15 +522,20 @@ export function SiteExperience({
       style={cssVars as CSSProperties}
       className="min-h-screen overflow-x-clip bg-awb-bg text-awb-text transition-colors duration-200"
     >
+      <span role="status" aria-live="polite" className="sr-only">
+        {copyAnnouncement}
+      </span>
       {/* Sticky Minimalist Editorial Navbar */}
       <nav
         aria-label="Site navigation"
         className="awb-sticky-nav sticky top-0 z-30"
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6 lg:px-8">
           <a
             href="#"
-            className="flex min-w-0 shrink-0 max-w-[12rem] items-center gap-2.5 text-sm font-bold tracking-tight text-awb-text sm:max-w-[15rem] lg:max-w-[16rem]"
+            title={pageTitle}
+            aria-label={pageTitle}
+            className="flex min-w-0 flex-1 items-center gap-2 text-sm font-bold tracking-tight text-awb-text lg:flex-initial lg:max-w-[18rem]"
           >
             <span
               aria-hidden="true"
@@ -465,17 +547,17 @@ export function SiteExperience({
             >
               {initials}
             </span>
-            <span className="truncate font-heading">{pageTitle}</span>
+            <span className="truncate font-heading">{navBrandTitle}</span>
           </a>
 
           {navLinks.length > 0 && (
-            <div className="hidden min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden md:flex">
+            <div className="hidden min-w-0 flex-1 items-center justify-center gap-5 overflow-hidden lg:flex">
               {navLinks.map((lnk) => (
                 <a
                   key={lnk.href}
                   href={lnk.href}
                   title={lnk.label}
-                  className="min-w-0 max-w-[11rem] truncate text-xs font-medium text-awb-muted transition hover:text-awb-text xl:max-w-[12.5rem]"
+                  className="min-w-0 max-w-[15rem] truncate text-xs font-medium text-awb-muted transition hover:text-awb-text xl:max-w-[22rem]"
                 >
                   {lnk.label}
                 </a>
@@ -500,7 +582,7 @@ export function SiteExperience({
                 href={navLinks[0].href}
                 aria-hidden={!scrolledPastHero}
                 tabIndex={scrolledPastHero ? undefined : -1}
-                className={`hidden whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 sm:inline-flex ${
+                className={`hidden whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 xl:inline-flex ${
                   scrolledPastHero
                     ? "opacity-100 translate-y-0"
                     : "pointer-events-none opacity-0 -translate-y-1"
@@ -520,7 +602,7 @@ export function SiteExperience({
                 aria-controls="awb-mobile-nav"
                 aria-label={t(spec, locale, "menu_toggle_label")}
                 onClick={() => setMobileNavOpen((prev) => !prev)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-awb-border bg-awb-surface text-awb-text transition hover:opacity-85 md:hidden"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-awb-border bg-awb-surface text-awb-text transition hover:opacity-85 lg:hidden"
               >
                 <span aria-hidden="true" className="text-sm leading-none">
                   {mobileNavOpen ? "✕" : "☰"}
@@ -533,7 +615,7 @@ export function SiteExperience({
         {mobileNavOpen && navLinks.length > 0 && (
           <div
             id="awb-mobile-nav"
-            className="border-t border-awb-border bg-awb-bg/95 px-4 py-3 backdrop-blur-md md:hidden"
+            className="border-t border-awb-border bg-awb-bg/95 px-4 py-3 backdrop-blur-md lg:hidden"
           >
             <div className="mx-auto flex max-w-6xl flex-col gap-1">
               {navLinks.map((lnk) => (

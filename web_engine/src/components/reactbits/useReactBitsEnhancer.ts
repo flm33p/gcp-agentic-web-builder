@@ -105,7 +105,12 @@ export function useReactBitsEnhancer(
     const cleanups: Array<() => void> = [];
     const reduced = prefersReducedMotion();
 
-    // 1. Word-level & reveal effects via IntersectionObserver
+    const isInOrAboveViewport = (el: HTMLElement): boolean => {
+      const rect = el.getBoundingClientRect();
+      return rect.height > 0 && rect.top <= window.innerHeight * 0.98;
+    };
+
+    // 1. Word-level & reveal effects via IntersectionObserver + viewport failsafe
     const revealEls = Array.from(
       root.querySelectorAll<HTMLElement>(
         '[data-awb-fx="blur-text"], [data-awb-fx="split-text"], [data-awb-fx="count-up"], [data-awb-fx="animated-content"], [data-awb-fx="decrypted-text"]',
@@ -133,24 +138,62 @@ export function useReactBitsEnhancer(
     };
 
     if (typeof IntersectionObserver !== "undefined" && !reduced) {
+      const pending = new Set<HTMLElement>();
       const observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             if (entry.isIntersecting) {
-              triggerReveal(entry.target as HTMLElement);
-              observer.unobserve(entry.target);
+              const target = entry.target as HTMLElement;
+              triggerReveal(target);
+              pending.delete(target);
+              observer.unobserve(target);
             }
           }
         },
-        { threshold: 0.12 },
+        { threshold: 0.01, rootMargin: "0px 0px 40px 0px" },
       );
+
       for (const el of revealEls) {
+        if (el.dataset.awbFx === "animated-content" && el.classList.contains("awb-fx-in")) {
+          continue;
+        }
+        if (isInOrAboveViewport(el)) {
+          triggerReveal(el);
+          continue;
+        }
         if (el.dataset.awbFx === "animated-content") {
           el.classList.add("awb-fx-animated-content");
         }
+        pending.add(el);
         observer.observe(el);
       }
-      cleanups.push(() => observer.disconnect());
+
+      const checkPending = () => {
+        if (pending.size === 0) return;
+        for (const el of Array.from(pending)) {
+          const rect = el.getBoundingClientRect();
+          if (rect.top <= window.innerHeight + 40) {
+            triggerReveal(el);
+            pending.delete(el);
+            observer.unobserve(el);
+          }
+        }
+        if (pending.size === 0) {
+          window.removeEventListener("scroll", checkPending);
+          window.removeEventListener("resize", checkPending);
+        }
+      };
+
+      if (pending.size > 0) {
+        window.addEventListener("scroll", checkPending, { passive: true });
+        window.addEventListener("resize", checkPending, { passive: true });
+      }
+
+      cleanups.push(() => {
+        observer.disconnect();
+        window.removeEventListener("scroll", checkPending);
+        window.removeEventListener("resize", checkPending);
+      });
     } else {
       revealEls.forEach(triggerReveal);
     }

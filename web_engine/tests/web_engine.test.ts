@@ -33,6 +33,7 @@ import {
   resolveMediaProxyUrl,
   sanitizePublicAIActionPayload,
   sanitizePublicAIActionResponse,
+  sanitizePublicAIActionSseStream,
 } from "../src/lib/api-client.ts";
 import { pickLocalizedText, semaphoreLabel, t } from "../src/lib/i18n.ts";
 import {
@@ -65,9 +66,11 @@ import {
 import {
   compileLatexToPdf,
   compileLatexToPdfFallback,
+  extractCleanLatex,
   looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../src/lib/latex-wasm.ts";
+import { buildSiteSeoMeta } from "../src/lib/seo.ts";
 import {
   isSafeMarkdownUrl,
   parseInlineMarkdown,
@@ -1518,6 +1521,304 @@ Deno.test("MaintenanceScreen uses clean visitor-facing copy, adaptive shell, and
   assert.ok(!ssrLoaderSrc.includes("· 503"));
   assert.ok(ssrLoaderSrc.includes("response.status = 503"));
   assert.ok(ssrLoaderSrc.includes("X-AWB-Maintenance"));
+});
+
+Deno.test("extractCleanLatex extracts fenced and prose-wrapped LaTeX and preserves pure prose rejection", () => {
+  const fencedWithProse =
+    "Aquí tienes tu CV adaptado:\n\n```latex\n\\documentclass{article}\n\\begin{document}\nTerraform + GCP\n\\end{document}\n```\n\nSaludos.";
+  const extracted = extractCleanLatex(fencedWithProse);
+  assert.ok(extracted.startsWith("\\documentclass{article}"));
+  assert.ok(extracted.endsWith("\\end{document}"));
+  assert.equal(looksLikeLatexDocument(fencedWithProse), true);
+  assert.equal(validateClientLatexSafety(extracted).safe, true);
+
+  const unfencedWithProse =
+    "Resumen previo:\n\\documentclass{article}\n\\begin{document}\nContenido\n\\end{document}\nNota final.";
+  const extractedUnfenced = extractCleanLatex(unfencedWithProse);
+  assert.ok(extractedUnfenced.startsWith("\\documentclass{article}"));
+  assert.ok(extractedUnfenced.endsWith("\\end{document}"));
+
+  const unclosedFence =
+    "Inicio:\n```tex\n\\documentclass{article}\n\\begin{document}\nCorte por límite";
+  const extractedUnclosed = extractCleanLatex(unclosedFence);
+  assert.ok(extractedUnclosed.startsWith("\\documentclass{article}"));
+  assert.equal(extractedUnclosed.includes("```"), false);
+
+  const pureProse = "No dispongo de información suficiente para generar el CV.";
+  assert.equal(looksLikeLatexDocument(pureProse), false);
+});
+
+Deno.test("parseMarkdownBlocks preserves line breaks when requested and detects unfenced ASCII/box diagrams", () => {
+  const md = "1. Arquitectura:\nPrimera línea\nSegunda línea\n\n┌─────────┐\n│ Gateway │\n└─────────┘";
+  const blocks = parseMarkdownBlocks(md, { preserveLineBreaks: true });
+  const para = blocks.find((b) => b.kind === "paragraph");
+  const code = blocks.find((b) => b.kind === "code");
+  assert.ok(para && para.kind === "paragraph");
+  assert.ok(para.text.includes("\n"));
+  assert.ok(code && code.kind === "code");
+  assert.ok(code.code.includes("┌─────────┐"));
+});
+
+Deno.test("buildSiteSeoMeta constructs canonical URL, locale, and selects image/* over PDF for og:image", () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS.portfolio,
+    media_catalogue: [
+      {
+        asset_id: "cv-pdf",
+        gcs_object_path: "sites/portfolio/cv.pdf",
+        cdn_url: "/api/sites/portfolio/media/cv-pdf",
+        mime_type: "application/pdf",
+        size_bytes: 1024,
+        alt_text_es: "CV PDF",
+        alt_text_en: "CV PDF",
+      },
+      {
+        asset_id: "hero-img",
+        gcs_object_path: "sites/portfolio/hero.png",
+        cdn_url: "/api/sites/portfolio/media/hero-img",
+        mime_type: "image/png",
+        size_bytes: 4096,
+        alt_text_es: "Hero",
+        alt_text_en: "Hero",
+      },
+    ],
+  };
+
+  const seo = buildSiteSeoMeta({
+    requestHost: "portfolio-flm33p.flm33p.com",
+    forwardedProto: "https",
+    pathname: "/",
+    title: "Francisco Latorre — Cloud Engineer",
+    description: "Portfolio técnico",
+    locale: "es",
+    spec,
+  });
+  assert.equal(seo.canonicalUrl, "https://portfolio-flm33p.flm33p.com/");
+  assert.equal(seo.ogLocale, "es_ES");
+  assert.equal(seo.ogSiteName, "Francisco Latorre");
+  assert.equal(
+    seo.ogImage,
+    "https://portfolio-flm33p.flm33p.com/api/sites/portfolio/media/hero-img",
+  );
+  assert.equal(seo.twitterCard, "summary_large_image");
+
+  const noImgSeo = buildSiteSeoMeta({
+    requestHost: "localhost:4321",
+    pathname: "/",
+    title: "Demo",
+    description: "Desc",
+    locale: "en",
+    spec: { ...spec, media_catalogue: [spec.media_catalogue[0]] },
+  });
+  assert.equal(noImgSeo.canonicalUrl, "http://localhost:4321/");
+  assert.equal(noImgSeo.ogImage, null);
+  assert.equal(noImgSeo.twitterCard, "summary");
+});
+
+Deno.test("buildSandboxSrcDoc avoids forcing transparent body background and injects auto-height script", () => {
+  const srcDoc = buildSandboxSrcDoc(
+    {
+      enabled: true,
+      html_content: "<style>body{background:#0f172a;color:#f8fafc;}</style><h1>Mapa</h1>",
+      sandbox_attributes: ["allow-scripts"],
+    },
+    FALLBACK_SITE_SPECS.portfolio.design_tokens,
+    { locale: "es", frameId: "frame-1" },
+  );
+  assert.ok(srcDoc.includes('<html lang="es"'));
+  assert.equal(srcDoc.includes('style="padding:1rem;background:transparent;"'), false);
+  assert.ok(srcDoc.includes("awb:sandbox-height"));
+});
+
+Deno.test("Responsive header, scroll-reveal failsafe, quick-view markdown, and OG layout contracts hold", async () => {
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  const toolbarSrc = await Deno.readTextFile("src/components/islands/ThemeLocaleToolbar.tsx");
+  const enhancerSrc = await Deno.readTextFile("src/components/reactbits/useReactBitsEnhancer.ts");
+  const gridSrc = await Deno.readTextFile("src/components/islands/FilterableCardGrid.tsx");
+  const layoutSrc = await Deno.readTextFile("src/layouts/SiteLayout.astro");
+  const cssSrc = await Deno.readTextFile("src/styles/awb-free-blocks.css");
+
+  assert.ok(expSrc.includes("navBrandTitle"));
+  assert.ok(expSrc.includes('aria-live="polite"'));
+  assert.ok(expSrc.includes("lg:hidden"));
+  assert.ok(toolbarSrc.includes("hidden sm:inline"));
+  assert.ok(toolbarSrc.includes("max-w-[calc(100vw-1.5rem)]"));
+  assert.ok(enhancerSrc.includes("isInOrAboveViewport"));
+  assert.ok(enhancerSrc.includes("checkPending"));
+  assert.ok(gridSrc.includes("MarkdownBlocksView"));
+  assert.ok(layoutSrc.includes('property="og:title"'));
+  assert.ok(layoutSrc.includes('name="twitter:card"'));
+  assert.ok(cssSrc.includes(".awb-hero:has(.awb-hero-split)"));
+  assert.ok(cssSrc.includes(".awb-bento-1-2 > :first-child:nth-last-child(2)"));
+  assert.ok(cssSrc.includes('[data-awb-copy][data-awb-copied="true"]'));
+});
+
+Deno.test("sanitizePublicAIActionSseStream strips internal telemetry from done while preserving status/delta", async () => {
+  const sseChunks = [
+    'event: status\ndata: {"phase":"retrieving","reset":false}\n\n',
+    'event: delta\ndata: {"text":"Hola "}\n\n',
+    'event: delta\ndata: {"text":"mundo"}\n\n',
+    `event: done\ndata: ${JSON.stringify({
+      site_id: "demo",
+      widget_id: "rag-1",
+      engine_used: "GENERATIVE_RAG",
+      provider_used: "byok_openai_compatible",
+      model_used: "secret-model",
+      cached: false,
+      latency_ms: 321.5,
+      input_tokens: 100,
+      output_tokens: 50,
+      rag_mode: "markdown_assistant",
+      latex_source: null,
+      generated_text: "Hola mundo",
+      retrieved_sources: [],
+      web_enrichment_used: false,
+    })}\n\n`,
+  ];
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of sseChunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+
+  const sanitizedResp = sanitizePublicAIActionSseStream(
+    new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+    }),
+  );
+  assert.ok(sanitizedResp.headers.get("content-type")?.includes("text/event-stream"));
+  const bodyText = await sanitizedResp.text();
+  assert.ok(bodyText.includes('event: status\ndata: {"phase":"retrieving","reset":false}'));
+  assert.ok(bodyText.includes('event: delta\ndata: {"text":"Hola "}'));
+  assert.equal(bodyText.includes("secret-model"), false);
+  assert.equal(bodyText.includes("provider_used"), false);
+  assert.equal(bodyText.includes("latency_ms"), false);
+  assert.ok(bodyText.includes('"generated_text":"Hola mundo"'));
+});
+
+Deno.test("DataPlaneClient.streamVisitorAIAction parses chunk-split SSE, handles error, and falls back to JSON", async () => {
+  const originalFetch = globalThis.fetch;
+  const encoder = new TextEncoder();
+  let mode: "sse" | "error" | "json" = "sse";
+
+  globalThis.fetch = (() => {
+    if (mode === "json") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            site_id: "demo",
+            widget_id: "rag-1",
+            engine_used: "GENERATIVE_RAG",
+            cached: false,
+            latency_ms: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            rag_mode: "markdown_assistant",
+            latex_source: null,
+            generated_text: "JSON fallback ok",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }
+    const frames =
+      mode === "error"
+        ? ['event: error\ndata: {"error":"rate_limited","message":"Too fast","status_code":429}\n\n']
+        : [
+            'event: status\ndata: {"phase":"retrieving",',
+            '"reset":false}\n\nevent: delta\ndata: {"text":"Parte 1 "}\n\n',
+            'event: status\ndata: {"phase":"retrying","reset":true}\n\n',
+            'event: delta\ndata: {"text":"Final"}\n\n',
+            `event: done\ndata: ${JSON.stringify({
+              site_id: "demo",
+              widget_id: "rag-1",
+              engine_used: "GENERATIVE_RAG",
+              cached: false,
+              latency_ms: 0,
+              input_tokens: 0,
+              output_tokens: 0,
+              rag_mode: "markdown_assistant",
+              latex_source: null,
+              generated_text: "Final",
+            })}\n\n`,
+          ];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const f of frames) {
+          controller.enqueue(encoder.encode(f));
+        }
+        controller.close();
+      },
+    });
+    return Promise.resolve(
+      new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+      }),
+    );
+  }) as typeof fetch;
+
+  try {
+    const client = new DataPlaneClient({
+      baseUrl: "https://api.example.test",
+      allowFallback: false,
+    });
+    const statuses: Array<{ phase: string; reset?: boolean }> = [];
+    let acc = "";
+    const res = await client.streamVisitorAIAction(
+      "demo",
+      { widget_id: "rag-1", locale: "es", input_text: "Hola" },
+      {
+        onStatus: (phase, reset) => {
+          statuses.push({ phase, reset });
+          if (reset) acc = "";
+        },
+        onDelta: (text) => {
+          acc += text;
+        },
+      },
+    );
+    assert.deepEqual(statuses, [
+      { phase: "retrieving", reset: false },
+      { phase: "retrying", reset: true },
+    ]);
+    assert.equal(acc, "Final");
+    assert.equal(res.generated_text, "Final");
+
+    mode = "error";
+    let caughtCode = "";
+    let caughtStatus = 0;
+    try {
+      await client.streamVisitorAIAction("demo", {
+        widget_id: "rag-1",
+        locale: "es",
+        input_text: "Hola",
+      });
+    } catch (err) {
+      if (err instanceof DataPlaneHttpError) {
+        caughtCode = err.code ?? "";
+        caughtStatus = err.status;
+      }
+    }
+    assert.equal(caughtCode, "rate_limited");
+    assert.equal(caughtStatus, 429);
+
+    mode = "json";
+    const jsonRes = await client.streamVisitorAIAction("demo", {
+      widget_id: "rag-1",
+      locale: "es",
+      input_text: "Hola",
+    });
+    assert.equal(jsonRes.generated_text, "JSON fallback ok");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 

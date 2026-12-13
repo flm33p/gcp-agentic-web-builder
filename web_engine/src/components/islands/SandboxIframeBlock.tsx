@@ -1,3 +1,4 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   DesignTokens,
   LocaleCode,
@@ -22,18 +23,55 @@ export function SandboxIframeBlock({
   spec,
   locale,
 }: SandboxIframeBlockProps) {
-  if (!config.enabled) return null;
+  const frameId = useId();
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const minHeightPx = Math.max(160, Math.min(900, config.height_px ?? 320));
+  const [measuredHeight, setMeasuredHeight] = useState<number>(minHeightPx);
 
   const sandboxPolicy = sanitizeSandboxAttributes(
     config.sandbox_attributes,
   ).join(" ");
-  const srcDoc = buildSandboxSrcDoc(config, tokens);
+  const srcDoc = useMemo(
+    () => buildSandboxSrcDoc(config, tokens, { locale, frameId }),
+    [config, tokens, locale, frameId],
+  );
+
+  useEffect(() => {
+    setMeasuredHeight(minHeightPx);
+  }, [minHeightPx, srcDoc]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      const data = event.data as
+        | { type?: unknown; frameId?: unknown; height?: unknown }
+        | null
+        | undefined;
+      if (
+        !data ||
+        data.type !== "awb:sandbox-height" ||
+        data.frameId !== frameId ||
+        typeof data.height !== "number" ||
+        !Number.isFinite(data.height)
+      ) {
+        return;
+      }
+      const clamped = Math.max(minHeightPx, Math.min(1200, Math.ceil(data.height)));
+      setMeasuredHeight(clamped);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [frameId, minHeightPx]);
+
+  if (!config.enabled) return null;
+
   const localizedTitle =
     (locale === "es" ? config.title_es : config.title_en) ||
     config.title_es ||
     config.title_en ||
     "";
-  const heightPx = Math.max(160, Math.min(900, config.height_px ?? 320));
+  const effectiveHeight = Math.max(minHeightPx, Math.min(1200, measuredHeight));
 
   if (config.frameless) {
     return (
@@ -44,13 +82,14 @@ export function SandboxIframeBlock({
           </h3>
         )}
         <iframe
+          ref={iframeRef}
           title={localizedTitle || title}
           sandbox={sandboxPolicy}
           referrerPolicy="no-referrer"
           srcDoc={srcDoc}
           className="w-full border border-awb-border bg-awb-bg"
           style={{
-            height: `${heightPx}px`,
+            height: `${effectiveHeight}px`,
             borderRadius: "var(--awb-radius)",
           }}
         />
@@ -67,13 +106,14 @@ export function SandboxIframeBlock({
         </span>
       </div>
       <iframe
+        ref={iframeRef}
         title={localizedTitle || title}
         sandbox={sandboxPolicy}
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
         className="w-full border border-awb-border bg-awb-bg"
         style={{
-          height: `${heightPx}px`,
+          height: `${effectiveHeight}px`,
           borderRadius: "var(--awb-radius)",
         }}
       />

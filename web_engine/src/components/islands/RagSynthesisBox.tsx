@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import type {
   ComponentSpec,
   InferenceBinding,
@@ -14,14 +14,12 @@ import {
 import { t } from "../../lib/i18n.ts";
 import {
   compileLatexToPdf,
+  extractCleanLatex,
   looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../../lib/latex-wasm.ts";
-import {
-  type MarkdownBlock,
-  parseInlineMarkdown,
-  parseMarkdownBlocks,
-} from "../../lib/markdown.ts";
+import { parseMarkdownBlocks } from "../../lib/markdown.ts";
+import { MarkdownBlocksView } from "./MarkdownBlocksView.tsx";
 import {
   EuAiActNotice,
   RetrievedWebSourcesList,
@@ -38,134 +36,6 @@ export interface RagSynthesisBoxProps {
   binding?: InferenceBinding;
   prefillPrompt?: string;
   onOpenLegal?: () => void;
-}
-
-function renderInlineNodes(text: string): ReactNode[] {
-  return parseInlineMarkdown(text).map((tok, idx) => {
-    if (tok.kind === "bold") {
-      return <strong key={idx}>{tok.text}</strong>;
-    }
-    if (tok.kind === "italic") {
-      return <em key={idx}>{tok.text}</em>;
-    }
-    if (tok.kind === "code") {
-      return <code key={idx}>{tok.text}</code>;
-    }
-    if (tok.kind === "link") {
-      return (
-        <a
-          key={idx}
-          href={tok.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-awb-accent underline underline-offset-4"
-        >
-          {tok.label}
-        </a>
-      );
-    }
-    return <span key={idx}>{tok.text}</span>;
-  });
-}
-
-function renderMarkdownBlock(block: MarkdownBlock, key: number): ReactNode {
-  if (block.kind === "heading") {
-    if (block.level === 1) {
-      return (
-        <h3 key={key} className="text-lg font-bold">
-          {renderInlineNodes(block.text)}
-        </h3>
-      );
-    }
-    if (block.level === 2) {
-      return (
-        <h4 key={key} className="text-base font-bold">
-          {renderInlineNodes(block.text)}
-        </h4>
-      );
-    }
-    return (
-      <h5 key={key} className="text-sm font-bold">
-        {renderInlineNodes(block.text)}
-      </h5>
-    );
-  }
-  if (block.kind === "list") {
-    const ListTag = block.ordered ? "ol" : "ul";
-    return (
-      <ListTag
-        key={key}
-        className={`space-y-1 pl-5 text-sm ${block.ordered ? "list-decimal" : "list-disc"}`}
-      >
-        {block.items.map((item, idx) => (
-          <li key={idx}>{renderInlineNodes(item)}</li>
-        ))}
-      </ListTag>
-    );
-  }
-  if (block.kind === "blockquote") {
-    return (
-      <blockquote
-        key={key}
-        className="border-l-2 border-awb-accent pl-3 text-sm italic text-awb-muted"
-      >
-        {renderInlineNodes(block.text)}
-      </blockquote>
-    );
-  }
-  if (block.kind === "code") {
-    return (
-      <pre
-        key={key}
-        className="overflow-x-auto border border-awb-border bg-black/25 p-3 font-mono text-xs text-awb-text"
-        style={{ borderRadius: "var(--awb-radius)" }}
-      >
-        <code>{block.code}</code>
-      </pre>
-    );
-  }
-  if (block.kind === "table") {
-    return (
-      <div key={key} className="overflow-x-auto">
-        <table className="w-full border-collapse border border-awb-border text-xs">
-          <thead>
-            <tr className="bg-awb-surface">
-              {block.headers.map((header, idx) => (
-                <th
-                  key={idx}
-                  className="border border-awb-border px-2.5 py-1.5 text-left font-semibold"
-                >
-                  {renderInlineNodes(header)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {block.rows.map((row, rIdx) => (
-              <tr key={rIdx}>
-                {row.map((cell, cIdx) => (
-                  <td
-                    key={cIdx}
-                    className="border border-awb-border px-2.5 py-1.5"
-                  >
-                    {renderInlineNodes(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-  if (block.kind === "hr") {
-    return <hr key={key} className="border-awb-border" />;
-  }
-  return (
-    <p key={key} className="text-sm leading-relaxed">
-      {renderInlineNodes(block.text)}
-    </p>
-  );
 }
 
 export function RagSynthesisBox({
@@ -188,12 +58,21 @@ export function RagSynthesisBox({
   const [copied, setCopied] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [streamingText, setStreamingText] = useState<string>("");
+  const [streamPhase, setStreamPhase] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (prefillPrompt && prefillPrompt.trim()) {
       setPrompt(prefillPrompt);
     }
   }, [prefillPrompt]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const isLatexMode = Boolean(
     component?.rag_mode === "latex_document" ||
@@ -221,40 +100,77 @@ export function RagSynthesisBox({
     };
   }, [pdfPreviewUrl]);
 
+  const handleStop = () => {
+    abortControllerRef.current?.abort();
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!prompt.trim()) return;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setSubmitting(true);
     setErrorMsg(null);
     setResult(null);
     setEditedLatex("");
+    setStreamingText("");
+    setStreamPhase(null);
     setCopied(false);
     setSubmittedPrompt(prompt.trim());
     try {
       const client = new DataPlaneClient({ baseUrl: "", allowFallback: false });
-      const res = await client.runVisitorAIAction(siteId, {
-        widget_id: widgetId,
-        locale,
-        input_text: prompt,
-      });
+      const res = await client.streamVisitorAIAction(
+        siteId,
+        {
+          widget_id: widgetId,
+          locale,
+          input_text: prompt,
+        },
+        {
+          onStatus: (phase, reset) => {
+            if (controller.signal.aborted) return;
+            if (reset) {
+              setStreamingText("");
+            }
+            setStreamPhase(phase);
+          },
+          onDelta: (delta) => {
+            if (controller.signal.aborted) return;
+            setStreamingText((prev) => prev + delta);
+          },
+        },
+        controller.signal,
+      );
       setResult(res);
+      setStreamingText("");
+      setStreamPhase(null);
       if (pdfPreviewUrl) {
         URL.revokeObjectURL(pdfPreviewUrl);
         setPdfPreviewUrl(null);
       }
-      if (
-        res.latex_source ||
-        (res.rag_mode === "latex_document" &&
-          looksLikeLatexDocument(res.generated_text))
-      ) {
-        setEditedLatex(res.latex_source ?? res.generated_text ?? "");
+      const candidateLatex = extractCleanLatex(
+        res.latex_source ?? res.generated_text,
+      );
+      if (looksLikeLatexDocument(candidateLatex)) {
+        setEditedLatex(candidateLatex);
       } else {
         setEditedLatex("");
       }
     } catch (err) {
-      setErrorMsg(formatAIActionError(err, spec, locale));
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError");
+      if (!isAbort) {
+        setErrorMsg(formatAIActionError(err, spec, locale));
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setSubmitting(false);
+      setStreamPhase(null);
     }
   };
 
@@ -345,9 +261,24 @@ export function RagSynthesisBox({
     ? validateClientLatexSafety(editedLatex)
     : null;
   const lineCount = editedLatex ? editedLatex.split(/\r?\n/).length : 0;
+  const activePhaseLabel = (() => {
+    switch (streamPhase) {
+      case "retrieving":
+        return t(spec, locale, "streaming_phase_retrieving");
+      case "thinking":
+        return t(spec, locale, "streaming_phase_thinking");
+      case "generating":
+        return t(spec, locale, "streaming_phase_generating");
+      case "repairing":
+        return t(spec, locale, "streaming_phase_repairing");
+      default:
+        return t(spec, locale, "thinking_label");
+    }
+  })();
+  const displayedMarkdown = result?.generated_text || streamingText;
   const markdownBlocks =
-    result?.generated_text && (!isLatexMode || !editedLatex)
-      ? parseMarkdownBlocks(result.generated_text)
+    displayedMarkdown && (!isLatexMode || !editedLatex)
+      ? parseMarkdownBlocks(displayedMarkdown)
       : [];
 
   return (
@@ -403,16 +334,29 @@ export function RagSynthesisBox({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="submit"
-              disabled={submitting}
-              className="awb-btn-primary inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold disabled:opacity-60"
-            >
-              {submitting && <SpinnerIcon className="h-4 w-4" />}
-              <span>
-                {submitting ? t(spec, locale, "thinking_label") : submitCtaLabel}
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="awb-btn-primary inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold disabled:opacity-60"
+              >
+                {submitting && <SpinnerIcon className="h-4 w-4" />}
+                <span>
+                  {submitting ? activePhaseLabel : submitCtaLabel}
+                </span>
+              </button>
+
+              {submitting && (
+                <button
+                  type="button"
+                  onClick={handleStop}
+                  className="border border-awb-border px-3 py-2 text-xs font-semibold text-awb-text hover:opacity-80"
+                  style={{ borderRadius: "var(--awb-radius)" }}
+                >
+                  {t(spec, locale, "cancel_stream_cta")}
+                </button>
+              )}
+            </div>
 
             {!isLatexMode && result?.generated_text && (
               <button
@@ -450,7 +394,7 @@ export function RagSynthesisBox({
           </div>
         )}
 
-        {submitting && (
+        {submitting && (isLatexMode || !streamingText) && (
           <div
             role="status"
             aria-live="polite"
@@ -460,7 +404,7 @@ export function RagSynthesisBox({
             <SpinnerIcon className="h-5 w-5 shrink-0 text-awb-primary" />
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-awb-text">
-                {t(spec, locale, "thinking_label")}
+                {activePhaseLabel}
               </p>
               <p className="text-xs text-awb-muted">
                 {t(spec, locale, "thinking_sublabel")}
@@ -469,13 +413,19 @@ export function RagSynthesisBox({
           </div>
         )}
 
-        {(!isLatexMode || !editedLatex) && markdownBlocks.length > 0 && (
+        {(!isLatexMode || !editedLatex) && markdownBlocks.length > 0 && displayedMarkdown && (
           <div
             aria-live="polite"
-            className="awb-markdown space-y-2.5 border border-awb-border bg-awb-surface/70 p-4"
+            className="space-y-3 border border-awb-border bg-awb-surface/70 p-4"
             style={{ borderRadius: "var(--awb-radius)" }}
           >
-            {markdownBlocks.map((block, idx) => renderMarkdownBlock(block, idx))}
+            {submitting && (
+              <div className="flex items-center gap-2 text-xs font-medium text-awb-muted">
+                <SpinnerIcon className="h-3.5 w-3.5 text-awb-primary" />
+                <span>{activePhaseLabel}</span>
+              </div>
+            )}
+            <MarkdownBlocksView markdown={displayedMarkdown} />
           </div>
         )}
 

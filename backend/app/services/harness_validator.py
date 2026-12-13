@@ -255,16 +255,54 @@ def auto_fix_wcag_aa_colors(style: CustomStyleTheme) -> CustomStyleTheme:
 
 
 def extract_clean_latex(raw_text: str) -> str:
-    """Strip surrounding markdown code fences from generated LaTeX source."""
+    """Extract clean LaTeX source from raw or prose-wrapped LLM output."""
     cleaned = (raw_text or "").strip()
-    fence_match = re.match(
-        r"^```(?:latex|tex)?\s*\n(.*?)\n```$",
+    if not cleaned:
+        return ""
+
+    candidate = ""
+    tagged_fence = re.search(
+        r"```(?:latex|tex)\s*\n(.*?)```",
         cleaned,
         re.DOTALL | re.IGNORECASE,
     )
-    if fence_match:
-        return fence_match.group(1).strip()
-    return cleaned
+    if tagged_fence:
+        candidate = tagged_fence.group(1).strip()
+    else:
+        for block_match in re.finditer(r"```[^\n]*\n(.*?)```", cleaned, re.DOTALL):
+            body = block_match.group(1).strip()
+            if "\\documentclass" in body or "\\begin{document}" in body:
+                candidate = body
+                break
+
+    if not candidate:
+        unclosed_fence = re.search(
+            r"```(?:latex|tex)?\s*\n(.*)",
+            cleaned,
+            re.DOTALL | re.IGNORECASE,
+        )
+        if unclosed_fence:
+            body = unclosed_fence.group(1).strip()
+            if "\\documentclass" in body or "\\begin{document}" in body:
+                candidate = body
+
+    if not candidate:
+        candidate = cleaned
+
+    doc_idx = candidate.find("\\documentclass")
+    begin_idx = candidate.find("\\begin{document}")
+    start_idx = doc_idx if doc_idx != -1 else begin_idx
+    if start_idx != -1:
+        end_idx = candidate.rfind("\\end{document}")
+        if end_idx > start_idx:
+            candidate = candidate[start_idx : end_idx + len("\\end{document}")].strip()
+        else:
+            candidate = candidate[start_idx:].strip()
+
+    if "\\end{document}" not in candidate:
+        candidate = re.sub(r"\n?```\s*$", "", candidate).strip()
+
+    return candidate
 
 
 def _has_balanced_latex_braces(latex_source: str) -> bool:
