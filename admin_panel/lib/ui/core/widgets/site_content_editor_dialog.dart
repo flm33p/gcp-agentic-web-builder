@@ -115,6 +115,7 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
 
   final TextEditingController _pageTitleCtrl = TextEditingController();
   final TextEditingController _pageDescCtrl = TextEditingController();
+  final TextEditingController _slotTitleCtrl = TextEditingController();
   final TextEditingController _htmlCodeCtrl = TextEditingController();
   final TextEditingController _cssCodeCtrl = TextEditingController();
   final TextEditingController _changeSummaryCtrl = TextEditingController(
@@ -195,6 +196,7 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     _modeTabController.dispose();
     _pageTitleCtrl.dispose();
     _pageDescCtrl.dispose();
+    _slotTitleCtrl.dispose();
     _htmlCodeCtrl.dispose();
     _cssCodeCtrl.dispose();
     _changeSummaryCtrl.dispose();
@@ -219,9 +221,32 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     _metaDescI18n[_activeLocale] = _pageDescCtrl.text;
   }
 
+  String _slotTitleForLocale(PageBlockSpec blk, String loc) {
+    final Map<String, dynamic> props =
+        blk.component?.props ?? const <String, dynamic>{};
+    final Object? byLoc = props['title_$loc'];
+    if (byLoc is String && byLoc.trim().isNotEmpty) {
+      return byLoc;
+    }
+    if (loc == widget.spec.defaultLocale.value) {
+      final Object? defTitle = props['title'];
+      if (defTitle is String && defTitle.trim().isNotEmpty) {
+        return defTitle;
+      }
+    }
+    for (final String fbKey in <String>['title', 'title_es', 'title_en']) {
+      final Object? val = props[fbKey];
+      if (val is String && val.trim().isNotEmpty) {
+        return val;
+      }
+    }
+    return '';
+  }
+
   void _loadSelectedBlockControllers() {
     if (_blocks.isEmpty) {
       _selectedBlockIndex = 0;
+      _slotTitleCtrl.text = '';
       _htmlCodeCtrl.text = '';
       _cssCodeCtrl.text = '';
       _disposeSegmentControllers();
@@ -230,6 +255,15 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     }
     _selectedBlockIndex = _selectedBlockIndex.clamp(0, _blocks.length - 1);
     final PageBlockSpec blk = _blocks[_selectedBlockIndex];
+    if (blk.kind == PageBlockKind.specialSlot) {
+      _slotTitleCtrl.text = _slotTitleForLocale(blk, _activeLocale);
+      _htmlCodeCtrl.text = '';
+      _cssCodeCtrl.text = '';
+      _disposeSegmentControllers();
+      _textSegments = <EditableHtmlTextSegment>[];
+      return;
+    }
+    _slotTitleCtrl.text = '';
     if (blk.kind == PageBlockKind.sandboxIframe) {
       _htmlCodeCtrl.text = blk.sandboxIframe?.htmlContent ?? '';
       _cssCodeCtrl.text = '';
@@ -271,6 +305,19 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     }
     final PageBlockSpec blk = _blocks[_selectedBlockIndex];
     if (blk.kind == PageBlockKind.specialSlot) {
+      final ComponentSpec? comp = blk.component;
+      if (comp != null) {
+        final Map<String, dynamic> nextProps =
+            Map<String, dynamic>.from(comp.props);
+        final String trimmed = _slotTitleCtrl.text.trim();
+        nextProps['title_$_activeLocale'] = trimmed;
+        if (_activeLocale == widget.spec.defaultLocale.value) {
+          nextProps['title'] = trimmed;
+        }
+        _blocks[_selectedBlockIndex] = blk.copyWith(
+          component: comp.copyWith(props: nextProps),
+        );
+      }
       return;
     }
     if (blk.kind == PageBlockKind.sandboxIframe) {
@@ -377,6 +424,19 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     }
     final PageBlockSpec blk = _blocks[_selectedBlockIndex];
     if (blk.kind == PageBlockKind.specialSlot) {
+      final ComponentSpec? comp = blk.component;
+      if (comp != null) {
+        final Map<String, dynamic> nextProps =
+            Map<String, dynamic>.from(comp.props);
+        final String trimmed = _slotTitleCtrl.text.trim();
+        nextProps['title_$_activeLocale'] = trimmed;
+        if (_activeLocale == widget.spec.defaultLocale.value) {
+          nextProps['title'] = trimmed;
+        }
+        _blocks[_selectedBlockIndex] = blk.copyWith(
+          component: comp.copyWith(props: nextProps),
+        );
+      }
       return;
     }
     setState(() {
@@ -544,7 +604,20 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
                                     ),
                                     subtitle: Text(
                                       b.kind == PageBlockKind.specialSlot
-                                          ? 'Slot: ${b.slotSectionId ?? b.component?.componentKind ?? ''}'
+                                          ? () {
+                                              final String slotTitle =
+                                                  _slotTitleForLocale(
+                                                          b, _activeLocale)
+                                                      .trim();
+                                              final String slotRef =
+                                                  b.slotSectionId ??
+                                                      b.component
+                                                          ?.componentKind ??
+                                                      '';
+                                              return slotTitle.isNotEmpty
+                                                  ? '$slotTitle ($slotRef)'
+                                                  : 'Slot: $slotRef';
+                                            }()
                                           : b.kind.value,
                                       style: const TextStyle(fontSize: 11),
                                     ),
@@ -619,9 +692,36 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
                                   const SizedBox(height: 8),
                                   Text(
                                     'Componente: ${activeBlock.component?.componentKind ?? '-'} · '
-                                    'Sección: ${activeBlock.slotSectionId ?? '-'}\n'
-                                    'Puedes reordenarlo en la lista izquierda. Para editar sus fichas, criterios o RAG usa la pestaña Catálogo o Editar Plan.',
+                                    'Sección: ${activeBlock.slotSectionId ?? '-'}',
                                   ),
+                                  const SizedBox(height: 16),
+                                  if (activeBlock.component != null) ...<Widget>[
+                                    TextField(
+                                      key: Key(
+                                        'slot_title_field_${activeBlock.blockId}',
+                                      ),
+                                      controller: _slotTitleCtrl,
+                                      enabled: !_saving,
+                                      decoration: InputDecoration(
+                                        labelText:
+                                            'Título de sección (${_activeLocale.toUpperCase()})',
+                                        hintText:
+                                            'Ej. Proyectos, Evaluador, Asistente...',
+                                        border: const OutlineInputBorder(),
+                                      ),
+                                      onChanged: (_) =>
+                                          setState(_commitCurrentBlockToState),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      'Puedes editar este título por idioma usando los chips ES / EN arriba y guardarlo con 0 tokens. '
+                                      'Para editar sus fichas, criterios o RAG usa la pestaña Catálogo o Editar Plan.',
+                                      style: TextStyle(fontSize: 12.5),
+                                    ),
+                                  ] else
+                                    const Text(
+                                      'Puedes reordenarlo en la lista izquierda. Para editar sus fichas, criterios o RAG usa la pestaña Catálogo o Editar Plan.',
+                                    ),
                                 ],
                               ),
                             )
@@ -715,7 +815,7 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
       return const Padding(
         padding: EdgeInsets.all(16),
         child: Text(
-          'No se detectaron textos simples aislados en este bloque HTML (puede contener etiquetas anidadas). Usa Modo Código.',
+          'No se detectaron textos visibles editables en este bloque HTML (puede contener solo estilos, scripts o gráficos SVG). Usa Modo Código.',
         ),
       );
     }
@@ -726,9 +826,13 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
       itemBuilder: (BuildContext ctx, int idx) {
         final EditableHtmlTextSegment seg = _textSegments[idx];
         final TextEditingController? ctrl = _segmentCtrls[seg.index];
+        final bool isMultiline = seg.tagName == 'p' ||
+            seg.tagName == 'blockquote' ||
+            seg.text.length > 80;
         return TextField(
           controller: ctrl,
-          maxLines: seg.tagName == 'p' || seg.tagName == 'blockquote' ? 3 : 1,
+          minLines: 1,
+          maxLines: isMultiline ? null : 1,
           decoration: InputDecoration(
             labelText: '${seg.displayLabel} #${idx + 1}',
             isDense: true,

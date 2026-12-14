@@ -2455,6 +2455,7 @@ class HarnessService:
             "- Keep non-special `<section>` blocks frameless on `var(--awb-bg)` without outer section boxes or duplicate `id=\"blk-...\"`.\n"
             "- Do NOT use `<script>` inside `AWB_BLOCK` (`free_html`). Never output raw theme names (BRUTALIST, BENTO, MINIMAL, SHOWCASE, etc.) as badges.\n"
             "- Always use `var(--awb-active-text)` on `var(--awb-active-bg)`. Every CTA linking to a special section MUST use `#slot-<section_id>`.\n"
+            f"- For `section_titles`, preserve the exact user-provided `title` from `special_sections` for `{default_loc}` without renaming or inventing a different title.\n"
             "- Tag any `AWB_BLOCK` summarizing an entry of kind='sync_sources' with `source_section_id=\"<section_id>\"`.\n"
             f"{fx_guidance}"
             f"{ephemeral_guidance}"
@@ -2494,6 +2495,19 @@ class HarnessService:
             if isinstance(parsed.get("section_titles"), dict)
             else {}
         )
+        default_sec_titles = (
+            dict(raw_section_titles.get(default_loc))
+            if isinstance(raw_section_titles.get(default_loc), dict)
+            else {}
+        )
+        for sec in ctx.special_sections:
+            if sec.kind == SpecialSectionKind.SYNC_SOURCES:
+                continue
+            user_sec_title = sec.title.strip()[:200]
+            if user_sec_title:
+                default_sec_titles[sec.section_id] = user_sec_title
+        if default_sec_titles:
+            raw_section_titles[default_loc] = default_sec_titles
 
         if isinstance(parsed.get("blocks"), list) and parsed.get("blocks"):
             raw_blocks = list(parsed["blocks"])
@@ -3702,8 +3716,16 @@ class HarnessService:
         def _localized_section_titles(sec_obj: SpecialSectionSpec) -> tuple[str, str]:
             base_clean = sanitize_public_copy(sec_obj.title)
             loc_map = ctx.section_titles_i18n.get(sec_obj.section_id) or {}
-            es_t = sanitize_public_copy(str(loc_map.get("es") or "")) or base_clean
-            en_t = sanitize_public_copy(str(loc_map.get("en") or "")) or base_clean
+            default_loc_val = bp.default_locale.value
+            if default_loc_val == LocaleCode.ES.value:
+                es_t = base_clean or sanitize_public_copy(str(loc_map.get("es") or ""))
+                en_t = sanitize_public_copy(str(loc_map.get("en") or "")) or base_clean
+            elif default_loc_val == LocaleCode.EN.value:
+                es_t = sanitize_public_copy(str(loc_map.get("es") or "")) or base_clean
+                en_t = base_clean or sanitize_public_copy(str(loc_map.get("en") or ""))
+            else:
+                es_t = sanitize_public_copy(str(loc_map.get("es") or "")) or base_clean
+                en_t = sanitize_public_copy(str(loc_map.get("en") or "")) or base_clean
             return es_t, en_t
 
         for sec in ctx.special_sections:
@@ -3737,7 +3759,7 @@ class HarnessService:
                     collection_name=col_name,
                     props={
                         "section_id": sec.section_id,
-                        "title": title_es,
+                        "title": title_en if bp.default_locale == LocaleCode.EN else title_es,
                         "title_es": title_es,
                         "title_en": title_en,
                         "instructions": sec.instructions,
@@ -3792,7 +3814,7 @@ class HarnessService:
                     evaluator_input_schema=eval_schema,
                     props={
                         "section_id": sec.section_id,
-                        "title": title_es,
+                        "title": title_en if bp.default_locale == LocaleCode.EN else title_es,
                         "title_es": title_es,
                         "title_en": title_en,
                         "instructions": sec.instructions,
@@ -3874,7 +3896,7 @@ class HarnessService:
                     latex_pdf_mode=cfg.latex_pdf_mode,
                     props={
                         "section_id": sec.section_id,
-                        "title": title_es,
+                        "title": title_en if bp.default_locale == LocaleCode.EN else title_es,
                         "title_es": title_es,
                         "title_en": title_en,
                         "instructions": sec.instructions,
