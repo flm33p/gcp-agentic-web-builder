@@ -61,6 +61,7 @@ class StreamProgressUpdate:
 
 
 StreamProgressCallback = Callable[[StreamProgressUpdate], Awaitable[None]]
+StreamTextDeltaCallback = Callable[[str], Awaitable[None]]
 
 
 class _StreamProgressTracker:
@@ -70,9 +71,11 @@ class _StreamProgressTracker:
         self,
         callback: StreamProgressCallback | None,
         *,
+        text_delta_callback: StreamTextDeltaCallback | None = None,
         emit_interval_seconds: float = _STREAM_EMIT_INTERVAL_SECONDS,
     ) -> None:
         self._callback = callback
+        self._text_delta_callback = text_delta_callback
         self._emit_interval = emit_interval_seconds
         self._started_mono = time.perf_counter()
         self._last_emit_mono = 0.0
@@ -134,6 +137,8 @@ class _StreamProgressTracker:
         self.output_chars += len(text)
         self.output_chunks += 1
         await self.emit_phase("generating", force=(self._last_phase != "generating"))
+        if self._text_delta_callback is not None:
+            await self._text_delta_callback(text)
 
 
 class _StreamNotSupported(Exception):
@@ -531,6 +536,7 @@ class GenerativeGateway:
         *,
         connection: ResolvedConnectionCredentials | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
         """Generate open-ended text or RAG synthesis.
 
@@ -564,6 +570,7 @@ class GenerativeGateway:
                 ),
                 multimodal_images=resolved_images,
                 on_stream_progress=on_stream_progress,
+                on_text_delta=on_text_delta,
             )
         if provider == GenerativeProvider.VERTEX_AI:
             return await self._synthesize_google_genai(
@@ -581,11 +588,13 @@ class GenerativeGateway:
                 gcp_region=connection.gcp_region if connection else None,
                 multimodal_images=resolved_images,
                 on_stream_progress=on_stream_progress,
+                on_text_delta=on_text_delta,
             )
         if provider == GenerativeProvider.OLLAMA_LOCAL:
             return await self._synthesize_ollama(
                 full_prompt,
                 model_name=model_name,
+                plane=request.plane,
                 system_instruction=request.system_instruction,
                 temperature=request.temperature,
                 max_output_tokens=request.max_output_tokens,
@@ -594,10 +603,12 @@ class GenerativeGateway:
                 base_url=connection.endpoint_url if connection else None,
                 multimodal_images=resolved_images,
                 on_stream_progress=on_stream_progress,
+                on_text_delta=on_text_delta,
             )
         return await self._synthesize_byok_openai(
             full_prompt,
             model_name=model_name,
+            plane=request.plane,
             system_instruction=request.system_instruction,
             temperature=request.temperature,
             max_output_tokens=request.max_output_tokens,
@@ -607,6 +618,7 @@ class GenerativeGateway:
             base_url=connection.endpoint_url if connection else None,
             multimodal_images=resolved_images,
             on_stream_progress=on_stream_progress,
+            on_text_delta=on_text_delta,
         )
 
     async def embed_texts(
@@ -842,15 +854,21 @@ class GenerativeGateway:
         gcp_region: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
         provider = (
             GenerativeProvider.VERTEX_AI
             if use_vertex_ai
             else GenerativeProvider.GEMINI_AI_STUDIO
         )
+        streaming_requested = on_stream_progress is not None or on_text_delta is not None
         inactivity_timeout = (
-            self._settings.control_plane_stream_inactivity_timeout_seconds
-            if on_stream_progress is not None
+            (
+                self._settings.request_timeout_seconds
+                if plane == InferencePlane.DATA_PLANE
+                else self._settings.control_plane_stream_inactivity_timeout_seconds
+            )
+            if streaming_requested
             else self._settings.request_timeout_seconds
         )
         client = self._build_genai_client(
@@ -928,7 +946,7 @@ class GenerativeGateway:
                 ],
             ]
 
-        if on_stream_progress is not None and hasattr(
+        if streaming_requested and hasattr(
             client.aio.models, "generate_content_stream"
         ):
             return await self._synthesize_google_genai_stream(
@@ -941,6 +959,7 @@ class GenerativeGateway:
                 multimodal_images=multimodal_images,
                 inactivity_timeout=inactivity_timeout,
                 on_stream_progress=on_stream_progress,
+                on_text_delta=on_text_delta,
             )
 
         try:
@@ -1019,11 +1038,15 @@ class GenerativeGateway:
         config: genai_types.GenerateContentConfig,
         multimodal_images: list[tuple[bytes, str]] | None,
         inactivity_timeout: float,
-        on_stream_progress: StreamProgressCallback,
+        on_stream_progress: StreamProgressCallback | None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
         import inspect
 
-        tracker = _StreamProgressTracker(on_stream_progress)
+        tracker = _StreamProgressTracker(
+            on_stream_progress,
+            text_delta_callback=on_text_delta,
+        )
         await tracker.emit_phase("waiting", force=True)
 
         async def _consume(active_contents: Any) -> tuple[str, int, int]:
@@ -1129,6 +1152,7 @@ class GenerativeGateway:
         prompt: str,
         *,
         model_name: str,
+        plane: InferencePlane = InferencePlane.CONTROL_PLANE,
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
@@ -1137,6 +1161,7 @@ class GenerativeGateway:
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
         effective_base = _normalize_ollama_base_url(
             base_url or self._settings.ollama_base_url or ""
@@ -1183,7 +1208,7 @@ class GenerativeGateway:
         if system_instruction:
             payload["system"] = system_instruction
 
-        if on_stream_progress is not None:
+        if on_stream_progress is not None or on_text_delta is not None:
             return await self._synthesize_ollama_stream(
                 effective_base=effective_base,
                 url=url,
@@ -1194,7 +1219,9 @@ class GenerativeGateway:
                 temperature=temperature,
                 max_output_tokens=max_output_tokens,
                 response_mime_type=response_mime_type,
+                plane=plane,
                 on_stream_progress=on_stream_progress,
+                on_text_delta=on_text_delta,
             )
 
         try:
@@ -1292,10 +1319,19 @@ class GenerativeGateway:
         temperature: float,
         max_output_tokens: int,
         response_mime_type: str | None,
-        on_stream_progress: StreamProgressCallback,
+        plane: InferencePlane = InferencePlane.CONTROL_PLANE,
+        on_stream_progress: StreamProgressCallback | None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
-        inactivity_timeout = self._settings.control_plane_stream_inactivity_timeout_seconds
-        tracker = _StreamProgressTracker(on_stream_progress)
+        inactivity_timeout = (
+            self._settings.request_timeout_seconds
+            if plane == InferencePlane.DATA_PLANE
+            else self._settings.control_plane_stream_inactivity_timeout_seconds
+        )
+        tracker = _StreamProgressTracker(
+            on_stream_progress,
+            text_delta_callback=on_text_delta,
+        )
         await tracker.emit_phase("waiting", force=True)
 
         async def _consume_ndjson(resp: httpx.Response, *, is_chat: bool = False) -> dict[str, Any]:
@@ -1525,6 +1561,7 @@ class GenerativeGateway:
         prompt: str,
         *,
         model_name: str,
+        plane: InferencePlane = InferencePlane.CONTROL_PLANE,
         system_instruction: str | None,
         temperature: float,
         max_output_tokens: int,
@@ -1534,6 +1571,7 @@ class GenerativeGateway:
         base_url: str | None = None,
         multimodal_images: list[tuple[bytes, str]] | None = None,
         on_stream_progress: StreamProgressCallback | None = None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
         effective_key = byok_api_key or self._secret(SecretProviderKey.BYOK_API_KEY)
         if not effective_key:
@@ -1589,14 +1627,16 @@ class GenerativeGateway:
                 payload["reasoning_effort"] = reasoning_effort.value
 
         headers = {"Authorization": f"Bearer {effective_key}"}
-        if on_stream_progress is not None:
+        if on_stream_progress is not None or on_text_delta is not None:
             return await self._synthesize_byok_openai_stream(
                 chat_url=chat_url,
                 headers=headers,
                 payload=payload,
                 model_name=model_name,
                 multimodal_images=multimodal_images,
+                plane=plane,
                 on_stream_progress=on_stream_progress,
+                on_text_delta=on_text_delta,
             )
 
         has_images_non_stream = bool(multimodal_images)
@@ -1705,10 +1745,19 @@ class GenerativeGateway:
         payload: dict[str, Any],
         model_name: str,
         multimodal_images: list[tuple[bytes, str]] | None,
-        on_stream_progress: StreamProgressCallback,
+        plane: InferencePlane = InferencePlane.CONTROL_PLANE,
+        on_stream_progress: StreamProgressCallback | None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> tuple[str, int, int, str | None]:
-        inactivity_timeout = self._settings.control_plane_stream_inactivity_timeout_seconds
-        tracker = _StreamProgressTracker(on_stream_progress)
+        inactivity_timeout = (
+            self._settings.request_timeout_seconds
+            if plane == InferencePlane.DATA_PLANE
+            else self._settings.control_plane_stream_inactivity_timeout_seconds
+        )
+        tracker = _StreamProgressTracker(
+            on_stream_progress,
+            text_delta_callback=on_text_delta,
+        )
         await tracker.emit_phase("waiting", force=True)
 
         async def _consume_sse(resp: httpx.Response) -> tuple[str, int, int, str | None]:

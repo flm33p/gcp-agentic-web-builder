@@ -9,6 +9,7 @@ import {
   normalizeCatalogCard,
 } from "../../lib/catalog-helpers.ts";
 import { t } from "../../lib/i18n.ts";
+import { MarkdownBlocksView } from "./MarkdownBlocksView.tsx";
 
 export interface FilterableCardGridProps {
   siteId: string;
@@ -362,14 +363,14 @@ export function FilterableCardGrid({
                 key={card.id}
                 className={`awb-surface-card flex justify-between gap-4 p-5 transition hover:-translate-y-0.5 ${
                   viewMode === "list"
-                    ? "flex-col sm:flex-row sm:items-center"
+                    ? "flex-col sm:flex-row sm:items-stretch"
                     : "flex-col"
                 }`}
               >
                 <div
                   className={
                     viewMode === "list"
-                      ? "flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:flex-nowrap sm:items-center"
+                      ? "flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:flex-nowrap sm:items-start"
                       : "space-y-3"
                   }
                 >
@@ -482,11 +483,17 @@ export function FilterableCardGrid({
                 <div
                   className={`flex flex-wrap items-center justify-between gap-2 border-awb-border ${
                     viewMode === "list"
-                      ? "mt-2 border-t pt-3 sm:mt-0 sm:shrink-0 sm:flex-col sm:items-end sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0"
+                      ? "mt-2 border-t pt-3 sm:mt-0 sm:w-52 md:w-60 sm:shrink-0 sm:flex-col sm:items-end sm:justify-between sm:self-stretch sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0"
                       : "mt-2 border-t pt-3"
                   }`}
                 >
-                  <div className="flex flex-wrap gap-1.5">
+                  <div
+                    className={
+                      viewMode === "list"
+                        ? "flex flex-wrap gap-1.5 sm:justify-end"
+                        : "flex flex-wrap gap-1.5"
+                    }
+                  >
                     {card.tags.map((tag) => (
                       <span
                         key={tag}
@@ -592,9 +599,11 @@ export function FilterableCardGrid({
               </p>
             )}
             {quickViewCard.description && (
-              <p className="text-sm leading-relaxed text-awb-muted">
-                {quickViewCard.description}
-              </p>
+              <MarkdownBlocksView
+                markdown={quickViewCard.description}
+                preserveLineBreaks
+                className="awb-markdown space-y-2.5 text-sm leading-relaxed text-awb-muted"
+              />
             )}
 
             {quickViewCard.attributes.length > 0 && (

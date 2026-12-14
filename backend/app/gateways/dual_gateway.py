@@ -8,12 +8,17 @@ import time
 import uuid
 from collections import OrderedDict, defaultdict, deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError, ProviderExecutionError, RateLimitExceededError
 from app.gateways.decision_gateway import DecisionGateway, compute_global_decision_score
-from app.gateways.generative_gateway import GenerativeGateway, StreamProgressCallback
+from app.gateways.generative_gateway import (
+    GenerativeGateway,
+    StreamProgressCallback,
+    StreamProgressUpdate,
+    StreamTextDeltaCallback,
+)
 from app.schemas.api import ProviderHealthStatus, QuotaPlaneSnapshot
 from app.schemas.common import DecisionProvider, GenerativeProvider, InferencePlane
 from app.schemas.inference import (
@@ -404,6 +409,7 @@ class DualInferenceGateway:
         request: GenerativeSynthesisRequest,
         *,
         on_stream_progress: StreamProgressCallback | None = None,
+        on_text_delta: StreamTextDeltaCallback | None = None,
     ) -> GenerativeSynthesisResponse:
         """Execute System 2 generative synthesis with strict plane isolation & circuit breaker."""
         quota = self._quotas[request.plane]
@@ -484,12 +490,17 @@ class DualInferenceGateway:
                     fallback_triggered = True
                     continue
                 try:
+                    synth_kwargs: dict[str, Any] = {
+                        "connection": conn,
+                        "on_stream_progress": on_stream_progress,
+                    }
+                    if on_text_delta is not None:
+                        synth_kwargs["on_text_delta"] = on_text_delta
                     raw_result = await self.generative_gateway.synthesize(
                         request,
                         provider,
                         model_name,
-                        connection=conn,
-                        on_stream_progress=on_stream_progress,
+                        **synth_kwargs,
                     )
                     if len(raw_result) == 4:
                         text, in_tokens, out_tokens, finish_reason = raw_result
@@ -521,6 +532,17 @@ class DualInferenceGateway:
                     self._record_failure(circuit_key)
                     fallback_triggered = True
                     last_error = exc
+                    if on_stream_progress is not None and pool_idx + 1 < len(ordered_pool):
+                        await on_stream_progress(
+                            StreamProgressUpdate(
+                                phase="retrying",
+                                output_tokens_estimate=0,
+                                thinking_tokens_estimate=0,
+                                elapsed_seconds=max(0.001, time.perf_counter() - started),
+                                tokens_per_second=0.0,
+                                message="failover",
+                            )
+                        )
 
             raise ProviderExecutionError(
                 f"All System 2 pooled connections failed: {last_error}",
@@ -613,12 +635,17 @@ class DualInferenceGateway:
                     details={"provider": provider.value},
                 )
             try:
+                synth_kwargs = {
+                    "connection": (conn if idx == 0 else None),
+                    "on_stream_progress": on_stream_progress,
+                }
+                if on_text_delta is not None:
+                    synth_kwargs["on_text_delta"] = on_text_delta
                 raw_result = await self.generative_gateway.synthesize(
                     request,
                     provider,
                     model_name,
-                    connection=(conn if idx == 0 else None),
-                    on_stream_progress=on_stream_progress,
+                    **synth_kwargs,
                 )
                 if len(raw_result) == 4:
                     text, in_tokens, out_tokens, finish_reason = raw_result
@@ -650,6 +677,17 @@ class DualInferenceGateway:
                 self._record_failure(circuit_key)
                 fallback_triggered = True
                 last_error = exc
+                if on_stream_progress is not None and idx + 1 < len(candidates):
+                    await on_stream_progress(
+                        StreamProgressUpdate(
+                            phase="retrying",
+                            output_tokens_estimate=0,
+                            thinking_tokens_estimate=0,
+                            elapsed_seconds=max(0.001, time.perf_counter() - started),
+                            tokens_per_second=0.0,
+                            message="failover",
+                        )
+                    )
 
         raise ProviderExecutionError(
             f"All System 2 generative providers failed: {last_error}",

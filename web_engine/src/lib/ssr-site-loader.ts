@@ -3,6 +3,7 @@ import { DataPlaneClient, isProductionRuntime } from "./api-client.ts";
 import { DESIGN_THEME_PRESETS } from "./design-tokens.ts";
 import { buildBackendAuthHeaders, getServerBackendBaseUrl } from "./gcp-oidc.ts";
 import { pickLocalizedText, t } from "./i18n.ts";
+import { buildSiteSeoMeta, type SiteSeoMeta } from "./seo.ts";
 import { resolveTenantFromRequest } from "./tenant.ts";
 
 export interface SsrSitePageData {
@@ -12,6 +13,7 @@ export interface SsrSitePageData {
   locale: LocaleCode;
   docTitle: string;
   docDesc: string;
+  seo: SiteSeoMeta;
   maintenanceTokens: DesignTokens;
   hostLabel: string;
   queryKind: "root" | "subdomain" | "site_id";
@@ -154,6 +156,16 @@ export async function loadSsrSitePage(params: {
     publicBaseDomain ||
     (cleanOverride ? `sites/${cleanOverride}` : "web-engine");
 
+  const seo = buildSiteSeoMeta({
+    requestHost: requestHostHeader ?? url.host,
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+    pathname: url.pathname,
+    title: docTitle,
+    description: docDesc,
+    locale: tenant.locale,
+    spec: resolvedSpec,
+  });
+
   return {
     resolution,
     resolvedSpec,
@@ -161,6 +173,7 @@ export async function loadSsrSitePage(params: {
     locale: tenant.locale,
     docTitle,
     docDesc,
+    seo,
     maintenanceTokens: MAINTENANCE_TOKENS,
     hostLabel,
     queryKind,

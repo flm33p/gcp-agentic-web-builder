@@ -53,6 +53,7 @@ class AdminRepository {
   List<CustomStyleTheme> _cachedStyles = <CustomStyleTheme>[];
   int _demoCopyCounter = 0;
   int _demoRunCounter = 0;
+  int _demoCatalogItemSeq = 0;
 
   static const List<CustomStyleTheme> builtinStylePresets = <CustomStyleTheme>[
     CustomStyleTheme(
@@ -4186,7 +4187,7 @@ class AdminRepository {
       final String col =
           _resolveDemoCollectionName(siteId, request.collectionName);
       final CatalogItem item = CatalogItem(
-        itemId: 'item-${DateTime.now().microsecondsSinceEpoch}',
+        itemId: 'item-${DateTime.now().microsecondsSinceEpoch}-${++_demoCatalogItemSeq}',
         collectionName: col,
         title: request.title,
         category: request.category,
@@ -4196,6 +4197,7 @@ class AdminRepository {
         tags: List<String>.from(request.tags),
         mediaAssetIds: List<String>.from(request.mediaAssetIds),
         attributes: Map<String, dynamic>.from(request.attributes),
+        translations: Map<String, dynamic>.from(request.translations),
         manuallyEdited: request.manuallyEdited,
         updatedAt: DateTime.now().toUtc(),
       );

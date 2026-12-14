@@ -35,6 +35,7 @@ from app.schemas.inference import (
 )
 from app.schemas.site_spec import ComponentSpec, PageBlockSpec, PageSpec, SiteSpec
 from app.services.harness_validator import (
+    extract_clean_latex,
     preserve_template_preamble,
     validate_latex_document,
 )
@@ -282,3 +283,191 @@ def test_rag_config_latex_template_propagates_via_apply_config_and_public_ai_act
         assert r"\documentclass[11pt,a4paper,sans]{moderncv}" in payload["latex_source"]
         assert r"\name{Alex}{Rivera}" in payload["latex_source"]
         assert "Especialista en GCP y Vertex AI." in payload["latex_source"]
+
+
+def test_extract_clean_latex_handles_prose_fences_and_unclosed_blocks() -> None:
+    prose_wrapped = (
+        "Aquí tienes el CV adaptado:\n\n"
+        "```latex\n"
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "Experiencia en Terraform y GCP.\n"
+        "\\end{document}\n"
+        "```\n\n"
+        "Espero que te sea útil."
+    )
+    extracted = extract_clean_latex(prose_wrapped)
+    assert extracted.startswith(r"\documentclass{article}")
+    assert extracted.endswith(r"\end{document}")
+    assert "Aquí tienes" not in extracted
+    assert "Espero que" not in extracted
+
+    unfenced_prose = (
+        "Claro, aquí está el documento:\n"
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "Contenido.\n"
+        "\\end{document}\n"
+        "Nota adicional."
+    )
+    extracted_unfenced = extract_clean_latex(unfenced_prose)
+    assert extracted_unfenced.startswith(r"\documentclass{article}")
+    assert extracted_unfenced.endswith(r"\end{document}")
+    assert "Nota adicional" not in extracted_unfenced
+
+    unclosed_fence = (
+        "Generando documento:\n"
+        "```tex\n"
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "Truncado por límite"
+    )
+    extracted_unclosed = extract_clean_latex(unclosed_fence)
+    assert extracted_unclosed.startswith(r"\documentclass{article}")
+    assert "Truncado por límite" in extracted_unclosed
+    assert "```" not in extracted_unclosed
+
+
+def test_public_ai_action_extracts_prose_wrapped_latex_and_falls_back_on_pure_prose() -> None:
+    settings = Settings(
+        environment="test",
+        secret_vault_key="latex-prose-test-key-32-bytes!!",
+        gemini_api_key="test-gemini-key",
+        decision_default_provider=DecisionProvider.CALIBRATED_FALLBACK,
+        rag_default_provider=GenerativeProvider.GEMINI_AI_STUDIO,
+        rag_default_model="gemini-4-hydrogen",
+    )
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    mode_holder = {"mode": "prose_wrapped_latex"}
+
+    async def _mock_synthesize(
+        req: GenerativeSynthesisRequest,
+    ) -> GenerativeSynthesisResponse:
+        if mode_holder["mode"] == "prose_wrapped_latex":
+            output_text = (
+                "Aquí tienes tu CV adaptado a Terraform y GCP:\n\n"
+                "```latex\n"
+                "\\documentclass{article}\n"
+                "\\begin{document}\n"
+                "\\section{Perfil}\n"
+                "Experiencia en Terraform y GCP.\n"
+                "\\end{document}\n"
+                "```\n"
+                "Avísame si necesitas más cambios."
+            )
+        else:
+            output_text = "No tengo suficiente información en el contexto para responder eso."
+        return GenerativeSynthesisResponse(
+            request_id="fake-latex-prose",
+            plane=req.plane,
+            provider_used=req.provider or GenerativeProvider.GEMINI_AI_STUDIO,
+            model_used=req.model_name or "gemini-4-hydrogen",
+            output_text=output_text,
+            input_tokens=40,
+            output_tokens=50,
+            latency_ms=2.0,
+            cached=False,
+            cache_key_sha256=hashlib.sha256(output_text.encode("utf-8")).hexdigest(),
+            fallback_triggered=False,
+        )
+
+    app.state.dual_gateway.synthesize = _mock_synthesize  # type: ignore[method-assign]
+
+    now = datetime.now(UTC)
+    site_id = "latex-prose-site"
+    binding = InferenceBinding(
+        binding_id="bind-rag-cv",
+        widget_id="rag-cv",
+        plane=InferencePlane.DATA_PLANE,
+        engine_type=InferenceEngineType.GENERATIVE_RAG,
+        primary_provider=GenerativeProvider.GEMINI_AI_STUDIO.value,
+        section_id="rag-cv",
+        model_name="gemini-4-hydrogen",
+        rag_mode=RagMode.LATEX_DOCUMENT,
+        latex_pdf_mode=True,
+        rag_collection="rag_cv",
+        guardrail_system1_enabled=False,
+    )
+    comp = ComponentSpec(
+        component_id="comp-rag-cv",
+        widget_id="rag-cv",
+        component_kind="RagSynthesisBox",
+        engine_type=InferenceEngineType.GENERATIVE_RAG,
+        binding_id="bind-rag-cv",
+        rag_mode=RagMode.LATEX_DOCUMENT,
+        latex_pdf_mode=True,
+        props={"section_id": "rag-cv", "rag_index_id": "rag_cv"},
+    )
+    spec = SiteSpec(
+        spec_id=f"spec-{site_id}-v1",
+        site_id=site_id,
+        blueprint_id="bp-latex-prose",
+        version=1,
+        status=SiteStatus.PUBLISHED,
+        subdomain=site_id,
+        design_tokens=DesignTokens(theme=StyleTheme.BENTO),
+        supported_locales=[LocaleCode.ES],
+        default_locale=LocaleCode.ES,
+        pages=[
+            PageSpec(
+                page_id="home",
+                slug="/",
+                title_i18n={"es": "CV Demo"},
+                meta_description_i18n={"es": "Demo"},
+                blocks=[
+                    PageBlockSpec(
+                        block_id="blk-rag-cv",
+                        kind=PageBlockKind.SPECIAL_SLOT,
+                        order=0,
+                        slot_section_id="rag-cv",
+                        component=comp,
+                    )
+                ],
+            )
+        ],
+        inference_bindings=[binding],
+        published_at=now,
+    )
+
+    with TestClient(app) as client:
+        svc = app.state.site_service
+        svc.registry.specs[site_id] = spec
+        svc.registry.rag_chunks[site_id] = [
+            {
+                "chunk_id": "c1",
+                "rag_collection": "rag_cv",
+                "section_id": "rag-cv",
+                "text": "Experiencia en Terraform y GCP.",
+            }
+        ]
+
+        resp_ok = client.post(
+            f"/api/v1/sites/{site_id}/ai-action",
+            json={
+                "widget_id": "rag-cv",
+                "locale": "es",
+                "input_text": "¿Cuál es tu experiencia con Terraform y GCP?",
+            },
+        )
+        assert resp_ok.status_code == 200, resp_ok.text
+        payload_ok = resp_ok.json()
+        assert payload_ok["latex_source"].startswith(r"\documentclass{article}")
+        assert payload_ok["latex_source"].endswith(r"\end{document}")
+        assert "Aquí tienes" not in payload_ok["latex_source"]
+
+        mode_holder["mode"] = "pure_prose"
+        resp_prose = client.post(
+            f"/api/v1/sites/{site_id}/ai-action",
+            json={
+                "widget_id": "rag-cv",
+                "locale": "es",
+                "input_text": "Otra pregunta sin LaTeX",
+            },
+        )
+        assert resp_prose.status_code == 200, resp_prose.text
+        payload_prose = resp_prose.json()
+        assert payload_prose["latex_source"] is None
+        assert "No tengo suficiente información" in payload_prose["generated_text"]

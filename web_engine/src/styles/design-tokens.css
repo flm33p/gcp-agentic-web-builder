@@ -252,3 +252,30 @@ body {
 .awb-maintenance-heading {
   font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
 }
+
+.awb-thin-scroll {
+  --scrollbar-thumb: var(--awb-muted);
+  --scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .awb-thin-scroll {
+    scrollbar-width: auto;
+  }
+
+  .awb-thin-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .awb-thin-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  .awb-thin-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
