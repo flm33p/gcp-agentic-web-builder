@@ -1442,8 +1442,8 @@ def test_step3_single_shot_delimited_layout_and_i18n_fallback() -> None:
     assert 'data-awb-fx="blur-text"' in ordered[0]["html_i18n"]["es"]
     assert spec["i18n_dictionary"]["en"]["hero_headline"].startswith("[EN] ")
     slot_blk = next(b for b in ordered if b["kind"] == "special_slot" and b["slot_section_id"] == "cat-manual")
-    assert slot_blk["component"]["props"]["title_es"] == "Animales en Adopción"
-    assert slot_blk["component"]["props"]["title_en"] == "[EN] Animales en Adopción"
+    assert slot_blk["component"]["props"]["title_es"] == "Proyectos Destacados"
+    assert slot_blk["component"]["props"]["title_en"] == "[EN] Proyectos Destacados"
 
 
 def test_step3_monolingual_skips_design_i18n() -> None:
