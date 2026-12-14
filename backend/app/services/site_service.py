@@ -1921,8 +1921,39 @@ class SiteService:
                     else None
                 )
                 if existing_slot is not None:
+                    updated_comp = existing_slot.component
+                    if blk.component is not None and existing_slot.component is not None:
+                        old_props = existing_slot.component.props
+                        incoming_props = blk.component.props
+                        allowed_title_keys = {
+                            "title",
+                            "title_es",
+                            "title_en",
+                            *(f"title_{loc}" for loc in locales),
+                        }
+                        next_props = dict(old_props)
+                        for key in allowed_title_keys:
+                            raw_val = incoming_props.get(key)
+                            if isinstance(raw_val, str):
+                                next_props[key] = raw_val.strip()[:200]
+                        default_loc_key = f"title_{spec.default_locale.value}"
+                        if (
+                            default_loc_key in incoming_props
+                            and next_props.get(default_loc_key)
+                            and next_props.get(default_loc_key) != old_props.get(default_loc_key)
+                            and next_props.get("title") == old_props.get("title")
+                        ):
+                            next_props["title"] = str(next_props[default_loc_key])
+                        updated_comp = existing_slot.component.model_copy(
+                            update={"props": next_props}
+                        )
                     sanitized_blocks.append(
-                        existing_slot.model_copy(update={"order": len(sanitized_blocks)})
+                        existing_slot.model_copy(
+                            update={
+                                "order": len(sanitized_blocks),
+                                "component": updated_comp,
+                            }
+                        )
                     )
                 else:
                     sanitized_blocks.append(
@@ -5961,6 +5992,91 @@ class SiteService:
             if filtered:
                 next_available_styles = filtered
 
+        prev_secs_by_id = (
+            {s.section_id: s for s in prev_bp.special_sections}
+            if prev_bp is not None
+            else {}
+        )
+        default_loc_val = bp.default_locale.value
+        supported_loc_vals = [loc.value for loc in bp.supported_locales] or [default_loc_val]
+
+        def _updated_component_titles(comp: ComponentSpec, sec_id: str) -> ComponentSpec:
+            sec_obj = special_by_id.get(sec_id)
+            if sec_obj is None:
+                return comp
+            new_title = sec_obj.title.strip()[:200]
+            if not new_title:
+                return comp
+            old_sec = prev_secs_by_id.get(sec_id)
+            old_title = old_sec.title.strip()[:200] if old_sec is not None else ""
+            next_props = dict(comp.props)
+            next_props["title"] = new_title
+            next_props[f"title_{default_loc_val}"] = new_title
+            for loc_key in supported_loc_vals:
+                if loc_key == default_loc_val:
+                    continue
+                existing_loc_title = str(next_props.get(f"title_{loc_key}") or "").strip()
+                if not existing_loc_title or (old_title and existing_loc_title == old_title):
+                    next_props[f"title_{loc_key}"] = new_title
+            return comp.model_copy(update={"props": next_props})
+
+        updated_pages: list[PageSpec] = []
+        for page in spec.pages:
+            next_blocks: list[PageBlockSpec] = []
+            for blk in page.blocks:
+                if (
+                    blk.kind == PageBlockKind.SPECIAL_SLOT
+                    and blk.component is not None
+                    and blk.slot_section_id
+                ):
+                    next_blocks.append(
+                        blk.model_copy(
+                            update={
+                                "component": _updated_component_titles(
+                                    blk.component, blk.slot_section_id
+                                )
+                            }
+                        )
+                    )
+                else:
+                    next_blocks.append(blk)
+
+            next_sections: list[PageSectionSpec] = []
+            for psec in page.sections:
+                sec_obj = special_by_id.get(psec.section_id)
+                if sec_obj is not None and sec_obj.title.strip():
+                    new_title = sec_obj.title.strip()[:200]
+                    old_sec = prev_secs_by_id.get(psec.section_id)
+                    old_title = old_sec.title.strip()[:200] if old_sec is not None else ""
+                    next_title_i18n = dict(psec.title_i18n)
+                    next_title_i18n[default_loc_val] = new_title
+                    for loc_key in supported_loc_vals:
+                        if loc_key == default_loc_val:
+                            continue
+                        existing_loc_title = str(next_title_i18n.get(loc_key) or "").strip()
+                        if not existing_loc_title or (
+                            old_title and existing_loc_title == old_title
+                        ):
+                            next_title_i18n[loc_key] = new_title
+                    next_comps = [
+                        _updated_component_titles(c, psec.section_id)
+                        for c in psec.components
+                    ]
+                    next_sections.append(
+                        psec.model_copy(
+                            update={
+                                "title_i18n": next_title_i18n,
+                                "components": next_comps,
+                            }
+                        )
+                    )
+                else:
+                    next_sections.append(psec)
+
+            updated_pages.append(
+                page.model_copy(update={"blocks": next_blocks, "sections": next_sections})
+            )
+
         next_version = spec.version + 1
         effective_target = (
             DeploymentTarget.HYBRID_LOAD_BALANCED
@@ -5980,6 +6096,7 @@ class SiteService:
                     "show_theme_selector": bp.show_theme_selector,
                     "selectable_style_ids": list(bp.selectable_style_ids),
                     "available_styles": next_available_styles,
+                    "pages": updated_pages,
                     "inference_bindings": updated_bindings,
                     "creation_connection_id": bp.creation_connection_id,
                     "creation_connection_name": bp.creation_connection_name,
