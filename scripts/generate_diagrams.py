@@ -1,7 +1,7 @@
 """Bespoke standalone SVG architecture diagram generator & verifier.
 
 Generates 6 distinct, high-contrast vector architecture diagrams in `docs/diagrams/`:
-1. 01-system-overview-cloud.svg               (Dark Theme · 4-Tier Top-Down Flow)
+1. 01-system-overview-cloud.svg               (Light Theme · Simplified 4-Column Flow)
 2. 02-control-vs-data-plane-inference.svg     (Light Theme · Split Two-Worlds Isolation)
 3. 03-agentic-harness-v4-pipeline.svg         (Light Theme · 4 Horizontal Swimlanes)
 4. 04-zero-bearer-security-threat-model.svg   (Dark Theme · 4-Layer Defense Matrix)
@@ -485,182 +485,167 @@ class SvgCanvas:
 
 
 # ---------------------------------------------------------------------------
-# Diagram 01 — Dark Theme · 4-Tier Top-Down Layered Cloud Architecture
+# Diagram 01 — Light Editorial Theme · Simplified 4-Column Cloud Architecture
 # ---------------------------------------------------------------------------
 def render_01_system_overview(lang: Lang = "en") -> SvgCanvas:
     es = lang == "es"
-    c = SvgCanvas("01-system-overview-cloud", 1440, 880, "#0B1120", "dark")
+    c = SvgCanvas("01-system-overview-cloud", 1280, 620, "#F8FAFC", "light")
     c.add_header(
         eyebrow="01 · Arquitectura Cloud Global" if es else "01 · System Architecture Overview",
         title_prefix="Topología Multi-Cloud" if es else "Multi-Cloud",
         title_highlight="$0/mes" if es else "$0/mo",
-        title_suffix="Serverless" if es else "Serverless Topology",
+        title_suffix="Always-Free" if es else "Serverless",
         subtitle=(
-            "Cloudflare Edge delante de Cloud Run v2 scale-to-zero, límites IAM privados y Firestore + GCS."
+            "Flujo en 4 columnas: Entrada -> Cloudflare Edge -> GCP Cloud Run (escala a 0) -> Datos e IA."
             if es
-            else "Cloudflare Edge in front of scale-to-zero Cloud Run v2, private IAM boundaries, and Firestore + GCS."
+            else "4-column flow: Entry -> Cloudflare Edge -> GCP Cloud Run (scale-to-zero) -> Data & AI."
         ),
-        accent="#38BDF8",
-        highlight_fill="#0EA5E9",
+        accent="#0284C7",
+        highlight_fill="#10B981",
     )
 
-    # Tier 1: Entry & Actors (y=144..216)
-    c.add_text(
-        "1 · CLIENTES Y CANALES DE ENTRADA" if es else "1 · CLIENTS & ENTRY CHANNELS",
-        52,
-        134,
-        max_w=460,
-        font_size=11,
-        weight=700,
-        fill="#64748B",
-        letter_spacing=1.2,
-    )
-    actors = [
-        ("Demo Pública" if es else "Public Demo", "builder.flm33p.com (Sandbox)", "warning_flame", 48, 300, "#F59E0B"),
-        ("Visitantes" if es else "Public Visitors", "*.flm33p.com (Multisitio)" if es else "*.flm33p.com (Multi-Site)", "users", 376, 306, "#38BDF8"),
-        ("Estudio Admin" if es else "Admin Studio", "studio.flm33p.com (OIDC)", "admin_user", 708, 304, "#818CF8"),
-        ("IDE IA / Agentes" if es else "AI IDE / Agents", "Cliente MCP" if es else "MCP Protocol Client", "mcp", 1044, 348, "#22D3EE"),
+    # Column Headers (y=148)
+    col_headers = [
+        ("01 · ENTRADA" if es else "01 · ENTRY", 48, 200, "#64748B"),
+        ("02 · EDGE ($0)", 296, 200, "#EA580C"),
+        ("03 · GCP CLOUD RUN (MIN = 0)", 538, 420, "#0284C7"),
+        ("04 · DATOS E IA ($0)" if es else "04 · DATA & AI ($0)", 996, 236, "#7C3AED"),
     ]
-    for title, sub, icon, x, w, border in actors:
-        c.add_rect(x, 144, w, 72, rx=14, fill="#1E293B", stroke=border, stroke_width=1.4, shadow=True, group="tier1", label=title)
-        c.add_icon(icon, x + 16, 159, 42)
-        c.add_text(title, x + 70, 174, max_w=w - 84, font_size=15, weight=700, fill="#F8FAFC")
-        c.add_text(sub, x + 70, 196, max_w=w - 84, font_size=12, weight=500, fill="#94A3B8")
+    for label, x, mw, col in col_headers:
+        c.add_text(label, x, 148, max_w=mw, font_size=11, weight=700, fill=col, letter_spacing=1.1)
 
-    # Tier 2: Global Edge & Identity Routing (y=268..350)
-    c.add_text(
-        "2 · ENRUTAMIENTO EDGE Y ACCESO ZERO-BEARER" if es else "2 · EDGE ROUTING & ZERO-BEARER ENTRY",
-        52,
-        256,
-        max_w=540,
-        font_size=11,
-        weight=700,
-        fill="#64748B",
-        letter_spacing=1.2,
+    # Cloud Run dashed container
+    c.add_rect(
+        532,
+        162,
+        432,
+        366,
+        rx=18,
+        fill="#EFF6FF",
+        fill_opacity=0.65,
+        stroke="#93C5FD",
+        stroke_width=1.5,
+        dashed=True,
     )
-    c.add_rect(48, 268, 964, 82, rx=16, fill="#162033", stroke="#F97316", stroke_width=1.6, shadow=True, group="tier2", label="Cloudflare Edge")
-    c.add_icon("cloudflare", 68, 287, 44)
+
+    # Col 1: Entry cards
+    entry_cards = [
+        (
+            "Visitantes" if es else "Visitors",
+            "*.flm33p.com",
+            "Webs públicas + Demo" if es else "Public sites + Demo",
+            "users",
+            186,
+            "#0EA5E9",
+        ),
+        (
+            "Admin / IDE" if es else "Admin & IDE",
+            "studio.flm33p.com",
+            "Passkeys · OIDC · MCP",
+            "admin_user",
+            368,
+            "#6366F1",
+        ),
+    ]
+    for title, sub, detail, icon, y, border in entry_cards:
+        c.add_rect(48, y, 206, 126, rx=14, fill="#FFFFFF", stroke=border, stroke_width=1.4, shadow=True, group="col1", label=title)
+        c.add_icon(icon, 64, y + 18, 38)
+        c.add_text(title, 112, y + 40, max_w=130, font_size=15, weight=700, fill="#0F172A")
+        c.add_text(sub, 64, y + 78, max_w=174, font_size=12.5, weight=600, fill="#334155")
+        c.add_text(detail, 64, y + 102, max_w=174, font_size=11.5, weight=500, fill="#64748B")
+
+    # Col 2: Cloudflare Edge
+    c.add_rect(296, 186, 196, 308, rx=16, fill="#FFFFFF", stroke="#F97316", stroke_width=1.8, shadow=True, group="col2", label="Cloudflare Edge")
+    c.add_icon("cloudflare", 373, 206, 42)
+    c.add_text("Cloudflare Edge", 394, 272, max_w=176, font_size=15.5, weight=800, fill="#0F172A", anchor="middle")
+    c.add_text("Worker LB & Zero Trust", 394, 294, max_w=176, font_size=12, weight=500, fill="#64748B", anchor="middle")
+    c.add_pill("Caché 24h stale" if es else "24h Stale Cache", 394, 342, fill="#FFF7ED", text_color="#9A3412", stroke="#FDBA74", font_size=11.5, min_w=156)
+    c.add_pill("WAF · TLS · Rate Limit", 394, 382, fill="#FFF7ED", text_color="#9A3412", stroke="#FDBA74", font_size=11.5, min_w=156)
+    c.add_pill("100k req/día gratis" if es else "100k Free Req/Day", 394, 434, fill="#EA580C", font_size=11.5, min_w=156)
+
+    # Col 3 Left: Web Engine & Admin Studio
+    cr_left = [
+        (
+            "Web Engine",
+            "Astro 5 SSR + React",
+            "Webs · PDF cliente" if es else "Public · Client PDF",
+            "astro",
+            186,
+            "#10B981",
+        ),
+        (
+            "Admin Studio",
+            "Flutter Web + Proxy",
+            "Control Plane · OIDC",
+            "flutter",
+            368,
+            "#6366F1",
+        ),
+    ]
+    for title, sub, detail, icon, y, border in cr_left:
+        c.add_rect(552, y, 186, 126, rx=14, fill="#FFFFFF", stroke=border, stroke_width=1.5, shadow=True, group="col3", label=title)
+        c.add_icon(icon, 568, y + 18, 38)
+        c.add_text(title, 616, y + 40, max_w=112, font_size=15, weight=800, fill="#0F172A")
+        c.add_text(sub, 568, y + 78, max_w=156, font_size=12, weight=600, fill="#334155")
+        c.add_text(detail, 568, y + 102, max_w=156, font_size=11.5, weight=500, fill="#64748B")
+
+    # Col 3 Right: Backend API
+    c.add_rect(770, 252, 176, 176, rx=16, fill="#FFFFFF", stroke="#0284C7", stroke_width=1.8, shadow=True, group="col3", label="Backend API")
+    c.add_icon("fastapi", 837, 268, 42)
+    c.add_text("Backend API", 858, 332, max_w=156, font_size=15.5, weight=800, fill="#0F172A", anchor="middle")
+    c.add_text("FastAPI + FastMCP", 858, 354, max_w=156, font_size=12, weight=600, fill="#0284C7", anchor="middle")
+    c.add_pill("IAM Privado OIDC" if es else "Private IAM OIDC", 858, 394, fill="#E0F2FE", text_color="#0369A1", stroke="#7DD3FC", font_size=11, min_w=144)
+
+    # Col 4: Data & AI
+    col4_cards = [
+        (
+            "Firestore + GCS",
+            "BD · Vectores · Media" if es else "DB · Vectors · Media",
+            "1 GiB + 50k lect./día gratis" if es else "1 GiB + 50k reads/day free",
+            "gcp_firestore",
+            186,
+            "#2563EB",
+        ),
+        (
+            "Motores de IA" if es else "AI Engines",
+            "Decisión + Pool LLMs" if es else "Decision + LLM Pool",
+            "Caché SHA-256 · Rate limit" if es else "SHA-256 cache · Rate limit",
+            "ai_llm",
+            368,
+            "#D97706",
+        ),
+    ]
+    for title, sub, detail, icon, y, border in col4_cards:
+        c.add_rect(996, y, 236, 126, rx=14, fill="#FFFFFF", stroke=border, stroke_width=1.5, shadow=True, group="col4", label=title)
+        c.add_icon(icon, 1012, y + 18, 38)
+        c.add_text(title, 1060, y + 40, max_w=160, font_size=15, weight=800, fill="#0F172A")
+        c.add_text(sub, 1012, y + 78, max_w=204, font_size=12.5, weight=600, fill="#334155")
+        c.add_text(detail, 1012, y + 102, max_w=204, font_size=11.5, weight=500, fill="#64748B")
+
+    # Orthogonal Arrows (0 crossings)
+    c.add_arrow([(254, 249), (296, 249)], color="#64748B", width=2.0)
+    c.add_arrow([(254, 431), (296, 431)], color="#64748B", width=2.0)
+    c.add_arrow([(492, 249), (552, 249)], color="#EA580C", width=2.2)
+    c.add_arrow([(492, 431), (552, 431)], color="#EA580C", width=2.2)
+    c.add_arrow([(738, 249), (754, 249), (754, 312), (770, 312)], color="#0284C7", width=2.0)
+    c.add_arrow([(738, 431), (754, 431), (754, 368), (770, 368)], color="#0284C7", width=2.0)
+    c.add_arrow([(946, 312), (972, 312), (972, 249), (996, 249)], color="#0284C7", width=2.0)
+    c.add_arrow([(946, 368), (972, 368), (972, 431), (996, 431)], color="#0284C7", width=2.0)
+
+    # Bottom transversal bar
+    c.add_rect(48, 552, 1184, 38, rx=10, fill="#FFFFFF", stroke="#CBD5E1", stroke_width=1.1)
     c.add_text(
-        "Cloudflare Edge y Worker Load Balancer" if es else "Cloudflare Edge & Worker Load Balancer",
-        126,
-        299,
-        max_w=480,
-        font_size=16,
-        weight=700,
-        fill="#FFF7ED",
-    )
-    c.add_text(
-        "WAF · TLS · Caché ES/EN · Respaldo Stale 24h · Firma de Origen"
+        "Soporte transversal: Terraform Keyless (WIF OIDC) · 8 Service Accounts (0 claves JSON) · Sync ETag/SHA-256 · Grafana + Telegram"
         if es
-        else "WAF · TLS · ES/EN Edge Cache · 24h Stale Failover · Origin Verification",
-        126,
-        323,
-        max_w=650,
-        font_size=13,
-        weight=500,
-        fill="#CBD5E1",
+        else "Cross-cutting: Keyless Terraform (WIF OIDC) · 8 Service Accounts (0 JSON keys) · ETag/SHA-256 Sync · Grafana + Telegram",
+        640,
+        576,
+        max_w=1140,
+        font_size=12,
+        weight=600,
+        fill="#475569",
+        anchor="middle",
     )
-    c.add_pill("100k Req/Día Gratis" if es else "100k Free Req/Day", 918, 309, fill="#EA580C", font_size=11.5)
-
-    c.add_rect(1044, 268, 348, 82, rx=16, fill="#162033", stroke="#22D3EE", stroke_width=1.6, shadow=True, group="tier2", label="IAM OIDC Bridge")
-    c.add_icon("gcp_iam", 1064, 287, 44)
-    c.add_text("Puente Cloud Run IAM" if es else "Cloud Run IAM Bridge", 1122, 299, max_w=254, font_size=15, weight=700, fill="#ECFEFF")
-    c.add_text("OIDC Keyless · Solo MCP" if es else "Keyless OIDC · Scoped to MCP", 1122, 323, max_w=254, font_size=12.5, weight=500, fill="#94A3B8")
-
-    for cx, col in [(198, "#F59E0B"), (529, "#38BDF8"), (860, "#818CF8"), (1218, "#22D3EE")]:
-        c.add_arrow([(cx, 216), (cx, 268)], color=col, width=2.2)
-    c.add_step_circle(1, 360, 268, "#F97316")
-
-    # Tier 3: Serverless Compute (y=412..610)
-    c.add_text(
-        "3 · CÓMPUTO SERVERLESS (CLOUD RUN v2 · ESCALADO A CERO)" if es else "3 · SERVERLESS COMPUTE (CLOUD RUN v2 · MIN INSTANCES = 0)",
-        52,
-        400,
-        max_w=700,
-        font_size=11,
-        weight=700,
-        fill="#64748B",
-        letter_spacing=1.2,
-    )
-    c.add_rect(48, 412, 300, 198, rx=18, fill="#1C1414", stroke="#F59E0B", stroke_width=1.6, dashed=True)
-    c.add_text("Sandbox Demo Aislado" if es else "Isolated Demo Sandbox", 70, 438, max_w=260, font_size=13, weight=700, fill="#FCD34D")
-    c.add_rect(66, 456, 264, 134, rx=14, fill="#291D1A", stroke="#FB923C", stroke_width=1.3, shadow=True, group="tier3", label="Demo Sandbox")
-    c.add_icon("gcp_vpc", 82, 474, 38)
-    c.add_text("Panel Demo (builder.)" if es else "Demo Panel (builder.)", 130, 492, max_w=190, font_size=14.5, weight=700, fill="#FFF7ED")
-    c.add_text("0 Roles · VPC Deny-All" if es else "0 Roles · Deny-All VPC", 130, 513, max_w=190, font_size=12, weight=500, fill="#FDBA74")
-    c.add_pill("Impacto Cero" if es else "Zero Blast Radius", 198, 558, fill="#DC2626", font_size=11.5)
-
-    c.add_rect(376, 412, 1016, 198, rx=18, fill="#111C31", stroke="#334155", stroke_width=1.5)
-    c.add_text(
-        "Servicios Cloud Run de Producción (Malla IAM Privada)" if es else "Production Cloud Run Services (Private IAM Mesh)",
-        398,
-        438,
-        max_w=540,
-        font_size=13,
-        weight=700,
-        fill="#CBD5E1",
-    )
-
-    c.add_rect(396, 456, 272, 134, rx=14, fill="#1E293B", stroke="#10B981", stroke_width=1.5, shadow=True, group="tier3", label="Web Engine")
-    c.add_icon("astro", 414, 474, 40)
-    c.add_text("Motor Web (SSR)" if es else "Web Engine (SSR)", 466, 492, max_w=190, font_size=15, weight=700, fill="#ECFDF5")
-    c.add_text("Astro + React + Tailwind", 466, 513, max_w=190, font_size=12, weight=500, fill="#94A3B8")
-    c.add_pill("Plano Público" if es else "Public Data Plane", 532, 558, fill="#059669", font_size=11.5)
-
-    c.add_rect(714, 456, 280, 134, rx=14, fill="#1E293B", stroke="#818CF8", stroke_width=1.5, shadow=True, group="tier3", label="Admin Studio")
-    c.add_icon("flutter", 732, 474, 40)
-    c.add_text("Estudio Admin + Proxy" if es else "Admin Studio + Proxy", 784, 492, max_w=198, font_size=15, weight=700, fill="#EEF2FF")
-    c.add_text("Flutter Web + Node OIDC", 784, 513, max_w=198, font_size=12, weight=500, fill="#94A3B8")
-    c.add_pill("Plano de Control" if es else "Admin Control Plane", 854, 558, fill="#4F46E5", font_size=11.5)
-
-    c.add_rect(1066, 456, 304, 134, rx=14, fill="#1E293B", stroke="#38BDF8", stroke_width=1.6, shadow=True, group="tier3", label="Backend API")
-    c.add_icon("fastapi", 1084, 474, 40)
-    c.add_text("FastAPI + FastMCP", 1136, 492, max_w=220, font_size=15, weight=700, fill="#F0F9FF")
-    c.add_text("Core REST + Servidor MCP" if es else "REST Core + MCP Server", 1136, 513, max_w=220, font_size=12, weight=500, fill="#94A3B8")
-    c.add_pill("Solo IAM Privado" if es else "Private IAM Only", 1218, 558, fill="#0284C7", font_size=11.5)
-
-    c.add_arrow([(198, 350), (198, 456)], color="#F59E0B", width=2.0, dashed=True)
-    c.add_arrow([(532, 350), (532, 456)], color="#10B981", width=2.2)
-    c.add_step_circle(2, 532, 384, "#10B981")
-
-    c.add_arrow([(854, 350), (854, 456)], color="#818CF8", width=2.2)
-    c.add_step_circle(3, 854, 384, "#6366F1")
-
-    c.add_arrow([(1218, 350), (1218, 456)], color="#22D3EE", width=2.2, dashed=True)
-    c.add_step_circle(4, 1218, 384, "#0891B2")
-
-    c.add_arrow([(532, 590), (532, 626), (1168, 626), (1168, 590)], color="#10B981", width=2.2)
-    c.add_arrow([(994, 523), (1066, 523)], color="#818CF8", width=2.4)
-
-    # Tier 4: Data, AI & SRE Foundation (y=682..828)
-    c.add_text(
-        "4 · PERSISTENCIA, MOTORES IA Y OBSERVABILIDAD" if es else "4 · PERSISTENCE, AI ENGINES & OBSERVABILITY",
-        52,
-        668,
-        max_w=600,
-        font_size=11,
-        weight=700,
-        fill="#64748B",
-        letter_spacing=1.2,
-    )
-    tier4 = [
-        ("Firestore Native", "Sitios, Vectores y Analítica" if es else "Sites, Vectors & Analytics", "Gratis 1 GiB + 50k Lect." if es else "Free 1 GiB + 50k Reads", "gcp_firestore", 48, "#3B82F6"),
-        ("Cloud Storage", "Medios Privados y Backups" if es else "Private Media & Backups", "URLs Firmadas · Solo IAM" if es else "Signed GET · IAM Only", "gcp_storage", 388, "#0EA5E9"),
-        ("Motores IA" if es else "AI Inference Engines", "Gemini · Clef · Ollama", "System 1 + Pool System 2" if es else "System 1 + System 2 Pool", "ai_llm", 728, "#8B5CF6"),
-        ("Ops y SRE" if es else "Ops & SRE Stack", "Scheduler · Grafana · Telegram", "Sync 6h y Alertas Coste" if es else "6h Sync & Budget Alerts", "grafana", 1068, "#EC4899"),
-    ]
-    for title, sub, badge, icon, x, accent in tier4:
-        c.add_rect(x, 682, 324, 146, rx=16, fill="#162033", stroke=accent, stroke_width=1.5, shadow=True, group="tier4", label=title)
-        c.add_icon(icon, x + 20, 702, 42)
-        c.add_text(title, x + 76, 720, max_w=230, font_size=15.5, weight=700, fill="#F8FAFC")
-        c.add_text(sub, x + 76, 742, max_w=230, font_size=12.5, weight=500, fill="#94A3B8")
-        c.add_pill(badge, x + 162, 792, fill="#1E293B", text_color="#E2E8F0", stroke=accent, font_size=11.5)
-
-    c.add_arrow([(1230, 590), (1230, 648), (210, 648), (210, 682)], color="#38BDF8", width=2.2)
-    c.add_arrow([(1230, 648), (550, 648), (550, 682)], color="#38BDF8", width=2.2)
-    c.add_arrow([(1230, 648), (890, 648), (890, 682)], color="#38BDF8", width=2.2)
-    c.add_arrow([(1230, 648), (1230, 682)], color="#38BDF8", width=2.2)
-    c.add_step_circle(5, 1230, 648, "#0284C7")
 
     return c
 

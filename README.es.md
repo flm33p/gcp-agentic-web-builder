@@ -2,7 +2,7 @@
 
 # AI Web & Portfolio Engine (`gcp-agentic-web-builder`)
 
-**Estudio web agéntico multi-tenant y runtime de inferencia dual autoalojado, diseñado para operar a $0.00/mes en la Capa Gratuita de GCP y Cloudflare.**
+**He creado esta plataforma autoalojada para centralizar y operar mis propias webs con IA, mientras aprendo en profundidad GCP, Cloudflare, FastAPI, diseño de agentes, MCP y DevSecOps bajo la restricción real de operar a `$0.00/mes` en capa gratuita.**
 
 🇬🇧 [Read in English](README.md) | 🇪🇸 **Español**
 
@@ -15,60 +15,83 @@
 ![FinOps $0/mo](https://img.shields.io/badge/FinOps-%240.00%2Fmes-10B981)
 ![License: MIT](https://img.shields.io/badge/Licencia-MIT-blue.svg)
 
-[Plataforma (`flm33p.com`)](https://flm33p.com) · [Demo Aislada (`builder.flm33p.com`)](https://builder.flm33p.com) · [Arquitectura](docs/ARCHITECTURE.md) · [Seguridad y Amenazas](docs/SECURITY_AND_THREAT_MODEL.md) · [FinOps $0/mes](docs/FINOPS_COST_ANALYSIS.md)
+[Portfolio (`flm33p.com`)](https://flm33p.com) · [Demo Aislada (`builder.flm33p.com`)](https://builder.flm33p.com) · [Arquitectura](docs/ARCHITECTURE.md) · [Seguridad y Amenazas](docs/SECURITY_AND_THREAT_MODEL.md) · [FinOps $0/mes](docs/FINOPS_COST_ANALYSIS.md)
 
 </div>
 
 ---
 
-## ¿Qué Problema Resuelve?
+## Por Qué Construí Esto
 
-Los generadores web con IA convencionales suelen arrastrar tres fallos de arquitectura:
-1. **Un único LLM generativo para todo**: desperdician tokens de salida y añaden segundos de latencia en clasificaciones o rúbricas cerradas donde un **Modelo de Decisión "System 1"** responde en ~50–200 ms con **0 tokens de salida facturados**.
-2. **HTML plano sin arquitectura de datos**: no distinguen qué secciones necesitan una colección filtrable en base de datos (0 tokens en visita), cuáles requieren búsqueda vectorial aislada (RAG) y qué activos multimedia deben entregarse vía CDN privado.
-3. **Cuotas mezcladas y costes fijos ocultos**: exponen la cuota de administración al tráfico público o dependen de infraestructura de pago (`Cloud SQL`, `GCP External ALB`, `Serverless VPC Connectors`, contenedores pesados con Chromium/TeXLive).
+Empecé este proyecto con dos objetivos muy concretos:
 
-**AI Web & Portfolio Engine** resuelve estos tres problemas mediante un **Estudio Unificado en 1 Paso (Flutter Web)**, un **Harness Agéntico nativo en Python por SSE de 7 pasos (FastAPI + `nh3`)**, un **Motor Web Multisitio aislado (Astro SSR + Islas React)** e **Infraestructura Multi-Cloud 100 % Keyless (Terraform en GCP + Cloudflare)**.
+1. **Una herramienta práctica para mi día a día**: quería un único panel privado (`studio.flm33p.com`) desde el que crear, iterar y operar mis propias webs (como mi portfolio o landing pages de proyectos) aprovechando la capa gratuita de una de las grandes nubes, pero manteniendo la flexibilidad de poder migrar fácilmente (por ello elegí Flutter para el panel de control, permitiendo llevarlo también a una app en mi PC o móvil).
+2. **Un laboratorio real de aprendizaje en producción**: me sirve como laboratorio vivo para aprender a mantener una aplicación real en producción, mejorar continuamente su seguridad y monitorización e ir aplicando novedades de IA, profundizando en **GCP** (`Cloud Run v2`, `Firestore` + Vector Search, `GCS` Signed URLs, `IAM OIDC` sin claves), **Cloudflare** (`Workers`, `caches.default`, `Zero Trust`), **FastAPI + Pydantic v2**, **orquestación agéntica nativa en Python** (streaming SSE, saneo `nh3`, validación determinista), **FastMCP** y **DevSecOps / Chaos Engineering**.
+
+Para mantener todo rápido y a coste cero, la arquitectura sigue una regla central: **aislar estrictamente el Panel de Administración (Control Plane) de las Webs Públicas (Data Plane)** y asignar a cada tarea el motor más ligero que la resuelva: colecciones de base de datos sin IA (`0` tokens) para catálogos, **modelos de decisión rápidos** (`0` tokens de salida) para evaluaciones estructuradas, un **pool de modelos generativos (LLMs)** + RAG aislado por sección para consultas abiertas y **WASM/TypeScript en el navegador** para compilar PDFs LaTeX.
+
+---
+
+## Trade-offs Reales de Operar a `$0.00/mes`
+
+Mantener una plataforma viva en las capas gratuitas de GCP y Cloudflare es totalmente viable para sitios personales, **pero no es gratis en complejidad** ni vale para cualquier carga:
+
+| Restricción | Qué Ocurre en la Práctica | Cómo lo Mitigo (y Cuándo No Encaja) |
+| :--- | :--- | :--- |
+| **Cold starts (`min_instance_count = 0`)** | Cloud Run escala a cero cuando no hay tráfico, añadiendo ~1–3s en la primera petición en frío. | `caches.default` + 24h `stale-if-error` en el Worker de Cloudflare ocultan los *cold starts* en páginas públicas, **pero las acciones IA no cacheadas siguen notando el arranque**. |
+| **Techos de capa gratuita y cuotas** | Firestore Free (`1 GiB`, `50k lecturas/día`), Worker Free (`100k req/día`) y los límites RPM/TPM de APIs IA gratuitas se agotan rápido ante ráfagas. | Caché `SHA-256`, *rate-limiting* por sitio y global (`HTTP 429`), y sincronizaciones delta `ETag`/`SHA-256` en lugar de *polling* continuo. |
+| **Código propio frente a servicios gestionados de pago** | Evitar `Cloud SQL` (`~$15/mes`), `GCP External ALB` (`~$18/mes`), `VPC Connectors` (`~$15/mes`) y contenedores pesados `TeXLive`/`Chromium` (`~$15/mes`) ahorra `~$75–110/mes`. | Renuncias a `JOIN`s relacionales SQL, mantienes un Worker LB propio + renderizador PDF `moderncv` en navegador y debes respetar límites de lotes en Firestore. |
+| **Tipo de carga adecuada** | Encaja muy bien en portfolios, laboratorios de ingeniería y webs de tráfico bajo o moderado. | **No es la arquitectura adecuada** si necesitas p99 `<50 ms` garantizado sin *cold starts*, transacciones SQL complejas o tráfico SaaS masivo. |
 
 ---
 
 ## Visión General del Sistema (`$0.00/mes` Multi-Cloud)
 
-![Arquitectura Multi-Cloud AI Web & Portfolio Engine](docs/diagrams/es/01-system-overview-cloud.svg)
+![Arquitectura Multi-Cloud AI Web & Portfolio Engine](docs/diagrams/es/01-system-overview-cloud-hero.jpg)
 
-> Desglose técnico y notas de ingeniería: [`docs/diagrams/DIAGRAMS_GUIDE.md`](docs/diagrams/DIAGRAMS_GUIDE.md) · Suite visual en español ([`docs/diagrams/es/`](docs/diagrams/es/)) e inglés ([`docs/diagrams/`](docs/diagrams/))
-
+> Versión vectorial SVG: [`01-system-overview-cloud.svg`](docs/diagrams/es/01-system-overview-cloud.svg) · Desglose técnico: [`docs/diagrams/DIAGRAMS_GUIDE.md`](docs/diagrams/DIAGRAMS_GUIDE.md) · Suite en español ([`docs/diagrams/es/`](docs/diagrams/es/)) e inglés ([`docs/diagrams/`](docs/diagrams/))
 
 ---
 
-## Los 5 Pilares de Ingeniería
+## Sitios en Producción (Dogfooding en `flm33p.com`)
 
-| Pilar | Qué se ha Construido | Cifras y Trade-offs Clave | Documentación |
+Todas las webs públicas siguientes se planifican, generan y operan directamente desde el panel privado (`studio.flm33p.com`), sin casos de uso hardcodeados en el motor:
+
+| Sitio / Superficie | Dominio / Ruta | Motores de Runtime Utilizados | Estado |
 | :--- | :--- | :--- | :--- |
-| **1. FinOps Multi-Cloud a `$0.00/mes`** | Cloud Run v2 (`min=0`, `cpu_idle=true`), Firestore DB+Vector en lugar de Cloud SQL (`-$15/mes`), Cloudflare Worker LB + `caches.default` + `stale-if-error` en lugar de GCP ALB (`-$18/mes`), Direct VPC Egress (`-$15/mes`) y motor PDF `moderncv` en cliente (`-$15/mes`). | **\$75–110/mes → \$0.00/mes**; presupuesto `$2` con alerta temprana `0.1` vía Pub/Sub → Telegram; sync cada 6h `ETag`/`SHA-256` (`-83%` cold starts). | [Análisis FinOps](docs/FINOPS_COST_ANALYSIS.md) |
-| **2. Inferencia Dual y Aislamiento de Planos** | Separación estricta entre **Plano de Control** (`studio.flm33p.com`) y **Plano de Datos** (`*.flm33p.com`). Cuatro motores en runtime: Catálogo BD 0-tokens, System 1 (`gemini-decision-1` / Cloudflare `Clef` / Ollama `/v1/systemone` / `Jev`), Pool System 2 de hasta 3 modelos (round-robin + failover + caché compartida) + RAG por `section_id`, y PDF `moderncv` en navegador. | **0 tokens de salida** en System 1 (`noul`/`choice`/`score`); rate limit global `120 rpm` + límite por web; caché LRU/TTL `SHA-256`. | [Guía de Arquitectura](docs/ARCHITECTURE.md) |
-| **3. Harness Agéntico Nativo (v3/v4)** | Pipeline SSE acotado de 7 pasos (`1800s` Cloud Run + relevo automático `HANDOFF`), registro modular `SkillRegistry` (4 skills bajo demanda), marcado delimitado 1-shot (`<!-- AWB_BLOCK -->`), saneo Rust `nh3`, validador determinista a 0 tokens + máx. 1 reparación, iteración quirúrgica (`<!-- AWB_PATCH -->`) y rollback de 10 versiones. | **9 temas WCAG AA** (`minimal`..`showcase`) + importador `DESIGN.md` + **18 efectos React Bits** (`/preview/fx`) + **12 fuentes `.woff2` autoalojadas** + Cloud Translation v3 (500k chars/mes gratis). | [Guía de Arquitectura](docs/ARCHITECTURE.md) |
-| **4. Seguridad Zero-Bearer y Guardarraíles** | `awb-backend` cerrado (`roles/run.invoker`, sin `allUsers`), Passkeys WebAuthn zero-config (`HKDF-SHA256` → `Ed25519`, cookie `__Host-awb_session`), bóveda `AES-256-GCM` en Firestore, **8 Service Accounts dedicadas** (0 claves JSON), `demo-isolated-vpc`, guardarraíles en 2 etapas `<allowed_task>` y `SafeWebContextService` anti-SSRF. | **0 claves IAM estáticas**; lectura cero en claro de secretos; cuenta `awb-mcp-client-sa` sin roles de proyecto restringida a `/mcp/sse`. | [Seguridad y Amenazas](docs/SECURITY_AND_THREAT_MODEL.md) |
-| **5. DevSecOps, Chaos y Observabilidad** | CI paralelo (`Gitleaks`, `Ruff`, `Bandit`, `pip-audit`, `Pytest`, `Astro + Deno`, `Flutter`, `Trivy Docker+IaC`) + CD Keyless WIF OIDC fijado a `main`; 3 experimentos Chaos con Locust; telemetría cookieless HMAC + `Grafana Cloud Free Tier` + alertas SRE a Telegram. | **193+ tests backend**; generación determinista **1:1 OpenAPI 3.1 → Dart y TS** (**62 rutas, 71 operaciones, 176 esquemas**); 0 hallazgos en Bandit. | [Diagrama DevSecOps y Chaos](docs/diagrams/es/06-devsecops-ci-cd-and-chaos.svg) |
-
----
-
-## Dogfooding Real (`flm33p.com`)
-
-Ningún caso de uso está hardcodeado en la plataforma: el propio panel `studio.flm33p.com` se utiliza para planificar, generar y operar los sitios del portfolio:
-
-| Sitio / Superficie              | Dominio / Ruta                                     | Motores de Runtime Utilizados                                                                        | Estado                      |
-| :------------------------------ | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------- | :-------------------------- |
-| **Panel Admin Privado**         | `studio.flm33p.com` *(Cloudflare Zero Trust)*      | SPA Flutter Web + Proxy Node 22 OIDC + Passkeys WebAuthn + Consola SSE                               | **En Producción (Privado)** |
-| **Panel Demo Aislado**          | [`builder.flm33p.com`](https://builder.flm33p.com) | VPC aislada `demo-isolated-vpc` (`0` roles IAM, `0` secretos, modo demo offline)                     | **En Producción**           |
-| **1. Portfolio Profesional**    | [`flm33p.com`](https://flm33p.com) *(Raíz Apex)*   | Catálogo Firestore `projects` (0 tok) + RAG aislado + Adaptador de CV a PDF `moderncv` en navegador  | **En proceso**              |
-| **2. Comparador de Portátiles** | `comparador.flm33p.com` *(Subdominio)*             | Motor de Decisión (`gemini-decision-1` / `Clef` / Ollama) con rúbricas `component`/`alert`/`verdict` | **En proceso**              |
-
-
-
+| **Panel Admin Privado** | `studio.flm33p.com` *(Cloudflare Zero Trust)* | SPA Flutter Web + Proxy Node 22 OIDC + Passkeys WebAuthn + Consola SSE en vivo | **En producción (Privado)** |
+| **Demo Pública Aislada** | [`builder.flm33p.com`](https://builder.flm33p.com) | VPC aislada `demo-isolated-vpc` (`0` roles IAM, `0` secretos, modo demo offline) | **En producción** |
+| **Portfolio Personal y Adaptador CV** | [`flm33p.com`](https://flm33p.com) *(Raíz Apex)* | Catálogo Firestore (`0` tokens) + RAG aislado de CV + PDF `moderncv` en navegador | **En producción** |
+| **Showcase del Proyecto (Este Repo)** | `gcp-agentic-web-builder.flm33p.com` | Landing editorial + RAG técnico alimentado directamente por este repositorio | **En preparación** |
+| **Comparador de Portátiles** | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com) | Motor de decisión de IA (modelos tipo `gemini-decision-1` / `Clef`) con rúbricas calibradas y modo A/B | **En producción** |
+| **Radar de Novedades IA & Cloud** | `ai-news.flm33p.com` | Sync diario `markdown.new` (`ETag`/`SHA-256`) + parcheo quirúrgico + catálogo `0` tokens + RAG acotado a fuentes oficiales | **En preparación** |
+| **AI Systems & Product Studio** | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com) | Escaparate editorial full-power ejercitando las 5 secciones especiales y cambio de temas en vivo | **En producción** |
 
 > [!TIP]
-> El paquete completo de textos, fichas de catálogo, guardarraíles `<allowed_task>` y rúbricas System 1 listo para subir a `studio.` y generar tanto la web showcase del proyecto como tu portfolio está en [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).
+> El paquete completo de textos y configuración base para generar la web showcase del proyecto y tu portfolio desde `studio.` está en [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).
+
+---
+
+## Vídeos Explicativos *(En Producción)*
+
+Estoy preparando dos vídeos breves, cada uno en **español e inglés** con subtítulos dinámicos (`ES` y `EN`, 4 versiones en total):
+
+| Vídeo | Formato y Público | Contenido | Estado |
+| :--- | :--- | :--- | :--- |
+| **1. Historia y Demo en Vivo del Estudio** | **~60s** · ES y EN *(subtítulos dinámicos)* · Reclutadores y Builders | Por qué lo construí, flujo de generación en 1 paso desde `studio.` y recorrido por las webs desplegadas | **En Producción** |
+| **2. Arquitectura y Trade-offs `$0/mes`** | **~90s** · ES y EN *(subtítulos dinámicos)* · Cloud / Platform / AI Engineers | Control vs Data Plane, Modelos de Decisión vs LLMs generativos, Harness SSE, IAM Zero-Bearer y trade-offs reales de la capa gratuita | **En Producción** |
+
+---
+
+## Qué Hay Construido por Debajo (5 Áreas Técnicas)
+
+| Área | Qué se ha Construido | Puntos Clave | Documentación |
+| :--- | :--- | :--- | :--- |
+| **1. FinOps Multi-Cloud a `$0.00/mes`** | Cloud Run v2 (`min=0`, `cpu_idle=true`), Firestore DB+Vector en lugar de Cloud SQL, Cloudflare Worker LB + `caches.default` en lugar de GCP ALB, Direct VPC Egress y PDF en cliente. | `~$75–110/mes → $0.00/mes`; presupuesto `$2` → Pub/Sub → Telegram; sincronizaciones delta `ETag`/`SHA-256`. | [Análisis FinOps](docs/FINOPS_COST_ANALYSIS.md) |
+| **2. Inferencia Dual y Aislamiento de Planos** | Separación estricta entre `studio.` (Control Plane) y `*.flm33p.com` (Data Plane). Catálogo BD 0-tokens, modelos de decisión (`gemini-decision-1` / `Clef` / `Jev`), pool de hasta 3 modelos generativos (LLMs) + RAG por `section_id`, y PDF `moderncv` en navegador. | `0` tokens de salida en modelos de decisión (`noul`/`choice`/`score`); rate limit global `120 rpm` + límite por web; caché `SHA-256` LRU/TTL. | [Guía de Arquitectura](docs/ARCHITECTURE.md) |
+| **3. Harness Agéntico Nativo en Python** | Pipeline SSE acotado de 7 pasos (`1800s` Cloud Run + relevo `HANDOFF`), `SkillRegistry` bajo demanda (4 skills), marcado 1-shot (`<!-- AWB_BLOCK -->`), saneo Rust `nh3`, validador a 0 tokens y parcheo quirúrgico. | **9 temas WCAG AA** + importador `DESIGN.md` + **18 efectos React Bits** (`/preview/fx`) + **12 fuentes `.woff2` autoalojadas** + Cloud Translation v3 (`500k` chars/mes gratis). | [Guía de Arquitectura](docs/ARCHITECTURE.md) |
+| **4. Seguridad Zero-Bearer y Guardarraíles** | `awb-backend` cerrado (`roles/run.invoker`, sin `allUsers`), Passkeys WebAuthn zero-config (`HKDF-SHA256` → `Ed25519`), bóveda `AES-256-GCM`, **8 Service Accounts con mínimo privilegio**, `demo-isolated-vpc`, guardarraíles de alcance IA y anti-SSRF. | `0` claves IAM estáticas; `0` lecturas en claro de secretos; cuenta `awb-mcp-client-sa` sin roles restringida a `/mcp/sse`. | [Seguridad y Amenazas](docs/SECURITY_AND_THREAT_MODEL.md) |
+| **5. DevSecOps, Chaos y Observabilidad** | CI paralelo (`Gitleaks`, `Ruff`, `Bandit`, `pip-audit`, `Pytest`, `Astro + Deno`, `Flutter`, `Trivy`), CD Keyless WIF OIDC fijado a `main`, 3 experimentos Chaos con Locust, telemetría cookieless HMAC y Grafana Cloud + Telegram. | **211 tests backend**; generación determinista **1:1 OpenAPI 3.1 → Dart y TS** (`63` rutas, `72` ops, `176` esquemas). | [Diagrama DevSecOps y Chaos](docs/diagrams/es/06-devsecops-ci-cd-and-chaos.svg) |
 
 ---
 
@@ -142,7 +165,7 @@ La guía paso a paso con todos los comandos, variables y salidas de Terraform es
 
 ## Índice de Documentación
 
-* **[Referencia de Arquitectura (v4 / ADR-063)](docs/ARCHITECTURE.md)** — Documento técnico vigente con los diagramas SVG de arquitectura integrados.
+* **[Referencia de Arquitectura (v4)](docs/ARCHITECTURE.md)** — Documento técnico vigente con los diagramas SVG de arquitectura integrados.
 * **[Guía de Despliegue Completo (`DEPLOYMENT.md`)](docs/DEPLOYMENT.md)** — Runbook completo paso a paso (Bootstrap GCP Keyless, Terraform Fase 1 y 2, CI/CD WIF, Cloudflare Zero Trust, Grafana Cloud Free Tier y puente MCP local).
 * **[Guía Técnica de Diagramas (`DIAGRAMS_GUIDE.md`)](docs/diagrams/DIAGRAMS_GUIDE.md)** — Resumen visual y notas detalladas de ingeniería para las 6 láminas (EN + ES).
 * **[Arquitectura de Seguridad y Modelo de Amenazas](docs/SECURITY_AND_THREAT_MODEL.md)** — Matriz STRIDE, mínimo privilegio de las 8 Service Accounts, Passkeys WebAuthn, Bóveda y Guardarraíles IA.
