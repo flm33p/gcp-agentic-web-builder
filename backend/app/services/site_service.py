@@ -4686,14 +4686,55 @@ class SiteService:
             if not hydrated:
                 raise ResourceNotFoundError(f"Site '{site_id}' was not found.")
 
+        if self.vault_service is not None:
+            await self.vault_service.ensure_hydrated()
+
         bp = self.registry.blueprints.get(site_id)
         spec = self.registry.specs.get(site_id)
+        if bp is None and spec is not None:
+            bp = self.registry.plans.get(spec.blueprint_id)
         collection_names = (
             [c.collection_name for c in bp.collections]
             if bp
             else ([c.collection_name for c in spec.collections] if spec else [])
         )
-        sources = bp.sources if bp else []
+
+        # Collect all v1/v2/v3/v4 non-sync_sources sources (deduplicated by source_id)
+        sync_sections = [
+            sec
+            for sec in (bp.special_sections if bp else [])
+            if sec.kind == SpecialSectionKind.SYNC_SOURCES
+            and sec.sync_config is not None
+            and sec.sync_config.source_urls
+        ]
+        sync_section_source_ids: set[str] = {
+            src.source_id
+            for sec in sync_sections
+            if sec.sync_config is not None
+            for src in sec.sync_config.source_urls
+        }
+
+        sources_by_id: dict[str, ContextSource] = {}
+        source_scope_by_id: dict[str, tuple[str | None, str | None]] = {}
+        if bp is not None:
+            for src in [*bp.sources, *bp.general_reference_sources]:
+                if src.source_id not in sync_section_source_ids and src.source_id not in sources_by_id:
+                    sources_by_id[src.source_id] = src
+                    source_scope_by_id[src.source_id] = (None, None)
+            for sec in bp.special_sections:
+                if sec.kind == SpecialSectionKind.SYNC_SOURCES:
+                    continue
+                rag_idx_id = (
+                    sec.rag_config.rag_index_id
+                    if sec.rag_config and sec.rag_config.rag_index_id
+                    else None
+                )
+                for src in sec.reference_sources:
+                    if src.source_id not in sync_section_source_ids and src.source_id not in sources_by_id:
+                        sources_by_id[src.source_id] = src
+                        source_scope_by_id[src.source_id] = (sec.section_id, rag_idx_id)
+
+        sources = list(sources_by_id.values())
         target_sources = (
             [s for s in sources if s.source_id in body.source_ids] if body.source_ids else sources
         )
@@ -4747,21 +4788,25 @@ class SiteService:
                 if c.get("source_id") == src.source_id
             }
 
+            sec_id, rag_idx_id = source_scope_by_id.get(src.source_id, (None, None))
             delta_chunks: list[dict[str, Any]] = []
             for chunk in extracted.chunks:
                 prev_chunk = existing_for_source.get(chunk.chunk_id)
                 prev_chunk_sha = str(prev_chunk.get("content_sha256", "")) if prev_chunk else ""
                 if body.force or prev_chunk is None or prev_chunk_sha != chunk.content_sha256:
-                    delta_chunks.append(
-                        {
-                            "chunk_id": chunk.chunk_id,
-                            "site_id": site_id,
-                            "source_id": src.source_id,
-                            "section_title": chunk.section_title,
-                            "text": chunk.text,
-                            "content_sha256": chunk.content_sha256,
-                        }
-                    )
+                    chunk_doc: dict[str, Any] = {
+                        "chunk_id": chunk.chunk_id,
+                        "site_id": site_id,
+                        "source_id": src.source_id,
+                        "section_title": chunk.section_title,
+                        "text": chunk.text,
+                        "content_sha256": chunk.content_sha256,
+                    }
+                    if sec_id:
+                        chunk_doc["section_id"] = sec_id
+                    if rag_idx_id:
+                        chunk_doc["rag_index_id"] = rag_idx_id
+                    delta_chunks.append(chunk_doc)
 
             new_etag = extracted.etag if extracted.etag is not None else prev_etag
             if not body.force and not delta_chunks and (
@@ -4825,13 +4870,30 @@ class SiteService:
                 in retained_chunk_ids_by_source.get(str(c.get("source_id", "")), set())
             ]
 
+        total_checked = len(target_sources)
+        if spec is not None and sync_sections:
+            for sec in sync_sections:
+                sec_urls = sec.sync_config.source_urls if sec.sync_config else []
+                if body.source_ids and not any(u.source_id in body.source_ids for u in sec_urls):
+                    continue
+                sec_res = await self.sync_sync_sources_section(
+                    site_id,
+                    sec.section_id,
+                    force=body.force,
+                    notify_telegram=False,
+                )
+                total_checked += int(sec_res.get("checked_sources", len(sec_urls)))
+                updated += int(sec_res.get("updated_sources", 0))
+                skipped += int(sec_res.get("skipped_unchanged", 0))
+                embeddings_recomputed += int(sec_res.get("embeddings_recomputed", 0))
+
         synced_at = self.registry.record_sync(site_id)
         if self.firestore.is_remote_enabled():
             await self._persist_site_state(site_id)
 
         sync_result = SyncSiteResponse(
             site_id=site_id,
-            checked_sources=len(target_sources),
+            checked_sources=total_checked,
             updated_sources=updated,
             skipped_unchanged=skipped,
             embeddings_recomputed=embeddings_recomputed,
@@ -5081,6 +5143,8 @@ class SiteService:
         notify_telegram: bool = True,
     ) -> dict[str, Any]:
         """Detect ETag/SHA-256 deltas on a sync_sources section and apply surgical LLM patches."""
+        if self.vault_service is not None:
+            await self.vault_service.ensure_hydrated()
         if site_id not in self.registry.specs and site_id not in self.registry.blueprints:
             hydrated = await self._hydrate_site_from_firestore(site_id)
             if not hydrated:
@@ -5133,6 +5197,10 @@ class SiteService:
                 "site_id": site_id,
                 "section_id": section_id,
                 "status": "skipped_unchanged",
+                "checked_sources": len(cfg.source_urls),
+                "updated_sources": 0,
+                "skipped_unchanged": int(delta.get("skipped_count", len(cfg.source_urls))),
+                "embeddings_recomputed": 0,
                 "llm_tokens_used": 0,
                 "version": spec.version,
             }
@@ -5154,6 +5222,10 @@ class SiteService:
                 "site_id": site_id,
                 "section_id": section_id,
                 "status": "skipped_rate_limited",
+                "checked_sources": len(cfg.source_urls),
+                "updated_sources": 0,
+                "skipped_unchanged": int(delta.get("skipped_count", 0)),
+                "embeddings_recomputed": 0,
                 "patches_today": patches_today,
                 "max_patches_per_day": cfg.max_patches_per_day,
                 "version": spec.version,
@@ -5301,6 +5373,7 @@ class SiteService:
                 f"sites/{site_id}/specs/{updated_spec.spec_id}",
                 updated_spec.model_dump(mode="json"),
             )
+            await self._persist_site_state(site_id)
 
         if notify_telegram:
             await self.telegram.notify_site_synced(
@@ -5317,7 +5390,9 @@ class SiteService:
             "site_id": site_id,
             "section_id": section_id,
             "status": "patched",
+            "checked_sources": len(cfg.source_urls),
             "updated_sources": len(changed_sources),
+            "skipped_unchanged": int(delta.get("skipped_count", 0)),
             "patched_blocks": patched_count,
             "embeddings_recomputed": embeddings_recomputed,
             "version": next_version,

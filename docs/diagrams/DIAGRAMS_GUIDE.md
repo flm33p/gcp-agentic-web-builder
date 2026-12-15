@@ -8,7 +8,7 @@
 
 | # | Lámina | Enfoque Visual | Documento Técnico Asociado |
 |---:|---|---|---|
-| **1** | [Arquitectura Cloud Global](#1-arquitectura-cloud-global) | Topología en 4 capas (*Dark*) | [ARCHITECTURE.md](../ARCHITECTURE.md) |
+| **1** | [Arquitectura Cloud Global](#1-arquitectura-cloud-global) | Flujo simplificado en 4 columnas (*Light*) | [ARCHITECTURE.md](../ARCHITECTURE.md) |
 | **2** | [Inferencia Dual y Aislamiento de Planos](#2-inferencia-dual-y-aislamiento-de-planos) | Separación en dos mundos (*Light*) | [ARCHITECTURE.md](../ARCHITECTURE.md#2-separación-control-plane-vs-data-plane-e-inferencia-dual) |
 | **3** | [Pipeline del Harness Agéntico](#3-pipeline-del-harness-agéntico) | 4 carriles secuenciales (*Light*) | [ARCHITECTURE.md](../ARCHITECTURE.md#3-harness-agéntico-nativo-v3v4-harnessservice) |
 | **4** | [Seguridad Zero-Bearer y Modelo de Amenazas](#4-seguridad-zero-bearer-y-modelo-de-amenazas) | Matriz Amenaza → Escudo → Garantía (*Dark*) | [SECURITY_AND_THREAT_MODEL.md](../SECURITY_AND_THREAT_MODEL.md) |
@@ -24,7 +24,7 @@
 
 ![Arquitectura Multi-Cloud $0/mes](es/01-system-overview-cloud.svg)
 
-**Lectura visual:** Flujo descendente en cuatro capas desde los canales de entrada (`1`) hasta los motores de persistencia, IA y observabilidad (`5`). El entorno de demo pública (`builder.flm33p.com`) queda físicamente apartado en el lateral izquierdo para evidenciar su aislamiento respecto a la malla de producción.
+**Lectura visual:** Flujo horizontal limpio de izquierda a derecha en cuatro columnas (`01 Entrada` → `02 Edge` → `03 Cloud Run min=0` → `04 Datos e IA`) sin cruces de flechas. Los `README` principales embeben además la infografía editorial generada con Google Flow / Nano Banana 3 ([`01-system-overview-cloud-hero.jpg`](es/01-system-overview-cloud-hero.jpg) en ES y [`01-system-overview-cloud-hero.jpg`](01-system-overview-cloud-hero.jpg) en EN).
 
 ### Puntos clave de ingeniería
 
