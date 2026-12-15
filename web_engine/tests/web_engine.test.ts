@@ -1821,6 +1821,39 @@ Deno.test("DataPlaneClient.streamVisitorAIAction parses chunk-split SSE, handles
   }
 });
 
+Deno.test("parseMarkdownBlocks preserves ordered list start numbers across interrupted blocks", () => {
+  const md = [
+    "1. Arquitectura",
+    "",
+    "Detalle inicial.",
+    "",
+    "2. Retos",
+    "",
+    "Detalle técnico.",
+    "",
+    "3. Métricas",
+  ].join("\n");
+  const blocks = parseMarkdownBlocks(md);
+  const lists = blocks.filter((b) => b.kind === "list");
+  assert.equal(lists.length, 3);
+  assert.equal(lists[0].kind === "list" ? lists[0].start : undefined, 1);
+  assert.equal(lists[1].kind === "list" ? lists[1].start : undefined, 2);
+  assert.equal(lists[2].kind === "list" ? lists[2].start : undefined, 3);
+});
+
+Deno.test("SiteExperience dispatches awb:fill-rag-prompt and RagSynthesisBox listens to pre-fill prompt", async () => {
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  const ragSrc = await Deno.readTextFile("src/components/islands/RagSynthesisBox.tsx");
+  const mdViewSrc = await Deno.readTextFile("src/components/islands/MarkdownBlocksView.tsx");
+  const i18nSrc = await Deno.readTextFile("src/lib/i18n.ts");
+
+  assert.ok(expSrc.includes('new CustomEvent("awb:fill-rag-prompt"'));
+  assert.ok(ragSrc.includes('window.addEventListener("awb:fill-rag-prompt"'));
+  assert.ok(mdViewSrc.includes("start={olStart}"));
+  assert.ok(i18nSrc.includes("Generar documento PDF"));
+  assert.ok(i18nSrc.includes("Generate PDF document"));
+});
+
 
 
 

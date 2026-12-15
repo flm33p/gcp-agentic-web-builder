@@ -6,7 +6,7 @@ import hmac
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app.api.v1.dependencies import (
@@ -35,6 +35,7 @@ from app.schemas.api import (
     AdminSettingsResponse,
     ApplyConfigNoAiRequest,
     ApplyConfigNoAiResponse,
+    ApproveSiteEditProposalResponse,
     BuildSiteRequest,
     BuildSiteResponse,
     CancelRunResponse,
@@ -60,6 +61,7 @@ from app.schemas.api import (
     ListPasskeysResponse,
     ListPlansResponse,
     ListRunsResponse,
+    ListSiteEditProposalsResponse,
     ListSitesResponse,
     ListSiteVersionsResponse,
     ListStylesResponse,
@@ -77,6 +79,8 @@ from app.schemas.api import (
     PlanSiteRequest,
     PlanSiteResponse,
     PubSubPushEnvelope,
+    RejectSiteEditProposalRequest,
+    RejectSiteEditProposalResponse,
     RestoreVersionResponse,
     SaveDraftRequest,
     SignedUrlRequest,
@@ -98,7 +102,7 @@ from app.schemas.api import (
     VisualEffectsCatalogResponse,
 )
 from app.schemas.blueprint import CatalogItem, HarnessRunRecord, SiteBlueprint
-from app.schemas.common import SecretProviderKey, TelemetryEventType
+from app.schemas.common import EditProposalStatus, SecretProviderKey, TelemetryEventType
 from app.schemas.site_spec import CustomStyleTheme
 from app.services.design_tokens_service import parse_design_md_tokens
 from app.services.endpoint_catalog_service import EndpointCatalogService
@@ -304,6 +308,112 @@ async def iterate_site_patch(
     """Apply targeted AI edits to selected/relevant blocks while preserving intact sections."""
     await vault_service.purge_expired_secrets()
     return await harness_service.iterate_site_patch(site_id, body)
+
+
+@router.post(
+    "/sites/{site_id}/iterate/stream",
+    summary="Surgical AI Site Iteration via SSE (Keepalive Heartbeats)",
+)
+async def iterate_site_patch_stream(
+    site_id: str,
+    body: IterateSitePatchRequest,
+    request: Request,
+    harness_service: Annotated[HarnessService, Depends(get_harness_service)],
+    vault_service: Annotated[SecretVaultService, Depends(get_secret_vault_service)],
+) -> StreamingResponse:
+    """Stream real-time SSE status/heartbeat events during surgical AI iteration to prevent origin timeouts."""
+    await vault_service.purge_expired_secrets()
+    return StreamingResponse(
+        harness_service.iterate_site_patch_stream(
+            site_id,
+            body,
+            is_disconnected=request.is_disconnected,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get(
+    "/proposals",
+    response_model=ListSiteEditProposalsResponse,
+    summary="List Staged MCP Edit Proposals",
+)
+async def list_edit_proposals(
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    site_id: Annotated[str | None, Query()] = None,
+    status: Annotated[EditProposalStatus | None, Query()] = None,
+) -> ListSiteEditProposalsResponse:
+    """List external/MCP edit proposals staged for manual admin review."""
+    return await site_service.list_edit_proposals(site_id=site_id, status=status)
+
+
+@router.post(
+    "/proposals/{proposal_id}/approve",
+    response_model=ApproveSiteEditProposalResponse,
+    summary="Approve & Publish Staged MCP Edit Proposal",
+)
+async def approve_edit_proposal(
+    proposal_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    telegram_notifier: Annotated[TelegramNotifier, Depends(get_telegram_notifier)],
+    x_admin_user_email: Annotated[str | None, Header(alias="X-Admin-User-Email")] = None,
+) -> ApproveSiteEditProposalResponse:
+    """Manually approve a pending edit proposal and publish its changes to the live site."""
+    result = await site_service.approve_edit_proposal(
+        proposal_id,
+        reviewed_by=x_admin_user_email,
+    )
+    await telegram_notifier.send_alert(
+        (
+            f"*Edit Proposal Approved* `{proposal_id}`\n"
+            f"- Site: `{result.site_spec.site_id}` → `v{result.site_spec.version}`\n"
+            f"- Reviewed by: `{x_admin_user_email or 'admin'}`"
+        ),
+        event_type="proposal_approved",
+        metadata={
+            "proposal_id": proposal_id,
+            "site_id": result.site_spec.site_id,
+            "version": result.site_spec.version,
+        },
+    )
+    return result
+
+
+@router.post(
+    "/proposals/{proposal_id}/reject",
+    response_model=RejectSiteEditProposalResponse,
+    summary="Reject Staged MCP Edit Proposal",
+)
+async def reject_edit_proposal(
+    proposal_id: str,
+    body: RejectSiteEditProposalRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+    telegram_notifier: Annotated[TelegramNotifier, Depends(get_telegram_notifier)],
+    x_admin_user_email: Annotated[str | None, Header(alias="X-Admin-User-Email")] = None,
+) -> RejectSiteEditProposalResponse:
+    """Reject a pending edit proposal without modifying the live website."""
+    result = await site_service.reject_edit_proposal(
+        proposal_id,
+        reason=body.reason,
+        reviewed_by=x_admin_user_email,
+    )
+    await telegram_notifier.send_alert(
+        (
+            f"*Edit Proposal Rejected* `{proposal_id}`\n"
+            f"- Site: `{result.proposal.site_id}`\n"
+            f"- Reason: `{result.proposal.rejection_reason or 'none'}`"
+        ),
+        event_type="proposal_rejected",
+        metadata={
+            "proposal_id": proposal_id,
+            "site_id": result.proposal.site_id,
+        },
+    )
+    return result
 
 
 @router.delete(

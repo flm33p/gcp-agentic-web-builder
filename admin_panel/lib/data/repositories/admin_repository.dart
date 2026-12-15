@@ -32,6 +32,7 @@ class AdminRepository {
     _seedDemoConnections();
     _seedDemoPlans();
     _seedDemoCatalog();
+    _seedDemoProposals();
   }
 
   final AdminApiClient _apiClient;
@@ -49,6 +50,7 @@ class AdminRepository {
       <String, List<UploadedMediaRecord>>{};
   final Map<String, List<CatalogItem>> _demoCatalogBySite =
       <String, List<CatalogItem>>{};
+  final List<SiteEditProposal> _demoProposals = <SiteEditProposal>[];
   final List<CustomStyleTheme> _demoCustomStyles = <CustomStyleTheme>[];
   List<CustomStyleTheme> _cachedStyles = <CustomStyleTheme>[];
   int _demoCopyCounter = 0;
@@ -59,9 +61,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'minimal',
       name: 'Minimal Editorial',
-      description: 'Clean high-contrast light editorial preset with crisp zinc typography.',
+      description: 'Preset editorial claro de alto contraste con tipografía limpia zinc.',
       isBuiltin: true,
       basePreset: StyleTheme.minimal,
+      colorScheme: ColorSchemeMode.light,
       primaryColor: '#18181B',
       accentColor: '#2563EB',
       backgroundColor: '#FFFFFF',
@@ -77,9 +80,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'terminal',
       name: 'Terminal Phosphor',
-      description: 'Dark developer monospace-inspired preset with emerald accents and high-contrast pills.',
+      description: 'Preset oscuro técnico inspirado en consola monoespaciada y acentos esmeralda.',
       isBuiltin: true,
       basePreset: StyleTheme.terminal,
+      colorScheme: ColorSchemeMode.dark,
       primaryColor: '#22C55E',
       accentColor: '#10B981',
       backgroundColor: '#09090B',
@@ -95,9 +99,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'bento',
       name: 'Bento Studio',
-      description: 'Modern dark bento grid palette with indigo-blue focal points.',
+      description: 'Cuadrícula bento oscura moderna con foco en azul índigo.',
       isBuiltin: true,
       basePreset: StyleTheme.bento,
+      colorScheme: ColorSchemeMode.dark,
       primaryColor: '#2563EB',
       accentColor: '#10B981',
       backgroundColor: '#0B0F19',
@@ -113,9 +118,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'brutalist',
       name: 'Brutalist Poster',
-      description: 'Warm paper canvas with bold ink contrast and zero-radius geometric blocks.',
+      description: 'Lienzo cálido tipo papel con contraste marcado y bloques rectos.',
       isBuiltin: true,
       basePreset: StyleTheme.brutalist,
+      colorScheme: ColorSchemeMode.light,
       primaryColor: '#B91C1C',
       accentColor: '#CA8A04',
       backgroundColor: '#FFFBEB',
@@ -131,9 +137,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'obsidian',
       name: 'Obsidian Studio',
-      description: 'Deep dark executive studio palette.',
+      description: 'Paleta oscura ejecutiva de estudio con acentos violeta.',
       isBuiltin: true,
       basePreset: StyleTheme.obsidian,
+      colorScheme: ColorSchemeMode.dark,
       primaryColor: '#635BFF',
       accentColor: '#10B981',
       backgroundColor: '#101319',
@@ -149,9 +156,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'editorial',
       name: 'Warm Editorial',
-      description: 'Warm print editorial palette with serif headings.',
+      description: 'Paleta editorial cálida con titulares serif.',
       isBuiltin: true,
       basePreset: StyleTheme.editorial,
+      colorScheme: ColorSchemeMode.light,
       primaryColor: '#9F1239',
       accentColor: '#D97706',
       backgroundColor: '#FAF7F2',
@@ -167,9 +175,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'swiss',
       name: 'Swiss Grid',
-      description: 'High-precision Swiss typographic grid.',
+      description: 'Retícula tipográfica suiza de alta precisión.',
       isBuiltin: true,
       basePreset: StyleTheme.swiss,
+      colorScheme: ColorSchemeMode.light,
       primaryColor: '#DC2626',
       accentColor: '#111827',
       backgroundColor: '#F5F5F4',
@@ -185,9 +194,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'nordic',
       name: 'Nordic Slate',
-      description: 'Arctic crisp slate palette.',
+      description: 'Paleta nórdica pizarra clara de alto contraste.',
       isBuiltin: true,
       basePreset: StyleTheme.nordic,
+      colorScheme: ColorSchemeMode.light,
       primaryColor: '#0369A1',
       accentColor: '#0F766E',
       backgroundColor: '#F1F5F9',
@@ -203,9 +213,10 @@ class AdminRepository {
     CustomStyleTheme(
       styleId: 'showcase',
       name: 'Editorial Showcase',
-      description: 'High-contrast studio editorial canvas.',
+      description: 'Lienzo editorial de estudio de alto contraste.',
       isBuiltin: true,
       basePreset: StyleTheme.showcase,
+      colorScheme: ColorSchemeMode.light,
       primaryColor: '#111111',
       accentColor: '#2563EB',
       backgroundColor: '#FFFFFF',
@@ -576,6 +587,52 @@ class AdminRepository {
         _cachedBlueprints[bp.siteId] = updated;
       }
     }
+  }
+
+  void _seedDemoProposals() {
+    if (_demoProposals.isNotEmpty) {
+      return;
+    }
+    final DateTime now = DateTime.now().toUtc().subtract(
+          const Duration(minutes: 12),
+        );
+    _demoProposals.add(
+      SiteEditProposal(
+        proposalId: 'prop-demo-portfolio-1',
+        siteId: 'portfolio',
+        siteTitle: 'Portfolio Cloud & AI Architect',
+        status: EditProposalStatus.pending,
+        source: 'mcp',
+        summary:
+            'Corregir ancla de proyectos y actualizar título bilingüe del bloque de catálogo vía MCP.',
+        baseVersion: 1,
+        proposedTitleI18n: const <String, String>{
+          'es': 'Francisco Latorre Mena — Platform & Cloud Engineer',
+          'en': 'Francisco Latorre Mena — Platform & Cloud Engineer',
+        },
+        blockDiffs: const <SiteEditProposalBlockDiff>[
+          SiteEditProposalBlockDiff(
+            blockId: 'hero',
+            action: 'updated',
+            kind: PageBlockKind.freeHtml,
+            beforeExcerpt: 'Ver proyectos (#slot-sec-catalog)',
+            afterExcerpt: 'Ver proyectos (#slot-cat-3)',
+            localesChanged: <String>['es', 'en'],
+          ),
+          SiteEditProposalBlockDiff(
+            blockId: 'slot-cat-3',
+            action: 'updated',
+            kind: PageBlockKind.specialSlot,
+            beforeExcerpt:
+                "special_slot (cat-3) · es='Proyectos' en='Laboratory in images and demos'",
+            afterExcerpt:
+                "special_slot (cat-3) · es='Proyectos' en='Projects'",
+            localesChanged: <String>['title_en'],
+          ),
+        ],
+        createdAt: now,
+      ),
+    );
   }
 
   EndpointProbeResponse? lastProbeFor(String provider) =>
@@ -2216,10 +2273,12 @@ class AdminRepository {
 
   Future<IterateSitePatchResponse> iterateSitePatch(
     String siteId,
-    IterateSitePatchRequest request,
-  ) async {
+    IterateSitePatchRequest request, {
+    void Function(String message)? onStatus,
+  }) async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
+      onStatus?.call('Simulando iteración quirúrgica en modo demo...');
       final SiteSpec baseSpec =
           _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
       final PageSpec basePage = baseSpec.pages.isNotEmpty
@@ -2290,14 +2349,186 @@ class AdminRepository {
       );
     }
 
-    final IterateSitePatchResponse resp = await _apiClient.iterateSitePatch(
+    final IterateSitePatchResponse resp = await _apiClient.iterateSitePatchStream(
       baseUrl: session.backendBaseUrl,
       googleIdToken: session.googleIdToken,
       siteId: siteId,
       request: request,
+      onStatus: onStatus,
     );
     _cachedSpecs[siteId] = resp.siteSpec;
     return resp;
+  }
+
+  Future<ListSiteEditProposalsResponse> listEditProposals({
+    String? siteId,
+    EditProposalStatus? status,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<SiteEditProposal> siteFiltered = _demoProposals
+          .where((SiteEditProposal p) => siteId == null || p.siteId == siteId)
+          .toList(growable: false);
+      final int pendingCount = siteFiltered
+          .where((SiteEditProposal p) => p.status == EditProposalStatus.pending)
+          .length;
+      final List<SiteEditProposal> filtered = siteFiltered
+          .where((SiteEditProposal p) => status == null || p.status == status)
+          .toList(growable: false)
+        ..sort((SiteEditProposal a, SiteEditProposal b) =>
+            b.createdAt.compareTo(a.createdAt));
+      return ListSiteEditProposalsResponse(
+        proposals: filtered,
+        total: filtered.length,
+        pendingCount: pendingCount,
+      );
+    }
+    return _apiClient.listEditProposals(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      status: status,
+    );
+  }
+
+  Future<ApproveSiteEditProposalResponse> approveEditProposal(
+    String proposalId,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int idx = _demoProposals
+          .indexWhere((SiteEditProposal p) => p.proposalId == proposalId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Propuesta '$proposalId' no encontrada.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      final SiteEditProposal proposal = _demoProposals[idx];
+      if (proposal.status != EditProposalStatus.pending) {
+        throw AdminApiException(
+          statusCode: 409,
+          message:
+              "La propuesta '$proposalId' ya fue ${proposal.status.value}.",
+          errorCode: 'proposal_already_reviewed',
+        );
+      }
+      final SiteSpec baseSpec = _cachedSpecs[proposal.siteId] ??
+          _buildDemoSiteSpecFromId(proposal.siteId);
+      final List<SiteSpec> existingVersions =
+          _demoVersions[proposal.siteId] ?? <SiteSpec>[baseSpec];
+      final int nextVer = existingVersions.isEmpty
+          ? baseSpec.version + 1
+          : existingVersions.last.version + 1;
+      final PageSpec basePage = baseSpec.pages.isNotEmpty
+          ? baseSpec.pages.first
+          : PageSpec(
+              pageId: 'home',
+              slug: '/',
+              titleI18n: <String, String>{
+                'es': proposal.siteTitle,
+                'en': proposal.siteTitle,
+              },
+              metaDescriptionI18n: const <String, String>{'es': '', 'en': ''},
+            );
+      final PageSpec updatedPage = basePage.copyWith(
+        blocks: proposal.proposedBlocks ?? basePage.blocks,
+        titleI18n: proposal.proposedTitleI18n ?? basePage.titleI18n,
+        metaDescriptionI18n:
+            proposal.proposedMetaDescriptionI18n ?? basePage.metaDescriptionI18n,
+      );
+      final SiteSpec updatedSpec = baseSpec.copyWith(
+        specId: 'spec-${proposal.siteId}-v$nextVer',
+        version: nextVer,
+        pages: <PageSpec>[
+          updatedPage,
+          if (baseSpec.pages.length > 1) ...baseSpec.pages.sublist(1),
+        ],
+        publishedAt: DateTime.now().toUtc(),
+      );
+      _cachedSpecs[proposal.siteId] = updatedSpec;
+      _demoVersions[proposal.siteId] = <SiteSpec>[
+        ...existingVersions,
+        updatedSpec,
+      ].take(10).toList();
+      _upsertDemoSummary(
+        siteId: proposal.siteId,
+        blueprintId: updatedSpec.blueprintId,
+        subdomain: updatedSpec.subdomain,
+        siteTitle: updatedPage.titleI18n[baseSpec.defaultLocale.value] ??
+            proposal.siteTitle,
+        status: updatedSpec.status,
+        theme: updatedSpec.designTokens.theme,
+        deploymentTarget: updatedSpec.deploymentTarget,
+        publishedVersion: nextVer,
+      );
+      final SiteEditProposal approved = proposal.copyWith(
+        status: EditProposalStatus.approved,
+        reviewedAt: DateTime.now().toUtc(),
+        reviewedBy: session.adminEmail,
+        appliedVersion: nextVer,
+      );
+      _demoProposals[idx] = approved;
+      return ApproveSiteEditProposalResponse(
+        proposal: approved,
+        siteSpec: updatedSpec,
+        catalogUpsertsApplied: proposal.proposedCatalogUpserts.length,
+        catalogDeletesApplied: proposal.proposedCatalogDeletes.length,
+        warnings: proposal.warnings,
+      );
+    }
+
+    final ApproveSiteEditProposalResponse resp =
+        await _apiClient.approveEditProposal(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      proposalId: proposalId,
+    );
+    _cachedSpecs[resp.siteSpec.siteId] = resp.siteSpec;
+    return resp;
+  }
+
+  Future<RejectSiteEditProposalResponse> rejectEditProposal(
+    String proposalId, {
+    String? reason,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int idx = _demoProposals
+          .indexWhere((SiteEditProposal p) => p.proposalId == proposalId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Propuesta '$proposalId' no encontrada.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      final SiteEditProposal proposal = _demoProposals[idx];
+      if (proposal.status != EditProposalStatus.pending) {
+        throw AdminApiException(
+          statusCode: 409,
+          message:
+              "La propuesta '$proposalId' ya fue ${proposal.status.value}.",
+          errorCode: 'proposal_already_reviewed',
+        );
+      }
+      final SiteEditProposal rejected = proposal.copyWith(
+        status: EditProposalStatus.rejected,
+        reviewedAt: DateTime.now().toUtc(),
+        reviewedBy: session.adminEmail,
+        rejectionReason: (reason ?? '').trim().isEmpty ? null : reason!.trim(),
+      );
+      _demoProposals[idx] = rejected;
+      return RejectSiteEditProposalResponse(proposal: rejected);
+    }
+
+    return _apiClient.rejectEditProposal(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      proposalId: proposalId,
+      reason: reason,
+    );
   }
 
   Future<DeleteResourceResponse> deleteSite(String siteId) async {
@@ -3889,6 +4120,102 @@ class AdminRepository {
       (SiteSummary s) => s.siteId == siteId,
       orElse: () => _demoSites.first,
     );
+    final String colName =
+        found.siteId == 'ai-news' ? 'news' : 'projects';
+    final bool hasCatalog = found.siteId == 'portfolio' ||
+        found.siteId == 'laptop-comparator' ||
+        found.siteId == 'ai-news';
+    final List<FirestoreCollectionSchema> demoCollections = hasCatalog
+        ? <FirestoreCollectionSchema>[
+            FirestoreCollectionSchema(
+              collectionName: colName,
+              firestorePathTemplate:
+                  'sites/${found.siteId}/collections/$colName/items',
+              purpose: 'Colección demo editable en Firestore (0 tokens)',
+              fields: const <CollectionFieldSpec>[
+                CollectionFieldSpec(
+                  name: 'title',
+                  fieldType: CollectionFieldType.string,
+                  filterable: true,
+                ),
+                CollectionFieldSpec(
+                  name: 'summary',
+                  fieldType: CollectionFieldType.string,
+                ),
+              ],
+            ),
+          ]
+        : const <FirestoreCollectionSchema>[];
+
+    final List<PageBlockSpec> demoBlocks = <PageBlockSpec>[
+      PageBlockSpec(
+        blockId: 'hero',
+        kind: PageBlockKind.freeHtml,
+        order: 0,
+        htmlI18n: <String, String>{
+          'es':
+              '<section class="awb-section awb-hero"><span class="awb-badge">DEMO EN VIVO · \$0/MES</span><h1>${found.siteTitle}</h1><p>Arquitectura serverless multi-sitio en GCP Cloud Run + Firestore + Cloudflare Edge.</p><a class="awb-btn" href="#slot-cat-3">Explorar catálogo</a></section>',
+          'en':
+              '<section class="awb-section awb-hero"><span class="awb-badge">LIVE DEMO · \$0/MO</span><h1>${found.siteTitle}</h1><p>Multi-tenant serverless architecture on GCP Cloud Run + Firestore + Cloudflare Edge.</p><a class="awb-btn" href="#slot-cat-3">Explore catalog</a></section>',
+        },
+        scopedCss: '.awb-hero { padding: 3rem 0; }',
+      ),
+      const PageBlockSpec(
+        blockId: 'architecture-overview',
+        kind: PageBlockKind.freeHtml,
+        order: 1,
+        htmlI18n: <String, String>{
+          'es':
+              '<section class="awb-section"><h2>Arquitectura y Trade-offs</h2><p>Separación estricta entre Control Plane y Data Plane, inferencia System 1 (0 tokens de salida) y caché SWR en Cloudflare Workers.</p></section>',
+          'en':
+              '<section class="awb-section"><h2>Architecture & Trade-offs</h2><p>Strict Control Plane vs Data Plane isolation, System 1 inference (0 output tokens), and SWR caching on Cloudflare Workers.</p></section>',
+        },
+        scopedCss: '.awb-section { padding: 1.5rem 0; }',
+      ),
+      if (hasCatalog)
+        PageBlockSpec(
+          blockId: 'slot-cat-3',
+          kind: PageBlockKind.specialSlot,
+          order: 2,
+          slotSectionId: 'cat-3',
+          component: ComponentSpec(
+            componentId: 'cmp-cat-3',
+            widgetId: 'cat-3',
+            componentKind: 'CatalogIsland',
+            engineType: InferenceEngineType.databaseOnly,
+            bindingId: 'bind-cat-3',
+            collectionName: colName,
+            props: const <String, dynamic>{
+              'title': 'Proyectos',
+              'title_es': 'Proyectos',
+              'title_en': 'Projects',
+            },
+          ),
+        ),
+      if (found.siteId == 'portfolio')
+        const PageBlockSpec(
+          blockId: 'slot-rag-1',
+          kind: PageBlockKind.specialSlot,
+          order: 3,
+          slotSectionId: 'rag-1',
+          component: ComponentSpec(
+            componentId: 'cmp-rag-1',
+            widgetId: 'rag-1',
+            componentKind: 'RagSynthesisBox',
+            engineType: InferenceEngineType.generativeRag,
+            bindingId: 'bind-rag-1',
+            ragMode: RagMode.latexDocument,
+            latexPdfMode: true,
+            props: <String, dynamic>{
+              'title': 'CV adaptado mediante IA',
+              'title_es': 'CV adaptado mediante IA',
+              'title_en': 'AI-Tailored CV Generator',
+            },
+          ),
+        ),
+    ];
+
+    final CustomStyleTheme? matchedStyle = styleById(found.theme.value);
     return SiteSpec(
       specId: 'spec-${found.siteId}-v1',
       siteId: found.siteId,
@@ -3899,7 +4226,34 @@ class AdminRepository {
       isRootPortfolio: found.isRootPortfolio,
       maintenanceMode: found.maintenanceMode,
       liveUrls: found.liveUrls,
-      designTokens: DesignTokens(theme: found.theme),
+      designTokens: DesignTokens(
+        theme: found.theme,
+        colorScheme: matchedStyle?.colorScheme ?? ColorSchemeMode.dark,
+        primaryColor: matchedStyle?.primaryColor ?? '#2563EB',
+        accentColor: matchedStyle?.accentColor ?? '#10B981',
+        backgroundColor: matchedStyle?.backgroundColor ?? '#0B0F19',
+        surfaceColor: matchedStyle?.surfaceColor ?? '#111827',
+        textColor: matchedStyle?.textColor ?? '#F8FAFC',
+        mutedColor: matchedStyle?.mutedTextColor ?? '#94A3B8',
+        activeBgColor: matchedStyle?.activeBgColor ?? '#2563EB',
+        activeTextColor: matchedStyle?.activeTextColor ?? '#FFFFFF',
+      ),
+      collections: demoCollections,
+      pages: <PageSpec>[
+        PageSpec(
+          pageId: 'home',
+          slug: '/',
+          titleI18n: <String, String>{
+            'es': found.siteTitle,
+            'en': found.siteTitle,
+          },
+          metaDescriptionI18n: <String, String>{
+            'es': 'Sitio gestionado desde AI Web & Portfolio Engine.',
+            'en': 'Website managed by AI Web & Portfolio Engine.',
+          },
+          blocks: demoBlocks,
+        ),
+      ],
       availableStyles: cachedStyles,
       exportConfig: ExportConfig(deploymentTarget: found.deploymentTarget),
       publishedAt: DateTime.now().toUtc(),

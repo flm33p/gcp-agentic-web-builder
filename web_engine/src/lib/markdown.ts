@@ -8,7 +8,7 @@ export type MarkdownInlineToken =
 export type MarkdownBlock =
   | { kind: "heading"; level: 1 | 2 | 3 | 4; text: string }
   | { kind: "paragraph"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "list"; ordered: boolean; start?: number; items: string[] }
   | { kind: "blockquote"; text: string }
   | { kind: "code"; language: string; code: string }
   | { kind: "table"; headers: string[]; rows: string[][] }
@@ -201,12 +201,14 @@ export function parseMarkdownBlocks(
     }
 
     if (/^\d+\.\s+/.test(trimmed)) {
+      const startMatch = /^(\d+)\.\s+/.exec(trimmed);
+      const start = startMatch ? Number.parseInt(startMatch[1], 10) : 1;
       const items: string[] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
         items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
         i++;
       }
-      blocks.push({ kind: "list", ordered: true, items });
+      blocks.push({ kind: "list", ordered: true, start, items });
       continue;
     }
 

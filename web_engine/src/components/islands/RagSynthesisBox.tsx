@@ -74,6 +74,18 @@ export function RagSynthesisBox({
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onFillPrompt = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ text?: unknown }>).detail;
+      if (detail && typeof detail.text === "string" && detail.text.trim()) {
+        setPrompt(detail.text);
+      }
+    };
+    window.addEventListener("awb:fill-rag-prompt", onFillPrompt);
+    return () => window.removeEventListener("awb:fill-rag-prompt", onFillPrompt);
+  }, []);
+
   const isLatexMode = Boolean(
     component?.rag_mode === "latex_document" ||
       binding?.rag_mode === "latex_document" ||

@@ -66,6 +66,57 @@ class _SitesViewState extends State<SitesView> {
     }
   }
 
+  Future<void> _confirmRejectProposal(SiteEditProposal proposal) async {
+    String reasonText = '';
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Rechazar propuesta MCP'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'La web "${proposal.siteTitle}" (${proposal.siteId}) permanecerá intacta.',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: Key('reject_proposal_reason_${proposal.proposalId}'),
+                onChanged: (String value) => reasonText = value,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Motivo del rechazo (opcional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              key: Key('confirm_reject_proposal_${proposal.proposalId}'),
+              style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Rechazar'),
+            ),
+          ],
+        );
+      },
+    );
+    final String reason = reasonText.trim();
+    if (confirmed == true) {
+      await widget.viewModel.rejectProposal(
+        proposal.proposalId,
+        reason: reason.isEmpty ? null : reason,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -119,6 +170,10 @@ class _SitesViewState extends State<SitesView> {
                       icon: Icons.check_circle_outline,
                     ),
                     const SizedBox(height: 12),
+                  ],
+                  if (vm.pendingProposals.isNotEmpty) ...<Widget>[
+                    _buildPendingProposalsCard(vm),
+                    const SizedBox(height: 16),
                   ],
                   _buildSitesListCard(vm),
                 ],
@@ -197,6 +252,170 @@ class _SitesViewState extends State<SitesView> {
               onPressed: () => openExternalUrl('https://${vm.publicBaseDomain}'),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPendingProposalsCard(SitesViewModel vm) {
+    final List<SiteEditProposal> pending = vm.pendingProposals;
+    return AdminSectionCard(
+      key: const Key('pending_mcp_proposals_card'),
+      title: 'Propuestas MCP pendientes de aprobación',
+      countBadge: '${pending.length}',
+      icon: Icons.rule_folder_outlined,
+      iconColor: AdminColors.warning,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: pending.map((SiteEditProposal p) {
+          final bool busy = vm.isProposalBusy(p.proposalId);
+          return Container(
+            key: Key('proposal_card_${p.proposalId}'),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AdminColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: AdminColors.warning.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          p.siteTitle,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                        AdminTagChip(
+                          label: p.source.toUpperCase(),
+                          color: AdminColors.primarySoft,
+                        ),
+                        AdminTagChip(
+                          label: '${p.siteId} · base v${p.baseVersion}',
+                          color: AdminColors.textMuted,
+                        ),
+                      ],
+                    ),
+                    Text(
+                      p.createdAt.toLocal().toIso8601String().substring(0, 16),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AdminColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  p.summary,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                if (p.blockDiffs.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  ...p.blockDiffs.map((SiteEditProposalBlockDiff d) {
+                    final Color diffColor = switch (d.action) {
+                      'added' => AdminColors.accent,
+                      'removed' => AdminColors.danger,
+                      _ => AdminColors.primarySoft,
+                    };
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          AdminTagChip(
+                            label: '${d.action} · ${d.blockId}',
+                            color: diffColor,
+                          ),
+                          if (d.localesChanged.isNotEmpty)
+                            Text(
+                              '[${d.localesChanged.join(", ")}]',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AdminColors.textMuted,
+                              ),
+                            ),
+                          if (d.afterExcerpt.isNotEmpty)
+                            Text(
+                              d.afterExcerpt,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AdminColors.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+                if (p.proposedCatalogUpserts.isNotEmpty ||
+                    p.proposedCatalogDeletes.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Catálogo: +${p.proposedCatalogUpserts.length} actualización(es)/alta(s), -${p.proposedCatalogDeletes.length} eliminación(es).',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AdminColors.textSecondary,
+                    ),
+                  ),
+                ],
+                if (p.warnings.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Avisos: ${p.warnings.join(" | ")}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AdminColors.warning,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    FilledButton.icon(
+                      key: Key('approve_proposal_${p.proposalId}'),
+                      onPressed:
+                          busy ? null : () => vm.approveProposal(p.proposalId),
+                      icon: busy
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.check_circle_outline, size: 16),
+                      label: const Text('Aprobar y Publicar'),
+                    ),
+                    OutlinedButton.icon(
+                      key: Key('reject_proposal_${p.proposalId}'),
+                      onPressed:
+                          busy ? null : () => _confirmRejectProposal(p),
+                      icon: const Icon(Icons.close, size: 16),
+                      label: const Text('Rechazar'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }).toList(),
       ),
     );
   }

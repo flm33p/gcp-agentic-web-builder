@@ -181,6 +181,11 @@ export function SiteExperience({
 
         target.setAttribute("data-awb-copied", "true");
         setCopyAnnouncement(copiedLabel);
+        window.dispatchEvent(
+          new CustomEvent("awb:fill-rag-prompt", {
+            detail: { text: value },
+          }),
+        );
 
         const prevTimer = copyResetTimersRef.current.get(target);
         if (prevTimer !== undefined) {

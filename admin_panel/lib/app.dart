@@ -106,11 +106,19 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     _configurationViewModel = ConfigurationViewModel(repository: _repository);
 
     _wasAuthenticated = _authService.isAuthenticated;
+    if (_wasAuthenticated && (_authService.session?.demoMode ?? false)) {
+      _wizardViewModel.applyDemoDefaultTemplate();
+    }
     _authService.addListener(_onAuthChanged);
   }
 
   void _onAuthChanged() {
     final bool isNowAuthenticated = _authService.isAuthenticated;
+    if (isNowAuthenticated &&
+        !_wasAuthenticated &&
+        (_authService.session?.demoMode ?? false)) {
+      _wizardViewModel.applyDemoDefaultTemplate();
+    }
     if (!isNowAuthenticated && _wasAuthenticated) {
       _selectedIndex = 0;
     }

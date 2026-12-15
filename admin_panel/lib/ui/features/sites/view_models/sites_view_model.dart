@@ -20,11 +20,13 @@ class SitesViewModel extends ChangeNotifier {
   final AdminRepository _repository;
 
   List<SiteSummary> _sites = <SiteSummary>[];
+  List<SiteEditProposal> _proposals = <SiteEditProposal>[];
   SiteFilterTab _filterTab = SiteFilterTab.all;
   ListSiteVersionsResponse? _inspectedVersions;
   bool _isLoading = false;
   bool _isLoadingVersions = false;
   final Set<String> _busySiteIds = <String>{};
+  final Set<String> _busyProposalIds = <String>{};
   final Map<String, bool> _showThemeSelectorBySite = <String, bool>{};
   String? _activeCatalogSiteId;
   String _activeCatalogCollection = 'projects';
@@ -36,6 +38,15 @@ class SitesViewModel extends ChangeNotifier {
   String? _errorMessage;
 
   List<SiteSummary> get sites => List<SiteSummary>.unmodifiable(_sites);
+  List<SiteEditProposal> get proposals =>
+      List<SiteEditProposal>.unmodifiable(_proposals);
+  List<SiteEditProposal> get pendingProposals => _proposals
+      .where((SiteEditProposal p) => p.status == EditProposalStatus.pending)
+      .toList(growable: false);
+  List<SiteEditProposal> pendingProposalsFor(String siteId) => _proposals
+      .where((SiteEditProposal p) =>
+          p.status == EditProposalStatus.pending && p.siteId == siteId)
+      .toList(growable: false);
   SiteFilterTab get filterTab => _filterTab;
   ListSiteVersionsResponse? get inspectedVersions => _inspectedVersions;
   bool get isLoading => _isLoading;
@@ -52,6 +63,8 @@ class SitesViewModel extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   bool isSiteBusy(String siteId) => _busySiteIds.contains(siteId);
+  bool isProposalBusy(String proposalId) =>
+      _busyProposalIds.contains(proposalId);
   bool showThemeSelectorFor(String siteId) =>
       _showThemeSelectorBySite[siteId] ?? true;
 
@@ -134,10 +147,81 @@ class SitesViewModel extends ChangeNotifier {
     try {
       final ListSitesResponse resp = await _repository.listSites();
       _sites = resp.sites;
+      try {
+        final ListSiteEditProposalsResponse propResp =
+            await _repository.listEditProposals();
+        _proposals = propResp.proposals;
+      } catch (_) {
+        // Keep existing proposals list if secondary fetch is unavailable.
+      }
     } catch (err) {
       _errorMessage = err.toString();
     } finally {
       _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadProposals({String? siteId}) async {
+    try {
+      final ListSiteEditProposalsResponse resp =
+          await _repository.listEditProposals(siteId: siteId);
+      _proposals = resp.proposals;
+      notifyListeners();
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<ApproveSiteEditProposalResponse?> approveProposal(
+    String proposalId,
+  ) async {
+    _busyProposalIds.add(proposalId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      final ApproveSiteEditProposalResponse resp =
+          await _repository.approveEditProposal(proposalId);
+      final ListSitesResponse listResp = await _repository.listSites();
+      _sites = listResp.sites;
+      final ListSiteEditProposalsResponse propResp =
+          await _repository.listEditProposals();
+      _proposals = propResp.proposals;
+      _statusMessage =
+          'Propuesta "$proposalId" aprobada y publicada en "${resp.siteSpec.siteId}" (v${resp.siteSpec.version}).';
+      return resp;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return null;
+    } finally {
+      _busyProposalIds.remove(proposalId);
+      notifyListeners();
+    }
+  }
+
+  Future<bool> rejectProposal(
+    String proposalId, {
+    String? reason,
+  }) async {
+    _busyProposalIds.add(proposalId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      await _repository.rejectEditProposal(proposalId, reason: reason);
+      final ListSiteEditProposalsResponse propResp =
+          await _repository.listEditProposals();
+      _proposals = propResp.proposals;
+      _statusMessage =
+          'Propuesta "$proposalId" rechazada. La web publicada no ha sido modificada.';
+      return true;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return false;
+    } finally {
+      _busyProposalIds.remove(proposalId);
       notifyListeners();
     }
   }
@@ -280,15 +364,20 @@ class SitesViewModel extends ChangeNotifier {
 
   Future<IterateSitePatchResponse> iterateSitePatch(
     String siteId,
-    IterateSitePatchRequest request,
-  ) async {
+    IterateSitePatchRequest request, {
+    void Function(String message)? onStatus,
+  }) async {
     _busySiteIds.add(siteId);
     _errorMessage = null;
     _statusMessage = null;
     notifyListeners();
     try {
       final IterateSitePatchResponse resp =
-          await _repository.iterateSitePatch(siteId, request);
+          await _repository.iterateSitePatch(
+        siteId,
+        request,
+        onStatus: onStatus,
+      );
       final ListSitesResponse listResp = await _repository.listSites();
       _sites = listResp.sites;
       _statusMessage =
