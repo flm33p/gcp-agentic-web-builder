@@ -649,7 +649,11 @@ export function SiteExperience({
           </header>
         )}
 
-        <main ref={mainRef} className="space-y-12 sm:space-y-14">
+        <main
+          ref={mainRef}
+          className="flex min-w-0 flex-col"
+          style={{ gap: "var(--awb-section-gap, clamp(2rem, 3.8vw, 2.75rem))" }}
+        >
           {blocks.length > 0
             ? blocks.map((blk) => renderBlock(blk))
             : legacySections.map((section) => {

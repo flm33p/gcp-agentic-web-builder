@@ -144,7 +144,7 @@ export function FilterableCardGrid({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 max-w-full space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-3">
           {title ? (
@@ -351,8 +351,8 @@ export function FilterableCardGrid({
         <div
           className={
             viewMode === "list"
-              ? "space-y-3"
-              : "grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+              ? "min-w-0 max-w-full space-y-3"
+              : "grid min-w-0 max-w-full grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"
           }
         >
           {cards.map((card) => {
@@ -361,7 +361,7 @@ export function FilterableCardGrid({
             return (
               <article
                 key={card.id}
-                className={`awb-surface-card flex justify-between gap-4 p-5 transition hover:-translate-y-0.5 ${
+                className={`awb-surface-card flex min-w-0 max-w-full justify-between gap-4 overflow-hidden p-5 transition hover:-translate-y-0.5 ${
                   viewMode === "list"
                     ? "flex-col sm:flex-row sm:items-stretch"
                     : "flex-col"
@@ -371,7 +371,7 @@ export function FilterableCardGrid({
                   className={
                     viewMode === "list"
                       ? "flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:flex-nowrap sm:items-start"
-                      : "space-y-3"
+                      : "min-w-0 space-y-3"
                   }
                 >
                   {currentMedia && (
@@ -444,17 +444,17 @@ export function FilterableCardGrid({
                     )}
 
                     {card.title && (
-                      <h4 className="font-heading text-base font-bold leading-snug">
+                      <h4 className="break-words font-heading text-base font-bold leading-snug">
                         {card.title}
                       </h4>
                     )}
 
                     {card.summary && (
-                      <p className="text-sm text-awb-muted">{card.summary}</p>
+                      <p className="break-words text-sm text-awb-muted">{card.summary}</p>
                     )}
 
                     {card.description && card.description !== card.summary && (
-                      <p className="line-clamp-3 text-xs leading-relaxed text-awb-text">
+                      <p className="line-clamp-3 break-words text-xs leading-relaxed text-awb-text">
                         {card.description}
                       </p>
                     )}
