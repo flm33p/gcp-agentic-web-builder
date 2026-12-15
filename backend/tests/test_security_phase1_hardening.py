@@ -486,7 +486,7 @@ def test_mcp_dns_rebinding_protection_rejects_untrusted_host_in_prod() -> None:
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
         )
         assert allowed.status_code == 200
-        assert len(allowed.json()["result"]["tools"]) == 7
+        assert len(allowed.json()["result"]["tools"]) == 11
 
 
 def test_admin_proxy_and_web_engine_phase1_security_hygiene() -> None:

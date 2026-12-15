@@ -342,6 +342,43 @@
         "title": "ApplyConfigNoAiResponse",
         "type": "object"
       },
+      "ApproveSiteEditProposalResponse": {
+        "additionalProperties": false,
+        "description": "Result after manually approving and publishing a staged edit proposal.",
+        "properties": {
+          "catalog_deletes_applied": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Catalog Deletes Applied",
+            "type": "integer"
+          },
+          "catalog_upserts_applied": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Catalog Upserts Applied",
+            "type": "integer"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/SiteEditProposal"
+          },
+          "site_spec": {
+            "$ref": "#/components/schemas/SiteSpec"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposal",
+          "site_spec"
+        ],
+        "title": "ApproveSiteEditProposalResponse",
+        "type": "object"
+      },
       "BuildSiteRequest": {
         "additionalProperties": false,
         "description": "Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.",
@@ -789,6 +826,31 @@
           "model_used"
         ],
         "title": "CatalogBatchGenerateResponse",
+        "type": "object"
+      },
+      "CatalogDeleteRef": {
+        "additionalProperties": false,
+        "description": "Reference to a catalog item queued for deletion upon manual approval.",
+        "properties": {
+          "collection_name": {
+            "default": "catalog",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "item_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "title": "CatalogDeleteRef",
         "type": "object"
       },
       "CatalogGeneratableField": {
@@ -2630,6 +2692,16 @@
         },
         "title": "DuplicatePlanRequest",
         "type": "object"
+      },
+      "EditProposalStatus": {
+        "description": "Review lifecycle status for MCP / agentic site edit proposals.",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ],
+        "title": "EditProposalStatus",
+        "type": "string"
       },
       "EmbeddingRequest": {
         "additionalProperties": false,
@@ -4931,6 +5003,35 @@
         "title": "ListRunsResponse",
         "type": "object"
       },
+      "ListSiteEditProposalsResponse": {
+        "additionalProperties": false,
+        "description": "Listing of MCP / agentic site edit proposals.",
+        "properties": {
+          "pending_count": {
+            "minimum": 0.0,
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/SiteEditProposal"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "pending_count"
+        ],
+        "title": "ListSiteEditProposalsResponse",
+        "type": "object"
+      },
       "ListSiteVersionsResponse": {
         "additionalProperties": false,
         "description": "Version snapshot catalog for a published website.",
@@ -6207,6 +6308,126 @@
         "title": "PlannedSectionType",
         "type": "string"
       },
+      "ProposedCatalogUpsert": {
+        "additionalProperties": false,
+        "description": "Catalog item creation or update proposed via MCP (optional item_id updates existing).",
+        "properties": {
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "collection_name": {
+            "default": "catalog",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_]*$",
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "manually_edited": {
+            "default": true,
+            "title": "Manually Edited",
+            "type": "boolean"
+          },
+          "media_asset_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Media Asset Ids",
+            "type": "array"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "translations": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Translations",
+            "type": "object"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "ProposedCatalogUpsert",
+        "type": "object"
+      },
       "ProviderHealthStatus": {
         "additionalProperties": false,
         "description": "Health and circuit-breaker telemetry for an AI provider.",
@@ -6582,6 +6803,40 @@
         ],
         "title": "ReasoningEffort",
         "type": "string"
+      },
+      "RejectSiteEditProposalRequest": {
+        "additionalProperties": false,
+        "description": "Optional rejection reason supplied by the administrator.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RejectSiteEditProposalRequest",
+        "type": "object"
+      },
+      "RejectSiteEditProposalResponse": {
+        "additionalProperties": false,
+        "description": "Result after rejecting an edit proposal without modifying the live site.",
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/SiteEditProposal"
+          }
+        },
+        "required": [
+          "proposal"
+        ],
+        "title": "RejectSiteEditProposalResponse",
+        "type": "object"
       },
       "ResolveSiteResponse": {
         "additionalProperties": false,
@@ -7485,6 +7740,214 @@
           "updated_at"
         ],
         "title": "SiteBlueprint",
+        "type": "object"
+      },
+      "SiteEditProposal": {
+        "additionalProperties": false,
+        "description": "Persisted edit proposal awaiting explicit human approval in the Admin Panel.",
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Version"
+          },
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "block_diffs": {
+            "items": {
+              "$ref": "#/components/schemas/SiteEditProposalBlockDiff"
+            },
+            "title": "Block Diffs",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "proposed_blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PageBlockSpec"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Blocks"
+          },
+          "proposed_catalog_deletes": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogDeleteRef"
+            },
+            "title": "Proposed Catalog Deletes",
+            "type": "array"
+          },
+          "proposed_catalog_upserts": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedCatalogUpsert"
+            },
+            "title": "Proposed Catalog Upserts",
+            "type": "array"
+          },
+          "proposed_meta_description_i18n": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Meta Description I18N"
+          },
+          "proposed_title_i18n": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Title I18N"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_title": {
+            "title": "Site Title",
+            "type": "string"
+          },
+          "source": {
+            "default": "mcp",
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EditProposalStatus",
+            "default": "pending"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "site_id",
+          "site_title",
+          "summary",
+          "base_version",
+          "created_at"
+        ],
+        "title": "SiteEditProposal",
+        "type": "object"
+      },
+      "SiteEditProposalBlockDiff": {
+        "additionalProperties": false,
+        "description": "Human-readable before/after summary of a single block modified in a proposal.",
+        "properties": {
+          "action": {
+            "pattern": "^(updated|added|removed)$",
+            "title": "Action",
+            "type": "string"
+          },
+          "after_excerpt": {
+            "default": "",
+            "title": "After Excerpt",
+            "type": "string"
+          },
+          "before_excerpt": {
+            "default": "",
+            "title": "Before Excerpt",
+            "type": "string"
+          },
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PageBlockKind"
+          },
+          "locales_changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Locales Changed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "block_id",
+          "action",
+          "kind"
+        ],
+        "title": "SiteEditProposalBlockDiff",
         "type": "object"
       },
       "SiteSourcesResponse": {
@@ -10809,6 +11272,215 @@
         ]
       }
     },
+    "/api/v1/admin/proposals": {
+      "get": {
+        "description": "List external/MCP edit proposals staged for manual admin review.",
+        "operationId": "list_edit_proposals_api_v1_admin_proposals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "site_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EditProposalStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListSiteEditProposalsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Staged MCP Edit Proposals",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/proposals/{proposal_id}/approve": {
+      "post": {
+        "description": "Manually approve a pending edit proposal and publish its changes to the live site.",
+        "operationId": "approve_edit_proposal_api_v1_admin_proposals__proposal_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Admin-User-Email",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveSiteEditProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve & Publish Staged MCP Edit Proposal",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/proposals/{proposal_id}/reject": {
+      "post": {
+        "description": "Reject a pending edit proposal without modifying the live website.",
+        "operationId": "reject_edit_proposal_api_v1_admin_proposals__proposal_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Admin-User-Email",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-User-Email"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectSiteEditProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectSiteEditProposalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reject Staged MCP Edit Proposal",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
     "/api/v1/admin/runs": {
       "get": {
         "description": "Return recent HarnessRunRecord executions optionally filtered by site_id.",
@@ -12013,6 +12685,62 @@
           }
         ],
         "summary": "Surgical AI Site Iteration (Patch Targeted Blocks Only)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/iterate/stream": {
+      "post": {
+        "description": "Stream real-time SSE status/heartbeat events during surgical AI iteration to prevent origin timeouts.",
+        "operationId": "iterate_site_patch_stream_api_v1_admin_sites__site_id__iterate_stream_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IterateSitePatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Surgical AI Site Iteration via SSE (Keepalive Heartbeats)",
         "tags": [
           "Control Plane (Admin)"
         ]

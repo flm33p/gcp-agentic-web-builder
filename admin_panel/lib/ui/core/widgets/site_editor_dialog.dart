@@ -74,6 +74,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
       List<VisualEffectDescriptor>.from(AdminRepository.demoVisualEffectsCatalog);
   String _fxPreviewBaseUrl = '';
   bool _isIterating = false;
+  String? _iterateStatusMessage;
   String? _iterateError;
   IterateSitePatchResponse? _lastPatchResult;
   bool _copiedSpecJson = false;
@@ -169,6 +170,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
     }
     setState(() {
       _isIterating = true;
+      _iterateStatusMessage = 'Iniciando iteración quirúrgica con IA...';
       _iterateError = null;
       _lastPatchResult = null;
     });
@@ -183,6 +185,12 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
           enabledVisualEffects: _fxEnabled,
           creationConnectionId: _selectedConnectionId,
         ),
+        onStatus: (String msg) {
+          if (!mounted) return;
+          setState(() {
+            _iterateStatusMessage = msg;
+          });
+        },
       );
       if (!mounted) return;
       setState(() {
@@ -202,6 +210,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
       if (mounted) {
         setState(() {
           _isIterating = false;
+          _iterateStatusMessage = null;
         });
       }
     }
@@ -298,14 +307,25 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
               child: ListenableBuilder(
                 listenable: widget.viewModel,
                 builder: (BuildContext context, _) {
-                  return TabBarView(
-                    controller: _tabController,
+                  final List<SiteEditProposal> sitePending =
+                      widget.viewModel.pendingProposalsFor(widget.site.siteId);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      _buildAiIterateTab(),
-                      _buildManualContentTab(),
-                      _buildCatalogTab(),
-                      _buildVersionsTab(),
-                      _buildSiteSpecTab(),
+                      if (sitePending.isNotEmpty)
+                        _buildPendingProposalInlineBanner(sitePending.first),
+                      Expanded(
+                        child: TabBarView(
+                          controller: _tabController,
+                          children: <Widget>[
+                            _buildAiIterateTab(),
+                            _buildManualContentTab(),
+                            _buildCatalogTab(),
+                            _buildVersionsTab(),
+                            _buildSiteSpecTab(),
+                          ],
+                        ),
+                      ),
                     ],
                   );
                 },
@@ -313,6 +333,83 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildPendingProposalInlineBanner(SiteEditProposal proposal) {
+    final bool busy = widget.viewModel.isProposalBusy(proposal.proposalId);
+    return Container(
+      key: const Key('site_editor_pending_proposal_banner'),
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AdminColors.warning.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AdminColors.warning.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const Icon(
+                  Icons.rule_folder_outlined,
+                  color: AdminColors.warning,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Propuesta MCP pendiente (${proposal.blockDiffs.length} bloque(s)): ${proposal.summary}',
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            children: <Widget>[
+              FilledButton.tonalIcon(
+                key: Key('dialog_approve_proposal_${proposal.proposalId}'),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final ApproveSiteEditProposalResponse? resp =
+                            await widget.viewModel
+                                .approveProposal(proposal.proposalId);
+                        if (resp != null && mounted) {
+                          setState(() {
+                            _activeSpec = resp.siteSpec;
+                          });
+                          await widget.viewModel
+                              .loadVersions(widget.site.siteId);
+                        }
+                      },
+                icon: const Icon(Icons.check, size: 15),
+                label: const Text('Aprobar'),
+              ),
+              OutlinedButton.icon(
+                key: Key('dialog_reject_proposal_${proposal.proposalId}'),
+                onPressed: busy
+                    ? null
+                    : () => widget.viewModel
+                        .rejectProposal(proposal.proposalId),
+                icon: const Icon(Icons.close, size: 15),
+                label: const Text('Rechazar'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -466,6 +563,15 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
               ),
             ],
           ),
+          if (_isIterating && _iterateStatusMessage != null) ...<Widget>[
+            const SizedBox(height: 10),
+            AdminStatusBanner(
+              key: const Key('iterate_stream_status_banner'),
+              message: _iterateStatusMessage!,
+              color: AdminColors.primarySoft,
+              icon: Icons.stream,
+            ),
+          ],
           if (_iterateError != null) ...<Widget>[
             const SizedBox(height: 12),
             AdminStatusBanner(

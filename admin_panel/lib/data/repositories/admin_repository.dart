@@ -32,6 +32,7 @@ class AdminRepository {
     _seedDemoConnections();
     _seedDemoPlans();
     _seedDemoCatalog();
+    _seedDemoProposals();
   }
 
   final AdminApiClient _apiClient;
@@ -49,6 +50,7 @@ class AdminRepository {
       <String, List<UploadedMediaRecord>>{};
   final Map<String, List<CatalogItem>> _demoCatalogBySite =
       <String, List<CatalogItem>>{};
+  final List<SiteEditProposal> _demoProposals = <SiteEditProposal>[];
   final List<CustomStyleTheme> _demoCustomStyles = <CustomStyleTheme>[];
   List<CustomStyleTheme> _cachedStyles = <CustomStyleTheme>[];
   int _demoCopyCounter = 0;
@@ -576,6 +578,52 @@ class AdminRepository {
         _cachedBlueprints[bp.siteId] = updated;
       }
     }
+  }
+
+  void _seedDemoProposals() {
+    if (_demoProposals.isNotEmpty) {
+      return;
+    }
+    final DateTime now = DateTime.now().toUtc().subtract(
+          const Duration(minutes: 12),
+        );
+    _demoProposals.add(
+      SiteEditProposal(
+        proposalId: 'prop-demo-portfolio-1',
+        siteId: 'portfolio',
+        siteTitle: 'Portfolio Cloud & AI Architect',
+        status: EditProposalStatus.pending,
+        source: 'mcp',
+        summary:
+            'Corregir ancla de proyectos y actualizar título bilingüe del bloque de catálogo vía MCP.',
+        baseVersion: 1,
+        proposedTitleI18n: const <String, String>{
+          'es': 'Francisco Latorre Mena — Platform & Cloud Engineer',
+          'en': 'Francisco Latorre Mena — Platform & Cloud Engineer',
+        },
+        blockDiffs: const <SiteEditProposalBlockDiff>[
+          SiteEditProposalBlockDiff(
+            blockId: 'hero',
+            action: 'updated',
+            kind: PageBlockKind.freeHtml,
+            beforeExcerpt: 'Ver proyectos (#slot-sec-catalog)',
+            afterExcerpt: 'Ver proyectos (#slot-cat-3)',
+            localesChanged: <String>['es', 'en'],
+          ),
+          SiteEditProposalBlockDiff(
+            blockId: 'slot-cat-3',
+            action: 'updated',
+            kind: PageBlockKind.specialSlot,
+            beforeExcerpt:
+                "special_slot (cat-3) · es='Proyectos' en='Laboratory in images and demos'",
+            afterExcerpt:
+                "special_slot (cat-3) · es='Proyectos' en='Projects'",
+            localesChanged: <String>['title_en'],
+          ),
+        ],
+        createdAt: now,
+      ),
+    );
   }
 
   EndpointProbeResponse? lastProbeFor(String provider) =>
@@ -2216,10 +2264,12 @@ class AdminRepository {
 
   Future<IterateSitePatchResponse> iterateSitePatch(
     String siteId,
-    IterateSitePatchRequest request,
-  ) async {
+    IterateSitePatchRequest request, {
+    void Function(String message)? onStatus,
+  }) async {
     final AdminSession session = _requireSession();
     if (session.demoMode) {
+      onStatus?.call('Simulando iteración quirúrgica en modo demo...');
       final SiteSpec baseSpec =
           _cachedSpecs[siteId] ?? _buildDemoSiteSpecFromId(siteId);
       final PageSpec basePage = baseSpec.pages.isNotEmpty
@@ -2290,14 +2340,186 @@ class AdminRepository {
       );
     }
 
-    final IterateSitePatchResponse resp = await _apiClient.iterateSitePatch(
+    final IterateSitePatchResponse resp = await _apiClient.iterateSitePatchStream(
       baseUrl: session.backendBaseUrl,
       googleIdToken: session.googleIdToken,
       siteId: siteId,
       request: request,
+      onStatus: onStatus,
     );
     _cachedSpecs[siteId] = resp.siteSpec;
     return resp;
+  }
+
+  Future<ListSiteEditProposalsResponse> listEditProposals({
+    String? siteId,
+    EditProposalStatus? status,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final List<SiteEditProposal> siteFiltered = _demoProposals
+          .where((SiteEditProposal p) => siteId == null || p.siteId == siteId)
+          .toList(growable: false);
+      final int pendingCount = siteFiltered
+          .where((SiteEditProposal p) => p.status == EditProposalStatus.pending)
+          .length;
+      final List<SiteEditProposal> filtered = siteFiltered
+          .where((SiteEditProposal p) => status == null || p.status == status)
+          .toList(growable: false)
+        ..sort((SiteEditProposal a, SiteEditProposal b) =>
+            b.createdAt.compareTo(a.createdAt));
+      return ListSiteEditProposalsResponse(
+        proposals: filtered,
+        total: filtered.length,
+        pendingCount: pendingCount,
+      );
+    }
+    return _apiClient.listEditProposals(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      status: status,
+    );
+  }
+
+  Future<ApproveSiteEditProposalResponse> approveEditProposal(
+    String proposalId,
+  ) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int idx = _demoProposals
+          .indexWhere((SiteEditProposal p) => p.proposalId == proposalId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Propuesta '$proposalId' no encontrada.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      final SiteEditProposal proposal = _demoProposals[idx];
+      if (proposal.status != EditProposalStatus.pending) {
+        throw AdminApiException(
+          statusCode: 409,
+          message:
+              "La propuesta '$proposalId' ya fue ${proposal.status.value}.",
+          errorCode: 'proposal_already_reviewed',
+        );
+      }
+      final SiteSpec baseSpec = _cachedSpecs[proposal.siteId] ??
+          _buildDemoSiteSpecFromId(proposal.siteId);
+      final List<SiteSpec> existingVersions =
+          _demoVersions[proposal.siteId] ?? <SiteSpec>[baseSpec];
+      final int nextVer = existingVersions.isEmpty
+          ? baseSpec.version + 1
+          : existingVersions.last.version + 1;
+      final PageSpec basePage = baseSpec.pages.isNotEmpty
+          ? baseSpec.pages.first
+          : PageSpec(
+              pageId: 'home',
+              slug: '/',
+              titleI18n: <String, String>{
+                'es': proposal.siteTitle,
+                'en': proposal.siteTitle,
+              },
+              metaDescriptionI18n: const <String, String>{'es': '', 'en': ''},
+            );
+      final PageSpec updatedPage = basePage.copyWith(
+        blocks: proposal.proposedBlocks ?? basePage.blocks,
+        titleI18n: proposal.proposedTitleI18n ?? basePage.titleI18n,
+        metaDescriptionI18n:
+            proposal.proposedMetaDescriptionI18n ?? basePage.metaDescriptionI18n,
+      );
+      final SiteSpec updatedSpec = baseSpec.copyWith(
+        specId: 'spec-${proposal.siteId}-v$nextVer',
+        version: nextVer,
+        pages: <PageSpec>[
+          updatedPage,
+          if (baseSpec.pages.length > 1) ...baseSpec.pages.sublist(1),
+        ],
+        publishedAt: DateTime.now().toUtc(),
+      );
+      _cachedSpecs[proposal.siteId] = updatedSpec;
+      _demoVersions[proposal.siteId] = <SiteSpec>[
+        ...existingVersions,
+        updatedSpec,
+      ].take(10).toList();
+      _upsertDemoSummary(
+        siteId: proposal.siteId,
+        blueprintId: updatedSpec.blueprintId,
+        subdomain: updatedSpec.subdomain,
+        siteTitle: updatedPage.titleI18n[baseSpec.defaultLocale.value] ??
+            proposal.siteTitle,
+        status: updatedSpec.status,
+        theme: updatedSpec.designTokens.theme,
+        deploymentTarget: updatedSpec.deploymentTarget,
+        publishedVersion: nextVer,
+      );
+      final SiteEditProposal approved = proposal.copyWith(
+        status: EditProposalStatus.approved,
+        reviewedAt: DateTime.now().toUtc(),
+        reviewedBy: session.adminEmail,
+        appliedVersion: nextVer,
+      );
+      _demoProposals[idx] = approved;
+      return ApproveSiteEditProposalResponse(
+        proposal: approved,
+        siteSpec: updatedSpec,
+        catalogUpsertsApplied: proposal.proposedCatalogUpserts.length,
+        catalogDeletesApplied: proposal.proposedCatalogDeletes.length,
+        warnings: proposal.warnings,
+      );
+    }
+
+    final ApproveSiteEditProposalResponse resp =
+        await _apiClient.approveEditProposal(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      proposalId: proposalId,
+    );
+    _cachedSpecs[resp.siteSpec.siteId] = resp.siteSpec;
+    return resp;
+  }
+
+  Future<RejectSiteEditProposalResponse> rejectEditProposal(
+    String proposalId, {
+    String? reason,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      final int idx = _demoProposals
+          .indexWhere((SiteEditProposal p) => p.proposalId == proposalId);
+      if (idx < 0) {
+        throw AdminApiException(
+          statusCode: 404,
+          message: "Propuesta '$proposalId' no encontrada.",
+          errorCode: 'resource_not_found',
+        );
+      }
+      final SiteEditProposal proposal = _demoProposals[idx];
+      if (proposal.status != EditProposalStatus.pending) {
+        throw AdminApiException(
+          statusCode: 409,
+          message:
+              "La propuesta '$proposalId' ya fue ${proposal.status.value}.",
+          errorCode: 'proposal_already_reviewed',
+        );
+      }
+      final SiteEditProposal rejected = proposal.copyWith(
+        status: EditProposalStatus.rejected,
+        reviewedAt: DateTime.now().toUtc(),
+        reviewedBy: session.adminEmail,
+        rejectionReason: (reason ?? '').trim().isEmpty ? null : reason!.trim(),
+      );
+      _demoProposals[idx] = rejected;
+      return RejectSiteEditProposalResponse(proposal: rejected);
+    }
+
+    return _apiClient.rejectEditProposal(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      proposalId: proposalId,
+      reason: reason,
+    );
   }
 
   Future<DeleteResourceResponse> deleteSite(String siteId) async {

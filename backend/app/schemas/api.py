@@ -13,12 +13,14 @@ from app.schemas.blueprint import (
     SiteBlueprint,
 )
 from app.schemas.common import (
+    BlockPatchOp,
     CatalogGeneratableField,
     ComparisonWinner,
     ConnectionRole,
     DecisionProvider,
     DeploymentTarget,
     DesignTokens,
+    EditProposalStatus,
     GenerativeProvider,
     HarnessRunMode,
     HarnessRunStatus,
@@ -27,6 +29,7 @@ from app.schemas.common import (
     InferencePlane,
     LocaleCode,
     ModelTier,
+    PageBlockKind,
     PlannedSectionType,
     RagMode,
     ReasoningEffort,
@@ -1271,6 +1274,180 @@ class IterateSitePatchResponse(StrictBaseModel):
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     warnings: list[str] = Field(default_factory=list)
+
+
+class ProposedBlockPatch(StrictBaseModel):
+    """Surgical block-level patch proposed via MCP before manual admin approval."""
+
+    op: BlockPatchOp
+    block_id: str = Field(..., min_length=1, max_length=128)
+    html_i18n: dict[str, str] = Field(default_factory=dict)
+    scoped_css: str | None = Field(default=None, max_length=32000)
+    slot_titles: dict[str, str] | None = Field(default=None)
+    kind: PageBlockKind = Field(default=PageBlockKind.FREE_HTML)
+    after_block_id: str | None = Field(default=None, max_length=128)
+    source_section_id: str | None = Field(default=None, max_length=128)
+
+
+class ProposedCatalogUpsert(StrictBaseModel):
+    """Catalog item creation or update proposed via MCP (optional item_id updates existing)."""
+
+    item_id: str | None = Field(default=None, max_length=128)
+    collection_name: str = Field(
+        default="catalog",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z][a-z0-9_]*$",
+    )
+    title: str | None = Field(default=None, max_length=256)
+    category: str | None = Field(default=None, max_length=120)
+    summary: str | None = Field(default=None, max_length=4000)
+    description: str | None = Field(default=None, max_length=10000)
+    url: str | None = Field(default=None, max_length=2048)
+    tags: list[str] = Field(default_factory=list)
+    media_asset_ids: list[str] = Field(default_factory=list)
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    translations: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    manually_edited: bool = Field(default=True)
+
+    @model_validator(mode="after")
+    def validate_at_least_one_field(self) -> "ProposedCatalogUpsert":
+        """Ensure at least one descriptive, category, tag, media, URL, or attribute field is set."""
+        has_scalar = any(
+            isinstance(val, str) and bool(val.strip())
+            for val in (self.title, self.category, self.summary, self.description, self.url)
+        )
+        has_tags = any(isinstance(tag, str) and bool(tag.strip()) for tag in self.tags)
+        has_media = any(
+            isinstance(asset_id, str) and bool(asset_id.strip())
+            for asset_id in self.media_asset_ids
+        )
+        has_attrs = bool(self.attributes)
+        if not (has_scalar or has_tags or has_media or has_attrs):
+            raise ValueError("Catalog proposal item must have at least one populated field.")
+        return self
+
+    def to_upsert_request(self) -> UpsertCatalogItemRequest:
+        """Convert to UpsertCatalogItemRequest for execution upon manual approval."""
+        return UpsertCatalogItemRequest(
+            collection_name=self.collection_name,
+            title=self.title,
+            category=self.category,
+            summary=self.summary,
+            description=self.description,
+            url=self.url,
+            tags=list(self.tags),
+            media_asset_ids=list(self.media_asset_ids),
+            attributes=dict(self.attributes),
+            translations=dict(self.translations),
+            manually_edited=self.manually_edited,
+        )
+
+
+class CatalogDeleteRef(StrictBaseModel):
+    """Reference to a catalog item queued for deletion upon manual approval."""
+
+    collection_name: str = Field(
+        default="catalog",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[a-z][a-z0-9_]*$",
+    )
+    item_id: str = Field(..., min_length=1, max_length=128)
+
+
+class SiteEditProposalBlockDiff(StrictBaseModel):
+    """Human-readable before/after summary of a single block modified in a proposal."""
+
+    block_id: str
+    action: str = Field(..., pattern=r"^(updated|added|removed)$")
+    kind: PageBlockKind
+    before_excerpt: str = Field(default="")
+    after_excerpt: str = Field(default="")
+    locales_changed: list[str] = Field(default_factory=list)
+
+
+class CreateSiteEditProposalRequest(StrictBaseModel):
+    """Payload to stage an external MCP edit proposal awaiting manual approval in studio."""
+
+    summary: str = Field(..., min_length=3, max_length=500)
+    source: str = Field(default="mcp", min_length=1, max_length=64)
+    block_patches: list[ProposedBlockPatch] = Field(default_factory=list)
+    blocks: list[PageBlockSpec] | None = None
+    title_i18n: dict[str, str] | None = None
+    meta_description_i18n: dict[str, str] | None = None
+    catalog_upserts: list[ProposedCatalogUpsert] = Field(default_factory=list)
+    catalog_deletes: list[CatalogDeleteRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_has_changes(self) -> "CreateSiteEditProposalRequest":
+        """Ensure the proposal includes at least one content, metadata, or catalog change."""
+        if not (
+            self.block_patches
+            or self.blocks is not None
+            or self.title_i18n is not None
+            or self.meta_description_i18n is not None
+            or self.catalog_upserts
+            or self.catalog_deletes
+        ):
+            raise ValueError(
+                "Edit proposal must include at least one block, metadata, or catalog change."
+            )
+        return self
+
+
+class SiteEditProposal(StrictBaseModel):
+    """Persisted edit proposal awaiting explicit human approval in the Admin Panel."""
+
+    proposal_id: str
+    site_id: str
+    site_title: str
+    status: EditProposalStatus = Field(default=EditProposalStatus.PENDING)
+    source: str = Field(default="mcp")
+    summary: str
+    base_version: int = Field(..., ge=1)
+    proposed_blocks: list[PageBlockSpec] | None = None
+    proposed_title_i18n: dict[str, str] | None = None
+    proposed_meta_description_i18n: dict[str, str] | None = None
+    proposed_catalog_upserts: list[ProposedCatalogUpsert] = Field(default_factory=list)
+    proposed_catalog_deletes: list[CatalogDeleteRef] = Field(default_factory=list)
+    block_diffs: list[SiteEditProposalBlockDiff] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    created_at: datetime
+    reviewed_at: datetime | None = None
+    reviewed_by: str | None = None
+    rejection_reason: str | None = None
+    applied_version: int | None = None
+
+
+class ListSiteEditProposalsResponse(StrictBaseModel):
+    """Listing of MCP / agentic site edit proposals."""
+
+    proposals: list[SiteEditProposal] = Field(default_factory=list)
+    total: int = Field(..., ge=0)
+    pending_count: int = Field(..., ge=0)
+
+
+class ApproveSiteEditProposalResponse(StrictBaseModel):
+    """Result after manually approving and publishing a staged edit proposal."""
+
+    proposal: SiteEditProposal
+    site_spec: SiteSpec
+    catalog_upserts_applied: int = Field(default=0, ge=0)
+    catalog_deletes_applied: int = Field(default=0, ge=0)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class RejectSiteEditProposalRequest(StrictBaseModel):
+    """Optional rejection reason supplied by the administrator."""
+
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class RejectSiteEditProposalResponse(StrictBaseModel):
+    """Result after rejecting an edit proposal without modifying the live site."""
+
+    proposal: SiteEditProposal
 
 
 
