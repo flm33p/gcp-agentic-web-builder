@@ -31,7 +31,7 @@ void main() {
     expect(wizardVm.selectedTemplateId, 'portfolio');
     expect(wizardVm.siteId, 'portfolio');
 
-    final SiteSpec spec = await repo.getSiteSpec('portfolio');
+    final SiteSpec spec = await repo.getPublishedSiteSpec('portfolio');
     expect(spec.pages, isNotEmpty);
     expect(spec.pages.first.blocks.length, greaterThanOrEqualTo(3));
     expect(

@@ -109,7 +109,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAdminDarkTheme(),
+        theme: buildAdminTheme(),
         home: Scaffold(
           body: SitesView(
             viewModel: vm,
@@ -147,7 +147,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAdminDarkTheme(),
+        theme: buildAdminTheme(),
         home: Scaffold(
           body: SitesView(
             viewModel: vm,
