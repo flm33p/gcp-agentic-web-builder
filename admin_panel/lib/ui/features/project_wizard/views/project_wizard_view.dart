@@ -1131,7 +1131,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   key: const Key('wizard_add_web_connection_button'),
                   onPressed: vm.addWebConnectionSlot,
                   icon: const Icon(Icons.add, size: 16),
-                  label: const Text('+ Añadir modelo Web/RAG (máx. 3)'),
+                  label: const Text('Añadir modelo Web/RAG (máx. 3)'),
                 ),
               SizedBox(
                 width: 280,

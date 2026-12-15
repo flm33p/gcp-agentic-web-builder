@@ -65,7 +65,14 @@ void main() {
       expect(find.byKey(Key('nav_tab_$i')), findsOneWidget);
     }
 
-    // 2. Estudio Unificado loads with 0. Vacío by default
+    // 2. Estudio Unificado preloads 1. Portfolio in Demo mode, and still allows switching to 0. Vacío
+    final ChoiceChip demoDefaultChip = tester.widget<ChoiceChip>(
+      find.byKey(const Key('template_portfolio')),
+    );
+    expect(demoDefaultChip.selected, isTrue);
+
+    await tester.tap(find.byKey(const Key('template_empty')));
+    await tester.pumpAndSettle();
     final ChoiceChip emptyChip = tester.widget<ChoiceChip>(
       find.byKey(const Key('template_empty')),
     );

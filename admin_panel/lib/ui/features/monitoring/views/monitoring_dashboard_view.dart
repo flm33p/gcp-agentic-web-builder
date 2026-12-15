@@ -703,6 +703,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
         );
         if (wide) {
           return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Expanded(child: controlCard),
               const SizedBox(width: 16),
@@ -711,6 +712,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
           );
         }
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             controlCard,
             const SizedBox(height: 16),
@@ -786,10 +788,11 @@ class _QuotaPlaneCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
               title,
