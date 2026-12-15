@@ -67,7 +67,7 @@ class _SitesViewState extends State<SitesView> {
   }
 
   Future<void> _confirmRejectProposal(SiteEditProposal proposal) async {
-    final TextEditingController reasonCtrl = TextEditingController();
+    String reasonText = '';
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
@@ -84,7 +84,7 @@ class _SitesViewState extends State<SitesView> {
               const SizedBox(height: 12),
               TextField(
                 key: Key('reject_proposal_reason_${proposal.proposalId}'),
-                controller: reasonCtrl,
+                onChanged: (String value) => reasonText = value,
                 maxLines: 2,
                 decoration: const InputDecoration(
                   labelText: 'Motivo del rechazo (opcional)',
@@ -108,8 +108,7 @@ class _SitesViewState extends State<SitesView> {
         );
       },
     );
-    final String reason = reasonCtrl.text.trim();
-    reasonCtrl.dispose();
+    final String reason = reasonText.trim();
     if (confirmed == true) {
       await widget.viewModel.rejectProposal(
         proposal.proposalId,
