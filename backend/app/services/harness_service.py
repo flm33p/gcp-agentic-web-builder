@@ -7,12 +7,13 @@ import contextlib
 import copy
 import hashlib
 import html
+import inspect
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -4199,8 +4200,22 @@ class HarnessService:
         self,
         site_id: str,
         body: IterateSitePatchRequest,
+        *,
+        on_progress: Callable[[str, dict[str, Any]], Awaitable[None] | None] | None = None,
     ) -> IterateSitePatchResponse:
         """Apply a surgical block-level AI iteration without re-running steps 2/4/5/6."""
+        async def _emit_progress(phase: str, message: str, **extra: Any) -> None:
+            if on_progress is None:
+                return
+            payload: dict[str, Any] = {"phase": phase, "message": message, **extra}
+            res = on_progress("status", payload)
+            if inspect.isawaitable(res):
+                await res
+
+        await _emit_progress(
+            "preparing",
+            "Analizando bloques y preparando contexto de iteración...",
+        )
         if self.vault_service is not None:
             await self.vault_service.ensure_hydrated()
         await self.site_service._hydrate_site_from_firestore(site_id)
@@ -4399,7 +4414,40 @@ class HarnessService:
             fallback_providers=[],
             use_cache=False,
         )
-        synth = await self.gateway.synthesize(req)
+        stream_cb: Any = None
+        if on_progress is not None:
+            async def _on_stream_progress(update: StreamProgressUpdate) -> None:
+                phase_label = (
+                    "Razonando cambios..."
+                    if update.phase == "thinking"
+                    else "Generando parche quirúrgico con IA..."
+                )
+                msg = (
+                    f"{phase_label} (~{update.output_tokens_estimate} tok salida, "
+                    f"{update.elapsed_seconds:.1f}s)"
+                )
+                await _emit_progress(
+                    update.phase,
+                    update.message or msg,
+                    output_tokens_estimate=update.output_tokens_estimate,
+                    thinking_tokens_estimate=update.thinking_tokens_estimate,
+                    elapsed_seconds=round(update.elapsed_seconds, 1),
+                    tokens_per_second=round(update.tokens_per_second, 1),
+                )
+
+            stream_cb = _on_stream_progress
+
+        await _emit_progress(
+            "generating",
+            f"Consultando modelo {creation_model} en streaming...",
+        )
+        synth = await ControlPlaneStructuredHarness._synthesize_compat(
+            self.gateway, req, stream_cb
+        )
+        await _emit_progress(
+            "applying",
+            "Saneando HTML/CSS, traduciendo bloques y publicando nueva versión...",
+        )
         parsed_patch = parse_delimited_patch_response(synth.output_text)
 
         working_blocks: list[PageBlockSpec] = [blk.model_copy(deep=True) for blk in sorted_blocks]
@@ -4757,6 +4805,95 @@ class HarnessService:
             output_tokens=total_out_tok,
             warnings=warnings,
         )
+
+    async def iterate_site_patch_stream(
+        self,
+        site_id: str,
+        body: IterateSitePatchRequest,
+        *,
+        is_disconnected: Callable[[], Awaitable[bool]] | None = None,
+    ) -> AsyncIterator[str]:
+        """Run surgical block-level AI iteration while streaming SSE status & keepalive heartbeats."""
+        queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+        started_mono = time.monotonic()
+
+        def _format_frame(event_name: str, payload: dict[str, Any]) -> str:
+            return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        async def _on_progress(event_name: str, payload: dict[str, Any]) -> None:
+            await queue.put((event_name, payload))
+
+        async def _runner() -> None:
+            try:
+                result = await self.iterate_site_patch(
+                    site_id,
+                    body,
+                    on_progress=_on_progress,
+                )
+                await queue.put(("done", result.model_dump(mode="json")))
+            except DomainError as exc:
+                await queue.put(
+                    (
+                        "error",
+                        {
+                            "status_code": exc.status_code,
+                            "error_code": exc.error_code,
+                            "message": exc.message,
+                            "details": exc.details,
+                        },
+                    )
+                )
+            except Exception as exc:
+                logger.exception("iterate_site_patch_stream failed for site '%s': %s", site_id, exc)
+                await queue.put(
+                    (
+                        "error",
+                        {
+                            "status_code": 500,
+                            "error_code": "iterate_stream_error",
+                            "message": str(exc) or type(exc).__name__,
+                        },
+                    )
+                )
+            finally:
+                await queue.put(None)
+
+        yield _format_frame(
+            "status",
+            {
+                "phase": "started",
+                "message": "Iniciando iteración quirúrgica con IA...",
+            },
+        )
+        worker_task = asyncio.create_task(_runner())
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(
+                        queue.get(),
+                        timeout=self.heartbeat_interval_seconds,
+                    )
+                except TimeoutError:
+                    if is_disconnected is not None and await is_disconnected():
+                        worker_task.cancel()
+                        break
+                    yield _format_frame(
+                        "heartbeat",
+                        {
+                            "keepalive": True,
+                            "elapsed_seconds": round(time.monotonic() - started_mono, 1),
+                        },
+                    )
+                    continue
+                if item is None:
+                    break
+                event_name, payload = item
+                yield _format_frame(event_name, payload)
+        finally:
+            if not worker_task.done():
+                worker_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await worker_task
 
 
 __all__ = ["HarnessService"]

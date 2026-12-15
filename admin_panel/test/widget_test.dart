@@ -65,7 +65,14 @@ void main() {
       expect(find.byKey(Key('nav_tab_$i')), findsOneWidget);
     }
 
-    // 2. Estudio Unificado loads with 0. Vacío by default
+    // 2. Estudio Unificado preloads 1. Portfolio in Demo mode, and still allows switching to 0. Vacío
+    final ChoiceChip demoDefaultChip = tester.widget<ChoiceChip>(
+      find.byKey(const Key('template_portfolio')),
+    );
+    expect(demoDefaultChip.selected, isTrue);
+
+    await tester.tap(find.byKey(const Key('template_empty')));
+    await tester.pumpAndSettle();
     final ChoiceChip emptyChip = tester.widget<ChoiceChip>(
       find.byKey(const Key('template_empty')),
     );
@@ -115,6 +122,8 @@ void main() {
     expect(find.byKey(const Key('more_actions_site_portfolio')), findsOneWidget);
     expect(find.byKey(const Key('site_theme_selector_tick_portfolio')), findsOneWidget);
 
+    await tester.ensureVisible(find.byKey(const Key('edit_web_site_portfolio')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('edit_web_site_portfolio')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('site_editor_dialog_portfolio')), findsOneWidget);

@@ -396,6 +396,22 @@ class VisualEffectsMode(StrEnum):
     CUSTOM = "custom"
 
 
+class EditProposalStatus(StrEnum):
+    """Review lifecycle status for MCP / agentic site edit proposals."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class BlockPatchOp(StrEnum):
+    """Surgical page block operation inside a proposed site edit."""
+
+    UPDATE = "update"
+    INSERT = "insert"
+    DELETE = "delete"
+
+
 def sync_connection_pool(
     primary_id: str | None,
     primary_name: str | None,

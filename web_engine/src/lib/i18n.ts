@@ -25,8 +25,8 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     rag_placeholder: "Escribe tu consulta...",
     rag_submit_cta: "Consultar",
     latex_placeholder:
-      "Describe tu consulta o pega una oferta para generar el documento LaTeX...",
-    latex_submit_cta: "Generar documento",
+      "Describe tu consulta o pega una oferta para generar el documento LaTeX compilable a PDF...",
+    latex_submit_cta: "Generar documento PDF",
     thinking_label: "Pensando...",
     thinking_sublabel: "Consultando contexto y generando respuesta...",
     streaming_phase_retrieving: "Buscando en el contexto...",
@@ -112,8 +112,8 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     rag_placeholder: "Write your question...",
     rag_submit_cta: "Ask",
     latex_placeholder:
-      "Describe your request or paste a brief to generate the LaTeX document...",
-    latex_submit_cta: "Generate document",
+      "Describe your request or paste a job brief to generate a LaTeX → PDF document...",
+    latex_submit_cta: "Generate PDF document",
     thinking_label: "Thinking...",
     thinking_sublabel: "Reviewing context and generating response...",
     streaming_phase_retrieving: "Searching context...",

@@ -238,6 +238,10 @@ def test_zero_bearer_oidc_enforcement_admin_and_mcp() -> None:
             "get_run_trace",
             "plan_site",
             "create_site",
+            "get_site_spec",
+            "list_site_catalog",
+            "propose_site_edit",
+            "list_edit_proposals",
         }
 
 
@@ -264,7 +268,7 @@ def test_mcp_client_sa_scoped_exclusively_to_mcp_endpoint() -> None:
         # Must NOT grant access to Control Plane REST routes
         assert client.get("/api/v1/admin/sites", headers=headers).status_code == 401
 
-        # Must grant access to FastMCP /mcp/ and return all 7 tools
+        # Must grant access to FastMCP /mcp/ and return all 11 tools
         tools_res = client.post(
             "/mcp/",
             headers=headers,
@@ -272,7 +276,7 @@ def test_mcp_client_sa_scoped_exclusively_to_mcp_endpoint() -> None:
         )
         assert tools_res.status_code == 200
         names = {t["name"] for t in tools_res.json()["result"]["tools"]}
-        assert len(names) == 7
+        assert len(names) == 11
 
 
 def test_signed_get_v4_media_proxy_302_and_cache_headers() -> None:

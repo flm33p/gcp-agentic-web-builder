@@ -28,6 +28,7 @@ from app.gateways.dual_gateway import DualInferenceGateway
 from app.schemas.api import (
     ApplyConfigNoAiRequest,
     ApplyConfigNoAiResponse,
+    ApproveSiteEditProposalResponse,
     BuildSiteRequest,
     BuildSiteResponse,
     CatalogBatchFieldDiff,
@@ -35,18 +36,23 @@ from app.schemas.api import (
     CatalogBatchGenerateResponse,
     CatalogItemsListResponse,
     CollectionQueryResponse,
+    CreateSiteEditProposalRequest,
     DeleteResourceResponse,
     DispatchSyncResponse,
     DuplicatePlanRequest,
     ListPlansResponse,
     ListRunsResponse,
+    ListSiteEditProposalsResponse,
     ListSitesResponse,
     ListSiteVersionsResponse,
     PlanSummary,
+    RejectSiteEditProposalResponse,
     ResolveSiteResponse,
     RestoreVersionResponse,
     SignedUrlRequest,
     SignedUrlResponse,
+    SiteEditProposal,
+    SiteEditProposalBlockDiff,
     SiteSourcesResponse,
     SiteStateUpdateResponse,
     SiteSummary,
@@ -75,6 +81,7 @@ from app.schemas.blueprint import (
     WidgetBlueprint,
 )
 from app.schemas.common import (
+    BlockPatchOp,
     CatalogGeneratableField,
     CatalogMode,
     ConnectionRole,
@@ -82,6 +89,7 @@ from app.schemas.common import (
     DecisionQuestionType,
     DeploymentTarget,
     DesignTokens,
+    EditProposalStatus,
     GenerativeProvider,
     HarnessRunStatus,
     HarnessSkillId,
@@ -149,6 +157,7 @@ logger = logging.getLogger(__name__)
 
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
 _ADMIN_RUNS_COLLECTION = "_admin_runs"
+_ADMIN_PROPOSALS_COLLECTION = "_admin_edit_proposals"
 _MAX_SITE_VERSION_SNAPSHOTS = 10
 _EMBEDDING_BATCH_MAX_ITEMS = 50
 _EMBEDDING_BATCH_MAX_CHARS = 40_000
@@ -253,6 +262,7 @@ class InMemorySiteRegistry:
     version_summaries: dict[str, dict[int, SiteVersionSummary]] = field(default_factory=dict)
     runs: dict[str, HarnessRunRecord] = field(default_factory=dict)
     media_assets: dict[str, dict[str, MediaAssetRef]] = field(default_factory=dict)
+    edit_proposals: dict[str, SiteEditProposal] = field(default_factory=dict)
 
     def ensure_site_collections(self, site_id: str, collection_names: list[str]) -> None:
         """Initialize empty lists for declared dynamic collections."""
@@ -1879,24 +1889,17 @@ class SiteService:
             cloudflare_republished=False,
         )
 
-    async def update_site_content(
-        self, site_id: str, body: UpdateSiteContentRequest
-    ) -> UpdateSiteContentResponse:
-        """Manually update text, HTML5 blocks, and scoped CSS of a published site at 0 tokens."""
-        await self._hydrate_site_from_firestore(site_id)
-        spec = await self.get_published_spec(site_id)
-        if not spec.pages:
-            raise DomainError(
-                f"Site '{site_id}' has no editable pages.",
-                status_code=422,
-                error_code="missing_pages",
-            )
-
-        page = spec.pages[0]
+    def _sanitize_blocks_for_site(
+        self,
+        spec: SiteSpec,
+        existing_blocks: list[PageBlockSpec],
+        candidate_blocks: list[PageBlockSpec],
+    ) -> tuple[list[PageBlockSpec], list[str]]:
+        """Sanitize FREE_HTML/SANDBOX_IFRAME blocks and protect SPECIAL_SLOT invariants."""
         locales = [loc.value for loc in spec.supported_locales] or [spec.default_locale.value]
         existing_special_by_id: dict[str, PageBlockSpec] = {}
         existing_special_by_slot: dict[str, PageBlockSpec] = {}
-        for blk in page.blocks:
+        for blk in existing_blocks:
             if blk.kind == PageBlockKind.SPECIAL_SLOT:
                 existing_special_by_id[blk.block_id] = blk
                 if blk.slot_section_id:
@@ -1906,7 +1909,7 @@ class SiteService:
         sanitized_blocks: list[PageBlockSpec] = []
         seen_ids: set[str] = set()
 
-        for idx, blk in enumerate(body.blocks):
+        for idx, blk in enumerate(candidate_blocks):
             clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", blk.block_id or f"block-{idx + 1}").strip("-")
             if not clean_id:
                 clean_id = f"block-{idx + 1}"
@@ -2020,6 +2023,25 @@ class SiteService:
                     }
                 )
             )
+        return sanitized_blocks, warnings
+
+    async def update_site_content(
+        self, site_id: str, body: UpdateSiteContentRequest
+    ) -> UpdateSiteContentResponse:
+        """Manually update text, HTML5 blocks, and scoped CSS of a published site at 0 tokens."""
+        await self._hydrate_site_from_firestore(site_id)
+        spec = await self.get_published_spec(site_id)
+        if not spec.pages:
+            raise DomainError(
+                f"Site '{site_id}' has no editable pages.",
+                status_code=422,
+                error_code="missing_pages",
+            )
+
+        page = spec.pages[0]
+        sanitized_blocks, warnings = self._sanitize_blocks_for_site(
+            spec, page.blocks, body.blocks
+        )
 
         updated_page = page.model_copy(
             update={
@@ -6227,6 +6249,475 @@ class SiteService:
         if not listing.runs:
             raise ResourceNotFoundError(f"No harness runs found for site '{site_id}'.")
         return listing.runs[0].model_dump(mode="json")
+
+    @staticmethod
+    def _block_plain_excerpt(blk: PageBlockSpec, default_locale: str) -> str:
+        if blk.kind == PageBlockKind.SPECIAL_SLOT:
+            props = blk.component.props if blk.component is not None else {}
+            title = (
+                str(props.get(f"title_{default_locale}") or props.get("title") or "").strip()
+            )
+            title_en = str(props.get("title_en") or "").strip()
+            slot_label = blk.slot_section_id or (
+                blk.component.component_kind if blk.component else ""
+            )
+            if title or title_en:
+                return f"special_slot ({slot_label}) · es='{title}' en='{title_en}'"[:180]
+            return f"special_slot ({slot_label})"
+        if blk.kind == PageBlockKind.SANDBOX_IFRAME:
+            raw_sb = blk.sandbox_iframe.html_content if blk.sandbox_iframe else ""
+            plain_sb = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_sb or "")).strip()
+            return plain_sb[:180] if plain_sb else "sandbox_iframe"
+        raw_html = blk.html_i18n.get(default_locale) or next(
+            (v for v in blk.html_i18n.values() if str(v or "").strip()), ""
+        )
+        plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_html)).strip()
+        return plain[:180]
+
+    @staticmethod
+    def _compute_block_diffs(
+        original_blocks: list[PageBlockSpec],
+        proposed_blocks: list[PageBlockSpec],
+        default_locale: str,
+    ) -> list[SiteEditProposalBlockDiff]:
+        orig_by_id = {b.block_id: b for b in original_blocks}
+        prop_by_id = {b.block_id: b for b in proposed_blocks}
+        diffs: list[SiteEditProposalBlockDiff] = []
+
+        for blk in proposed_blocks:
+            orig = orig_by_id.get(blk.block_id)
+            if orig is None:
+                diffs.append(
+                    SiteEditProposalBlockDiff(
+                        block_id=blk.block_id,
+                        action="added",
+                        kind=blk.kind,
+                        before_excerpt="",
+                        after_excerpt=SiteService._block_plain_excerpt(blk, default_locale),
+                        locales_changed=sorted(blk.html_i18n.keys()),
+                    )
+                )
+                continue
+            changed_locs = sorted(
+                {
+                    loc
+                    for loc in (set(orig.html_i18n.keys()) | set(blk.html_i18n.keys()))
+                    if orig.html_i18n.get(loc, "") != blk.html_i18n.get(loc, "")
+                }
+            )
+            css_changed = (orig.scoped_css or "") != (blk.scoped_css or "")
+            sb_changed = (
+                (orig.sandbox_iframe.html_content if orig.sandbox_iframe else "")
+                != (blk.sandbox_iframe.html_content if blk.sandbox_iframe else "")
+            )
+            slot_title_locs: list[str] = []
+            if blk.kind == PageBlockKind.SPECIAL_SLOT:
+                orig_props = orig.component.props if orig.component is not None else {}
+                next_props = blk.component.props if blk.component is not None else {}
+                for k in set(orig_props.keys()) | set(next_props.keys()):
+                    if (k == "title" or k.startswith("title_")) and orig_props.get(k) != next_props.get(k):
+                        slot_title_locs.append(k)
+            if changed_locs or css_changed or sb_changed or slot_title_locs:
+                diffs.append(
+                    SiteEditProposalBlockDiff(
+                        block_id=blk.block_id,
+                        action="updated",
+                        kind=blk.kind,
+                        before_excerpt=SiteService._block_plain_excerpt(orig, default_locale),
+                        after_excerpt=SiteService._block_plain_excerpt(blk, default_locale),
+                        locales_changed=sorted(set(changed_locs) | set(slot_title_locs)),
+                    )
+                )
+
+        for blk in original_blocks:
+            if blk.block_id not in prop_by_id:
+                diffs.append(
+                    SiteEditProposalBlockDiff(
+                        block_id=blk.block_id,
+                        action="removed",
+                        kind=blk.kind,
+                        before_excerpt=SiteService._block_plain_excerpt(blk, default_locale),
+                        after_excerpt="",
+                        locales_changed=sorted(blk.html_i18n.keys()),
+                    )
+                )
+        return diffs
+
+    async def create_edit_proposal(
+        self,
+        site_id: str,
+        body: CreateSiteEditProposalRequest,
+    ) -> SiteEditProposal:
+        """Stage a sanitized edit proposal for a published site without mutating live data."""
+        await self._hydrate_site_from_firestore(site_id)
+        spec = await self.get_published_spec(site_id)
+        default_loc = spec.default_locale.value
+        locales = [loc.value for loc in spec.supported_locales] or [default_loc]
+        original_blocks = (
+            sorted(spec.pages[0].blocks, key=lambda b: b.order) if spec.pages else []
+        )
+        site_title = (
+            (spec.pages[0].title_i18n.get(default_loc) or "").strip()
+            if spec.pages
+            else ""
+        ) or spec.subdomain
+
+        warnings: list[str] = []
+        proposed_blocks: list[PageBlockSpec] | None = None
+        block_diffs: list[SiteEditProposalBlockDiff] = []
+
+        if body.blocks is not None or body.block_patches:
+            if not spec.pages:
+                raise DomainError(
+                    f"Site '{site_id}' has no editable pages.",
+                    status_code=422,
+                    error_code="missing_pages",
+                )
+            if body.blocks is not None:
+                working = [blk.model_copy(deep=True) for blk in body.blocks]
+            else:
+                working = [blk.model_copy(deep=True) for blk in original_blocks]
+                for patch in body.block_patches:
+                    if patch.op == BlockPatchOp.DELETE:
+                        idx = next(
+                            (i for i, b in enumerate(working) if b.block_id == patch.block_id),
+                            None,
+                        )
+                        if idx is None:
+                            warnings.append(
+                                f"Bloque '{patch.block_id}' no encontrado para eliminar."
+                            )
+                            continue
+                        if working[idx].kind == PageBlockKind.SPECIAL_SLOT:
+                            warnings.append(
+                                f"Slot especial '{patch.block_id}' protegido frente a eliminación."
+                            )
+                            continue
+                        working.pop(idx)
+                        continue
+
+                    if patch.op == BlockPatchOp.UPDATE:
+                        idx = next(
+                            (i for i, b in enumerate(working) if b.block_id == patch.block_id),
+                            None,
+                        )
+                        if idx is None:
+                            raise ResourceNotFoundError(
+                                f"Block '{patch.block_id}' not found in site '{site_id}'."
+                            )
+                        existing = working[idx]
+                        if existing.kind == PageBlockKind.SPECIAL_SLOT:
+                            if patch.slot_titles and existing.component is not None:
+                                allowed_title_keys = {
+                                    "title",
+                                    "title_es",
+                                    "title_en",
+                                    *(f"title_{loc}" for loc in locales),
+                                }
+                                next_props = dict(existing.component.props)
+                                applied_any = False
+                                for raw_k, raw_v in patch.slot_titles.items():
+                                    norm_k = (
+                                        raw_k
+                                        if raw_k == "title" or raw_k.startswith("title_")
+                                        else f"title_{raw_k}"
+                                    )
+                                    if norm_k in allowed_title_keys and isinstance(raw_v, str):
+                                        next_props[norm_k] = raw_v.strip()[:200]
+                                        applied_any = True
+                                if applied_any:
+                                    working[idx] = existing.model_copy(
+                                        update={
+                                            "component": existing.component.model_copy(
+                                                update={"props": next_props}
+                                            )
+                                        }
+                                    )
+                                if patch.html_i18n or patch.scoped_css is not None:
+                                    warnings.append(
+                                        f"Slot especial '{patch.block_id}': solo se actualizaron los títulos; el HTML/bindings están protegidos."
+                                    )
+                                continue
+                            warnings.append(
+                                f"Slot especial '{patch.block_id}' protegido; no se puede sobrescribir por MCP."
+                            )
+                            continue
+                        merged_html = dict(existing.html_i18n)
+                        for loc, raw_html in patch.html_i18n.items():
+                            merged_html[loc] = str(raw_html)
+                        next_css = (
+                            patch.scoped_css
+                            if patch.scoped_css is not None
+                            else existing.scoped_css
+                        )
+                        working[idx] = existing.model_copy(
+                            update={"html_i18n": merged_html, "scoped_css": next_css}
+                        )
+                        continue
+
+                    if patch.op == BlockPatchOp.INSERT:
+                        if patch.kind == PageBlockKind.SPECIAL_SLOT:
+                            warnings.append(
+                                f"No se permite insertar special_slot '{patch.block_id}' vía MCP."
+                            )
+                            continue
+                        clean_bid = (
+                            re.sub(r"[^a-zA-Z0-9_-]+", "-", patch.block_id).strip("-")
+                            or f"blk-{len(working) + 1}"
+                        )
+                        if any(b.block_id == clean_bid for b in working):
+                            clean_bid = f"{clean_bid}-{len(working) + 1}"
+                        first_html = next(
+                            (str(v) for v in patch.html_i18n.values() if str(v).strip()),
+                            "",
+                        )
+                        html_map = dict(patch.html_i18n)
+                        for loc in locales:
+                            if not str(html_map.get(loc) or "").strip() and first_html:
+                                html_map[loc] = first_html
+                        new_blk = PageBlockSpec(
+                            block_id=clean_bid,
+                            kind=PageBlockKind.FREE_HTML,
+                            order=len(working),
+                            source_section_id=patch.source_section_id,
+                            html_i18n=html_map,
+                            scoped_css=patch.scoped_css or "",
+                        )
+                        insert_at = len(working)
+                        if patch.after_block_id == "_start_":
+                            insert_at = 0
+                        elif patch.after_block_id and patch.after_block_id != "_end_":
+                            anchor_idx = next(
+                                (
+                                    i
+                                    for i, b in enumerate(working)
+                                    if b.block_id == patch.after_block_id
+                                ),
+                                None,
+                            )
+                            if anchor_idx is not None:
+                                insert_at = anchor_idx + 1
+                        working.insert(insert_at, new_blk)
+
+            proposed_blocks, sanitize_warnings = self._sanitize_blocks_for_site(
+                spec, original_blocks, working
+            )
+            warnings.extend(sanitize_warnings)
+            block_diffs = self._compute_block_diffs(
+                original_blocks, proposed_blocks, default_loc
+            )
+
+        proposal = SiteEditProposal(
+            proposal_id=f"prop-{uuid.uuid4().hex[:12]}",
+            site_id=site_id,
+            site_title=site_title,
+            status=EditProposalStatus.PENDING,
+            source=body.source,
+            summary=body.summary,
+            base_version=spec.version,
+            proposed_blocks=proposed_blocks,
+            proposed_title_i18n=body.title_i18n,
+            proposed_meta_description_i18n=body.meta_description_i18n,
+            proposed_catalog_upserts=list(body.catalog_upserts),
+            proposed_catalog_deletes=list(body.catalog_deletes),
+            block_diffs=block_diffs,
+            warnings=warnings,
+            created_at=datetime.now(UTC),
+        )
+        self.registry.edit_proposals[proposal.proposal_id] = proposal
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PROPOSALS_COLLECTION}/{proposal.proposal_id}",
+                {
+                    **proposal.model_dump(mode="json"),
+                    "expire_at": datetime.now(UTC) + timedelta(days=30),
+                },
+            )
+        return proposal
+
+    async def get_edit_proposal(self, proposal_id: str) -> SiteEditProposal:
+        """Retrieve a staged edit proposal by ID."""
+        proposal = self.registry.edit_proposals.get(proposal_id)
+        if proposal is None and self.firestore.is_remote_enabled():
+            doc = await self.firestore.get_document(
+                f"{_ADMIN_PROPOSALS_COLLECTION}/{proposal_id}"
+            )
+            if isinstance(doc, dict) and doc.get("proposal_id"):
+                with contextlib.suppress(ValidationError):
+                    proposal = SiteEditProposal.model_validate(doc)
+                    self.registry.edit_proposals[proposal_id] = proposal
+        if proposal is None:
+            raise ResourceNotFoundError(f"Edit proposal '{proposal_id}' not found.")
+        return proposal
+
+    async def list_edit_proposals(
+        self,
+        *,
+        site_id: str | None = None,
+        status: EditProposalStatus | None = None,
+    ) -> ListSiteEditProposalsResponse:
+        """List staged edit proposals ordered by creation date descending."""
+        if self.firestore.is_remote_enabled():
+            docs = await self.firestore.list_documents(_ADMIN_PROPOSALS_COLLECTION)
+            for doc in docs:
+                if isinstance(doc, dict) and doc.get("proposal_id"):
+                    with contextlib.suppress(ValidationError):
+                        parsed = SiteEditProposal.model_validate(doc)
+                        self.registry.edit_proposals[parsed.proposal_id] = parsed
+
+        site_filtered = [
+            p
+            for p in self.registry.edit_proposals.values()
+            if site_id is None or p.site_id == site_id
+        ]
+        pending_count = sum(
+            1 for p in site_filtered if p.status == EditProposalStatus.PENDING
+        )
+        filtered = [
+            p for p in site_filtered if status is None or p.status == status
+        ]
+        filtered.sort(key=lambda p: p.created_at, reverse=True)
+        return ListSiteEditProposalsResponse(
+            proposals=filtered,
+            total=len(filtered),
+            pending_count=pending_count,
+        )
+
+    async def approve_edit_proposal(
+        self,
+        proposal_id: str,
+        *,
+        reviewed_by: str | None = None,
+    ) -> ApproveSiteEditProposalResponse:
+        """Manually approve and publish a pending edit proposal from the Admin Panel."""
+        proposal = await self.get_edit_proposal(proposal_id)
+        if proposal.status != EditProposalStatus.PENDING:
+            raise DomainError(
+                f"Edit proposal '{proposal_id}' has already been {proposal.status.value}.",
+                status_code=409,
+                error_code="proposal_already_reviewed",
+            )
+
+        await self._hydrate_site_from_firestore(proposal.site_id)
+        current_spec = await self.get_published_spec(proposal.site_id)
+        latest_spec = current_spec
+        warnings: list[str] = list(proposal.warnings)
+
+        if (
+            proposal.proposed_blocks is not None
+            or proposal.proposed_title_i18n is not None
+            or proposal.proposed_meta_description_i18n is not None
+        ):
+            base_blocks = (
+                list(current_spec.pages[0].blocks) if current_spec.pages else []
+            )
+            content_resp = await self.update_site_content(
+                proposal.site_id,
+                UpdateSiteContentRequest(
+                    blocks=(
+                        list(proposal.proposed_blocks)
+                        if proposal.proposed_blocks is not None
+                        else base_blocks
+                    ),
+                    title_i18n=proposal.proposed_title_i18n,
+                    meta_description_i18n=proposal.proposed_meta_description_i18n,
+                    change_summary=(
+                        f"Propuesta aprobada ({proposal.source}): {proposal.summary[:160]}"
+                    ),
+                ),
+            )
+            latest_spec = content_resp.site_spec
+            warnings.extend(content_resp.warnings)
+
+        upserts_applied = 0
+        for upsert in proposal.proposed_catalog_upserts:
+            req = upsert.to_upsert_request()
+            updated_existing = False
+            if upsert.item_id:
+                existing = await self.list_catalog_items(
+                    proposal.site_id, collection_name=upsert.collection_name
+                )
+                if any(it.item_id == upsert.item_id for it in existing.items):
+                    await self.update_catalog_item(
+                        proposal.site_id, upsert.item_id, req
+                    )
+                    updated_existing = True
+            if not updated_existing:
+                await self.create_catalog_item(proposal.site_id, req)
+            upserts_applied += 1
+
+        deletes_applied = 0
+        for delete_ref in proposal.proposed_catalog_deletes:
+            try:
+                await self.delete_catalog_item(
+                    proposal.site_id,
+                    delete_ref.item_id,
+                    collection_name=delete_ref.collection_name,
+                )
+                deletes_applied += 1
+            except ResourceNotFoundError:
+                warnings.append(
+                    f"Ítem de catálogo '{delete_ref.item_id}' ya no existía en '{delete_ref.collection_name}'."
+                )
+
+        updated_proposal = proposal.model_copy(
+            update={
+                "status": EditProposalStatus.APPROVED,
+                "reviewed_at": datetime.now(UTC),
+                "reviewed_by": (reviewed_by or "").strip() or None,
+                "applied_version": latest_spec.version,
+            }
+        )
+        self.registry.edit_proposals[proposal_id] = updated_proposal
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PROPOSALS_COLLECTION}/{proposal_id}",
+                {
+                    **updated_proposal.model_dump(mode="json"),
+                    "expire_at": datetime.now(UTC) + timedelta(days=30),
+                },
+            )
+        return ApproveSiteEditProposalResponse(
+            proposal=updated_proposal,
+            site_spec=latest_spec,
+            catalog_upserts_applied=upserts_applied,
+            catalog_deletes_applied=deletes_applied,
+            warnings=warnings,
+        )
+
+    async def reject_edit_proposal(
+        self,
+        proposal_id: str,
+        *,
+        reason: str | None = None,
+        reviewed_by: str | None = None,
+    ) -> RejectSiteEditProposalResponse:
+        """Reject a pending edit proposal without modifying the published site."""
+        proposal = await self.get_edit_proposal(proposal_id)
+        if proposal.status != EditProposalStatus.PENDING:
+            raise DomainError(
+                f"Edit proposal '{proposal_id}' has already been {proposal.status.value}.",
+                status_code=409,
+                error_code="proposal_already_reviewed",
+            )
+        updated_proposal = proposal.model_copy(
+            update={
+                "status": EditProposalStatus.REJECTED,
+                "reviewed_at": datetime.now(UTC),
+                "reviewed_by": (reviewed_by or "").strip() or None,
+                "rejection_reason": (reason or "").strip() or None,
+            }
+        )
+        self.registry.edit_proposals[proposal_id] = updated_proposal
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"{_ADMIN_PROPOSALS_COLLECTION}/{proposal_id}",
+                {
+                    **updated_proposal.model_dump(mode="json"),
+                    "expire_at": datetime.now(UTC) + timedelta(days=30),
+                },
+            )
+        return RejectSiteEditProposalResponse(proposal=updated_proposal)
 
 
 class RAGService:
