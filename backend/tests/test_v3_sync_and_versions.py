@@ -416,3 +416,46 @@ def test_sync_dispatch_endpoint_runs_only_due_sections() -> None:
         assert len(payload["details"]) == 1
         assert payload["details"][0]["site_id"] == "due-site"
         assert payload["details"][0]["status"] == "patched"
+
+
+@pytest.mark.asyncio
+async def test_manual_sync_site_runs_v3_sync_sources_and_reports_counts() -> None:
+    """Manual sync_site must inspect v3/v4 sync_sources sections even when legacy bp.sources is empty."""
+    from app.schemas.api import SyncSiteRequest
+
+    settings = _make_settings()
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    feed_state = {"body": "# AI News\nInitial release."}
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=feed_state["body"])
+
+    app.state.site_service.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    bp = _sync_blueprint(site_id="manual-v3-sync")
+    assert bp.sources == []
+    await _publish_via_harness(app, bp)
+
+    # First manual sync with unchanged content -> checks 1 source, skips 1, 0 updates
+    res_unchanged = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
+    )
+    assert res_unchanged.checked_sources == 1
+    assert res_unchanged.updated_sources == 0
+    assert res_unchanged.skipped_unchanged == 1
+
+    # Delta arrives -> manual sync patches the HTML block and reports 1 updated source
+    feed_state["body"] = "# AI News\nBrand new Gemini & Cloudflare launch!"
+    version_before = app.state.site_registry.specs[bp.site_id].version
+    res_updated = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
+    )
+    assert res_updated.checked_sources == 1
+    assert res_updated.updated_sources == 1
+    assert app.state.site_registry.specs[bp.site_id].version == version_before + 1
+

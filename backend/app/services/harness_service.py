@@ -1331,9 +1331,25 @@ class HarnessService:
         if step_idx == 1:
             cp["step_1"] = {"validated": True}
         elif step_idx == 2:
+            if self.site_service.firestore.is_remote_enabled():
+                # Keep _admin_runs/{run_id} well under Firestore's 1 MiB limit:
+                # full extracted_sources stay in RAM for the active run, while
+                # remote checkpoints retain lightweight fingerprint metadata only.
+                checkpoint_sources: dict[str, dict[str, Any]] = {
+                    sid: {
+                        "source_id": str(res_dict.get("source_id") or sid),
+                        "content_sha256": str(res_dict.get("content_sha256") or ""),
+                        "etag": res_dict.get("etag"),
+                        "last_modified": res_dict.get("last_modified"),
+                    }
+                    for sid, res_dict in ctx.extracted_sources.items()
+                    if isinstance(res_dict, dict)
+                }
+            else:
+                checkpoint_sources = ctx.extracted_sources
             cp["step_2"] = {
-                "extracted_sources": ctx.extracted_sources,
-                "general_context_text": ctx.general_context_text,
+                "extracted_sources": checkpoint_sources,
+                "general_context_text": ctx.general_context_text[:10000],
                 "general_multimodal": [m.model_dump(mode="json") for m in ctx.general_multimodal],
                 "web_media_manifest": ctx.web_media_manifest,
                 "analysis_summary": ctx.analysis_summary,

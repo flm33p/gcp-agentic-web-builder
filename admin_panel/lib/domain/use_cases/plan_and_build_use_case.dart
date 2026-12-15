@@ -30,6 +30,63 @@ const String _flagshipDesignMd = '''# AI Systems & Product Studio Design System
 - --awb-font-heading: Plus Jakarta Sans
 - --awb-font-body: Inter''';
 
+const List<ContextSource> _aiNewsSources = <ContextSource>[
+  ContextSource(
+    sourceId: 'ai-feed-gemini',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://ai.google.dev/gemini-api/docs/changelog',
+    title: 'Gemini API Changelog',
+  ),
+  ContextSource(
+    sourceId: 'ai-feed-cf',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://blog.cloudflare.com/tag/ai/',
+    title: 'Cloudflare AI Blog',
+  ),
+  ContextSource(
+    sourceId: 'ai-feed-gcp',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://cloud.google.com/blog/products/ai-machine-learning',
+    title: 'Google Cloud AI Blog',
+  ),
+  ContextSource(
+    sourceId: 'ai-feed-hf',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://huggingface.co/blog',
+    title: 'Hugging Face Blog',
+  ),
+  ContextSource(
+    sourceId: 'ai-feed-anthropic',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://docs.anthropic.com/en/release-notes/overview',
+    title: 'Anthropic Release Notes',
+  ),
+  ContextSource(
+    sourceId: 'ai-feed-openai',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://openai.com/news/',
+    title: 'OpenAI News',
+  ),
+  ContextSource(
+    sourceId: 'ai-feed-aws',
+    sourceType: SourceType.markdownUrl,
+    uriOrRef: 'https://aws.amazon.com/blogs/machine-learning/',
+    title: 'AWS Machine Learning Blog',
+  ),
+];
+
+const List<String> _aiNewsAllowedDomains = <String>[
+  'ai.google.dev',
+  'blog.cloudflare.com',
+  'cloud.google.com',
+  'huggingface.co',
+  'docs.anthropic.com',
+  'anthropic.com',
+  'openai.com',
+  'aws.amazon.com',
+  'github.blog',
+];
+
 /// Pre-configured blueprint seed matching one of the 5 showcase websites.
 class PrdSiteTemplate {
   const PrdSiteTemplate({
@@ -151,32 +208,21 @@ class PlanAndBuildUseCase {
     ),
     PrdSiteTemplate(
       id: 'ai-news',
-      label: '4. Portal de Novedades IA (SHA-256)',
+      label: '4. Radar Editorial IA & Cloud (Sync Diario)',
       subtitle:
-          'Extractor markdown.new diario + detector delta ETag/SHA-256 en colección news.',
+          '7 fuentes oficiales diarias (ETag/SHA-256) + catálogo 0 tokens + RAG con dominios permitidos.',
       request: PlanSiteRequest(
         siteId: 'ai-news',
-        subdomain: null,
-        siteTitle: 'Radar de Novedades IA · SHA-256',
+        subdomain: 'ai-news',
+        siteTitle: 'AI & Cloud Radar · Novedades Diarias',
         goalPrompt:
-            'Portal automatizado de novedades IA (news) usando markdown.new con detección de cambios ETag + SHA-256 sin recalcular embeddings sin cambios.',
-        preferredTheme: StyleTheme.brutalist,
-        deploymentTarget: DeploymentTarget.gcpPrimary,
+            'Radar técnico editorial de novedades de IA y Cloud en español e inglés, limpio y fácil de escanear: portada editorial con resumen de lanzamientos recientes sincronizados diariamente vía markdown.new (ETag + SHA-256 sin reprocesar fuentes sin cambios), vitrina filtrable de novedades por proveedor y categoría (0 tokens en visita) y asistente RAG para preguntar o contrastar lanzamientos exclusivamente sobre las 7 fuentes oficiales monitorizadas (Gemini, Cloudflare AI, Google Cloud AI, Hugging Face, Anthropic, OpenAI y AWS ML).',
+        preferredTheme: StyleTheme.editorial,
+        styleId: 'editorial',
+        showThemeSelector: true,
+        deploymentTarget: DeploymentTarget.hybridLoadBalanced,
         plannerModelTier: ModelTier.low,
-        sources: <ContextSource>[
-          ContextSource(
-            sourceId: 'ai-feed-gemini',
-            sourceType: SourceType.markdownUrl,
-            uriOrRef: 'https://ai.google.dev/gemini-api/docs/changelog',
-            title: 'Gemini API Changelog',
-          ),
-          ContextSource(
-            sourceId: 'ai-feed-cf',
-            sourceType: SourceType.markdownUrl,
-            uriOrRef: 'https://blog.cloudflare.com/tag/ai/',
-            title: 'Cloudflare AI Blog',
-          ),
-        ],
+        sources: _aiNewsSources,
       ),
     ),
     PrdSiteTemplate(
@@ -248,6 +294,9 @@ class PlanAndBuildUseCase {
   static List<String> selectableStyleIdsForTemplate(String templateId) {
     if (templateId == 'ai-flagship-studio') {
       return const <String>['showcase', 'obsidian', 'terminal', 'editorial'];
+    }
+    if (templateId == 'ai-news') {
+      return const <String>['editorial', 'swiss', 'minimal', 'obsidian'];
     }
     return const <String>[];
   }
@@ -660,18 +709,22 @@ class PlanAndBuildUseCase {
           SpecialSectionSpec(
             sectionId: 'sync-feeds',
             kind: SpecialSectionKind.syncSources,
-            title: 'Fuentes IA Diarias',
-            instructions: 'Resúmenes incrementales con parche quirúrgico al detectar novedades.',
+            title: 'Fuentes Oficiales IA & Cloud (Sync Diario)',
+            instructions:
+                'Detecta cambios diarios vía ETag/SHA-256 sobre las 7 fuentes oficiales y actualiza quirúrgicamente el resumen editorial sin regenerar el resto de la página.',
+            referenceSources: _aiNewsSources,
             syncConfig: SyncSourcesSectionConfig(
               syncInterval: SyncInterval.v24h,
               maxPatchesPerDay: 3,
+              sourceUrls: _aiNewsSources,
             ),
           ),
           SpecialSectionSpec(
             sectionId: 'cat-news',
             kind: SpecialSectionKind.catalog,
-            title: 'Boletín de Noticias IA',
-            instructions: 'Clasifica novedades y lanzamientos por categoría.',
+            title: 'Boletín de Lanzamientos IA & Cloud',
+            instructions:
+                'Clasifica novedades y lanzamientos oficiales por proveedor (Google, Cloudflare, Hugging Face, Anthropic, OpenAI, AWS) y categoría para filtrado a 0 tokens.',
             catalogConfig: CatalogSectionConfig(
               mode: CatalogMode.aiAuto,
               collectionName: 'ai_news',
@@ -680,14 +733,22 @@ class PlanAndBuildUseCase {
           SpecialSectionSpec(
             sectionId: 'rag-news',
             kind: SpecialSectionKind.rag,
-            title: 'Preguntas sobre Novedades',
-            instructions: 'Sintetiza contexto recuperado de las fuentes ingesta.',
+            title: 'Consulta el Radar de Novedades',
+            instructions:
+                'Sintetiza y contrasta novedades técnicas recientes basándose únicamente en los changelogs y blogs oficiales permitidos.',
+            referenceSources: _aiNewsSources,
             ragConfig: RagSectionConfig(
               ragIndexId: 'rag_news',
               taskGuardrailInstructions:
-                  'Responder únicamente sobre novedades de IA indexadas en esta sección.',
+                  'Responder únicamente sobre novedades técnicas de IA y Cloud procedentes de las fuentes oficiales monitorizadas en este radar.',
               guardrailSystem1Enabled: true,
               guardrailFailurePolicy: GuardrailFailurePolicy.failOpen,
+              webContextConfig: WebContextSubmodulesConfig(
+                enableUrlFetch: true,
+                enableWebSearch: true,
+                completenessCheckEnabled: true,
+                allowedDomains: _aiNewsAllowedDomains,
+              ),
             ),
           ),
         ],

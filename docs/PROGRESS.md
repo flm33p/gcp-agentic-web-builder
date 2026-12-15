@@ -8,7 +8,8 @@
 ## 1. Estado General del Proyecto
 
 * **Fase Actual**: **Remediación Auditoría P0/P1 Completa — Fases 1, 2, 3 y 4 implementadas y verificadas en `develop` (lista para PR a `main`, despliegue CI/CD OIDC y `terraform apply`)**. Siguiente paso: merge PR `develop` -> `main`, revisar variables `terraform.tfvars` y ejecutar `terraform apply` en `/infra`.
-* **Rama Activa**: `feat/mcp-edit-proposals-and-iterate-sse`.
+
+* **Rama Activa**: `develop`.
 * **Última Actualización**: 15/12/2026.
 * **Coste Proyectado**: $0.00 / mes (100% Free Tier en GCP y Cloudflare).
 
