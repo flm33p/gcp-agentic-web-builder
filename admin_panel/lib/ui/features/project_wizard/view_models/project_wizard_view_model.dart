@@ -563,6 +563,12 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void applyDemoDefaultTemplate() {
+    if (_selectedTemplateId == 'empty' && _siteId.trim().isEmpty) {
+      applyTemplate(PlanAndBuildUseCase.prdTemplates[1]);
+    }
+  }
+
   void applyTemplate(PrdSiteTemplate template) {
     final PlanSiteRequest req = template.request;
     _selectedTemplateId = template.id;

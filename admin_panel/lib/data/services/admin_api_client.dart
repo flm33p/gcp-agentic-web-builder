@@ -452,6 +452,187 @@ class AdminApiClient {
         fromJson: IterateSitePatchResponse.fromJson,
       );
 
+  /// POST /api/v1/admin/sites/{site_id}/iterate/stream — Surgical AI patch over SSE with keepalives.
+  Future<IterateSitePatchResponse> iterateSitePatchStream({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required IterateSitePatchRequest request,
+    void Function(String message)? onStatus,
+  }) async {
+    final http.Request req = http.Request(
+      'POST',
+      Uri.parse(
+        '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/iterate/stream',
+      ),
+    );
+    req.headers.addAll(
+      _buildHeaders(googleIdToken: googleIdToken, jsonBody: true),
+    );
+    req.headers['Accept'] = 'text/event-stream';
+    req.body = jsonEncode(request.toJson());
+
+    final http.StreamedResponse streamed = await _httpClient.send(req);
+    if (streamed.statusCode != 200) {
+      final String errorBody = await streamed.stream.bytesToString();
+      _throwHttpError(
+        http.Response(
+          errorBody,
+          streamed.statusCode,
+          headers: streamed.headers,
+        ),
+      );
+    }
+
+    final String contentType =
+        (streamed.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.isNotEmpty &&
+        !contentType.contains('text/event-stream')) {
+      final String body = await streamed.stream.bytesToString();
+      final String summary = _summarizeBody(body);
+      throw AdminApiException(
+        statusCode: streamed.statusCode,
+        message: summary.isEmpty
+            ? 'El servidor no devolvió un stream SSE válido (Content-Type: $contentType).'
+            : 'El servidor no devolvió un stream SSE válido ($summary).',
+        errorCode: 'invalid_sse_content_type',
+        rawBody: body,
+      );
+    }
+
+    String currentEvent = 'message';
+    final StringBuffer dataBuf = StringBuffer();
+    IterateSitePatchResponse? finalResponse;
+
+    void handleFrame() {
+      final String rawData = dataBuf.toString().trim();
+      dataBuf.clear();
+      final String eventName = currentEvent;
+      currentEvent = 'message';
+      if (rawData.isEmpty) {
+        return;
+      }
+      final dynamic decoded = jsonDecode(rawData);
+      if (decoded is! Map) {
+        return;
+      }
+      final Map<String, dynamic> payload = Map<String, dynamic>.from(decoded);
+      if (eventName == 'status') {
+        final String msg = (payload['message'] as String? ?? '').trim();
+        if (msg.isNotEmpty) {
+          onStatus?.call(msg);
+        }
+      } else if (eventName == 'heartbeat') {
+        final num? elapsed = payload['elapsed_seconds'] as num?;
+        if (elapsed != null) {
+          onStatus?.call('Esperando respuesta del modelo (${elapsed.toStringAsFixed(0)}s)...');
+        }
+      } else if (eventName == 'error') {
+        final int code = (payload['status_code'] as num?)?.toInt() ?? 500;
+        final String errCode =
+            (payload['error_code'] as String? ?? 'iterate_stream_error').trim();
+        final String msg =
+            (payload['message'] as String? ?? 'Error durante la iteración con IA.').trim();
+        throw AdminApiException(
+          statusCode: code,
+          errorCode: errCode,
+          message: msg,
+        );
+      } else if (eventName == 'done') {
+        finalResponse = IterateSitePatchResponse.fromJson(payload);
+      }
+    }
+
+    await for (final String line
+        in streamed.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.trim().isEmpty) {
+        handleFrame();
+        continue;
+      }
+      if (line.startsWith(':')) {
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.substring(6).trim();
+      } else if (line.startsWith('data:')) {
+        if (dataBuf.isNotEmpty) {
+          dataBuf.write('\n');
+        }
+        dataBuf.write(line.substring(5).trim());
+      }
+    }
+    if (dataBuf.isNotEmpty) {
+      handleFrame();
+    }
+
+    if (finalResponse == null) {
+      throw const AdminApiException(
+        statusCode: 502,
+        errorCode: 'incomplete_iterate_stream',
+        message: 'El stream SSE finalizó sin devolver la nueva versión del sitio.',
+      );
+    }
+    return finalResponse!;
+  }
+
+  /// GET /api/v1/admin/proposals — List staged MCP / agentic site edit proposals.
+  Future<ListSiteEditProposalsResponse> listEditProposals({
+    required String baseUrl,
+    String? googleIdToken,
+    String? siteId,
+    EditProposalStatus? status,
+  }) {
+    final Map<String, String> queryParams = <String, String>{};
+    if (siteId != null && siteId.trim().isNotEmpty) {
+      queryParams['site_id'] = siteId.trim();
+    }
+    if (status != null) {
+      queryParams['status'] = status.value;
+    }
+    final Uri uri = Uri.parse('$baseUrl/api/v1/admin/proposals').replace(
+      queryParameters: queryParams.isEmpty ? null : queryParams,
+    );
+    return _requestJson(
+      'GET',
+      uri,
+      googleIdToken: googleIdToken,
+      fromJson: ListSiteEditProposalsResponse.fromJson,
+    );
+  }
+
+  /// POST /api/v1/admin/proposals/{proposal_id}/approve — Manually approve & publish a proposal.
+  Future<ApproveSiteEditProposalResponse> approveEditProposal({
+    required String baseUrl,
+    String? googleIdToken,
+    required String proposalId,
+  }) =>
+      _requestJson(
+        'POST',
+        Uri.parse(
+          '$baseUrl/api/v1/admin/proposals/${Uri.encodeComponent(proposalId)}/approve',
+        ),
+        googleIdToken: googleIdToken,
+        body: const <String, dynamic>{},
+        fromJson: ApproveSiteEditProposalResponse.fromJson,
+      );
+
+  /// POST /api/v1/admin/proposals/{proposal_id}/reject — Reject a staged edit proposal.
+  Future<RejectSiteEditProposalResponse> rejectEditProposal({
+    required String baseUrl,
+    String? googleIdToken,
+    required String proposalId,
+    String? reason,
+  }) =>
+      _requestJson(
+        'POST',
+        Uri.parse(
+          '$baseUrl/api/v1/admin/proposals/${Uri.encodeComponent(proposalId)}/reject',
+        ),
+        googleIdToken: googleIdToken,
+        body: RejectSiteEditProposalRequest(reason: reason).toJson(),
+        fromJson: RejectSiteEditProposalResponse.fromJson,
+      );
+
   /// POST /api/v1/admin/media/signed-url — Request direct-to-GCS PUT Signed URLs.
   Future<SignedUrlResponse> generateSignedUrls({
     required String baseUrl,

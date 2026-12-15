@@ -512,6 +512,10 @@ def test_fastmcp_bearer_auth_tools_telegram_audit_and_chaos_alert() -> None:
         "get_run_trace",
         "plan_site",
         "create_site",
+        "get_site_spec",
+        "list_site_catalog",
+        "propose_site_edit",
+        "list_edit_proposals",
     }
 
     # 3. Call all 4 MCP tools and verify Telegram audit log records every execution
@@ -662,6 +666,10 @@ async def test_fastmcp_live_sse_transport_end_to_end() -> None:
                 "get_run_trace",
                 "plan_site",
                 "create_site",
+                "get_site_spec",
+                "list_site_catalog",
+                "propose_site_edit",
+                "list_edit_proposals",
             }
             call_res = await session.call_tool("list_sites_status", {})
             assert call_res.is_error is False

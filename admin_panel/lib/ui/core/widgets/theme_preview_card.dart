@@ -407,7 +407,7 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Elige uno de los 8 presets curados, crea estilos propios WCAG AA (manual o IA), o importa un DESIGN.md / variables CSS sin consumir tokens.',
+              'Elige uno de los 9 presets curados, crea estilos propios WCAG AA (manual o IA), o importa un DESIGN.md / variables CSS sin consumir tokens.',
               style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 12),

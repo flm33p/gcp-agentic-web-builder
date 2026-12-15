@@ -67,9 +67,14 @@ export function renderMarkdownBlock(
   }
   if (block.kind === "list") {
     const ListTag = block.ordered ? "ol" : "ul";
+    const olStart =
+      block.ordered && block.start && block.start > 1
+        ? block.start
+        : undefined;
     return (
       <ListTag
         key={key}
+        start={olStart}
         className={`space-y-1 pl-5 text-sm ${block.ordered ? "list-decimal" : "list-disc"}`}
       >
         {block.items.map((item, idx) => (

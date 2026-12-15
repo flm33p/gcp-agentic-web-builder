@@ -223,6 +223,27 @@ enum DeploymentTarget {
   }
 }
 
+/// Review lifecycle status for MCP / agentic site edit proposals.
+enum EditProposalStatus {
+  pending('pending'),
+  approved('approved'),
+  rejected('rejected');
+
+  const EditProposalStatus(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static EditProposalStatus fromJson(String raw) {
+    for (final EditProposalStatus item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'EditProposalStatus', 'Unknown EditProposalStatus value: $raw');
+  }
+}
+
 /// Adaptive domain input field types rendered by the System 1 Evaluator.
 enum EvaluatorInputFieldType {
   text('text'),
@@ -1436,6 +1457,59 @@ class ApplyConfigNoAiResponse {
   }
 }
 
+/// Result after manually approving and publishing a staged edit proposal.
+class ApproveSiteEditProposalResponse {
+  const ApproveSiteEditProposalResponse({
+    this.catalogDeletesApplied = 0,
+    this.catalogUpsertsApplied = 0,
+    required this.proposal,
+    required this.siteSpec,
+    this.warnings = const <String>[],
+  });
+
+  final int catalogDeletesApplied;
+  final int catalogUpsertsApplied;
+  final SiteEditProposal proposal;
+  final SiteSpec siteSpec;
+  final List<String> warnings;
+
+  factory ApproveSiteEditProposalResponse.fromJson(Map<String, dynamic> json) {
+    return ApproveSiteEditProposalResponse(
+      catalogDeletesApplied: (json['catalog_deletes_applied'] as num?)?.toInt() ?? 0,
+      catalogUpsertsApplied: (json['catalog_upserts_applied'] as num?)?.toInt() ?? 0,
+      proposal: SiteEditProposal.fromJson(Map<String, dynamic>.from(json['proposal'] as Map<dynamic, dynamic>)),
+      siteSpec: SiteSpec.fromJson(Map<String, dynamic>.from(json['site_spec'] as Map<dynamic, dynamic>)),
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'catalog_deletes_applied': catalogDeletesApplied,
+      'catalog_upserts_applied': catalogUpsertsApplied,
+      'proposal': proposal.toJson(),
+      'site_spec': siteSpec.toJson(),
+      'warnings': warnings,
+    };
+  }
+
+  ApproveSiteEditProposalResponse copyWith({
+    int? catalogDeletesApplied,
+    int? catalogUpsertsApplied,
+    SiteEditProposal? proposal,
+    SiteSpec? siteSpec,
+    List<String>? warnings,
+  }) {
+    return ApproveSiteEditProposalResponse(
+      catalogDeletesApplied: catalogDeletesApplied ?? this.catalogDeletesApplied,
+      catalogUpsertsApplied: catalogUpsertsApplied ?? this.catalogUpsertsApplied,
+      proposal: proposal ?? this.proposal,
+      siteSpec: siteSpec ?? this.siteSpec,
+      warnings: warnings ?? this.warnings,
+    );
+  }
+}
+
 /// Approved (possibly user-modified) SiteBlueprint submitted to build a SiteSpec.
 class BuildSiteRequest {
   const BuildSiteRequest({
@@ -1994,6 +2068,41 @@ class CatalogBatchGenerateResponse {
       updatedItems: updatedItems ?? this.updatedItems,
       usedDecisionModelForCategory: usedDecisionModelForCategory ?? this.usedDecisionModelForCategory,
       usedDecisionModelForTags: usedDecisionModelForTags ?? this.usedDecisionModelForTags,
+    );
+  }
+}
+
+/// Reference to a catalog item queued for deletion upon manual approval.
+class CatalogDeleteRef {
+  const CatalogDeleteRef({
+    this.collectionName = 'catalog',
+    required this.itemId,
+  });
+
+  final String collectionName;
+  final String itemId;
+
+  factory CatalogDeleteRef.fromJson(Map<String, dynamic> json) {
+    return CatalogDeleteRef(
+      collectionName: json['collection_name'] as String? ?? 'catalog',
+      itemId: json['item_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'collection_name': collectionName,
+      'item_id': itemId,
+    };
+  }
+
+  CatalogDeleteRef copyWith({
+    String? collectionName,
+    String? itemId,
+  }) {
+    return CatalogDeleteRef(
+      collectionName: collectionName ?? this.collectionName,
+      itemId: itemId ?? this.itemId,
     );
   }
 }
@@ -6047,6 +6156,47 @@ class ListRunsResponse {
   }
 }
 
+/// Listing of MCP / agentic site edit proposals.
+class ListSiteEditProposalsResponse {
+  const ListSiteEditProposalsResponse({
+    required this.pendingCount,
+    this.proposals = const <SiteEditProposal>[],
+    required this.total,
+  });
+
+  final int pendingCount;
+  final List<SiteEditProposal> proposals;
+  final int total;
+
+  factory ListSiteEditProposalsResponse.fromJson(Map<String, dynamic> json) {
+    return ListSiteEditProposalsResponse(
+      pendingCount: (json['pending_count'] as num).toInt(),
+      proposals: json['proposals'] == null ? const <SiteEditProposal>[] : (json['proposals'] as List<dynamic>).map<SiteEditProposal>((dynamic e) => SiteEditProposal.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      total: (json['total'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'pending_count': pendingCount,
+      'proposals': proposals.map((SiteEditProposal e) => e.toJson()).toList(),
+      'total': total,
+    };
+  }
+
+  ListSiteEditProposalsResponse copyWith({
+    int? pendingCount,
+    List<SiteEditProposal>? proposals,
+    int? total,
+  }) {
+    return ListSiteEditProposalsResponse(
+      pendingCount: pendingCount ?? this.pendingCount,
+      proposals: proposals ?? this.proposals,
+      total: total ?? this.total,
+    );
+  }
+}
+
 /// Version snapshot catalog for a published website.
 class ListSiteVersionsResponse {
   const ListSiteVersionsResponse({
@@ -7434,6 +7584,101 @@ class PlanSummary {
   }
 }
 
+/// Catalog item creation or update proposed via MCP (optional item_id updates existing).
+class ProposedCatalogUpsert {
+  const ProposedCatalogUpsert({
+    this.attributes = const <String, dynamic>{},
+    this.category,
+    this.collectionName = 'catalog',
+    this.description,
+    this.itemId,
+    this.manuallyEdited = true,
+    this.mediaAssetIds = const <String>[],
+    this.summary,
+    this.tags = const <String>[],
+    this.title,
+    this.translations = const <String, dynamic>{},
+    this.url,
+  });
+
+  final Map<String, dynamic> attributes;
+  final String? category;
+  final String collectionName;
+  final String? description;
+  final String? itemId;
+  final bool manuallyEdited;
+  final List<String> mediaAssetIds;
+  final String? summary;
+  final List<String> tags;
+  final String? title;
+  final Map<String, dynamic> translations;
+  final String? url;
+
+  factory ProposedCatalogUpsert.fromJson(Map<String, dynamic> json) {
+    return ProposedCatalogUpsert(
+      attributes: json['attributes'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['attributes'] as Map<dynamic, dynamic>),
+      category: json['category'] as String?,
+      collectionName: json['collection_name'] as String? ?? 'catalog',
+      description: json['description'] as String?,
+      itemId: json['item_id'] as String?,
+      manuallyEdited: json['manually_edited'] as bool? ?? true,
+      mediaAssetIds: json['media_asset_ids'] == null ? const <String>[] : (json['media_asset_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      summary: json['summary'] as String?,
+      tags: json['tags'] == null ? const <String>[] : (json['tags'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+      title: json['title'] as String?,
+      translations: json['translations'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['translations'] as Map<dynamic, dynamic>),
+      url: json['url'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'attributes': attributes,
+      if (category case final v?) 'category': v,
+      'collection_name': collectionName,
+      if (description case final v?) 'description': v,
+      if (itemId case final v?) 'item_id': v,
+      'manually_edited': manuallyEdited,
+      'media_asset_ids': mediaAssetIds,
+      if (summary case final v?) 'summary': v,
+      'tags': tags,
+      if (title case final v?) 'title': v,
+      'translations': translations,
+      if (url case final v?) 'url': v,
+    };
+  }
+
+  ProposedCatalogUpsert copyWith({
+    Map<String, dynamic>? attributes,
+    Object? category = _unset,
+    String? collectionName,
+    Object? description = _unset,
+    Object? itemId = _unset,
+    bool? manuallyEdited,
+    List<String>? mediaAssetIds,
+    Object? summary = _unset,
+    List<String>? tags,
+    Object? title = _unset,
+    Map<String, dynamic>? translations,
+    Object? url = _unset,
+  }) {
+    return ProposedCatalogUpsert(
+      attributes: attributes ?? this.attributes,
+      category: identical(category, _unset) ? this.category : category as String?,
+      collectionName: collectionName ?? this.collectionName,
+      description: identical(description, _unset) ? this.description : description as String?,
+      itemId: identical(itemId, _unset) ? this.itemId : itemId as String?,
+      manuallyEdited: manuallyEdited ?? this.manuallyEdited,
+      mediaAssetIds: mediaAssetIds ?? this.mediaAssetIds,
+      summary: identical(summary, _unset) ? this.summary : summary as String?,
+      tags: tags ?? this.tags,
+      title: identical(title, _unset) ? this.title : title as String?,
+      translations: translations ?? this.translations,
+      url: identical(url, _unset) ? this.url : url as String?,
+    );
+  }
+}
+
 /// Health and circuit-breaker telemetry for an AI provider.
 class ProviderHealthStatus {
   const ProviderHealthStatus({
@@ -7872,6 +8117,64 @@ class RateLimitPolicy {
       burstLimit: burstLimit ?? this.burstLimit,
       requestsPerDay: requestsPerDay ?? this.requestsPerDay,
       requestsPerMinute: requestsPerMinute ?? this.requestsPerMinute,
+    );
+  }
+}
+
+/// Optional rejection reason supplied by the administrator.
+class RejectSiteEditProposalRequest {
+  const RejectSiteEditProposalRequest({
+    this.reason,
+  });
+
+  final String? reason;
+
+  factory RejectSiteEditProposalRequest.fromJson(Map<String, dynamic> json) {
+    return RejectSiteEditProposalRequest(
+      reason: json['reason'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (reason case final v?) 'reason': v,
+    };
+  }
+
+  RejectSiteEditProposalRequest copyWith({
+    Object? reason = _unset,
+  }) {
+    return RejectSiteEditProposalRequest(
+      reason: identical(reason, _unset) ? this.reason : reason as String?,
+    );
+  }
+}
+
+/// Result after rejecting an edit proposal without modifying the live site.
+class RejectSiteEditProposalResponse {
+  const RejectSiteEditProposalResponse({
+    required this.proposal,
+  });
+
+  final SiteEditProposal proposal;
+
+  factory RejectSiteEditProposalResponse.fromJson(Map<String, dynamic> json) {
+    return RejectSiteEditProposalResponse(
+      proposal: SiteEditProposal.fromJson(Map<String, dynamic>.from(json['proposal'] as Map<dynamic, dynamic>)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'proposal': proposal.toJson(),
+    };
+  }
+
+  RejectSiteEditProposalResponse copyWith({
+    SiteEditProposal? proposal,
+  }) {
+    return RejectSiteEditProposalResponse(
+      proposal: proposal ?? this.proposal,
     );
   }
 }
@@ -8790,6 +9093,202 @@ class SiteBlueprint {
       webConnectionIds: webConnectionIds ?? this.webConnectionIds,
       webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
       webConnectionNames: webConnectionNames ?? this.webConnectionNames,
+    );
+  }
+}
+
+/// Persisted edit proposal awaiting explicit human approval in the Admin Panel.
+class SiteEditProposal {
+  const SiteEditProposal({
+    this.appliedVersion,
+    required this.baseVersion,
+    this.blockDiffs = const <SiteEditProposalBlockDiff>[],
+    required this.createdAt,
+    required this.proposalId,
+    this.proposedBlocks,
+    this.proposedCatalogDeletes = const <CatalogDeleteRef>[],
+    this.proposedCatalogUpserts = const <ProposedCatalogUpsert>[],
+    this.proposedMetaDescriptionI18n,
+    this.proposedTitleI18n,
+    this.rejectionReason,
+    this.reviewedAt,
+    this.reviewedBy,
+    required this.siteId,
+    required this.siteTitle,
+    this.source = 'mcp',
+    this.status = EditProposalStatus.pending,
+    required this.summary,
+    this.warnings = const <String>[],
+  });
+
+  final int? appliedVersion;
+  final int baseVersion;
+  final List<SiteEditProposalBlockDiff> blockDiffs;
+  final DateTime createdAt;
+  final String proposalId;
+  final List<PageBlockSpec>? proposedBlocks;
+  final List<CatalogDeleteRef> proposedCatalogDeletes;
+  final List<ProposedCatalogUpsert> proposedCatalogUpserts;
+  final Map<String, String>? proposedMetaDescriptionI18n;
+  final Map<String, String>? proposedTitleI18n;
+  final String? rejectionReason;
+  final DateTime? reviewedAt;
+  final String? reviewedBy;
+  final String siteId;
+  final String siteTitle;
+  final String source;
+  final EditProposalStatus status;
+  final String summary;
+  final List<String> warnings;
+
+  factory SiteEditProposal.fromJson(Map<String, dynamic> json) {
+    return SiteEditProposal(
+      appliedVersion: (json['applied_version'] as num?)?.toInt(),
+      baseVersion: (json['base_version'] as num).toInt(),
+      blockDiffs: json['block_diffs'] == null ? const <SiteEditProposalBlockDiff>[] : (json['block_diffs'] as List<dynamic>).map<SiteEditProposalBlockDiff>((dynamic e) => SiteEditProposalBlockDiff.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      createdAt: DateTime.parse(json['created_at'] as String),
+      proposalId: json['proposal_id'] as String,
+      proposedBlocks: json['proposed_blocks'] == null ? null : (json['proposed_blocks'] as List<dynamic>).map<PageBlockSpec>((dynamic e) => PageBlockSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      proposedCatalogDeletes: json['proposed_catalog_deletes'] == null ? const <CatalogDeleteRef>[] : (json['proposed_catalog_deletes'] as List<dynamic>).map<CatalogDeleteRef>((dynamic e) => CatalogDeleteRef.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      proposedCatalogUpserts: json['proposed_catalog_upserts'] == null ? const <ProposedCatalogUpsert>[] : (json['proposed_catalog_upserts'] as List<dynamic>).map<ProposedCatalogUpsert>((dynamic e) => ProposedCatalogUpsert.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      proposedMetaDescriptionI18n: json['proposed_meta_description_i18n'] == null ? null : (json['proposed_meta_description_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      proposedTitleI18n: json['proposed_title_i18n'] == null ? null : (json['proposed_title_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      rejectionReason: json['rejection_reason'] as String?,
+      reviewedAt: json['reviewed_at'] == null ? null : DateTime.parse(json['reviewed_at'] as String),
+      reviewedBy: json['reviewed_by'] as String?,
+      siteId: json['site_id'] as String,
+      siteTitle: json['site_title'] as String,
+      source: json['source'] as String? ?? 'mcp',
+      status: json['status'] == null ? EditProposalStatus.pending : EditProposalStatus.fromJson(json['status'] as String),
+      summary: json['summary'] as String,
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (appliedVersion case final v?) 'applied_version': v,
+      'base_version': baseVersion,
+      'block_diffs': blockDiffs.map((SiteEditProposalBlockDiff e) => e.toJson()).toList(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'proposal_id': proposalId,
+      if (proposedBlocks case final v?) 'proposed_blocks': v.map((PageBlockSpec e) => e.toJson()).toList(),
+      'proposed_catalog_deletes': proposedCatalogDeletes.map((CatalogDeleteRef e) => e.toJson()).toList(),
+      'proposed_catalog_upserts': proposedCatalogUpserts.map((ProposedCatalogUpsert e) => e.toJson()).toList(),
+      if (proposedMetaDescriptionI18n case final v?) 'proposed_meta_description_i18n': v,
+      if (proposedTitleI18n case final v?) 'proposed_title_i18n': v,
+      if (rejectionReason case final v?) 'rejection_reason': v,
+      if (reviewedAt case final v?) 'reviewed_at': v.toUtc().toIso8601String(),
+      if (reviewedBy case final v?) 'reviewed_by': v,
+      'site_id': siteId,
+      'site_title': siteTitle,
+      'source': source,
+      'status': status.toJson(),
+      'summary': summary,
+      'warnings': warnings,
+    };
+  }
+
+  SiteEditProposal copyWith({
+    Object? appliedVersion = _unset,
+    int? baseVersion,
+    List<SiteEditProposalBlockDiff>? blockDiffs,
+    DateTime? createdAt,
+    String? proposalId,
+    Object? proposedBlocks = _unset,
+    List<CatalogDeleteRef>? proposedCatalogDeletes,
+    List<ProposedCatalogUpsert>? proposedCatalogUpserts,
+    Object? proposedMetaDescriptionI18n = _unset,
+    Object? proposedTitleI18n = _unset,
+    Object? rejectionReason = _unset,
+    Object? reviewedAt = _unset,
+    Object? reviewedBy = _unset,
+    String? siteId,
+    String? siteTitle,
+    String? source,
+    EditProposalStatus? status,
+    String? summary,
+    List<String>? warnings,
+  }) {
+    return SiteEditProposal(
+      appliedVersion: identical(appliedVersion, _unset) ? this.appliedVersion : appliedVersion as int?,
+      baseVersion: baseVersion ?? this.baseVersion,
+      blockDiffs: blockDiffs ?? this.blockDiffs,
+      createdAt: createdAt ?? this.createdAt,
+      proposalId: proposalId ?? this.proposalId,
+      proposedBlocks: identical(proposedBlocks, _unset) ? this.proposedBlocks : proposedBlocks as List<PageBlockSpec>?,
+      proposedCatalogDeletes: proposedCatalogDeletes ?? this.proposedCatalogDeletes,
+      proposedCatalogUpserts: proposedCatalogUpserts ?? this.proposedCatalogUpserts,
+      proposedMetaDescriptionI18n: identical(proposedMetaDescriptionI18n, _unset) ? this.proposedMetaDescriptionI18n : proposedMetaDescriptionI18n as Map<String, String>?,
+      proposedTitleI18n: identical(proposedTitleI18n, _unset) ? this.proposedTitleI18n : proposedTitleI18n as Map<String, String>?,
+      rejectionReason: identical(rejectionReason, _unset) ? this.rejectionReason : rejectionReason as String?,
+      reviewedAt: identical(reviewedAt, _unset) ? this.reviewedAt : reviewedAt as DateTime?,
+      reviewedBy: identical(reviewedBy, _unset) ? this.reviewedBy : reviewedBy as String?,
+      siteId: siteId ?? this.siteId,
+      siteTitle: siteTitle ?? this.siteTitle,
+      source: source ?? this.source,
+      status: status ?? this.status,
+      summary: summary ?? this.summary,
+      warnings: warnings ?? this.warnings,
+    );
+  }
+}
+
+/// Human-readable before/after summary of a single block modified in a proposal.
+class SiteEditProposalBlockDiff {
+  const SiteEditProposalBlockDiff({
+    required this.action,
+    this.afterExcerpt = '',
+    this.beforeExcerpt = '',
+    required this.blockId,
+    required this.kind,
+    this.localesChanged = const <String>[],
+  });
+
+  final String action;
+  final String afterExcerpt;
+  final String beforeExcerpt;
+  final String blockId;
+  final PageBlockKind kind;
+  final List<String> localesChanged;
+
+  factory SiteEditProposalBlockDiff.fromJson(Map<String, dynamic> json) {
+    return SiteEditProposalBlockDiff(
+      action: json['action'] as String,
+      afterExcerpt: json['after_excerpt'] as String? ?? '',
+      beforeExcerpt: json['before_excerpt'] as String? ?? '',
+      blockId: json['block_id'] as String,
+      kind: PageBlockKind.fromJson(json['kind'] as String),
+      localesChanged: json['locales_changed'] == null ? const <String>[] : (json['locales_changed'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'action': action,
+      'after_excerpt': afterExcerpt,
+      'before_excerpt': beforeExcerpt,
+      'block_id': blockId,
+      'kind': kind.toJson(),
+      'locales_changed': localesChanged,
+    };
+  }
+
+  SiteEditProposalBlockDiff copyWith({
+    String? action,
+    String? afterExcerpt,
+    String? beforeExcerpt,
+    String? blockId,
+    PageBlockKind? kind,
+    List<String>? localesChanged,
+  }) {
+    return SiteEditProposalBlockDiff(
+      action: action ?? this.action,
+      afterExcerpt: afterExcerpt ?? this.afterExcerpt,
+      beforeExcerpt: beforeExcerpt ?? this.beforeExcerpt,
+      blockId: blockId ?? this.blockId,
+      kind: kind ?? this.kind,
+      localesChanged: localesChanged ?? this.localesChanged,
     );
   }
 }

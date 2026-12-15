@@ -23,9 +23,22 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.core.config import Settings
 from app.core.exceptions import DomainError, UnauthorizedAdminError
 from app.core.security import verify_control_plane_oidc_token
-from app.schemas.api import BuildSiteRequest, PlanSiteRequest, SyncSiteRequest
+from app.schemas.api import (
+    BuildSiteRequest,
+    CatalogDeleteRef,
+    CreateSiteEditProposalRequest,
+    PlanSiteRequest,
+    ProposedBlockPatch,
+    ProposedCatalogUpsert,
+    SyncSiteRequest,
+)
 from app.schemas.blueprint import ContextSource
-from app.schemas.common import DeploymentTarget, PlannedSectionType, StyleTheme
+from app.schemas.common import (
+    DeploymentTarget,
+    EditProposalStatus,
+    PlannedSectionType,
+    StyleTheme,
+)
 from app.services.gcp_auth import GoogleOidcTokenVerifier
 from app.services.planner_service import PlannerService
 from app.services.site_service import RAGService, SiteService, SyncService
@@ -65,9 +78,10 @@ def create_mcp_server(
     mcp = FastMCP(
         name="ai-web-portfolio-engine-mcp",
         instructions=(
-            "MCP server exposing site status, SiteBlueprint inspection, "
-            "Firestore RAG retrieval, harness run traces, ETag/SHA-256 sync, "
-            "and strictly additive plan_site / create_site creation tools."
+            "MCP server exposing site status, SiteBlueprint/SiteSpec inspection, "
+            "catalog listing, Firestore RAG retrieval, harness run traces, ETag/SHA-256 sync, "
+            "strictly additive plan_site / create_site creation tools, and "
+            "propose_site_edit / list_edit_proposals (requiring manual approval in studio.)."
         ),
     )
 
@@ -329,6 +343,145 @@ def create_mcp_server(
             },
         )
         return build_response.model_dump(mode="json")
+
+    @mcp.tool()
+    async def get_site_spec(site_id: str) -> dict[str, Any]:
+        """Return the published SiteSpec (pages, block_id/html_i18n/scoped_css, collections, and version)."""
+        clean_site_id = site_id.strip()
+        try:
+            await site_service._hydrate_site_from_firestore(clean_site_id)
+            spec = await site_service.get_published_spec(clean_site_id)
+        except DomainError as exc:
+            await telegram_notifier.notify_mcp_action(
+                "get_site_spec",
+                {"site_id": clean_site_id, "status": "not_found"},
+            )
+            raise ToolError(exc.message) from exc
+
+        await telegram_notifier.notify_mcp_action(
+            "get_site_spec",
+            {
+                "site_id": clean_site_id,
+                "spec_id": spec.spec_id,
+                "version": spec.version,
+            },
+        )
+        return spec.model_dump(mode="json")
+
+    @mcp.tool()
+    async def list_site_catalog(
+        site_id: str,
+        collection_name: str | None = None,
+    ) -> dict[str, Any]:
+        """List individual catalog items for a published or planned website."""
+        clean_site_id = site_id.strip()
+        try:
+            listing = await site_service.list_catalog_items(
+                clean_site_id,
+                collection_name=collection_name,
+            )
+        except DomainError as exc:
+            await telegram_notifier.notify_mcp_action(
+                "list_site_catalog",
+                {
+                    "site_id": clean_site_id,
+                    "collection": collection_name or "default",
+                    "status": "not_found",
+                },
+            )
+            raise ToolError(exc.message) from exc
+
+        await telegram_notifier.notify_mcp_action(
+            "list_site_catalog",
+            {
+                "site_id": clean_site_id,
+                "collection": listing.collection_name,
+                "total": listing.total,
+            },
+        )
+        return listing.model_dump(mode="json")
+
+    @mcp.tool()
+    async def propose_site_edit(
+        site_id: str,
+        summary: str,
+        block_patches: list[dict[str, Any]] | None = None,
+        title_i18n: dict[str, str] | None = None,
+        meta_description_i18n: dict[str, str] | None = None,
+        catalog_upserts: list[dict[str, Any]] | None = None,
+        catalog_deletes: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Stage a sanitized edit proposal for a published site (requires manual approval in studio.)."""
+        clean_site_id = site_id.strip()
+        try:
+            parsed_patches = [
+                ProposedBlockPatch.model_validate(item) for item in (block_patches or [])
+            ]
+            parsed_upserts = [
+                ProposedCatalogUpsert.model_validate(item)
+                for item in (catalog_upserts or [])
+            ]
+            parsed_deletes = [
+                CatalogDeleteRef.model_validate(item) for item in (catalog_deletes or [])
+            ]
+            request = CreateSiteEditProposalRequest(
+                summary=summary,
+                source="mcp",
+                block_patches=parsed_patches,
+                title_i18n=title_i18n,
+                meta_description_i18n=meta_description_i18n,
+                catalog_upserts=parsed_upserts,
+                catalog_deletes=parsed_deletes,
+            )
+            proposal = await site_service.create_edit_proposal(clean_site_id, request)
+        except (ValidationError, ValueError, DomainError) as exc:
+            await telegram_notifier.notify_mcp_action(
+                "propose_site_edit",
+                {"site_id": clean_site_id, "status": "error", "detail": str(exc)},
+            )
+            raise ToolError(str(exc)) from exc
+
+        await telegram_notifier.notify_mcp_action(
+            "propose_site_edit",
+            {
+                "proposal_id": proposal.proposal_id,
+                "site_id": proposal.site_id,
+                "summary": proposal.summary[:100],
+                "status": "pending_approval",
+            },
+        )
+        return proposal.model_dump(mode="json")
+
+    @mcp.tool()
+    async def list_edit_proposals(
+        site_id: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        """List staged site edit proposals filtered optionally by site_id and status."""
+        clean_site = site_id.strip() if isinstance(site_id, str) and site_id.strip() else None
+        try:
+            parsed_status = (
+                EditProposalStatus(status.strip())
+                if isinstance(status, str) and status.strip()
+                else None
+            )
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+
+        listing = await site_service.list_edit_proposals(
+            site_id=clean_site,
+            status=parsed_status,
+        )
+        await telegram_notifier.notify_mcp_action(
+            "list_edit_proposals",
+            {
+                "site_id": clean_site or "all",
+                "status": parsed_status.value if parsed_status else "all",
+                "total": listing.total,
+                "pending_count": listing.pending_count,
+            },
+        )
+        return listing.model_dump(mode="json")
 
     return mcp
 
