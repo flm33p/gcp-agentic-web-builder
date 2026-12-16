@@ -1891,6 +1891,47 @@ Deno.test("resolveSystemStyleId and buildEarlyThemePayload support explicit ligh
   assert.ok(expSrc.includes('role="tablist"'));
 });
 
+Deno.test("compileLatexToPdfFallback cleans article CV color/spacing/hfill macros and fits on 1 page", () => {
+  const sampleArticleCv = `\\documentclass[10pt,a4paper]{article}
+\\usepackage[margin=1.2cm]{geometry}
+\\usepackage{xcolor}
+\\definecolor{primary}{HTML}{1B365D}
+\\definecolor{accent}{HTML}{2B6CB0}
+\\definecolor{muted}{HTML}{555555}
+\\begin{document}
+\\begin{center}
+{\\color{primary}\\Large\\bfseries FRANCISCO LATORRE MENA}\\\\[4pt]
+{\\color{accent}\\bfseries Platform \\& Cloud Engineer \\;|\\; AWS \\& GCP \\;|\\; Terraform}\\\\[6pt]
+\\faEnvelope\\ flm33p@gmail.com \\quad \\faGlobe\\ flm33p.com \\quad \\faGithub\\ github.com/flm33p
+\\end{center}
+\\section*{Perfil Profesional}
+Ingeniero informático enfocado en soluciones Cloud (AWS/GCP), IaC y seguridad.
+\\section*{Proyectos Técnicos}
+\\textbf{gcp-agentic-web-builder} \\;(Ver repositorio) \\hfill {\\color{muted}En mantenimiento}
+\\section*{Formación Académica}
+\\textbf{Grado en Ingeniería Informática} --- Universidad de Jaén \\hfill {\\color{muted}Graduado en 2026}
+\\end{document}`;
+
+  const pdfBytes = compileLatexToPdfFallback(sampleArticleCv);
+  const pdfText = new TextDecoder("latin1").decode(pdfBytes);
+
+  assert.ok(pdfText.startsWith("%PDF-1.4"));
+  assert.ok(pdfText.includes("/Count 1"), "Compact 1-page CV must stay on 1 single page");
+  assert.ok(pdfText.includes("FRANCISCO LATORRE MENA"));
+  assert.ok(pdfText.includes("En mantenimiento"));
+  assert.ok(pdfText.includes("Graduado en 2026"));
+
+  // Must NEVER leak raw color names, spacing brackets, or thin-space semicolons
+  assert.equal(pdfText.includes("(primary"), false);
+  assert.equal(pdfText.includes("(accent"), false);
+  assert.equal(pdfText.includes("(muted"), false);
+  assert.equal(pdfText.includes("[4pt]"), false);
+  assert.equal(pdfText.includes("[6pt]"), false);
+  assert.equal(pdfText.includes(";|;"), false);
+  assert.equal(pdfText.includes(";(Ver"), false);
+});
+
+
 
 
 

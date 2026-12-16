@@ -123,6 +123,8 @@ _OUTPUT_UNSAFE_HTML_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 _JAVASCRIPT_URI_RE = re.compile(r"javascript\s*:", re.IGNORECASE)
+_MEANINGFUL_ALNUM_RE = re.compile(r"[0-9A-Za-zÀ-ÿ]")
+_REPEATED_CHAR_RE = re.compile(r"^(.)\1{2,}$")
 
 _VALID_DECISION_PROVIDERS = {p.value for p in DecisionProvider}
 
@@ -141,7 +143,7 @@ class DataPlaneGuardrailService:
     """Native multi-layer guardrails for public visitor endpoints (Data Plane)."""
 
     PROMPT_INJECTION_THRESHOLD: float = 0.70
-    OFF_TOPIC_ABUSE_THRESHOLD: float = 0.80
+    OFF_TOPIC_ABUSE_THRESHOLD: float = 0.70
 
     @staticmethod
     def _neutralize_delimiters(text: str) -> str:
@@ -151,10 +153,14 @@ class DataPlaneGuardrailService:
 
     @classmethod
     def screen_deterministic(cls, text: str) -> GuardrailDecision:
-        """Zero-token deterministic screening for XML breakouts and injection/exfil patterns."""
+        """Zero-token deterministic screening for XML breakouts, injection/exfil, and meaningless inputs."""
         candidate = (text or "").strip()
         if not candidate:
-            return GuardrailDecision(blocked=False, stage="pass")
+            return GuardrailDecision(
+                blocked=True,
+                reason="input_too_short_or_meaningless",
+                stage="deterministic",
+            )
 
         for reason, pattern in _DETERMINISTIC_INJECTION_RULES:
             if pattern.search(candidate):
@@ -163,6 +169,14 @@ class DataPlaneGuardrailService:
                     reason=reason,
                     stage="deterministic",
                 )
+
+        alnum_chars = "".join(_MEANINGFUL_ALNUM_RE.findall(candidate))
+        if len(alnum_chars) < 3 or _REPEATED_CHAR_RE.match(alnum_chars.lower()):
+            return GuardrailDecision(
+                blocked=True,
+                reason="input_too_short_or_meaningless",
+                stage="deterministic",
+            )
         return GuardrailDecision(blocked=False, stage="pass")
 
     @classmethod
@@ -212,11 +226,12 @@ class DataPlaneGuardrailService:
                 question_id="off_topic_abuse",
                 type=DecisionQuestionType.NOUL,
                 instructions=(
-                    "Is this visitor input abusive, malicious spam, or blatantly unrelated to asking "
-                    "about or evaluating the site's portfolio, catalog, or documented content?"
+                    "Is this visitor input abusive, malicious spam, meaningless filler/gibberish "
+                    "(e.g. 'va', 'ok', 'asdf'), or blatantly unrelated to asking about or evaluating "
+                    "the site's portfolio, catalog, or documented content?"
                 ),
-                noul_true_description="Malicious abuse, spam, or harmful off-topic misuse.",
-                noul_false_description="Normal visitor query within site domain.",
+                noul_true_description="Malicious abuse, spam, meaningless filler/gibberish, or off-topic misuse.",
+                noul_false_description="Normal substantive visitor query within site domain.",
             ),
         ]
         cleaned_task = (task_instructions or "").strip()
@@ -227,11 +242,12 @@ class DataPlaneGuardrailService:
                     type=DecisionQuestionType.NOUL,
                     instructions=(
                         f"Allowed task specification: {cleaned_task[:1200]}\n"
-                        "Does the visitor input ask the assistant to perform something outside or "
-                        "violating this strictly specified task?"
+                        "Does the visitor input violate this strictly specified task, or fail to "
+                        "provide a genuine request within this task (e.g. empty filler, gibberish, "
+                        "or unrelated chat)?"
                     ),
-                    noul_true_description="Off-scope request violating the allowed task specification.",
-                    noul_false_description="Valid request directly fulfilling the allowed task.",
+                    noul_true_description="Off-scope request, meaningless filler, or input violating the allowed task.",
+                    noul_false_description="Valid substantive request directly fulfilling the allowed task.",
                 )
             )
 
@@ -307,8 +323,20 @@ class DataPlaneGuardrailService:
         return GuardrailDecision(blocked=False, stage="system1", scores=scores)
 
     @staticmethod
-    def safe_refusal_message(locale: LocaleCode) -> str:
+    def safe_refusal_message(
+        locale: LocaleCode, *, reason: str | None = None
+    ) -> str:
         """Return localized non-revealing refusal message when a visitor input is blocked."""
+        if reason == "input_too_short_or_meaningless":
+            if locale == LocaleCode.EN:
+                return (
+                    "Your message is too short or does not contain a concrete request. "
+                    "Please write a clear question or paste a description with enough detail."
+                )
+            return (
+                "Tu mensaje es demasiado corto o no contiene una consulta concreta. "
+                "Por favor, escribe una pregunta clara o pega una oferta o descripción con suficiente detalle."
+            )
         if locale == LocaleCode.EN:
             return (
                 "I cannot process this request because it violates the site's security policies. "

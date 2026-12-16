@@ -29,6 +29,9 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     winner_tie: "Empate técnico",
     rag_placeholder: "Escribe tu consulta...",
     rag_submit_cta: "Consultar",
+    rag_mode_selector_label: "Modo del asistente",
+    rag_mode_ask_tab: "Preguntar al asistente",
+    rag_mode_pdf_tab: "Generar PDF",
     latex_placeholder:
       "Describe tu consulta o pega una oferta para generar el documento LaTeX compilable a PDF...",
     latex_submit_cta: "Generar documento PDF",
@@ -124,6 +127,9 @@ const BUILTIN_STRINGS: Record<LocaleCode, Record<string, string>> = {
     winner_tie: "Close tie",
     rag_placeholder: "Write your question...",
     rag_submit_cta: "Ask",
+    rag_mode_selector_label: "Assistant mode",
+    rag_mode_ask_tab: "Ask assistant",
+    rag_mode_pdf_tab: "Generate PDF",
     latex_placeholder:
       "Describe your request or paste a job brief to generate a LaTeX → PDF document...",
     latex_submit_cta: "Generate PDF document",

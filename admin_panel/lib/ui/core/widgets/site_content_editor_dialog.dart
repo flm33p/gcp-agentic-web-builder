@@ -109,12 +109,25 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
   late List<PageBlockSpec> _blocks;
   late Map<String, String> _titleI18n;
   late Map<String, String> _metaDescI18n;
+  late Map<String, String> _footerBrandI18n;
+  late Map<String, String> _footerTaglineI18n;
+  late Map<String, String> _footerCopyrightI18n;
+  late bool _footerShowPoweredBy;
+  late bool _footerShowSections;
+  late List<FooterLinkSpec> _footerCustomLinks;
+  bool _editingFooter = false;
   late List<String> _locales;
   late String _activeLocale;
   int _selectedBlockIndex = 0;
 
   final TextEditingController _pageTitleCtrl = TextEditingController();
   final TextEditingController _pageDescCtrl = TextEditingController();
+  final TextEditingController _footerBrandCtrl = TextEditingController();
+  final TextEditingController _footerTaglineCtrl = TextEditingController();
+  final TextEditingController _footerCopyrightCtrl = TextEditingController();
+  final TextEditingController _footerLinkLabelEsCtrl = TextEditingController();
+  final TextEditingController _footerLinkLabelEnCtrl = TextEditingController();
+  final TextEditingController _footerLinkUrlCtrl = TextEditingController();
   final TextEditingController _slotTitleCtrl = TextEditingController();
   final TextEditingController _htmlCodeCtrl = TextEditingController();
   final TextEditingController _cssCodeCtrl = TextEditingController();
@@ -172,6 +185,22 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     _metaDescI18n = Map<String, String>.from(
       page?.metaDescriptionI18n ?? <String, String>{_activeLocale: ''},
     );
+    final FooterConfig? existingFooter = spec.footerConfig;
+    _footerBrandI18n = Map<String, String>.from(
+      existingFooter?.brandI18n ?? const <String, String>{},
+    );
+    _footerTaglineI18n = Map<String, String>.from(
+      existingFooter?.taglineI18n ?? const <String, String>{},
+    );
+    _footerCopyrightI18n = Map<String, String>.from(
+      existingFooter?.copyrightI18n ?? const <String, String>{},
+    );
+    _footerShowPoweredBy = existingFooter?.showPoweredBy ?? true;
+    _footerShowSections = existingFooter?.showSections ?? true;
+    _footerCustomLinks = List<FooterLinkSpec>.from(
+      existingFooter?.customLinks ?? const <FooterLinkSpec>[],
+    );
+    _editingFooter = false;
     final List<PageBlockSpec> sortedBlocks =
         List<PageBlockSpec>.from(page?.blocks ?? const <PageBlockSpec>[])
           ..sort((PageBlockSpec a, PageBlockSpec b) => a.order.compareTo(b.order));
@@ -196,6 +225,12 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
     _modeTabController.dispose();
     _pageTitleCtrl.dispose();
     _pageDescCtrl.dispose();
+    _footerBrandCtrl.dispose();
+    _footerTaglineCtrl.dispose();
+    _footerCopyrightCtrl.dispose();
+    _footerLinkLabelEsCtrl.dispose();
+    _footerLinkLabelEnCtrl.dispose();
+    _footerLinkUrlCtrl.dispose();
     _slotTitleCtrl.dispose();
     _htmlCodeCtrl.dispose();
     _cssCodeCtrl.dispose();
@@ -214,11 +249,38 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
   void _syncLocaleHeaderControllers() {
     _pageTitleCtrl.text = _titleI18n[_activeLocale] ?? '';
     _pageDescCtrl.text = _metaDescI18n[_activeLocale] ?? '';
+    _footerBrandCtrl.text = _footerBrandI18n[_activeLocale] ?? '';
+    _footerTaglineCtrl.text = _footerTaglineI18n[_activeLocale] ?? '';
+    _footerCopyrightCtrl.text = _footerCopyrightI18n[_activeLocale] ?? '';
   }
 
   void _commitHeaderControllers() {
     _titleI18n[_activeLocale] = _pageTitleCtrl.text;
     _metaDescI18n[_activeLocale] = _pageDescCtrl.text;
+    _footerBrandI18n[_activeLocale] = _footerBrandCtrl.text;
+    _footerTaglineI18n[_activeLocale] = _footerTaglineCtrl.text;
+    _footerCopyrightI18n[_activeLocale] = _footerCopyrightCtrl.text;
+  }
+
+  void _addFooterCustomLink() {
+    final String url = _footerLinkUrlCtrl.text.trim();
+    final String labelEs = _footerLinkLabelEsCtrl.text.trim();
+    final String labelEn = _footerLinkLabelEnCtrl.text.trim();
+    if (url.isEmpty || (labelEs.isEmpty && labelEn.isEmpty)) {
+      return;
+    }
+    setState(() {
+      _footerCustomLinks.add(
+        FooterLinkSpec(
+          labelEs: labelEs.isNotEmpty ? labelEs : labelEn,
+          labelEn: labelEn.isNotEmpty ? labelEn : labelEs,
+          url: url,
+        ),
+      );
+      _footerLinkLabelEsCtrl.clear();
+      _footerLinkLabelEnCtrl.clear();
+      _footerLinkUrlCtrl.clear();
+    });
   }
 
   String _slotTitleForLocale(PageBlockSpec blk, String loc) {
@@ -368,13 +430,25 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
   }
 
   void _selectBlock(int idx) {
-    if (idx == _selectedBlockIndex) {
+    if (!_editingFooter && idx == _selectedBlockIndex) {
       return;
     }
     _commitCurrentBlockToState();
     setState(() {
+      _editingFooter = false;
       _selectedBlockIndex = idx;
       _loadSelectedBlockControllers();
+    });
+  }
+
+  void _selectFooter() {
+    if (_editingFooter) {
+      return;
+    }
+    _commitCurrentBlockToState();
+    setState(() {
+      _editingFooter = true;
+      _syncLocaleHeaderControllers();
     });
   }
 
@@ -465,10 +539,19 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
       final String summary = _changeSummaryCtrl.text.trim().isEmpty
           ? 'Edición manual de contenido y código'
           : _changeSummaryCtrl.text.trim();
+      final FooterConfig footerCfg = FooterConfig(
+        brandI18n: Map<String, String>.from(_footerBrandI18n),
+        taglineI18n: Map<String, String>.from(_footerTaglineI18n),
+        copyrightI18n: Map<String, String>.from(_footerCopyrightI18n),
+        showPoweredBy: _footerShowPoweredBy,
+        showSections: _footerShowSections,
+        customLinks: List<FooterLinkSpec>.from(_footerCustomLinks),
+      );
       final UpdateSiteContentResponse resp = await widget.onSave(
         UpdateSiteContentRequest(
           titleI18n: _titleI18n,
           metaDescriptionI18n: _metaDescI18n,
+          footerConfig: footerCfg,
           blocks: normalized,
           changeSummary: summary,
         ),
@@ -585,6 +668,7 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
                                 itemBuilder: (BuildContext ctx, int idx) {
                                   final PageBlockSpec b = _blocks[idx];
                                   final bool selected =
+                                      !_editingFooter &&
                                       idx == _selectedBlockIndex;
                                   return ListTile(
                                     dense: true,
@@ -626,7 +710,25 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
                                 },
                               ),
                       ),
-                      if (activeBlock != null)
+                      const Divider(height: 1),
+                      ListTile(
+                        key: const Key('content_editor_footer_tile'),
+                        dense: true,
+                        selected: _editingFooter,
+                        leading: const Icon(Icons.view_agenda_outlined, size: 18),
+                        title: const Text(
+                          'Pie de página',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          _footerCustomLinks.isNotEmpty
+                              ? '${_footerCustomLinks.length} enlaces'
+                              : 'Marca, copyright y enlaces',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onTap: _selectFooter,
+                      ),
+                      if (activeBlock != null && !_editingFooter)
                         Padding(
                           padding: const EdgeInsets.all(6),
                           child: Row(
@@ -673,11 +775,13 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
               const SizedBox(width: 10),
               Expanded(
                 child: Card(
-                  child: activeBlock == null
-                      ? const Center(
-                          child: Text('Añade o selecciona un bloque para editar.'),
-                        )
-                      : isSpecialSlot
+                  child: _editingFooter
+                      ? _buildFooterEditorPane(context)
+                      : activeBlock == null
+                          ? const Center(
+                              child: Text('Añade o selecciona un bloque para editar.'),
+                            )
+                          : isSpecialSlot
                           ? Padding(
                               padding: const EdgeInsets.all(20),
                               child: Column(
@@ -796,6 +900,170 @@ class _SiteContentEditorPaneState extends State<SiteContentEditorPane>
           Text(
             _errorMessage!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFooterEditorPane(BuildContext context) {
+    final String loc = _activeLocale.toUpperCase();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: <Widget>[
+        Text(
+          'Pie de página manual ($loc · 0 tokens)',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Personaliza la marca, descripción, copyright y enlaces del pie de página por idioma usando los chips ES / EN arriba. Los campos vacíos usan el valor por defecto del sitio.',
+          style: TextStyle(fontSize: 12.5),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          key: const Key('footer_brand_input'),
+          controller: _footerBrandCtrl,
+          enabled: !_saving,
+          decoration: InputDecoration(
+            labelText: 'Marca / Título en el pie ($loc)',
+            hintText: 'Ej. Francisco Latorre Mena',
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (_) => _commitHeaderControllers(),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          key: const Key('footer_tagline_input'),
+          controller: _footerTaglineCtrl,
+          enabled: !_saving,
+          maxLines: 2,
+          decoration: InputDecoration(
+            labelText: 'Descripción / Subtítulo ($loc)',
+            hintText: 'Breve texto bajo la marca en el pie de página',
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (_) => _commitHeaderControllers(),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          key: const Key('footer_copyright_input'),
+          controller: _footerCopyrightCtrl,
+          enabled: !_saving,
+          decoration: InputDecoration(
+            labelText: 'Texto de copyright personalizado ($loc)',
+            hintText: 'Ej. © 2026 Mi Portfolio · Todos los derechos reservados',
+            isDense: true,
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (_) => _commitHeaderControllers(),
+        ),
+        const SizedBox(height: 12),
+        SwitchListTile(
+          key: const Key('footer_show_sections_switch'),
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Mostrar enlaces rápidos a secciones'),
+          value: _footerShowSections,
+          onChanged: _saving
+              ? null
+              : (bool val) => setState(() => _footerShowSections = val),
+        ),
+        SwitchListTile(
+          key: const Key('footer_show_powered_by_switch'),
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Mostrar "Creado con gcp-agentic-web-builder"'),
+          value: _footerShowPoweredBy,
+          onChanged: _saving
+              ? null
+              : (bool val) => setState(() => _footerShowPoweredBy = val),
+        ),
+        const Divider(height: 20),
+        Text(
+          'Enlaces personalizados (${_footerCustomLinks.length}/12)',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                key: const Key('footer_link_label_es_input'),
+                controller: _footerLinkLabelEsCtrl,
+                enabled: !_saving && _footerCustomLinks.length < 12,
+                decoration: const InputDecoration(
+                  labelText: 'Etiqueta ES',
+                  hintText: 'GitHub',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                key: const Key('footer_link_label_en_input'),
+                controller: _footerLinkLabelEnCtrl,
+                enabled: !_saving && _footerCustomLinks.length < 12,
+                decoration: const InputDecoration(
+                  labelText: 'Etiqueta EN',
+                  hintText: 'GitHub',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: TextField(
+                key: const Key('footer_link_url_input'),
+                controller: _footerLinkUrlCtrl,
+                enabled: !_saving && _footerCustomLinks.length < 12,
+                decoration: const InputDecoration(
+                  labelText: 'URL (https://, mailto:, #...)',
+                  hintText: 'https://github.com/...',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _addFooterCustomLink(),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              key: const Key('footer_add_link_button'),
+              onPressed: _saving || _footerCustomLinks.length >= 12
+                  ? null
+                  : _addFooterCustomLink,
+              icon: const Icon(Icons.add_link, size: 17),
+              label: const Text('Añadir'),
+            ),
+          ],
+        ),
+        if (_footerCustomLinks.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          ..._footerCustomLinks.asMap().entries.map(
+            (MapEntry<int, FooterLinkSpec> entry) {
+              final int idx = entry.key;
+              final FooterLinkSpec lnk = entry.value;
+              return ListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                leading: const Icon(Icons.link, size: 17),
+                title: Text('${lnk.labelEs} / ${lnk.labelEn}'),
+                subtitle: Text(lnk.url, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(
+                  tooltip: 'Eliminar enlace',
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() => _footerCustomLinks.removeAt(idx)),
+                ),
+              );
+            },
           ),
         ],
       ],

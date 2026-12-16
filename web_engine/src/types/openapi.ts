@@ -475,8 +475,24 @@ export interface SiteSpec {
   visitor_rate_limit_per_min: number;
   media_catalogue: MediaAssetRef[];
   i18n_dictionary: Record<string, Record<string, string>>;
+  footer_config?: FooterConfig | null;
   export_config: ExportConfig;
   published_at: string;
+}
+
+export interface FooterLinkSpec {
+  label_es: string;
+  label_en: string;
+  url: string;
+}
+
+export interface FooterConfig {
+  brand_i18n: Record<string, string>;
+  tagline_i18n: Record<string, string>;
+  copyright_i18n: Record<string, string>;
+  show_powered_by: boolean;
+  show_sections: boolean;
+  custom_links: FooterLinkSpec[];
 }
 
 export interface PublicLegalConfig {
@@ -531,6 +547,7 @@ export interface VisitorAIActionRequest {
   structured_inputs?: Record<string, unknown>;
   comparison_structured_inputs?: Record<string, unknown>;
   filters?: Record<string, string>;
+  requested_rag_mode?: RagMode | null;
 }
 
 export interface VisitorAIActionResponse {

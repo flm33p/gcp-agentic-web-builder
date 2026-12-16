@@ -53,7 +53,13 @@ from app.schemas.inference import (
     RetrievedWebSource,
     validate_model_and_effort,
 )
-from app.schemas.site_spec import CustomStyleTheme, PageBlockSpec, SiteSpec, SiteVersionSummary
+from app.schemas.site_spec import (
+    CustomStyleTheme,
+    FooterConfig,
+    PageBlockSpec,
+    SiteSpec,
+    SiteVersionSummary,
+)
 
 
 class ProviderHealthStatus(StrictBaseModel):
@@ -175,10 +181,11 @@ class UpdateSiteStateRequest(StrictBaseModel):
 
 
 class UpdateSiteContentRequest(StrictBaseModel):
-    """Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks."""
+    """Direct 0-token edit payload for a published site's text, HTML, scoped CSS, footer, and blocks."""
 
     title_i18n: dict[str, str] | None = None
     meta_description_i18n: dict[str, str] | None = None
+    footer_config: FooterConfig | None = None
     blocks: list[PageBlockSpec]
     change_summary: str = Field(
         default="Edición manual de contenido y código",
@@ -712,6 +719,10 @@ class VisitorAIActionRequest(StrictBaseModel):
     structured_inputs: dict[str, Any] = Field(default_factory=dict)
     comparison_structured_inputs: dict[str, Any] = Field(default_factory=dict)
     filters: dict[str, str] = Field(default_factory=dict)
+    requested_rag_mode: RagMode | None = Field(
+        default=None,
+        description="Optional mode override allowing a LaTeX-capable RAG widget to answer in Markdown Q&A mode.",
+    )
 
 
 class VisitorAIActionResponse(StrictBaseModel):
