@@ -447,7 +447,7 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
-  List<CustomStyleTheme> get availableStyles => _repository.availableStyles;
+  List<CustomStyleTheme> get availableStyles => _repository.cachedStyles;
 
   Future<SiteSpec?> loadSiteSpecForAppearance(String siteId) async {
     _busySiteIds.add(siteId);

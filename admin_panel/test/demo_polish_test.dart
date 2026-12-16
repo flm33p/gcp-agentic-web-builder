@@ -48,13 +48,13 @@ void main() {
     repo.dispose();
   });
 
-  test('Demo sites point to real published flm33p.com URLs and wizard persists theme/layout preferences', async () {
+  test('Demo sites point to real published flm33p.com URLs and wizard persists theme/layout preferences', () async {
     final AuthService auth = AuthService()..signInDemo();
     final AdminRepository repo = AdminRepository(
       apiClient: AdminApiClient(),
       authService: auth,
     );
-    final List<SiteSummary> sites = await repo.listSites();
+    final List<SiteSummary> sites = (await repo.listSites()).sites;
     expect(sites.length, 4);
     for (final SiteSummary site in sites) {
       expect(site.liveUrls, isNotEmpty);
@@ -76,7 +76,7 @@ void main() {
       ..setLayoutDensity(LayoutDensityMode.compact)
       ..setDesktopLayout(DesktopLayoutMode.horizontalSplit);
 
-    final SiteBlueprint bp = wizardVm.buildBlueprint();
+    final SiteBlueprint bp = wizardVm.buildCurrentBlueprintDraft();
     expect(bp.designTokens.autoSystemTheme, isTrue);
     expect(bp.designTokens.lightStyleId, 'swiss');
     expect(bp.designTokens.darkStyleId, 'obsidian');

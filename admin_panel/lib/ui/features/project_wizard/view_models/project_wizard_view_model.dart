@@ -1010,20 +1010,26 @@ class ProjectWizardViewModel extends ChangeNotifier {
   void setLightStyleId(String? styleId) {
     final String? cleaned =
         (styleId == null || styleId.trim().isEmpty) ? null : styleId.trim();
-    _designTokens = _designTokens.copyWith(
-      lightStyleId: cleaned,
-      clearLightStyleId: cleaned == null,
-    );
+    if (cleaned != null) {
+      _designTokens = _designTokens.copyWith(lightStyleId: cleaned);
+    } else {
+      final Map<String, dynamic> json = _designTokens.toJson()
+        ..remove('light_style_id');
+      _designTokens = DesignTokens.fromJson(json);
+    }
     notifyListeners();
   }
 
   void setDarkStyleId(String? styleId) {
     final String? cleaned =
         (styleId == null || styleId.trim().isEmpty) ? null : styleId.trim();
-    _designTokens = _designTokens.copyWith(
-      darkStyleId: cleaned,
-      clearDarkStyleId: cleaned == null,
-    );
+    if (cleaned != null) {
+      _designTokens = _designTokens.copyWith(darkStyleId: cleaned);
+    } else {
+      final Map<String, dynamic> json = _designTokens.toJson()
+        ..remove('dark_style_id');
+      _designTokens = DesignTokens.fromJson(json);
+    }
     notifyListeners();
   }
 

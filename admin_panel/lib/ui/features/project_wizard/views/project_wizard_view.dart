@@ -966,7 +966,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceAlt.withValues(alpha: 0.45),
+        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AdminColors.border),
       ),
