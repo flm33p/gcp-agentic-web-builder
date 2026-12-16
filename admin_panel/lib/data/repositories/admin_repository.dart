@@ -1914,24 +1914,48 @@ class AdminRepository {
         nextSelectableIds,
         baseSpec.designTokens.styleId ?? baseSpec.designTokens.theme.value,
       );
-      final DesignTokens nextTokens = baseSpec.designTokens.copyWith(
+      DesignTokens baseTokens = baseSpec.designTokens;
+      final String? reqStyleId = request.styleId?.trim();
+      if (reqStyleId != null && reqStyleId.isNotEmpty) {
+        final CustomStyleTheme? forcedStyle = styleById(reqStyleId);
+        if (forcedStyle != null) {
+          baseTokens = baseTokens.copyWith(
+            theme: forcedStyle.basePreset,
+            styleId: forcedStyle.styleId,
+            styleName: forcedStyle.name,
+            primaryColor: forcedStyle.primaryColor,
+            accentColor: forcedStyle.accentColor,
+            backgroundColor: forcedStyle.backgroundColor,
+            surfaceColor: forcedStyle.surfaceColor,
+            textColor: forcedStyle.textColor,
+            mutedColor: forcedStyle.mutedTextColor,
+            activeBgColor: forcedStyle.activeBgColor,
+            activeTextColor: forcedStyle.activeTextColor,
+            fontHeading: forcedStyle.fontHeading,
+            fontBody: forcedStyle.fontBody,
+            borderRadiusPx: forcedStyle.borderRadiusPx,
+            colorScheme: forcedStyle.colorScheme,
+          );
+        }
+      }
+      final DesignTokens nextTokens = baseTokens.copyWith(
         autoSystemTheme:
-            request.autoSystemTheme ?? baseSpec.designTokens.autoSystemTheme,
+            request.autoSystemTheme ?? baseTokens.autoSystemTheme,
         lightStyleId: request.lightStyleId != null
             ? (request.lightStyleId!.trim().isEmpty
                 ? null
                 : request.lightStyleId!.trim())
-            : baseSpec.designTokens.lightStyleId,
+            : baseTokens.lightStyleId,
         darkStyleId: request.darkStyleId != null
             ? (request.darkStyleId!.trim().isEmpty
                 ? null
                 : request.darkStyleId!.trim())
-            : baseSpec.designTokens.darkStyleId,
-        layoutWidth: request.layoutWidth ?? baseSpec.designTokens.layoutWidth,
+            : baseTokens.darkStyleId,
+        layoutWidth: request.layoutWidth ?? baseTokens.layoutWidth,
         layoutDensity:
-            request.layoutDensity ?? baseSpec.designTokens.layoutDensity,
+            request.layoutDensity ?? baseTokens.layoutDensity,
         desktopLayout:
-            request.desktopLayout ?? baseSpec.designTokens.desktopLayout,
+            request.desktopLayout ?? baseTokens.desktopLayout,
       );
       final SiteSpec updatedSpec = baseSpec.copyWith(
         isRootPortfolio: nextRoot,

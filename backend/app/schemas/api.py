@@ -165,6 +165,7 @@ class UpdateSiteStateRequest(StrictBaseModel):
     is_root_portfolio: bool | None = None
     show_theme_selector: bool | None = None
     selectable_style_ids: list[str] | None = None
+    style_id: str | None = Field(default=None, max_length=128)
     auto_system_theme: bool | None = None
     light_style_id: str | None = Field(default=None, max_length=128)
     dark_style_id: str | None = Field(default=None, max_length=128)

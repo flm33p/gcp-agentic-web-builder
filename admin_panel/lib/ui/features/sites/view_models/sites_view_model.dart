@@ -469,6 +469,7 @@ class SitesViewModel extends ChangeNotifier {
   Future<bool> updateSiteAppearanceAndLayout(
     SiteSummary site, {
     required bool autoSystemTheme,
+    String? forcedStyleId,
     String? lightStyleId,
     String? darkStyleId,
     required LayoutWidthMode layoutWidth,
@@ -483,6 +484,7 @@ class SitesViewModel extends ChangeNotifier {
       await _repository.updateSiteState(
         site.siteId,
         UpdateSiteStateRequest(
+          styleId: forcedStyleId,
           autoSystemTheme: autoSystemTheme,
           lightStyleId: lightStyleId ?? '',
           darkStyleId: darkStyleId ?? '',
@@ -492,7 +494,7 @@ class SitesViewModel extends ChangeNotifier {
         ),
       );
       _statusMessage =
-          'Tema automático y layout actualizados a 0 tokens en "${site.siteTitle}".';
+          'Tema y layout actualizados a 0 tokens en "${site.siteTitle}".';
       return true;
     } catch (err) {
       _errorMessage = err.toString();

@@ -1816,10 +1816,41 @@ class SiteService:
             token_updates["layout_density"] = body.layout_density
         if body.desktop_layout is not None:
             token_updates["desktop_layout"] = body.desktop_layout
+
+        requested_style_id = (body.style_id or "").strip() or None
+        base_tokens_for_update = spec.design_tokens
+        if requested_style_id is not None:
+            if self.style_service is not None:
+                resolved_forced = await self.style_service.resolve_design_tokens(
+                    spec.design_tokens.theme, requested_style_id
+                )
+                base_tokens_for_update = resolved_forced.model_copy(
+                    update={
+                        "auto_system_theme": spec.design_tokens.auto_system_theme,
+                        "light_style_id": spec.design_tokens.light_style_id,
+                        "dark_style_id": spec.design_tokens.dark_style_id,
+                        "layout_width": spec.design_tokens.layout_width,
+                        "layout_density": spec.design_tokens.layout_density,
+                        "desktop_layout": spec.design_tokens.desktop_layout,
+                    }
+                )
+            elif requested_style_id in {t.value for t in StyleTheme}:
+                resolved_forced = design_tokens_for_theme(StyleTheme(requested_style_id))
+                base_tokens_for_update = resolved_forced.model_copy(
+                    update={
+                        "auto_system_theme": spec.design_tokens.auto_system_theme,
+                        "light_style_id": spec.design_tokens.light_style_id,
+                        "dark_style_id": spec.design_tokens.dark_style_id,
+                        "layout_width": spec.design_tokens.layout_width,
+                        "layout_density": spec.design_tokens.layout_density,
+                        "desktop_layout": spec.design_tokens.desktop_layout,
+                    }
+                )
+
         next_design_tokens = (
-            spec.design_tokens.model_copy(update=token_updates)
+            base_tokens_for_update.model_copy(update=token_updates)
             if token_updates
-            else spec.design_tokens
+            else base_tokens_for_update
         )
         active_style_id = next_design_tokens.style_id or next_design_tokens.theme.value
         extra_required_style_ids = [
@@ -1870,8 +1901,11 @@ class SiteService:
                 bp_updates["show_theme_selector"] = new_show_theme_selector
             if body.selectable_style_ids is not None and bp.selectable_style_ids != new_selectable_style_ids:
                 bp_updates["selectable_style_ids"] = new_selectable_style_ids
-            if token_updates:
-                bp_updates["design_tokens"] = bp.design_tokens.model_copy(update=token_updates)
+            if token_updates or requested_style_id is not None:
+                bp_updates["design_tokens"] = next_design_tokens
+                if requested_style_id is not None:
+                    bp_updates["style_id"] = next_design_tokens.style_id
+                    bp_updates["recommended_theme"] = next_design_tokens.theme
             if body.is_root_portfolio is True and bp.deployment_target != DeploymentTarget.HYBRID_LOAD_BALANCED:
                 bp_updates["deployment_target"] = DeploymentTarget.HYBRID_LOAD_BALANCED
             if bp_updates:
@@ -5049,19 +5083,31 @@ class SiteService:
         staged_spec_sigs: dict[str, str] = {}
         skipped_count = 0
 
-        for src in cfg.source_urls:
+        async def _extract_one(src: ContextSource) -> tuple[ContextSource, str, str, str, ExtractedSourceResult]:
             prev_etag, prev_sha = _parse_fingerprint(fingerprints.get(src.source_id, ""))
             cur_spec_sig = _source_spec_signature(src)
             admin_mutated = (
                 src.source_id in spec_sigs and spec_sigs[src.source_id] != cur_spec_sig
             )
-
             extracted = await self.ingestion_service.extract_source(
                 src,
                 stored_etag=None if admin_mutated else (prev_etag or None),
                 stored_last_modified=last_mods.get(src.source_id),
                 force=force,
             )
+            return src, prev_etag, prev_sha, cur_spec_sig, extracted
+
+        sem = asyncio.Semaphore(4)
+
+        async def _bounded_extract(src: ContextSource):
+            async with sem:
+                return await _extract_one(src)
+
+        extracted_results = await asyncio.gather(
+            *(_bounded_extract(src) for src in cfg.source_urls)
+        )
+
+        for src, prev_etag, prev_sha, cur_spec_sig, extracted in extracted_results:
 
             if extracted.not_modified and not force:
                 if extracted.etag:
@@ -5391,26 +5437,43 @@ class SiteService:
             "Updated external content:\n"
             f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:16000])}"
         )
-        llm_data = await self._try_creation_llm_json(
-            site_id=site_id,
-            widget_id="sync-patch",
-            system_instruction=(
-                "You iterate live HTML5/CSS page blocks using updated synced sources, "
-                "summarizing real articles/releases with titles, dates, and verified source URLs across every updated source "
-                "while preserving special_slots, .awb-* classes, and --awb-* variables. "
-                "Never use <script> and never invent fake ETag/SHA-256 pipeline status text. Output strict JSON only."
-            ),
-            prompt=prompt,
-            max_output_tokens=8192,
-            connection_id=bp.creation_connection_id,
-        )
-        merged_blocks, patched_count = self._merge_iterated_sync_blocks(
-            page.blocks,
-            section_id=section_id,
-            raw_blocks=llm_data.get("blocks") if isinstance(llm_data, dict) else None,
-            supported_locales=spec.supported_locales,
-            default_locale=spec.default_locale,
-        )
+        candidate_conn_ids: list[str | None] = []
+        for cid in [
+            bp.creation_connection_id,
+            bp.web_connection_id,
+            *(bp.web_connection_ids or []),
+        ]:
+            if cid and cid not in candidate_conn_ids:
+                candidate_conn_ids.append(cid)
+        if not candidate_conn_ids:
+            candidate_conn_ids.append(None)
+
+        llm_data: dict[str, Any] | None = None
+        merged_blocks = page.blocks
+        patched_count = 0
+        for conn_id in candidate_conn_ids:
+            llm_data = await self._try_creation_llm_json(
+                site_id=site_id,
+                widget_id="sync-patch",
+                system_instruction=(
+                    "You iterate live HTML5/CSS page blocks using updated synced sources, "
+                    "summarizing real articles/releases with titles, dates, and verified source URLs across every updated source "
+                    "while preserving special_slots, .awb-* classes, and --awb-* variables. "
+                    "Never use <script> and never invent fake ETag/SHA-256 pipeline status text. Output strict JSON only."
+                ),
+                prompt=prompt,
+                max_output_tokens=8192,
+                connection_id=conn_id,
+            )
+            merged_blocks, patched_count = self._merge_iterated_sync_blocks(
+                page.blocks,
+                section_id=section_id,
+                raw_blocks=llm_data.get("blocks") if isinstance(llm_data, dict) else None,
+                supported_locales=spec.supported_locales,
+                default_locale=spec.default_locale,
+            )
+            if patched_count > 0:
+                break
         if patched_count == 0:
             # Rollback safety: keep live SiteSpec and source fingerprints untouched when patch fails
             return {

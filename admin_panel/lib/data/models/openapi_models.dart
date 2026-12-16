@@ -10643,6 +10643,7 @@ class UpdateSiteStateRequest {
     this.maintenanceMode,
     this.selectableStyleIds,
     this.showThemeSelector,
+    this.styleId,
   });
 
   final bool? autoSystemTheme;
@@ -10655,6 +10656,7 @@ class UpdateSiteStateRequest {
   final bool? maintenanceMode;
   final List<String>? selectableStyleIds;
   final bool? showThemeSelector;
+  final String? styleId;
 
   factory UpdateSiteStateRequest.fromJson(Map<String, dynamic> json) {
     return UpdateSiteStateRequest(
@@ -10668,6 +10670,7 @@ class UpdateSiteStateRequest {
       maintenanceMode: json['maintenance_mode'] as bool?,
       selectableStyleIds: json['selectable_style_ids'] == null ? null : (json['selectable_style_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       showThemeSelector: json['show_theme_selector'] as bool?,
+      styleId: json['style_id'] as String?,
     );
   }
 
@@ -10683,6 +10686,7 @@ class UpdateSiteStateRequest {
       if (maintenanceMode case final v?) 'maintenance_mode': v,
       if (selectableStyleIds case final v?) 'selectable_style_ids': v,
       if (showThemeSelector case final v?) 'show_theme_selector': v,
+      if (styleId case final v?) 'style_id': v,
     };
   }
 
@@ -10697,6 +10701,7 @@ class UpdateSiteStateRequest {
     Object? maintenanceMode = _unset,
     Object? selectableStyleIds = _unset,
     Object? showThemeSelector = _unset,
+    Object? styleId = _unset,
   }) {
     return UpdateSiteStateRequest(
       autoSystemTheme: identical(autoSystemTheme, _unset) ? this.autoSystemTheme : autoSystemTheme as bool?,
@@ -10709,6 +10714,7 @@ class UpdateSiteStateRequest {
       maintenanceMode: identical(maintenanceMode, _unset) ? this.maintenanceMode : maintenanceMode as bool?,
       selectableStyleIds: identical(selectableStyleIds, _unset) ? this.selectableStyleIds : selectableStyleIds as List<String>?,
       showThemeSelector: identical(showThemeSelector, _unset) ? this.showThemeSelector : showThemeSelector as bool?,
+      styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
     );
   }
 }
