@@ -68,12 +68,62 @@ class ColorSchemeMode(StrEnum):
     DARK = "dark"
 
 
+class LayoutWidthMode(StrEnum):
+    """Maximum desktop container width preset for public websites."""
+
+    STANDARD = "standard"
+    WIDE = "wide"
+    ULTRAWIDE = "ultrawide"
+
+
+class LayoutDensityMode(StrEnum):
+    """Vertical spacing and section density preset for public websites."""
+
+    COMPACT = "compact"
+    BALANCED = "balanced"
+    EDITORIAL = "editorial"
+
+
+class DesktopLayoutMode(StrEnum):
+    """Desktop multi-section arrangement mode for public websites."""
+
+    VERTICAL_GRIDS = "vertical_grids"
+    HORIZONTAL_SPLIT = "horizontal_split"
+    HORIZONTAL_TABS = "horizontal_tabs"
+
+
 class DesignTokens(StrictBaseModel):
     """Visual design token configuration shared across Control Plane, Astro, and ZIP exports."""
 
     theme: StyleTheme = Field(default=StyleTheme.BENTO)
     style_id: str | None = Field(default=None, max_length=128)
     style_name: str | None = Field(default=None, max_length=128)
+    auto_system_theme: bool = Field(
+        default=True,
+        description="When true, automatically applies light_style_id or dark_style_id based on visitor prefers-color-scheme.",
+    )
+    light_style_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional default light theme style_id when visitor OS prefers light mode.",
+    )
+    dark_style_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional default dark theme style_id when visitor OS prefers dark mode.",
+    )
+    layout_width: LayoutWidthMode = Field(
+        default=LayoutWidthMode.WIDE,
+        description="Desktop container max-width preset (standard 1152px, wide 1360px, ultrawide 1536px).",
+    )
+    layout_density: LayoutDensityMode = Field(
+        default=LayoutDensityMode.BALANCED,
+        description="Vertical spacing density (compact, balanced, editorial).",
+    )
+    desktop_layout: DesktopLayoutMode = Field(
+        default=DesktopLayoutMode.VERTICAL_GRIDS,
+        description="Desktop composition mode (vertical_grids, horizontal_split, horizontal_tabs).",
+    )
     primary_color: str = Field(default="#2563EB", pattern=r"^#[0-9A-Fa-f]{6}$")
     accent_color: str = Field(default="#10B981", pattern=r"^#[0-9A-Fa-f]{6}$")
     background_color: str = Field(default="#0B0F19", pattern=r"^#[0-9A-Fa-f]{6}$")

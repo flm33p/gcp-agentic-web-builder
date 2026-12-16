@@ -37,6 +37,216 @@ class _SitesViewState extends State<SitesView> {
     });
   }
 
+  Future<void> _openAppearanceLayoutDialog(
+    SiteSummary site,
+    SitesViewModel vm,
+  ) async {
+    final SiteSpec? spec = await vm.loadSiteSpecForAppearance(site.siteId);
+    if (spec == null || !mounted) return;
+    final List<CustomStyleTheme> allStyles =
+        vm.availableStyles.isNotEmpty ? vm.availableStyles : spec.availableStyles;
+    final List<CustomStyleTheme> lightStyles = allStyles
+        .where((CustomStyleTheme s) => s.colorScheme == ColorSchemeMode.light)
+        .toList();
+    final List<CustomStyleTheme> darkStyles = allStyles
+        .where((CustomStyleTheme s) => s.colorScheme == ColorSchemeMode.dark)
+        .toList();
+
+    bool autoSystem = spec.designTokens.autoSystemTheme;
+    String? lightId = lightStyles.any(
+            (CustomStyleTheme s) => s.styleId == spec.designTokens.lightStyleId)
+        ? spec.designTokens.lightStyleId
+        : null;
+    String? darkId = darkStyles.any(
+            (CustomStyleTheme s) => s.styleId == spec.designTokens.darkStyleId)
+        ? spec.designTokens.darkStyleId
+        : null;
+    LayoutWidthMode widthMode = spec.designTokens.layoutWidth;
+    LayoutDensityMode densityMode = spec.designTokens.layoutDensity;
+    DesktopLayoutMode desktopMode = spec.designTokens.desktopLayout;
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return StatefulBuilder(
+          builder: (BuildContext ctx, StateSetter setDialogState) {
+            return AlertDialog(
+              title: Text('Tema automático y Layout · ${site.siteTitle}'),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Autoaplicar tema según sistema'),
+                        subtitle: const Text(
+                          'Adapta automáticamente claro/oscuro según el SO del visitante (anti-FOUC).',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        value: autoSystem,
+                        onChanged: (bool v) =>
+                            setDialogState(() => autoSystem = v),
+                      ),
+                      if (autoSystem) ...<Widget>[
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String?>(
+                          isExpanded: true,
+                          value: lightId,
+                          decoration: const InputDecoration(
+                            labelText: '☀ Tema Claro por defecto',
+                            isDense: true,
+                          ),
+                          items: <DropdownMenuItem<String?>>[
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('Automático (primer claro)'),
+                            ),
+                            for (final CustomStyleTheme st in lightStyles)
+                              DropdownMenuItem<String?>(
+                                value: st.styleId,
+                                child: Text(st.name),
+                              ),
+                          ],
+                          onChanged: (String? v) =>
+                              setDialogState(() => lightId = v),
+                        ),
+                        const SizedBox(height: 10),
+                        DropdownButtonFormField<String?>(
+                          isExpanded: true,
+                          value: darkId,
+                          decoration: const InputDecoration(
+                            labelText: '☾ Tema Oscuro por defecto',
+                            isDense: true,
+                          ),
+                          items: <DropdownMenuItem<String?>>[
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('Automático (primer oscuro)'),
+                            ),
+                            for (final CustomStyleTheme st in darkStyles)
+                              DropdownMenuItem<String?>(
+                                value: st.styleId,
+                                child: Text(st.name),
+                              ),
+                          ],
+                          onChanged: (String? v) =>
+                              setDialogState(() => darkId = v),
+                        ),
+                      ],
+                      const Divider(height: 24),
+                      DropdownButtonFormField<LayoutWidthMode>(
+                        isExpanded: true,
+                        value: widthMode,
+                        decoration: const InputDecoration(
+                          labelText: 'Ancho del lienzo en escritorio',
+                          isDense: true,
+                        ),
+                        items: const <DropdownMenuItem<LayoutWidthMode>>[
+                          DropdownMenuItem<LayoutWidthMode>(
+                            value: LayoutWidthMode.standard,
+                            child: Text('Estándar (1152px)'),
+                          ),
+                          DropdownMenuItem<LayoutWidthMode>(
+                            value: LayoutWidthMode.wide,
+                            child: Text('Ancho (1360px)'),
+                          ),
+                          DropdownMenuItem<LayoutWidthMode>(
+                            value: LayoutWidthMode.ultrawide,
+                            child: Text('Ultra-ancho (1536px)'),
+                          ),
+                        ],
+                        onChanged: (LayoutWidthMode? v) {
+                          if (v != null) setDialogState(() => widthMode = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<LayoutDensityMode>(
+                        isExpanded: true,
+                        value: densityMode,
+                        decoration: const InputDecoration(
+                          labelText: 'Densidad vertical',
+                          isDense: true,
+                        ),
+                        items: const <DropdownMenuItem<LayoutDensityMode>>[
+                          DropdownMenuItem<LayoutDensityMode>(
+                            value: LayoutDensityMode.compact,
+                            child: Text('Compacta (menos scroll)'),
+                          ),
+                          DropdownMenuItem<LayoutDensityMode>(
+                            value: LayoutDensityMode.balanced,
+                            child: Text('Equilibrada'),
+                          ),
+                          DropdownMenuItem<LayoutDensityMode>(
+                            value: LayoutDensityMode.editorial,
+                            child: Text('Editorial (amplia)'),
+                          ),
+                        ],
+                        onChanged: (LayoutDensityMode? v) {
+                          if (v != null) setDialogState(() => densityMode = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<DesktopLayoutMode>(
+                        isExpanded: true,
+                        value: desktopMode,
+                        decoration: const InputDecoration(
+                          labelText: 'Disposición en escritorio',
+                          isDense: true,
+                        ),
+                        items: const <DropdownMenuItem<DesktopLayoutMode>>[
+                          DropdownMenuItem<DesktopLayoutMode>(
+                            value: DesktopLayoutMode.verticalGrids,
+                            child: Text('Vertical con grids horizontales'),
+                          ),
+                          DropdownMenuItem<DesktopLayoutMode>(
+                            value: DesktopLayoutMode.horizontalSplit,
+                            child: Text('Horizontal Split (2 columnas)'),
+                          ),
+                          DropdownMenuItem<DesktopLayoutMode>(
+                            value: DesktopLayoutMode.horizontalTabs,
+                            child: Text('Pestañas horizontales'),
+                          ),
+                        ],
+                        onChanged: (DesktopLayoutMode? v) {
+                          if (v != null) setDialogState(() => desktopMode = v);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('Aplicar (0 tokens)'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      await vm.updateSiteAppearanceAndLayout(
+        site,
+        autoSystemTheme: autoSystem,
+        lightStyleId: lightId,
+        darkStyleId: darkId,
+        layoutWidth: widthMode,
+        layoutDensity: densityMode,
+        desktopLayout: desktopMode,
+      );
+    }
+  }
+
   Future<void> _confirmDeleteSite(SiteSummary site) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
@@ -712,6 +922,20 @@ class _SitesViewState extends State<SitesView> {
                                       size: 16,
                                     ),
                                     label: const Text('Editar Plan'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: Key('appearance_layout_${site.siteId}'),
+                                    onPressed: busy
+                                        ? null
+                                        : () => _openAppearanceLayoutDialog(
+                                              site,
+                                              vm,
+                                            ),
+                                    icon: const Icon(
+                                      Icons.dashboard_customize_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Tema / Layout'),
                                   ),
                                 ],
                               ),

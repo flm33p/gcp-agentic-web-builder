@@ -75,6 +75,9 @@ from app.services.web_context_service import SafeWebContextService
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/sites", tags=["Data Plane (Public Web Engine)"])
 _PUBLIC_READ_CACHE_CONTROL = "public, max-age=30, s-maxage=60, stale-while-revalidate=30"
+_MIN_RAG_OUTPUT_TOKENS = 8192
+_MIN_LATEX_OUTPUT_TOKENS = 16384
+_MIN_LATEX_REPAIR_OUTPUT_TOKENS = 24576
 
 
 @router.get(
@@ -893,6 +896,7 @@ async def _execute_generative_rag_action(
                 connection_ids=web_connection_pool,
                 section_id=binding.section_id,
                 rag_index_id=binding.rag_collection,
+                include_sync_sources=binding.include_sync_sources,
                 plane=InferencePlane.DATA_PLANE,
                 client_ip=client_ip,
             )
@@ -967,7 +971,9 @@ async def _execute_generative_rag_action(
             "personal metadata, and LaTeX command structure."
         )
     effective_max_tokens = (
-        max(binding.max_output_tokens, 2048) if is_latex_mode else binding.max_output_tokens
+        max(binding.max_output_tokens, _MIN_LATEX_OUTPUT_TOKENS)
+        if is_latex_mode
+        else max(binding.max_output_tokens, _MIN_RAG_OUTPUT_TOKENS)
     )
     synth_req = GenerativeSynthesisRequest(
         site_id=site_id,
@@ -1019,19 +1025,40 @@ async def _execute_generative_rag_action(
                     if latex_template
                     else ""
                 )
+                was_truncated = (gen_resp.finish_reason or "").lower() in {
+                    "length",
+                    "max_tokens",
+                }
+                truncation_note = (
+                    "\nCRITICAL: Your previous response was truncated mid-document before \\end{document}. "
+                    "Write the COMPLETE, self-contained LaTeX document cleanly without cutting off."
+                    if was_truncated
+                    else ""
+                )
                 repair_prompt = (
                     f"{isolated_prompt}\n\n"
                     "REPAIR REQUIRED — Fix all LaTeX structure or security violations:\n"
                     f"{tex_report.error_summary()}\n"
                     "Output ONLY valid, self-contained LaTeX starting with \\documentclass and ending with \\end{document}."
+                    f"{truncation_note}"
                     f"{template_reminder}"
                 )
                 repair_kwargs: dict[str, Any] = {}
                 if on_stream_progress is not None:
                     repair_kwargs["on_stream_progress"] = on_stream_progress
+                repair_max_tokens = (
+                    max(effective_max_tokens, _MIN_LATEX_REPAIR_OUTPUT_TOKENS)
+                    if was_truncated
+                    else effective_max_tokens
+                )
                 repaired_resp = await gateway.synthesize(
                     synth_req.model_copy(
-                        update={"prompt": repair_prompt, "temperature": 0.1, "use_cache": False}
+                        update={
+                            "prompt": repair_prompt,
+                            "temperature": 0.1,
+                            "use_cache": False,
+                            "max_output_tokens": repair_max_tokens,
+                        }
                     ),
                     **repair_kwargs,
                 )

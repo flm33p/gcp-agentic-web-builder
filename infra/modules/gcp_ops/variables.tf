@@ -67,9 +67,9 @@ variable "alert_429_duration" {
 }
 
 variable "alert_ai_latency_ms" {
-  description = "p95 AI action latency threshold in milliseconds before firing alert."
+  description = "p95 AI action latency threshold in milliseconds before firing alert (calibrated for generative RAG and LaTeX CV synthesis)."
   type        = number
-  default     = 15000
+  default     = 40000
 }
 
 variable "alert_ai_latency_duration" {

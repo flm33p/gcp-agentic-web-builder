@@ -2,8 +2,12 @@
 import "../styles/fonts.css";
 import "../styles/design-tokens.css";
 import "../styles/awb-free-blocks.css";
-import type { DesignTokens, LocaleCode } from "../types/openapi.ts";
-import { designTokensToCssVars, resolveDesignTokens } from "../lib/design-tokens.ts";
+import type { DesignTokens, LocaleCode, SiteSpec } from "../types/openapi.ts";
+import {
+  buildEarlyThemePayload,
+  designTokensToCssVars,
+  resolveDesignTokens,
+} from "../lib/design-tokens.ts";
 import { buildSiteFaviconDataUri, sanitizeHexColor } from "../lib/favicon.ts";
 import type { SiteSeoMeta } from "../lib/seo.ts";
 
@@ -12,10 +16,11 @@ export interface Props {
   description: string;
   locale: LocaleCode;
   tokens: DesignTokens;
+  spec?: SiteSpec | null;
   seo?: SiteSeoMeta;
 }
 
-const { title, description, locale, tokens, seo } = Astro.props;
+const { title, description, locale, tokens, spec, seo } = Astro.props;
 const resolvedTokens = resolveDesignTokens(tokens);
 const cssVars = designTokensToCssVars(resolvedTokens);
 const inlineVarStyle = Object.entries(cssVars)
@@ -23,6 +28,13 @@ const inlineVarStyle = Object.entries(cssVars)
   .join("; ");
 const faviconHref = buildSiteFaviconDataUri(title, resolvedTokens);
 const themeColor = sanitizeHexColor(resolvedTokens.background_color, "#0B0F19");
+const autoSystemEnabled = resolvedTokens.auto_system_theme !== false;
+const colorSchemeMeta = autoSystemEnabled
+  ? "light dark"
+  : (resolvedTokens.color_scheme ?? "dark");
+const earlyThemeJson = spec
+  ? JSON.stringify(buildEarlyThemePayload(spec)).replace(/</g, "\\u003c")
+  : null;
 const ogTitle = seo?.ogTitle ?? title;
 const ogDescription = seo?.ogDescription ?? description;
 const ogLocale = seo?.ogLocale ?? (locale === "en" ? "en_US" : "es_ES");
@@ -35,7 +47,11 @@ const twitterCard = seo?.twitterCard ?? (seo?.ogImage ? "summary_large_image" : 
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content={colorSchemeMeta} />
     <meta name="theme-color" content={themeColor} />
+    {earlyThemeJson && (
+      <script is:inline set:html={`(function(){try{var p=${earlyThemeJson};var saved=null;try{saved=window.localStorage.getItem(p.storageKey);}catch(_e){}var prefersDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;var chosenId=(saved&&saved!=='system'&&p.themesById[saved])?saved:(p.autoSystem?(prefersDark?p.darkStyleId:p.lightStyleId):p.defaultStyleId);var entry=p.themesById[chosenId]||p.themesById[p.defaultStyleId];if(!entry)return;var root=document.documentElement;root.dataset.awbTheme=entry.theme;root.dataset.awbColorScheme=entry.colorScheme;var meta=document.querySelector('meta[name="color-scheme"]');if(meta)meta.setAttribute('content',(saved&&saved!=='system')?entry.colorScheme:(p.autoSystem?'light dark':entry.colorScheme));var tc=document.querySelector('meta[name="theme-color"]');if(tc&&entry.themeColor)tc.setAttribute('content',entry.themeColor);for(var k in entry.vars){if(Object.prototype.hasOwnProperty.call(entry.vars,k))root.style.setProperty(k,entry.vars[k]);}}catch(_err){}})();`} />
+    )}
     <title>{title}</title>
     <meta name="description" content={description} />
     {seo?.canonicalUrl && <link rel="canonical" href={seo.canonicalUrl} />}

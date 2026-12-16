@@ -18,6 +18,15 @@ export type StyleTheme =
 
 export type ColorSchemeMode = "light" | "dark";
 
+export type LayoutWidthMode = "standard" | "wide" | "ultrawide";
+
+export type LayoutDensityMode = "compact" | "balanced" | "editorial";
+
+export type DesktopLayoutMode =
+  | "vertical_grids"
+  | "horizontal_split"
+  | "horizontal_tabs";
+
 export type PageBlockKind = "free_html" | "special_slot" | "sandbox_iframe";
 
 export type GuardrailFailurePolicy = "fail_open" | "fail_closed";
@@ -158,6 +167,12 @@ export interface DesignTokens {
   theme: StyleTheme;
   style_id?: string | null;
   style_name?: string | null;
+  auto_system_theme?: boolean;
+  light_style_id?: string | null;
+  dark_style_id?: string | null;
+  layout_width?: LayoutWidthMode;
+  layout_density?: LayoutDensityMode;
+  desktop_layout?: DesktopLayoutMode;
   primary_color: string;
   accent_color: string;
   background_color: string;
@@ -414,6 +429,7 @@ export interface InferenceBinding {
   guardrail_connection_id?: string | null;
   guardrail_failure_policy?: GuardrailFailurePolicy;
   web_context_config?: WebContextSubmodulesConfig;
+  include_sync_sources?: boolean;
   rag_collection: string | null;
   top_k: number;
   temperature: number;

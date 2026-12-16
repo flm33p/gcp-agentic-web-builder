@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import html
@@ -1802,7 +1803,29 @@ class SiteService:
             if body.selectable_style_ids is None
             else [sid.strip() for sid in body.selectable_style_ids if sid and sid.strip()]
         )
-        active_style_id = spec.design_tokens.style_id or spec.design_tokens.theme.value
+        token_updates: dict[str, Any] = {}
+        if body.auto_system_theme is not None:
+            token_updates["auto_system_theme"] = body.auto_system_theme
+        if body.light_style_id is not None:
+            token_updates["light_style_id"] = body.light_style_id.strip() or None
+        if body.dark_style_id is not None:
+            token_updates["dark_style_id"] = body.dark_style_id.strip() or None
+        if body.layout_width is not None:
+            token_updates["layout_width"] = body.layout_width
+        if body.layout_density is not None:
+            token_updates["layout_density"] = body.layout_density
+        if body.desktop_layout is not None:
+            token_updates["desktop_layout"] = body.desktop_layout
+        next_design_tokens = (
+            spec.design_tokens.model_copy(update=token_updates)
+            if token_updates
+            else spec.design_tokens
+        )
+        active_style_id = next_design_tokens.style_id or next_design_tokens.theme.value
+        extra_required_style_ids = [
+            next_design_tokens.light_style_id,
+            next_design_tokens.dark_style_id,
+        ]
         next_available_styles = list(spec.available_styles)
         if self.style_service is not None:
             all_styles_resp = await self.style_service.list_styles()
@@ -1810,11 +1833,15 @@ class SiteService:
                 list(all_styles_resp.styles),
                 new_selectable_style_ids,
                 active_style_id,
+                extra_required_ids=extra_required_style_ids,
             )
         elif new_selectable_style_ids:
             allowed_ids = set(new_selectable_style_ids)
             if active_style_id:
                 allowed_ids.add(active_style_id)
+            for extra_id in extra_required_style_ids:
+                if extra_id:
+                    allowed_ids.add(extra_id)
             filtered = [s for s in spec.available_styles if s.style_id in allowed_ids]
             if filtered:
                 next_available_styles = filtered
@@ -1843,6 +1870,8 @@ class SiteService:
                 bp_updates["show_theme_selector"] = new_show_theme_selector
             if body.selectable_style_ids is not None and bp.selectable_style_ids != new_selectable_style_ids:
                 bp_updates["selectable_style_ids"] = new_selectable_style_ids
+            if token_updates:
+                bp_updates["design_tokens"] = bp.design_tokens.model_copy(update=token_updates)
             if body.is_root_portfolio is True and bp.deployment_target != DeploymentTarget.HYBRID_LOAD_BALANCED:
                 bp_updates["deployment_target"] = DeploymentTarget.HYBRID_LOAD_BALANCED
             if bp_updates:
@@ -1861,6 +1890,7 @@ class SiteService:
                 update={
                     "is_root_portfolio": new_is_root,
                     "maintenance_mode": new_maintenance,
+                    "design_tokens": next_design_tokens,
                     "show_theme_selector": new_show_theme_selector,
                     "selectable_style_ids": new_selectable_style_ids,
                     "available_styles": next_available_styles,
@@ -2844,6 +2874,10 @@ class SiteService:
                 list(styles_list.styles),
                 bp.selectable_style_ids,
                 bp.style_id or bp.recommended_theme.value,
+                extra_required_ids=[
+                    bp.design_tokens.light_style_id,
+                    bp.design_tokens.dark_style_id,
+                ],
             )
             if bp.style_id or not (bp.design_tokens.custom_design_md or bp.custom_design_md):
                 base_tokens = await self.style_service.resolve_design_tokens(
@@ -4530,6 +4564,7 @@ class SiteService:
         connection_ids: list[str] | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
+        include_sync_sources: bool = True,
         plane: InferencePlane = InferencePlane.CONTROL_PLANE,
         client_ip: str = "global",
     ) -> list[str]:
@@ -4542,6 +4577,18 @@ class SiteService:
         bounded_k = max(1, min(top_k, 20))
         spec = self.registry.specs.get(site_id)
         bp = self.registry.blueprints.get(site_id)
+        if bp is None and spec is not None:
+            bp = self.registry.plans.get(spec.blueprint_id)
+        sync_section_ids: list[str] = (
+            [
+                sec.section_id
+                for sec in bp.special_sections
+                if sec.kind == SpecialSectionKind.SYNC_SOURCES
+                and sec.section_id != section_id
+            ]
+            if (include_sync_sources and bp is not None)
+            else []
+        )
         effective_pool = list(
             dict.fromkeys(
                 c
@@ -4571,6 +4618,48 @@ class SiteService:
                 )
             )
             query_vector = emb_resp.vectors[0] if emb_resp.vectors else []
+            if section_id and sync_section_ids:
+                query_coros = [
+                    self.firestore.find_nearest_rag_chunks(
+                        site_id,
+                        query_vector,
+                        top_k=bounded_k,
+                        section_id=section_id,
+                        rag_index_id=rag_index_id,
+                    ),
+                    *(
+                        self.firestore.find_nearest_rag_chunks(
+                            site_id,
+                            query_vector,
+                            top_k=bounded_k,
+                            section_id=sync_sec_id,
+                            rag_index_id=None,
+                        )
+                        for sync_sec_id in sync_section_ids[:4]
+                    ),
+                ]
+                result_groups = await asyncio.gather(*query_coros)
+                merged_by_id: dict[str, dict[str, Any]] = {}
+                ordered_candidates: list[dict[str, Any]] = []
+                # Interleave synced chunks and section chunks so fresh synced facts are prioritized when embeddings aren't returned
+                max_len = max((len(g) for g in result_groups), default=0)
+                for idx in range(max_len):
+                    for grp in reversed(result_groups):
+                        if idx < len(grp):
+                            doc = grp[idx]
+                            cid = str(doc.get("chunk_id") or id(doc))
+                            if cid not in merged_by_id:
+                                merged_by_id[cid] = doc
+                                ordered_candidates.append(doc)
+                if all(isinstance(d.get("embedding"), list) and d.get("embedding") for d in ordered_candidates):
+                    ordered_candidates.sort(
+                        key=lambda d: _cosine_similarity(
+                            query_vector, [float(x) for x in (d.get("embedding") or [])]
+                        ),
+                        reverse=True,
+                    )
+                return [str(chunk.get("text", "")) for chunk in ordered_candidates[:bounded_k]]
+
             nearest = await self.firestore.find_nearest_rag_chunks(
                 site_id,
                 query_vector,
@@ -4590,16 +4679,18 @@ class SiteService:
             return []
 
         if section_id:
+            allowed_sec_ids = {section_id, *sync_section_ids}
             chunks = [
                 c
                 for c in chunks
-                if str(c.get("section_id") or "") == section_id
+                if str(c.get("section_id") or "") in allowed_sec_ids
             ]
         elif rag_index_id and rag_index_id != "rag_chunks":
+            allowed_rag_ids = {rag_index_id, *(f"sync_{sid}" for sid in sync_section_ids)}
             scoped = [
                 c
                 for c in chunks
-                if str(c.get("rag_index_id") or "") == rag_index_id
+                if str(c.get("rag_index_id") or "") in allowed_rag_ids
             ]
             if scoped:
                 chunks = scoped
@@ -5245,9 +5336,34 @@ class SiteService:
             for blk in page.blocks
             if blk.kind == PageBlockKind.SPECIAL_SLOT
         ]
+        per_source_budget = max(1400, min(3200, 14000 // max(1, len(changed_sources))))
         delta_text = "\n\n".join(
-            f"[{src.title or src.source_id}]\n{res.cleaned_markdown[:2500]}"
+            f"[{src.title or src.source_id} | {src.uri_or_ref}]\n{res.cleaned_markdown[:per_source_budget]}"
             for src, res in changed_sources
+        )
+        auto_catalog_section = next(
+            (
+                sec
+                for sec in bp.special_sections
+                if sec.kind == SpecialSectionKind.CATALOG
+                and sec.catalog_config is not None
+                and sec.catalog_config.mode == CatalogMode.AI_AUTO
+            ),
+            None,
+        )
+        auto_catalog_col = (
+            (auto_catalog_section.catalog_config.collection_name or f"catalog_{auto_catalog_section.section_id}")
+            if auto_catalog_section and auto_catalog_section.catalog_config
+            else None
+        )
+        catalog_prompt_hint = (
+            f"\nALSO extract up to 12 fresh structured news/release entries from the updated sources into "
+            f"`\"catalog_items\"` for collection `{auto_catalog_col}`: "
+            '[{"title": "...", "category": "Provider/Topic", "summary": "Concise factual summary with date if available", '
+            '"description": "Detailed factual notes", "url": "https://...", "tags": ["Tag1", "Tag2"]}]. '
+            "Only include REAL items present in the updated sources below."
+            if auto_catalog_col
+            else ""
         )
         existing_blocks_payload = [
             {
@@ -5259,27 +5375,33 @@ class SiteService:
             for blk in free_html_blocks
         ]
         prompt = (
-            "Iterate on the live page HTML5/CSS blocks below to reflect the synced source updates.\n"
-            "Preserve existing block_id values for blocks you update across the page (hero, bio, synced highlights, etc.). "
+            "Iterate on the live page HTML5/CSS blocks below to reflect the REAL synced source updates.\n"
+            "Preserve existing block_id values for blocks you update across the page (especially blocks with source_section_id matching sync_section_id). "
+            "Summarize ACTUAL releases, posts, dates, and official links extracted from ALL changed sources below. "
+            "NEVER fabricate or display internal pipeline metrics (such as 'ETag — X de Y fuentes sin cambios', 'SHA-256 hashes', or 'special_slots conservados').\n"
             "Do NOT output special_slot components or `<script>` tags. Use clean `.awb-*` classes and `--awb-*` variables.\n"
-            "Return ONLY valid JSON: {\"blocks\": [{\"block_id\": \"...\", \"html_i18n\": {\"es\": \"...\", \"en\": \"...\"}, \"scoped_css\": \"...\"}]}\n\n"
+            'Return ONLY valid JSON: {"blocks": [{"block_id": "...", "html_i18n": {"es": "...", "en": "..."}, "scoped_css": "..."}]'
+            + (', "catalog_items": [...]' if auto_catalog_col else "")
+            + "}\n"
+            f"{catalog_prompt_hint}\n\n"
             f"sync_section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
             f"locales={[loc.value for loc in spec.supported_locales]}\n"
             f"protected_special_slots={json.dumps(special_slots_summary, ensure_ascii=False)}\n"
             f"current_free_html_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:10000]}\n"
             "Updated external content:\n"
-            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:6000])}"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:16000])}"
         )
         llm_data = await self._try_creation_llm_json(
             site_id=site_id,
             widget_id="sync-patch",
             system_instruction=(
                 "You iterate live HTML5/CSS page blocks using updated synced sources, "
-                "updating only affected blocks while preserving special_slots, .awb-* classes, and --awb-* variables. "
-                "Never use <script>. Output strict JSON only."
+                "summarizing real articles/releases with titles, dates, and verified source URLs across every updated source "
+                "while preserving special_slots, .awb-* classes, and --awb-* variables. "
+                "Never use <script> and never invent fake ETag/SHA-256 pipeline status text. Output strict JSON only."
             ),
             prompt=prompt,
-            max_output_tokens=4096,
+            max_output_tokens=8192,
             connection_id=bp.creation_connection_id,
         )
         merged_blocks, patched_count = self._merge_iterated_sync_blocks(
@@ -5338,6 +5460,68 @@ class SiteService:
                 by_id[str(item["chunk_id"])] = item
             self.registry.rag_chunks[site_id] = list(by_id.values())
 
+        # Optionally upsert fresh real news/items extracted during sync into ai_auto catalog
+        catalog_items_upserted = 0
+        raw_sync_catalog = (
+            llm_data.get("catalog_items")
+            if isinstance(llm_data, dict) and auto_catalog_col
+            else None
+        )
+        if auto_catalog_col and isinstance(raw_sync_catalog, list) and raw_sync_catalog:
+            site_cols = self.registry.collections.setdefault(site_id, {})
+            existing_records = list(site_cols.get(auto_catalog_col) or [])
+            by_key: dict[str, dict[str, Any]] = {}
+            for rec in existing_records:
+                rec_key = str(rec.get("id") or rec.get("item_id") or "").strip()
+                if rec_key:
+                    by_key[rec_key] = rec
+            writes: list[dict[str, Any]] = []
+            for entry in raw_sync_catalog[:12]:
+                if not isinstance(entry, dict):
+                    continue
+                title = str(entry.get("title") or "").strip()[:200]
+                if not title:
+                    continue
+                url_val = str(entry.get("url") or "").strip()[:2048]
+                if url_val and not url_val.startswith(("https://", "http://")):
+                    url_val = ""
+                slug_hash = hashlib.sha256(
+                    f"{title.lower()}|{url_val.lower()}".encode()
+                ).hexdigest()[:12]
+                item_id = f"sync-{slug_hash}"
+                category = str(entry.get("category") or "AI & Cloud").strip()[:120]
+                summary = str(entry.get("summary") or "").strip()[:4000]
+                description = str(entry.get("description") or summary).strip()[:10000]
+                raw_tags = entry.get("tags") if isinstance(entry.get("tags"), list) else []
+                tags = [str(tg).strip()[:48] for tg in raw_tags if str(tg).strip()][:6]
+                record: dict[str, Any] = {
+                    "id": item_id,
+                    "item_id": item_id,
+                    "collection_name": auto_catalog_col,
+                    "title": title,
+                    "category": category,
+                    "summary": summary,
+                    "description": description,
+                    "tags": tags,
+                    "manually_edited": False,
+                    "updated_at": now.isoformat(),
+                }
+                if url_val:
+                    record["url"] = url_val
+                by_key[item_id] = record
+                catalog_items_upserted += 1
+                if self.firestore.is_remote_enabled():
+                    writes.append(
+                        self.firestore.build_update_write(
+                            firestore_collection_item_doc_path(site_id, auto_catalog_col, item_id),
+                            record,
+                        )
+                    )
+            if writes and self.firestore.is_remote_enabled():
+                await self.firestore.commit_writes(writes)
+            # Keep manually curated items + latest synced items (up to 40)
+            site_cols[auto_catalog_col] = list(by_key.values())[-40:]
+
         updated_page = page.model_copy(
             update={"blocks": merged_blocks}
         )
@@ -5394,6 +5578,7 @@ class SiteService:
             "updated_sources": len(changed_sources),
             "skipped_unchanged": int(delta.get("skipped_count", 0)),
             "patched_blocks": patched_count,
+            "catalog_items_upserted": catalog_items_upserted,
             "embeddings_recomputed": embeddings_recomputed,
             "version": next_version,
         }
@@ -5933,6 +6118,14 @@ class SiteService:
                 details={"reasons": reasons_requiring_ai},
             )
 
+        layout_theme_prefs = {
+            "auto_system_theme": bp.design_tokens.auto_system_theme,
+            "light_style_id": bp.design_tokens.light_style_id,
+            "dark_style_id": bp.design_tokens.dark_style_id,
+            "layout_width": bp.design_tokens.layout_width,
+            "layout_density": bp.design_tokens.layout_density,
+            "desktop_layout": bp.design_tokens.desktop_layout,
+        }
         if self.style_service is not None and bp.style_id:
             resolved_style_tokens = await self.style_service.resolve_design_tokens(
                 bp.recommended_theme, bp.style_id
@@ -5942,6 +6135,7 @@ class SiteService:
                     "border_radius_px": bp.design_tokens.border_radius_px,
                     "font_heading": bp.design_tokens.font_heading or resolved_style_tokens.font_heading,
                     "font_body": bp.design_tokens.font_body or resolved_style_tokens.font_body,
+                    **layout_theme_prefs,
                 }
             )
         elif bp.design_tokens.custom_design_md or bp.custom_design_md:
@@ -5949,6 +6143,7 @@ class SiteService:
                 update={
                     "theme": bp.recommended_theme,
                     "custom_design_md": bp.design_tokens.custom_design_md or bp.custom_design_md,
+                    **layout_theme_prefs,
                 }
             )
         else:
@@ -5958,6 +6153,7 @@ class SiteService:
                     "border_radius_px": bp.design_tokens.border_radius_px,
                     "font_heading": bp.design_tokens.font_heading or base_theme_tokens.font_heading,
                     "font_body": bp.design_tokens.font_body or base_theme_tokens.font_body,
+                    **layout_theme_prefs,
                 }
             )
 
@@ -6012,6 +6208,7 @@ class SiteService:
                             or bp.decision_connection_id,
                             "guardrail_failure_policy": rg.guardrail_failure_policy,
                             "pass_images_at_runtime": rg.pass_images_at_runtime,
+                            "include_sync_sources": rg.include_sync_sources,
                         }
                     )
                 )
@@ -6074,17 +6271,22 @@ class SiteService:
 
         next_available_styles = list(spec.available_styles)
         active_style_id = next_tokens.style_id or bp.recommended_theme.value
+        extra_req_styles = [next_tokens.light_style_id, next_tokens.dark_style_id]
         if self.style_service is not None:
             all_styles_resp = await self.style_service.list_styles()
             next_available_styles = self.style_service.filter_available_styles(
                 list(all_styles_resp.styles),
                 bp.selectable_style_ids,
                 active_style_id,
+                extra_required_ids=extra_req_styles,
             )
         elif bp.selectable_style_ids:
             allowed_ids = set(bp.selectable_style_ids)
             if active_style_id:
                 allowed_ids.add(active_style_id)
+            for extra_id in extra_req_styles:
+                if extra_id:
+                    allowed_ids.add(extra_id)
             filtered = [s for s in spec.available_styles if s.style_id in allowed_ids]
             if filtered:
                 next_available_styles = filtered
@@ -6811,6 +7013,7 @@ class RAGService:
         connection_ids: list[str] | None = None,
         section_id: str | None = None,
         rag_index_id: str | None = None,
+        include_sync_sources: bool = True,
         plane: InferencePlane = InferencePlane.CONTROL_PLANE,
         client_ip: str = "global",
     ) -> list[str]:
@@ -6823,6 +7026,7 @@ class RAGService:
             connection_ids=connection_ids,
             section_id=section_id,
             rag_index_id=rag_index_id,
+            include_sync_sources=include_sync_sources,
             plane=plane,
             client_ip=client_ip,
         )

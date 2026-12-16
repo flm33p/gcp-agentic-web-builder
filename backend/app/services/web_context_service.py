@@ -599,22 +599,48 @@ class SafeWebContextService:
                 break
         return candidates
 
-    async def _search_via_duckduckgo_fallback(
-        self,
+    @staticmethod
+    def _rank_allowed_domains_for_query(
         query: str,
-        *,
-        config: WebContextSubmodulesConfig,
-    ) -> tuple[str, list[RetrievedWebSource]]:
-        search_url = "https://lite.duckduckgo.com/lite/"
-        if config.allowed_domains:
-            site_clause = " OR ".join(f"site:{d}" for d in config.allowed_domains[:3])
-            effective_query = f"{query} ({site_clause})"[:240]
-        else:
-            effective_query = query
+        allowed_domains: list[str],
+    ) -> tuple[list[str], bool]:
+        """Prioritize allowed_domains matching entities/vendors mentioned in the visitor query."""
+        if not allowed_domains:
+            return [], False
+        lower_q = query.lower()
+        tokens = set(re.findall(r"[a-z0-9]{2,}", lower_q))
+        vendor_aliases: dict[str, tuple[str, ...]] = {
+            "openai": ("openai", "chatgpt", "gpt", "sora", "codex", "o1", "o3", "o4"),
+            "anthropic": ("anthropic", "claude", "sonnet", "opus", "haiku"),
+            "cloudflare": ("cloudflare", "workers", "clef", "r2", "wrangler"),
+            "huggingface": ("huggingface", "hugging", "transformers", "diffusers", "hf"),
+            "google": ("gemini", "google", "vertex", "gcp", "gemma", "deepmind", "cloud"),
+            "amazon": ("aws", "amazon", "bedrock", "sagemaker", "nova"),
+            "github": ("github", "copilot", "actions"),
+        }
+        scored: list[tuple[int, int, str]] = []
+        for idx, dom in enumerate(allowed_domains):
+            dom_l = dom.lower()
+            score = 0
+            if dom_l in lower_q:
+                score += 10
+            host_parts = [p for p in re.split(r"[.-]+", dom_l) if len(p) >= 3 and p not in {"com", "dev", "org", "net", "docs", "blog", "www"}]
+            for part in host_parts:
+                if part in tokens or part in lower_q:
+                    score += 5
+            for vendor_key, aliases in vendor_aliases.items():
+                if vendor_key in dom_l and any(a in tokens or a in lower_q for a in aliases):
+                    score += 6
+            scored.append((score, -idx, dom))
+        matched = [dom for sc, _, dom in sorted(scored, reverse=True) if sc > 0]
+        if matched:
+            return matched, True
+        return list(allowed_domains), False
 
+    async def _query_ddg_lite_html(self, effective_query: str) -> str:
+        search_url = "https://lite.duckduckgo.com/lite/"
         timeout = httpx.Timeout(_READ_TIMEOUT_SEC, connect=_CONNECT_TIMEOUT_SEC)
         shared = self._active_http_client()
-        html_body = ""
         try:
             if shared is not None:
                 resp = await shared.post(
@@ -624,30 +650,66 @@ class SafeWebContextService:
                     timeout=timeout,
                 )
                 if 200 <= resp.status_code < 300:
-                    html_body = resp.text[:_MAX_RESPONSE_BYTES]
-            else:
-                async with httpx.AsyncClient(
-                    timeout=timeout,
-                    follow_redirects=False,
-                    trust_env=False,
-                ) as client:
-                    resp = await client.post(
-                        search_url,
-                        data={"q": effective_query},
-                        headers={"User-Agent": "gcp-agentic-web-builder/0.1"},
-                    )
-                    if 200 <= resp.status_code < 300:
-                        html_body = resp.text[:_MAX_RESPONSE_BYTES]
+                    return resp.text[:_MAX_RESPONSE_BYTES]
+                return ""
+            async with httpx.AsyncClient(
+                timeout=timeout,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                resp = await client.post(
+                    search_url,
+                    data={"q": effective_query},
+                    headers={"User-Agent": "gcp-agentic-web-builder/0.1"},
+                )
+                if 200 <= resp.status_code < 300:
+                    return resp.text[:_MAX_RESPONSE_BYTES]
         except httpx.HTTPError as exc:
             logger.warning("DuckDuckGo fallback search failed: %s", exc)
-            return "", []
+        return ""
 
-        if not html_body:
+    async def _search_via_duckduckgo_fallback(
+        self,
+        query: str,
+        *,
+        config: WebContextSubmodulesConfig,
+    ) -> tuple[str, list[RetrievedWebSource]]:
+        query_batches: list[str] = []
+        if config.allowed_domains:
+            ranked_domains, has_direct_match = self._rank_allowed_domains_for_query(
+                query, config.allowed_domains
+            )
+            if has_direct_match:
+                site_clause = " OR ".join(f"site:{d}" for d in ranked_domains[:3])
+                query_batches.append(f"{query} ({site_clause})"[:240])
+            else:
+                # Partition up to 9 allowed domains into 3-domain batches instead of dropping domains[3:]
+                for start in range(0, min(len(ranked_domains), 9), 3):
+                    chunk_doms = ranked_domains[start : start + 3]
+                    site_clause = " OR ".join(f"site:{d}" for d in chunk_doms)
+                    query_batches.append(f"{query} ({site_clause})"[:240])
+        else:
+            query_batches.append(query[:240])
+
+        html_bodies = await asyncio.gather(
+            *(self._query_ddg_lite_html(q_str) for q_str in query_batches)
+        )
+        candidates: list[tuple[str, str]] = []
+        seen_urls: set[str] = set()
+        for body in html_bodies:
+            if not body:
+                continue
+            for url, label in self._extract_ddg_result_urls(body):
+                if url not in seen_urls:
+                    seen_urls.add(url)
+                    candidates.append((url, label))
+
+        if not candidates:
             return "", []
 
         snippets: list[str] = []
         sources: list[RetrievedWebSource] = []
-        for candidate_url, label in self._extract_ddg_result_urls(html_body):
+        for candidate_url, label in candidates[:6]:
             try:
                 md_text, src = await self.fetch_url_markdown(candidate_url, config=config)
             except UnsafeUrlError:
@@ -655,7 +717,7 @@ class SafeWebContextService:
             if md_text and src is not None:
                 snippets.append(f"### {label}\n{md_text[:1800]}")
                 sources.append(src.model_copy(update={"mode": WebSourceMode.WEB_SEARCH}))
-            if len(sources) >= 2:
+            if len(sources) >= 3:
                 break
 
         merged = sanitize_untrusted_web_text("\n\n".join(snippets), max_chars=_MAX_SEARCH_CHARS)

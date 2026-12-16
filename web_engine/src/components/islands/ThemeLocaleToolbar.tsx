@@ -4,14 +4,19 @@ import type {
   LocaleCode,
   SiteSpec,
 } from "../../types/openapi.ts";
+import { getStyleColorScheme } from "../../lib/design-tokens.ts";
 import { t } from "../../lib/i18n.ts";
 
 export interface ThemeLocaleToolbarProps {
   spec: SiteSpec;
   styles: CustomStyleTheme[];
   activeStyleId: string;
+  isSystemMode?: boolean;
+  autoSystemAvailable?: boolean;
+  systemPrefersDark?: boolean;
   locale: LocaleCode;
   onStyleChange: (styleId: string) => void;
+  onSelectSystemMode?: () => void;
   onLocaleChange: (locale: LocaleCode) => void;
   compact?: boolean;
 }
@@ -53,8 +58,12 @@ export function ThemeLocaleToolbar({
   spec,
   styles,
   activeStyleId,
+  isSystemMode = false,
+  autoSystemAvailable = false,
+  systemPrefersDark = false,
   locale,
   onStyleChange,
+  onSelectSystemMode,
   onLocaleChange,
   compact = false,
 }: ThemeLocaleToolbarProps) {
@@ -132,6 +141,49 @@ export function ThemeLocaleToolbar({
 
   const activeStyle =
     styles.find((s) => s.style_id === activeStyleId) ?? styles[0];
+  const lightStyles = styles.filter((s) => getStyleColorScheme(s) === "light");
+  const darkStyles = styles.filter((s) => getStyleColorScheme(s) === "dark");
+  const systemStateLabel = `${t(spec, locale, "theme_system_label")} (${
+    systemPrefersDark
+      ? t(spec, locale, "theme_dark_short")
+      : t(spec, locale, "theme_light_short")
+  })`;
+
+  const renderCompactStyleItem = (styleItem: CustomStyleTheme) => {
+    const isSelected = !isSystemMode && activeStyleId === styleItem.style_id;
+    return (
+      <button
+        key={styleItem.style_id}
+        type="button"
+        role="menuitemradio"
+        aria-checked={isSelected}
+        onClick={() => {
+          onStyleChange(styleItem.style_id);
+          setPopoverOpen(false);
+        }}
+        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+          isSelected
+            ? "font-semibold"
+            : "text-awb-text hover:bg-awb-surface"
+        }`}
+        style={
+          isSelected
+            ? {
+                backgroundColor: "var(--awb-active-bg)",
+                color: "var(--awb-active-text)",
+              }
+            : undefined
+        }
+        title={styleItem.description || styleItem.name}
+      >
+        <span className="flex items-center gap-2 truncate">
+          <StyleSwatch style={styleItem} sizeClass="h-3.5 w-3.5" />
+          <span className="truncate">{styleItem.name}</span>
+        </span>
+        {isSelected && <span aria-hidden="true">✓</span>}
+      </button>
+    );
+  };
 
   if (compact) {
     return (
@@ -142,7 +194,9 @@ export function ThemeLocaleToolbar({
               type="button"
               aria-expanded={popoverOpen}
               aria-haspopup="menu"
-              aria-label={`${t(spec, locale, "theme_label")}: ${activeStyle?.name ?? ""}`}
+              aria-label={`${t(spec, locale, "theme_label")}: ${
+                isSystemMode ? systemStateLabel : (activeStyle?.name ?? "")
+              }`}
               onClick={() => setPopoverOpen((prev) => !prev)}
               className="inline-flex items-center gap-1.5 rounded-full border border-awb-border bg-awb-surface px-2 py-1 text-xs font-semibold text-awb-text transition hover:opacity-85 sm:px-2.5"
             >
@@ -157,47 +211,59 @@ export function ThemeLocaleToolbar({
               <div
                 role="menu"
                 aria-label={t(spec, locale, "theme_label")}
-                className="absolute right-0 top-full z-40 mt-2 w-56 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-awb-border bg-awb-bg p-2 text-awb-text shadow-2xl"
+                className="absolute right-0 top-full z-40 mt-2 w-60 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-awb-border bg-awb-bg p-2 text-awb-text shadow-2xl"
               >
-                <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-awb-muted">
-                  {t(spec, locale, "theme_label")}
-                </p>
-                <div className="awb-thin-scroll max-h-[min(22rem,70vh)] space-y-0.5 overflow-y-auto overscroll-contain">
-                  {styles.map((styleItem) => {
-                    const isSelected = activeStyleId === styleItem.style_id;
-                    return (
+                <div className="awb-thin-scroll max-h-[min(24rem,72vh)] space-y-1.5 overflow-y-auto overscroll-contain">
+                  {autoSystemAvailable && onSelectSystemMode && (
+                    <div className="border-b border-awb-border pb-1.5">
                       <button
-                        key={styleItem.style_id}
                         type="button"
                         role="menuitemradio"
-                        aria-checked={isSelected}
+                        aria-checked={isSystemMode}
                         onClick={() => {
-                          onStyleChange(styleItem.style_id);
+                          onSelectSystemMode();
                           setPopoverOpen(false);
                         }}
                         className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                          isSelected
+                          isSystemMode
                             ? "font-semibold"
                             : "text-awb-text hover:bg-awb-surface"
                         }`}
                         style={
-                          isSelected
+                          isSystemMode
                             ? {
                                 backgroundColor: "var(--awb-active-bg)",
                                 color: "var(--awb-active-text)",
                               }
                             : undefined
                         }
-                        title={styleItem.description || styleItem.name}
                       >
                         <span className="flex items-center gap-2 truncate">
-                          <StyleSwatch style={styleItem} sizeClass="h-3.5 w-3.5" />
-                          <span className="truncate">{styleItem.name}</span>
+                          <span aria-hidden="true" className="text-xs">◐</span>
+                          <span className="truncate">{systemStateLabel}</span>
                         </span>
-                        {isSelected && <span aria-hidden="true">✓</span>}
+                        {isSystemMode && <span aria-hidden="true">✓</span>}
                       </button>
-                    );
-                  })}
+                    </div>
+                  )}
+
+                  {lightStyles.length > 0 && (
+                    <div className="space-y-0.5">
+                      <p className="px-2.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-awb-muted">
+                        ☀ {t(spec, locale, "theme_light_group")}
+                      </p>
+                      {lightStyles.map(renderCompactStyleItem)}
+                    </div>
+                  )}
+
+                  {darkStyles.length > 0 && (
+                    <div className="space-y-0.5 pt-0.5">
+                      <p className="px-2.5 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-awb-muted">
+                        ☾ {t(spec, locale, "theme_dark_group")}
+                      </p>
+                      {darkStyles.map(renderCompactStyleItem)}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

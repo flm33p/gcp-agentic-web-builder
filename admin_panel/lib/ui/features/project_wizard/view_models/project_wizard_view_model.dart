@@ -995,6 +995,59 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get autoSystemTheme => _designTokens.autoSystemTheme;
+  String? get lightStyleId => _designTokens.lightStyleId;
+  String? get darkStyleId => _designTokens.darkStyleId;
+  LayoutWidthMode get layoutWidth => _designTokens.layoutWidth;
+  LayoutDensityMode get layoutDensity => _designTokens.layoutDensity;
+  DesktopLayoutMode get desktopLayout => _designTokens.desktopLayout;
+
+  void setAutoSystemTheme(bool value) {
+    _designTokens = _designTokens.copyWith(autoSystemTheme: value);
+    notifyListeners();
+  }
+
+  void setLightStyleId(String? styleId) {
+    final String? cleaned =
+        (styleId == null || styleId.trim().isEmpty) ? null : styleId.trim();
+    if (cleaned != null) {
+      _designTokens = _designTokens.copyWith(lightStyleId: cleaned);
+    } else {
+      final Map<String, dynamic> json = _designTokens.toJson()
+        ..remove('light_style_id');
+      _designTokens = DesignTokens.fromJson(json);
+    }
+    notifyListeners();
+  }
+
+  void setDarkStyleId(String? styleId) {
+    final String? cleaned =
+        (styleId == null || styleId.trim().isEmpty) ? null : styleId.trim();
+    if (cleaned != null) {
+      _designTokens = _designTokens.copyWith(darkStyleId: cleaned);
+    } else {
+      final Map<String, dynamic> json = _designTokens.toJson()
+        ..remove('dark_style_id');
+      _designTokens = DesignTokens.fromJson(json);
+    }
+    notifyListeners();
+  }
+
+  void setLayoutWidth(LayoutWidthMode width) {
+    _designTokens = _designTokens.copyWith(layoutWidth: width);
+    notifyListeners();
+  }
+
+  void setLayoutDensity(LayoutDensityMode density) {
+    _designTokens = _designTokens.copyWith(layoutDensity: density);
+    notifyListeners();
+  }
+
+  void setDesktopLayout(DesktopLayoutMode layout) {
+    _designTokens = _designTokens.copyWith(desktopLayout: layout);
+    notifyListeners();
+  }
+
   void setVisualEffectsMode(VisualEffectsMode mode) {
     _visualEffectsMode = mode;
     notifyListeners();

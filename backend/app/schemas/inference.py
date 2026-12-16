@@ -429,10 +429,14 @@ class InferenceBinding(StrictBaseModel):
     web_context_config: WebContextSubmodulesConfig = Field(
         default_factory=WebContextSubmodulesConfig
     )
+    include_sync_sources: bool = Field(
+        default=True,
+        description="When true, Data Plane RAG retrieval also includes chunks indexed by sync_sources sections on the same site.",
+    )
     rag_collection: str | None = Field(default=None, max_length=128)
     top_k: int = Field(default=4, ge=1, le=20)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
-    max_output_tokens: int = Field(default=1024, ge=0, le=8192)
+    max_output_tokens: int = Field(default=8192, ge=0, le=32768)
     rate_limit: RateLimitPolicy = Field(default_factory=RateLimitPolicy)
     cache: CachePolicy = Field(default_factory=CachePolicy)
     fallback: FallbackPolicy = Field(default_factory=FallbackPolicy)

@@ -47,4 +47,44 @@ void main() {
     wizardVm.dispose();
     repo.dispose();
   });
+
+  test('Demo sites point to real published flm33p.com URLs and wizard persists theme/layout preferences', () async {
+    final AuthService auth = AuthService()..signInDemo();
+    final AdminRepository repo = AdminRepository(
+      apiClient: AdminApiClient(),
+      authService: auth,
+    );
+    final List<SiteSummary> sites = (await repo.listSites()).sites;
+    expect(sites.length, 4);
+    for (final SiteSummary site in sites) {
+      expect(site.liveUrls, isNotEmpty);
+      expect(
+        site.liveUrls.any((String u) => u.contains('awb-web-engine-demo.run.app')),
+        isFalse,
+      );
+      expect(site.liveUrls.first.contains('flm33p.com'), isTrue);
+    }
+    final SiteSummary aiNews = sites.firstWhere((SiteSummary s) => s.siteId == 'ai-news');
+    expect(aiNews.maintenanceMode, isFalse);
+
+    final ProjectWizardViewModel wizardVm = ProjectWizardViewModel(repository: repo)
+      ..applyDemoDefaultTemplate()
+      ..setAutoSystemTheme(true)
+      ..setLightStyleId('swiss')
+      ..setDarkStyleId('obsidian')
+      ..setLayoutWidth(LayoutWidthMode.ultrawide)
+      ..setLayoutDensity(LayoutDensityMode.compact)
+      ..setDesktopLayout(DesktopLayoutMode.horizontalSplit);
+
+    final SiteBlueprint bp = wizardVm.buildCurrentBlueprintDraft();
+    expect(bp.designTokens.autoSystemTheme, isTrue);
+    expect(bp.designTokens.lightStyleId, 'swiss');
+    expect(bp.designTokens.darkStyleId, 'obsidian');
+    expect(bp.designTokens.layoutWidth, LayoutWidthMode.ultrawide);
+    expect(bp.designTokens.layoutDensity, LayoutDensityMode.compact);
+    expect(bp.designTokens.desktopLayout, DesktopLayoutMode.horizontalSplit);
+
+    wizardVm.dispose();
+    repo.dispose();
+  });
 }

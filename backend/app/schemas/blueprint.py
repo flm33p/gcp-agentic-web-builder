@@ -200,6 +200,10 @@ class RagSectionConfig(StrictBaseModel):
         default=GuardrailFailurePolicy.FAIL_OPEN
     )
     pass_images_at_runtime: bool = Field(default=False)
+    include_sync_sources: bool = Field(
+        default=True,
+        description="When true, RAG retrieval also queries chunks indexed by the site's sync_sources sections.",
+    )
     web_context_config: WebContextSubmodulesConfig = Field(
         default_factory=WebContextSubmodulesConfig
     )

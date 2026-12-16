@@ -232,9 +232,18 @@ export function resolveDesignTokens(
   const base = baseTokens ?? {};
   const activeTheme = themeOverride ?? base.theme ?? "bento";
   const preset = DESIGN_THEME_PRESETS[activeTheme] ?? DESIGN_THEME_PRESETS.bento;
+  const layoutAndAutoPrefs = {
+    auto_system_theme: base.auto_system_theme ?? true,
+    light_style_id: base.light_style_id ?? null,
+    dark_style_id: base.dark_style_id ?? null,
+    layout_width: base.layout_width ?? ("wide" as const),
+    layout_density: base.layout_density ?? ("balanced" as const),
+    desktop_layout: base.desktop_layout ?? ("vertical_grids" as const),
+  };
   if (themeOverride && themeOverride !== base.theme) {
     return {
       ...base,
+      ...layoutAndAutoPrefs,
       theme: activeTheme,
       style_id: activeTheme,
       style_name: preset.label,
@@ -269,6 +278,7 @@ export function resolveDesignTokens(
       ? preset.border_color
       : base.border_color;
   return {
+    ...layoutAndAutoPrefs,
     theme: activeTheme,
     style_id: base.style_id ?? activeTheme,
     style_name: base.style_name ?? preset.label,
@@ -370,6 +380,12 @@ export function getSelectableStyles(spec: SiteSpec): CustomStyleTheme[] {
     if (activeId) {
       allowedSet.add(activeId);
     }
+    if (spec.design_tokens?.light_style_id?.trim()) {
+      allowedSet.add(spec.design_tokens.light_style_id.trim());
+    }
+    if (spec.design_tokens?.dark_style_id?.trim()) {
+      allowedSet.add(spec.design_tokens.dark_style_id.trim());
+    }
     for (const style of specAvailable) {
       if (allowedSet.has(style.style_id)) {
         byId.set(style.style_id, style);
@@ -403,6 +419,14 @@ export function resolveStyleById(
 ): DesignTokens {
   const cleanId = (styleId ?? "").trim();
   const baseStyleId = (baseTokens.style_id ?? baseTokens.theme ?? "").trim();
+  const preservedPrefs = {
+    auto_system_theme: baseTokens.auto_system_theme ?? true,
+    light_style_id: baseTokens.light_style_id ?? null,
+    dark_style_id: baseTokens.dark_style_id ?? null,
+    layout_width: baseTokens.layout_width ?? ("wide" as const),
+    layout_density: baseTokens.layout_density ?? ("balanced" as const),
+    desktop_layout: baseTokens.desktop_layout ?? ("vertical_grids" as const),
+  };
   if (!cleanId || cleanId === baseStyleId) {
     return resolveDesignTokens(baseTokens);
   }
@@ -410,12 +434,112 @@ export function resolveStyleById(
     (item) => item.style_id === cleanId,
   );
   if (matchedCustom) {
-    return customStyleToDesignTokens(matchedCustom);
+    return {
+      ...customStyleToDesignTokens(matchedCustom),
+      ...preservedPrefs,
+    };
   }
   if ((ALL_STYLE_THEMES as string[]).includes(cleanId)) {
     return resolveDesignTokens(baseTokens, cleanId as StyleTheme);
   }
   return resolveDesignTokens(baseTokens);
+}
+
+export function getStyleColorScheme(
+  style: Pick<CustomStyleTheme, "color_scheme" | "base_preset" | "background_color">,
+): ColorSchemeMode {
+  if (style.color_scheme === "light" || style.color_scheme === "dark") {
+    return style.color_scheme;
+  }
+  const preset = DESIGN_THEME_PRESETS[style.base_preset];
+  if (preset) {
+    return preset.color_scheme;
+  }
+  return "dark";
+}
+
+export function resolveSystemStyleId(
+  spec: SiteSpec,
+  styles: CustomStyleTheme[],
+  prefersDark: boolean,
+): string {
+  const baseTokens = resolveDesignTokens(spec.design_tokens);
+  const defaultId = (baseTokens.style_id ?? baseTokens.theme).trim();
+  const targetScheme: ColorSchemeMode = prefersDark ? "dark" : "light";
+  const explicitId = (
+    prefersDark ? baseTokens.dark_style_id : baseTokens.light_style_id
+  )?.trim();
+  if (explicitId && styles.some((s) => s.style_id === explicitId)) {
+    return explicitId;
+  }
+  if (
+    explicitId &&
+    (ALL_STYLE_THEMES as string[]).includes(explicitId)
+  ) {
+    return explicitId;
+  }
+  if ((baseTokens.color_scheme ?? "dark") === targetScheme) {
+    return defaultId;
+  }
+  const preferredOrder = prefersDark
+    ? ["obsidian", "bento", "terminal"]
+    : ["showcase", "minimal", "swiss", "nordic", "editorial", "brutalist"];
+  for (const cand of preferredOrder) {
+    if (styles.some((s) => s.style_id === cand && getStyleColorScheme(s) === targetScheme)) {
+      return cand;
+    }
+  }
+  const firstMatching = styles.find((s) => getStyleColorScheme(s) === targetScheme);
+  return firstMatching ? firstMatching.style_id : defaultId;
+}
+
+export interface EarlyThemeBootstrapPayload {
+  storageKey: string;
+  autoSystem: boolean;
+  defaultStyleId: string;
+  lightStyleId: string;
+  darkStyleId: string;
+  themesById: Record<
+    string,
+    {
+      theme: StyleTheme;
+      colorScheme: ColorSchemeMode;
+      themeColor: string;
+      vars: Record<string, string>;
+    }
+  >;
+}
+
+export function buildEarlyThemePayload(spec: SiteSpec): EarlyThemeBootstrapPayload {
+  const styles = getSelectableStyles(spec);
+  const baseTokens = resolveDesignTokens(spec.design_tokens);
+  const defaultStyleId = (baseTokens.style_id ?? baseTokens.theme).trim();
+  const lightStyleId = resolveSystemStyleId(spec, styles, false);
+  const darkStyleId = resolveSystemStyleId(spec, styles, true);
+  const themesById: EarlyThemeBootstrapPayload["themesById"] = {};
+  const candidateIds = new Set<string>([
+    defaultStyleId,
+    lightStyleId,
+    darkStyleId,
+    ...styles.map((s) => s.style_id),
+  ]);
+  for (const sid of candidateIds) {
+    const resolved = resolveStyleById(baseTokens, styles, sid);
+    themesById[sid] = {
+      theme: resolved.theme,
+      colorScheme: resolved.color_scheme ?? "dark",
+      themeColor: resolved.background_color,
+      vars: designTokensToCssVars(resolved),
+    };
+  }
+  return {
+    storageKey: `awb:style:${spec.site_id}`,
+    autoSystem: baseTokens.auto_system_theme !== false,
+    defaultStyleId,
+    lightStyleId,
+    darkStyleId,
+    themesById,
+  };
 }
 
 /**

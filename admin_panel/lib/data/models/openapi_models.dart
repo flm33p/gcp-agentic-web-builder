@@ -223,6 +223,27 @@ enum DeploymentTarget {
   }
 }
 
+/// Desktop multi-section arrangement mode for public websites.
+enum DesktopLayoutMode {
+  verticalGrids('vertical_grids'),
+  horizontalSplit('horizontal_split'),
+  horizontalTabs('horizontal_tabs');
+
+  const DesktopLayoutMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static DesktopLayoutMode fromJson(String raw) {
+    for (final DesktopLayoutMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'DesktopLayoutMode', 'Unknown DesktopLayoutMode value: $raw');
+  }
+}
+
 /// Review lifecycle status for MCP / agentic site edit proposals.
 enum EditProposalStatus {
   pending('pending'),
@@ -444,6 +465,48 @@ enum InferencePlane {
       }
     }
     throw ArgumentError.value(raw, 'InferencePlane', 'Unknown InferencePlane value: $raw');
+  }
+}
+
+/// Vertical spacing and section density preset for public websites.
+enum LayoutDensityMode {
+  compact('compact'),
+  balanced('balanced'),
+  editorial('editorial');
+
+  const LayoutDensityMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static LayoutDensityMode fromJson(String raw) {
+    for (final LayoutDensityMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'LayoutDensityMode', 'Unknown LayoutDensityMode value: $raw');
+  }
+}
+
+/// Maximum desktop container width preset for public websites.
+enum LayoutWidthMode {
+  standard('standard'),
+  wide('wide'),
+  ultrawide('ultrawide');
+
+  const LayoutWidthMode(this.value);
+  final String value;
+
+  String toJson() => value;
+
+  static LayoutWidthMode fromJson(String raw) {
+    for (final LayoutWidthMode item in values) {
+      if (item.value == raw) {
+        return item;
+      }
+    }
+    throw ArgumentError.value(raw, 'LayoutWidthMode', 'Unknown LayoutWidthMode value: $raw');
   }
 }
 
@@ -3587,14 +3650,20 @@ class DesignTokens {
     this.accentColor = '#10B981',
     this.activeBgColor = '#2563EB',
     this.activeTextColor = '#FFFFFF',
+    this.autoSystemTheme = true,
     this.backgroundColor = '#0B0F19',
     this.borderColor = 'rgba(148, 163, 184, 0.22)',
     this.borderRadiusPx = 12,
     this.colorScheme = ColorSchemeMode.dark,
     this.customCssVars = const <String, String>{},
     this.customDesignMd,
+    this.darkStyleId,
+    this.desktopLayout = DesktopLayoutMode.verticalGrids,
     this.fontBody = 'Inter',
     this.fontHeading = 'Inter',
+    this.layoutDensity = LayoutDensityMode.balanced,
+    this.layoutWidth = LayoutWidthMode.wide,
+    this.lightStyleId,
     this.mutedColor = '#94A3B8',
     this.primaryColor = '#2563EB',
     this.styleId,
@@ -3607,14 +3676,20 @@ class DesignTokens {
   final String accentColor;
   final String activeBgColor;
   final String activeTextColor;
+  final bool autoSystemTheme;
   final String backgroundColor;
   final String borderColor;
   final int borderRadiusPx;
   final ColorSchemeMode colorScheme;
   final Map<String, String> customCssVars;
   final String? customDesignMd;
+  final String? darkStyleId;
+  final DesktopLayoutMode desktopLayout;
   final String fontBody;
   final String fontHeading;
+  final LayoutDensityMode layoutDensity;
+  final LayoutWidthMode layoutWidth;
+  final String? lightStyleId;
   final String mutedColor;
   final String primaryColor;
   final String? styleId;
@@ -3628,14 +3703,20 @@ class DesignTokens {
       accentColor: json['accent_color'] as String? ?? '#10B981',
       activeBgColor: json['active_bg_color'] as String? ?? '#2563EB',
       activeTextColor: json['active_text_color'] as String? ?? '#FFFFFF',
+      autoSystemTheme: json['auto_system_theme'] as bool? ?? true,
       backgroundColor: json['background_color'] as String? ?? '#0B0F19',
       borderColor: json['border_color'] as String? ?? 'rgba(148, 163, 184, 0.22)',
       borderRadiusPx: (json['border_radius_px'] as num?)?.toInt() ?? 12,
       colorScheme: json['color_scheme'] == null ? ColorSchemeMode.dark : ColorSchemeMode.fromJson(json['color_scheme'] as String),
       customCssVars: json['custom_css_vars'] == null ? const <String, String>{} : (json['custom_css_vars'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       customDesignMd: json['custom_design_md'] as String?,
+      darkStyleId: json['dark_style_id'] as String?,
+      desktopLayout: json['desktop_layout'] == null ? DesktopLayoutMode.verticalGrids : DesktopLayoutMode.fromJson(json['desktop_layout'] as String),
       fontBody: json['font_body'] as String? ?? 'Inter',
       fontHeading: json['font_heading'] as String? ?? 'Inter',
+      layoutDensity: json['layout_density'] == null ? LayoutDensityMode.balanced : LayoutDensityMode.fromJson(json['layout_density'] as String),
+      layoutWidth: json['layout_width'] == null ? LayoutWidthMode.wide : LayoutWidthMode.fromJson(json['layout_width'] as String),
+      lightStyleId: json['light_style_id'] as String?,
       mutedColor: json['muted_color'] as String? ?? '#94A3B8',
       primaryColor: json['primary_color'] as String? ?? '#2563EB',
       styleId: json['style_id'] as String?,
@@ -3651,14 +3732,20 @@ class DesignTokens {
       'accent_color': accentColor,
       'active_bg_color': activeBgColor,
       'active_text_color': activeTextColor,
+      'auto_system_theme': autoSystemTheme,
       'background_color': backgroundColor,
       'border_color': borderColor,
       'border_radius_px': borderRadiusPx,
       'color_scheme': colorScheme.toJson(),
       'custom_css_vars': customCssVars,
       if (customDesignMd case final v?) 'custom_design_md': v,
+      if (darkStyleId case final v?) 'dark_style_id': v,
+      'desktop_layout': desktopLayout.toJson(),
       'font_body': fontBody,
       'font_heading': fontHeading,
+      'layout_density': layoutDensity.toJson(),
+      'layout_width': layoutWidth.toJson(),
+      if (lightStyleId case final v?) 'light_style_id': v,
       'muted_color': mutedColor,
       'primary_color': primaryColor,
       if (styleId case final v?) 'style_id': v,
@@ -3673,14 +3760,20 @@ class DesignTokens {
     String? accentColor,
     String? activeBgColor,
     String? activeTextColor,
+    bool? autoSystemTheme,
     String? backgroundColor,
     String? borderColor,
     int? borderRadiusPx,
     ColorSchemeMode? colorScheme,
     Map<String, String>? customCssVars,
     Object? customDesignMd = _unset,
+    Object? darkStyleId = _unset,
+    DesktopLayoutMode? desktopLayout,
     String? fontBody,
     String? fontHeading,
+    LayoutDensityMode? layoutDensity,
+    LayoutWidthMode? layoutWidth,
+    Object? lightStyleId = _unset,
     String? mutedColor,
     String? primaryColor,
     Object? styleId = _unset,
@@ -3693,14 +3786,20 @@ class DesignTokens {
       accentColor: accentColor ?? this.accentColor,
       activeBgColor: activeBgColor ?? this.activeBgColor,
       activeTextColor: activeTextColor ?? this.activeTextColor,
+      autoSystemTheme: autoSystemTheme ?? this.autoSystemTheme,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       borderColor: borderColor ?? this.borderColor,
       borderRadiusPx: borderRadiusPx ?? this.borderRadiusPx,
       colorScheme: colorScheme ?? this.colorScheme,
       customCssVars: customCssVars ?? this.customCssVars,
       customDesignMd: identical(customDesignMd, _unset) ? this.customDesignMd : customDesignMd as String?,
+      darkStyleId: identical(darkStyleId, _unset) ? this.darkStyleId : darkStyleId as String?,
+      desktopLayout: desktopLayout ?? this.desktopLayout,
       fontBody: fontBody ?? this.fontBody,
       fontHeading: fontHeading ?? this.fontHeading,
+      layoutDensity: layoutDensity ?? this.layoutDensity,
+      layoutWidth: layoutWidth ?? this.layoutWidth,
+      lightStyleId: identical(lightStyleId, _unset) ? this.lightStyleId : lightStyleId as String?,
       mutedColor: mutedColor ?? this.mutedColor,
       primaryColor: primaryColor ?? this.primaryColor,
       styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
@@ -5567,9 +5666,10 @@ class InferenceBinding {
     this.guardrailConnectionId,
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
+    this.includeSyncSources = true,
     this.latexPdfMode = false,
     this.latexTemplate = '',
-    this.maxOutputTokens = 1024,
+    this.maxOutputTokens = 8192,
     required this.modelName,
     this.modelTier = ModelTier.low,
     this.passImagesAtRuntime = false,
@@ -5604,6 +5704,7 @@ class InferenceBinding {
   final String? guardrailConnectionId;
   final GuardrailFailurePolicy guardrailFailurePolicy;
   final bool guardrailSystem1Enabled;
+  final bool includeSyncSources;
   final bool latexPdfMode;
   final String latexTemplate;
   final int maxOutputTokens;
@@ -5642,9 +5743,10 @@ class InferenceBinding {
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
+      includeSyncSources: json['include_sync_sources'] as bool? ?? true,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       latexTemplate: json['latex_template'] as String? ?? '',
-      maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 1024,
+      maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 8192,
       modelName: json['model_name'] as String,
       modelTier: json['model_tier'] == null ? ModelTier.low : ModelTier.fromJson(json['model_tier'] as String),
       passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
@@ -5682,6 +5784,7 @@ class InferenceBinding {
       if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
       'guardrail_failure_policy': guardrailFailurePolicy.toJson(),
       'guardrail_system1_enabled': guardrailSystem1Enabled,
+      'include_sync_sources': includeSyncSources,
       'latex_pdf_mode': latexPdfMode,
       'latex_template': latexTemplate,
       'max_output_tokens': maxOutputTokens,
@@ -5721,6 +5824,7 @@ class InferenceBinding {
     Object? guardrailConnectionId = _unset,
     GuardrailFailurePolicy? guardrailFailurePolicy,
     bool? guardrailSystem1Enabled,
+    bool? includeSyncSources,
     bool? latexPdfMode,
     String? latexTemplate,
     int? maxOutputTokens,
@@ -5758,6 +5862,7 @@ class InferenceBinding {
       guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
       guardrailFailurePolicy: guardrailFailurePolicy ?? this.guardrailFailurePolicy,
       guardrailSystem1Enabled: guardrailSystem1Enabled ?? this.guardrailSystem1Enabled,
+      includeSyncSources: includeSyncSources ?? this.includeSyncSources,
       latexPdfMode: latexPdfMode ?? this.latexPdfMode,
       latexTemplate: latexTemplate ?? this.latexTemplate,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
@@ -7998,6 +8103,7 @@ class RagSectionConfig {
     this.guardrailConnectionName,
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
+    this.includeSyncSources = true,
     this.latexPdfMode = false,
     this.latexTemplate = '',
     this.passImagesAtRuntime = false,
@@ -8011,6 +8117,7 @@ class RagSectionConfig {
   final String? guardrailConnectionName;
   final GuardrailFailurePolicy guardrailFailurePolicy;
   final bool guardrailSystem1Enabled;
+  final bool includeSyncSources;
   final bool latexPdfMode;
   final String latexTemplate;
   final bool passImagesAtRuntime;
@@ -8025,6 +8132,7 @@ class RagSectionConfig {
       guardrailConnectionName: json['guardrail_connection_name'] as String?,
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
+      includeSyncSources: json['include_sync_sources'] as bool? ?? true,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       latexTemplate: json['latex_template'] as String? ?? '',
       passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
@@ -8041,6 +8149,7 @@ class RagSectionConfig {
       if (guardrailConnectionName case final v?) 'guardrail_connection_name': v,
       'guardrail_failure_policy': guardrailFailurePolicy.toJson(),
       'guardrail_system1_enabled': guardrailSystem1Enabled,
+      'include_sync_sources': includeSyncSources,
       'latex_pdf_mode': latexPdfMode,
       'latex_template': latexTemplate,
       'pass_images_at_runtime': passImagesAtRuntime,
@@ -8056,6 +8165,7 @@ class RagSectionConfig {
     Object? guardrailConnectionName = _unset,
     GuardrailFailurePolicy? guardrailFailurePolicy,
     bool? guardrailSystem1Enabled,
+    bool? includeSyncSources,
     bool? latexPdfMode,
     String? latexTemplate,
     bool? passImagesAtRuntime,
@@ -8069,6 +8179,7 @@ class RagSectionConfig {
       guardrailConnectionName: identical(guardrailConnectionName, _unset) ? this.guardrailConnectionName : guardrailConnectionName as String?,
       guardrailFailurePolicy: guardrailFailurePolicy ?? this.guardrailFailurePolicy,
       guardrailSystem1Enabled: guardrailSystem1Enabled ?? this.guardrailSystem1Enabled,
+      includeSyncSources: includeSyncSources ?? this.includeSyncSources,
       latexPdfMode: latexPdfMode ?? this.latexPdfMode,
       latexTemplate: latexTemplate ?? this.latexTemplate,
       passImagesAtRuntime: passImagesAtRuntime ?? this.passImagesAtRuntime,
@@ -10519,23 +10630,41 @@ class UpdateSiteSourcesRequest {
   }
 }
 
-/// Toggle maintenance mode, root portfolio flag, or theme selector visibility.
+/// Toggle maintenance mode, root portfolio flag, system theme pairing, or layout preferences.
 class UpdateSiteStateRequest {
   const UpdateSiteStateRequest({
+    this.autoSystemTheme,
+    this.darkStyleId,
+    this.desktopLayout,
     this.isRootPortfolio,
+    this.layoutDensity,
+    this.layoutWidth,
+    this.lightStyleId,
     this.maintenanceMode,
     this.selectableStyleIds,
     this.showThemeSelector,
   });
 
+  final bool? autoSystemTheme;
+  final String? darkStyleId;
+  final DesktopLayoutMode? desktopLayout;
   final bool? isRootPortfolio;
+  final LayoutDensityMode? layoutDensity;
+  final LayoutWidthMode? layoutWidth;
+  final String? lightStyleId;
   final bool? maintenanceMode;
   final List<String>? selectableStyleIds;
   final bool? showThemeSelector;
 
   factory UpdateSiteStateRequest.fromJson(Map<String, dynamic> json) {
     return UpdateSiteStateRequest(
+      autoSystemTheme: json['auto_system_theme'] as bool?,
+      darkStyleId: json['dark_style_id'] as String?,
+      desktopLayout: json['desktop_layout'] == null ? null : DesktopLayoutMode.fromJson(json['desktop_layout'] as String),
       isRootPortfolio: json['is_root_portfolio'] as bool?,
+      layoutDensity: json['layout_density'] == null ? null : LayoutDensityMode.fromJson(json['layout_density'] as String),
+      layoutWidth: json['layout_width'] == null ? null : LayoutWidthMode.fromJson(json['layout_width'] as String),
+      lightStyleId: json['light_style_id'] as String?,
       maintenanceMode: json['maintenance_mode'] as bool?,
       selectableStyleIds: json['selectable_style_ids'] == null ? null : (json['selectable_style_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       showThemeSelector: json['show_theme_selector'] as bool?,
@@ -10544,7 +10673,13 @@ class UpdateSiteStateRequest {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      if (autoSystemTheme case final v?) 'auto_system_theme': v,
+      if (darkStyleId case final v?) 'dark_style_id': v,
+      if (desktopLayout case final v?) 'desktop_layout': v.toJson(),
       if (isRootPortfolio case final v?) 'is_root_portfolio': v,
+      if (layoutDensity case final v?) 'layout_density': v.toJson(),
+      if (layoutWidth case final v?) 'layout_width': v.toJson(),
+      if (lightStyleId case final v?) 'light_style_id': v,
       if (maintenanceMode case final v?) 'maintenance_mode': v,
       if (selectableStyleIds case final v?) 'selectable_style_ids': v,
       if (showThemeSelector case final v?) 'show_theme_selector': v,
@@ -10552,13 +10687,25 @@ class UpdateSiteStateRequest {
   }
 
   UpdateSiteStateRequest copyWith({
+    Object? autoSystemTheme = _unset,
+    Object? darkStyleId = _unset,
+    Object? desktopLayout = _unset,
     Object? isRootPortfolio = _unset,
+    Object? layoutDensity = _unset,
+    Object? layoutWidth = _unset,
+    Object? lightStyleId = _unset,
     Object? maintenanceMode = _unset,
     Object? selectableStyleIds = _unset,
     Object? showThemeSelector = _unset,
   }) {
     return UpdateSiteStateRequest(
+      autoSystemTheme: identical(autoSystemTheme, _unset) ? this.autoSystemTheme : autoSystemTheme as bool?,
+      darkStyleId: identical(darkStyleId, _unset) ? this.darkStyleId : darkStyleId as String?,
+      desktopLayout: identical(desktopLayout, _unset) ? this.desktopLayout : desktopLayout as DesktopLayoutMode?,
       isRootPortfolio: identical(isRootPortfolio, _unset) ? this.isRootPortfolio : isRootPortfolio as bool?,
+      layoutDensity: identical(layoutDensity, _unset) ? this.layoutDensity : layoutDensity as LayoutDensityMode?,
+      layoutWidth: identical(layoutWidth, _unset) ? this.layoutWidth : layoutWidth as LayoutWidthMode?,
+      lightStyleId: identical(lightStyleId, _unset) ? this.lightStyleId : lightStyleId as String?,
       maintenanceMode: identical(maintenanceMode, _unset) ? this.maintenanceMode : maintenanceMode as bool?,
       selectableStyleIds: identical(selectableStyleIds, _unset) ? this.selectableStyleIds : selectableStyleIds as List<String>?,
       showThemeSelector: identical(showThemeSelector, _unset) ? this.showThemeSelector : showThemeSelector as bool?,
