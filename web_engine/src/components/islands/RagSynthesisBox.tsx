@@ -62,9 +62,20 @@ export function RagSynthesisBox({
   const [streamPhase, setStreamPhase] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const supportsLatexMode = Boolean(
+    component?.rag_mode === "latex_document" ||
+      binding?.rag_mode === "latex_document" ||
+      component?.latex_pdf_mode ||
+      binding?.latex_pdf_mode,
+  );
+  const [selectedMode, setSelectedMode] = useState<
+    "markdown_assistant" | "latex_document"
+  >(supportsLatexMode ? "markdown_assistant" : "markdown_assistant");
+
   useEffect(() => {
     if (prefillPrompt && prefillPrompt.trim()) {
       setPrompt(prefillPrompt);
+      setSelectedMode("markdown_assistant");
     }
   }, [prefillPrompt]);
 
@@ -87,10 +98,7 @@ export function RagSynthesisBox({
   }, []);
 
   const isLatexMode = Boolean(
-    component?.rag_mode === "latex_document" ||
-      binding?.rag_mode === "latex_document" ||
-      component?.latex_pdf_mode ||
-      binding?.latex_pdf_mode ||
+    (supportsLatexMode && selectedMode === "latex_document") ||
       result?.rag_mode === "latex_document",
   );
 
@@ -139,6 +147,7 @@ export function RagSynthesisBox({
           widget_id: widgetId,
           locale,
           input_text: prompt,
+          ...(supportsLatexMode ? { requested_rag_mode: selectedMode } : {}),
         },
         {
           onStatus: (phase, reset) => {
@@ -335,6 +344,62 @@ export function RagSynthesisBox({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
+          {supportsLatexMode && (
+            <div
+              role="group"
+              aria-label={t(spec, locale, "rag_mode_selector_label")}
+              className="inline-flex flex-wrap items-center gap-1.5 border border-awb-border bg-awb-surface/70 p-1"
+              style={{ borderRadius: "var(--awb-radius)" }}
+            >
+              <button
+                type="button"
+                aria-pressed={selectedMode === "markdown_assistant"}
+                disabled={submitting}
+                onClick={() => {
+                  setSelectedMode("markdown_assistant");
+                  setErrorMsg(null);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold transition"
+                style={{
+                  borderRadius: "calc(var(--awb-radius) * 0.75)",
+                  backgroundColor:
+                    selectedMode === "markdown_assistant"
+                      ? "var(--awb-active-bg)"
+                      : "transparent",
+                  color:
+                    selectedMode === "markdown_assistant"
+                      ? "var(--awb-active-text)"
+                      : "var(--awb-text)",
+                }}
+              >
+                {t(spec, locale, "rag_mode_ask_tab")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={selectedMode === "latex_document"}
+                disabled={submitting}
+                onClick={() => {
+                  setSelectedMode("latex_document");
+                  setErrorMsg(null);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold transition"
+                style={{
+                  borderRadius: "calc(var(--awb-radius) * 0.75)",
+                  backgroundColor:
+                    selectedMode === "latex_document"
+                      ? "var(--awb-active-bg)"
+                      : "transparent",
+                  color:
+                    selectedMode === "latex_document"
+                      ? "var(--awb-active-text)"
+                      : "var(--awb-text)",
+                }}
+              >
+                {t(spec, locale, "rag_mode_pdf_tab")}
+              </button>
+            </div>
+          )}
+
           <textarea
             rows={4}
             value={prompt}

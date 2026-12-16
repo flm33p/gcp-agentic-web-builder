@@ -2120,12 +2120,59 @@ class SiteService:
         )
         now = datetime.now(UTC)
         next_version = spec.version + 1
+        next_footer_config = spec.footer_config
+        if body.footer_config is not None:
+            safe_links = []
+            for lnk in body.footer_config.custom_links:
+                clean_url = lnk.url.strip()
+                lowered_url = clean_url.lower()
+                if not clean_url or not (
+                    lowered_url.startswith("https://")
+                    or lowered_url.startswith("http://")
+                    or lowered_url.startswith("mailto:")
+                    or clean_url.startswith("#")
+                    or clean_url.startswith("/")
+                ):
+                    warnings.append(
+                        f"Enlace de pie de página omitido por esquema no permitido: '{clean_url[:60]}'."
+                    )
+                    continue
+                safe_links.append(
+                    lnk.model_copy(
+                        update={
+                            "label_es": lnk.label_es.strip(),
+                            "label_en": lnk.label_en.strip(),
+                            "url": clean_url,
+                        }
+                    )
+                )
+            next_footer_config = body.footer_config.model_copy(
+                update={
+                    "brand_i18n": {
+                        k: v.strip()
+                        for k, v in body.footer_config.brand_i18n.items()
+                        if v.strip()
+                    },
+                    "tagline_i18n": {
+                        k: v.strip()
+                        for k, v in body.footer_config.tagline_i18n.items()
+                        if v.strip()
+                    },
+                    "copyright_i18n": {
+                        k: v.strip()
+                        for k, v in body.footer_config.copyright_i18n.items()
+                        if v.strip()
+                    },
+                    "custom_links": safe_links,
+                }
+            )
         updated_spec = self._with_computed_live_urls(
             spec.model_copy(
                 update={
                     "spec_id": f"spec-{site_id}-v{next_version}",
                     "version": next_version,
                     "pages": [updated_page, *spec.pages[1:]],
+                    "footer_config": next_footer_config,
                     "published_at": now,
                 }
             )

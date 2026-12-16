@@ -5,9 +5,13 @@ export interface LatexSafetyReport {
 
 export type InlineTextStyle = "regular" | "bold" | "italic" | "boldItalic" | "mono";
 
+export type RgbColor = [number, number, number];
+
 export interface StyledTextRun {
   text: string;
   style: InlineTextStyle;
+  color?: RgbColor;
+  fontSizeScale?: number;
 }
 
 export type CvLayoutStyle = "banking" | "classic" | "casual";
@@ -17,6 +21,9 @@ export interface CvHeaderMetadata {
   cvStyle: CvLayoutStyle;
   cvColor: string;
   marginX: number;
+  marginY?: number;
+  customColors?: Record<string, RgbColor>;
+  uppercaseSections?: boolean;
   name: string;
   title?: string;
   address?: string;
@@ -51,7 +58,7 @@ export type LatexDocBlock =
       rightValue: string;
     }
   | { kind: "list_item"; text: string }
-  | { kind: "paragraph"; text: string }
+  | { kind: "paragraph"; text: string; centered?: boolean }
   | { kind: "rule" };
 
 const FORBIDDEN_LATEX_PATTERNS: Array<{ id: string; pattern: RegExp }> = [
@@ -289,22 +296,143 @@ function upgradeStyle(base: InlineTextStyle, add: "bold" | "italic" | "mono"): I
   return "italic";
 }
 
-function pushRun(runs: StyledTextRun[], text: string, style: InlineTextStyle): void {
+const HFILL_MARKER = "\u0000HFILL\u0000";
+
+const NAMED_LATEX_COLORS: Record<string, RgbColor> = {
+  black: [0.11, 0.12, 0.14],
+  darkgray: [0.28, 0.30, 0.34],
+  gray: [0.45, 0.48, 0.52],
+  grey: [0.45, 0.48, 0.52],
+  lightgray: [0.65, 0.68, 0.72],
+  blue: [0.16, 0.36, 0.62],
+  navy: [0.11, 0.24, 0.45],
+  red: [0.72, 0.16, 0.16],
+  green: [0.18, 0.48, 0.24],
+  teal: [0.09, 0.44, 0.47],
+  orange: [0.80, 0.40, 0.10],
+  purple: [0.45, 0.22, 0.58],
+};
+
+function parseLatexColorSpec(model: string, spec: string): RgbColor | null {
+  const m = model.trim().toLowerCase();
+  const s = spec.trim();
+  if (m === "html") {
+    const hex = s.replace(/^#/, "");
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+      return [
+        Number.parseInt(hex.slice(0, 2), 16) / 255,
+        Number.parseInt(hex.slice(2, 4), 16) / 255,
+        Number.parseInt(hex.slice(4, 6), 16) / 255,
+      ];
+    }
+  } else if (m === "rgb") {
+    const parts = s.split(",").map((p) => Number.parseFloat(p.trim()));
+    if (parts.length === 3 && parts.every((v) => Number.isFinite(v))) {
+      const is255 = model.trim() === "RGB" || parts.some((v) => v > 1);
+      return [
+        Math.max(0, Math.min(1, is255 ? parts[0] / 255 : parts[0])),
+        Math.max(0, Math.min(1, is255 ? parts[1] / 255 : parts[1])),
+        Math.max(0, Math.min(1, is255 ? parts[2] / 255 : parts[2])),
+      ];
+    }
+  }
+  return null;
+}
+
+function resolveNamedColor(
+  name: string,
+  palette?: Record<string, RgbColor>,
+): RgbColor | undefined {
+  const key = name.trim().toLowerCase();
+  if (!key) return undefined;
+  const baseKey = key.split("!")[0].trim();
+  return palette?.[baseKey] ?? NAMED_LATEX_COLORS[baseKey] ?? MODERNCV_COLORS[baseKey];
+}
+
+function parseLengthToPt(raw: string): number | null {
+  const m = /^([0-9]+(?:\.[0-9]+)?)\s*(cm|mm|in|pt)$/i.exec(raw.trim());
+  if (!m) return null;
+  const val = Number.parseFloat(m[1]);
+  if (!Number.isFinite(val)) return null;
+  const unit = m[2].toLowerCase();
+  if (unit === "cm") return val * 28.3465;
+  if (unit === "mm") return val * 2.83465;
+  if (unit === "in") return val * 72;
+  return val;
+}
+
+function sameColor(a?: RgbColor, b?: RgbColor): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+function pushRun(
+  runs: StyledTextRun[],
+  text: string,
+  style: InlineTextStyle,
+  color?: RgbColor,
+  fontSizeScale?: number,
+): void {
   if (!text) return;
-  const normalized = text.replace(/[ \t\r\n]+/g, " ");
-  if (runs.length > 0 && runs[runs.length - 1].style === style) {
-    runs[runs.length - 1].text += normalized;
+  const normalized = text === HFILL_MARKER ? text : text.replace(/[ \t\r\n]+/g, " ");
+  const last = runs[runs.length - 1];
+  if (
+    last &&
+    last.text !== HFILL_MARKER &&
+    normalized !== HFILL_MARKER &&
+    last.style === style &&
+    sameColor(last.color, color) &&
+    last.fontSizeScale === fontSizeScale
+  ) {
+    last.text += normalized;
   } else {
-    runs.push({ text: normalized, style });
+    runs.push({ text: normalized, style, color, fontSizeScale });
   }
 }
+
+const SKIP_BRACED_MACROS = new Set([
+  "hspace",
+  "hspace*",
+  "vspace",
+  "vspace*",
+  "kern",
+  "pagestyle",
+  "thispagestyle",
+  "pagenumbering",
+  "label",
+  "ref",
+  "cite",
+  "phantom",
+  "hphantom",
+  "vphantom",
+]);
+
+const SKIP_TWO_ARG_MACROS = new Set([
+  "setlength",
+  "addtolength",
+  "renewcommand",
+  "newcommand",
+  "providecommand",
+  "setcounter",
+]);
 
 export function parseInlineLatexRuns(
   raw: string,
   baseStyle: InlineTextStyle = "regular",
+  options?: {
+    colorPalette?: Record<string, RgbColor>;
+    color?: RgbColor;
+    fontSizeScale?: number;
+    isNested?: boolean;
+  },
 ): StyledTextRun[] {
   const runs: StyledTextRun[] = [];
   const src = raw ?? "";
+  const colorPalette = options?.colorPalette;
+  let activeStyle: InlineTextStyle = baseStyle;
+  let activeColor: RgbColor | undefined = options?.color;
+  let activeScale: number | undefined = options?.fontSizeScale;
   let i = 0;
 
   while (i < src.length) {
@@ -312,22 +440,40 @@ export function parseInlineLatexRuns(
     if (ch === "\\") {
       const next = src[i + 1];
       if (next === "\\") {
-        pushRun(runs, "\n", baseStyle);
+        pushRun(runs, "\n", activeStyle, activeColor, activeScale);
+        let cursor = i + 2;
+        if (src[cursor] === "*") cursor++;
+        const optSpacing = readOptionalBracketArg(src, cursor);
+        if (optSpacing) {
+          cursor = optSpacing.nextPos;
+        }
+        i = cursor;
+        continue;
+      }
+      if (
+        next === "%" ||
+        next === "&" ||
+        next === "_" ||
+        next === "$" ||
+        next === "#" ||
+        next === "{" ||
+        next === "}"
+      ) {
+        pushRun(runs, next, activeStyle, activeColor, activeScale);
         i += 2;
         continue;
       }
-      if (next === "%" || next === "&" || next === "_" || next === "$" || next === "#" || next === "{" || next === "}") {
-        pushRun(runs, next, baseStyle);
+      if (next === ";" || next === "," || next === ":" || next === " ") {
+        pushRun(runs, " ", activeStyle, activeColor, activeScale);
+        i += 2;
+        continue;
+      }
+      if (next === "!") {
         i += 2;
         continue;
       }
       if (next === "~") {
-        pushRun(runs, "~", baseStyle);
-        i += 2;
-        continue;
-      }
-      if (next === " ") {
-        pushRun(runs, " ", baseStyle);
+        pushRun(runs, "~", activeStyle, activeColor, activeScale);
         i += 2;
         continue;
       }
@@ -338,38 +484,129 @@ export function parseInlineLatexRuns(
         if (cmd === "textbf" || cmd === "bf") {
           const arg = readBracedArg(src, cursor);
           if (arg) {
-            for (const r of parseInlineLatexRuns(arg.value, upgradeStyle(baseStyle, "bold"))) {
-              pushRun(runs, r.text, r.style);
+            for (const r of parseInlineLatexRuns(arg.value, upgradeStyle(activeStyle, "bold"), {
+              colorPalette,
+              color: activeColor,
+              fontSizeScale: activeScale,
+              isNested: true,
+            })) {
+              pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
             }
             i = arg.nextPos;
             continue;
           }
+          activeStyle = upgradeStyle(activeStyle, "bold");
+          i = cursor;
+          continue;
+        }
+        if (cmd === "bfseries") {
+          activeStyle = upgradeStyle(activeStyle, "bold");
+          i = cursor;
+          continue;
         }
         if (cmd === "textit" || cmd === "emph" || cmd === "it") {
           const arg = readBracedArg(src, cursor);
           if (arg) {
-            for (const r of parseInlineLatexRuns(arg.value, upgradeStyle(baseStyle, "italic"))) {
-              pushRun(runs, r.text, r.style);
+            for (const r of parseInlineLatexRuns(arg.value, upgradeStyle(activeStyle, "italic"), {
+              colorPalette,
+              color: activeColor,
+              fontSizeScale: activeScale,
+              isNested: true,
+            })) {
+              pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
             }
             i = arg.nextPos;
             continue;
           }
+          activeStyle = upgradeStyle(activeStyle, "italic");
+          i = cursor;
+          continue;
+        }
+        if (cmd === "itshape" || cmd === "em") {
+          activeStyle = upgradeStyle(activeStyle, "italic");
+          i = cursor;
+          continue;
         }
         if (cmd === "texttt") {
           const arg = readBracedArg(src, cursor);
           if (arg) {
-            for (const r of parseInlineLatexRuns(arg.value, upgradeStyle(baseStyle, "mono"))) {
-              pushRun(runs, r.text, r.style);
+            for (const r of parseInlineLatexRuns(arg.value, upgradeStyle(activeStyle, "mono"), {
+              colorPalette,
+              color: activeColor,
+              fontSizeScale: activeScale,
+              isNested: true,
+            })) {
+              pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
             }
             i = arg.nextPos;
             continue;
           }
         }
-        if (cmd === "underline" || cmd === "mbox" || cmd === "textrm" || cmd === "textsf") {
+        if (cmd === "ttfamily") {
+          activeStyle = upgradeStyle(activeStyle, "mono");
+          i = cursor;
+          continue;
+        }
+        if (cmd === "Huge" || cmd === "huge") {
+          activeScale = 1.75;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "LARGE") {
+          activeScale = 1.6;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "Large") {
+          activeScale = 1.45;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "large") {
+          activeScale = 1.12;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "normalsize") {
+          activeScale = 1.0;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "small") {
+          activeScale = 0.92;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "footnotesize" || cmd === "scriptsize" || cmd === "tiny") {
+          activeScale = 0.85;
+          i = cursor;
+          continue;
+        }
+        if (cmd === "MakeUppercase" || cmd === "uppercase") {
           const arg = readBracedArg(src, cursor);
           if (arg) {
-            for (const r of parseInlineLatexRuns(arg.value, baseStyle)) {
-              pushRun(runs, r.text, r.style);
+            for (const r of parseInlineLatexRuns(arg.value, activeStyle, {
+              colorPalette,
+              color: activeColor,
+              fontSizeScale: activeScale,
+              isNested: true,
+            })) {
+              pushRun(runs, r.text.toUpperCase(), r.style, r.color, r.fontSizeScale);
+            }
+            i = arg.nextPos;
+            continue;
+          }
+        }
+        if (cmd === "underline" || cmd === "mbox" || cmd === "textrm" || cmd === "textsf" || cmd === "textsc") {
+          const arg = readBracedArg(src, cursor);
+          if (arg) {
+            for (const r of parseInlineLatexRuns(arg.value, activeStyle, {
+              colorPalette,
+              color: activeColor,
+              fontSizeScale: activeScale,
+              isNested: true,
+            })) {
+              pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
             }
             i = arg.nextPos;
             continue;
@@ -381,8 +618,13 @@ export function parseInlineLatexRuns(
             const labelArg = readBracedArg(src, urlArg.nextPos);
             if (labelArg) {
               const inner = labelArg.value.trim() ? labelArg.value : urlArg.value;
-              for (const r of parseInlineLatexRuns(inner, baseStyle)) {
-                pushRun(runs, r.text, r.style);
+              for (const r of parseInlineLatexRuns(inner, activeStyle, {
+                colorPalette,
+                color: activeColor,
+                fontSizeScale: activeScale,
+                isNested: true,
+              })) {
+                pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
               }
               i = labelArg.nextPos;
               continue;
@@ -392,48 +634,133 @@ export function parseInlineLatexRuns(
         if (cmd === "url") {
           const urlArg = readBracedArg(src, cursor);
           if (urlArg) {
-            pushRun(runs, urlArg.value.trim(), baseStyle);
+            pushRun(runs, urlArg.value.trim(), activeStyle, activeColor, activeScale);
             i = urlArg.nextPos;
             continue;
           }
         }
         if (cmd === "textbullet") {
-          pushRun(runs, "•", baseStyle);
+          pushRun(runs, "•", activeStyle, activeColor, activeScale);
+          i = cursor;
+          continue;
+        }
+        if (cmd === "quad" || cmd === "qquad" || cmd === "enspace" || cmd === "thinspace") {
+          pushRun(runs, "  ", activeStyle, activeColor, activeScale);
+          i = cursor;
+          continue;
+        }
+        if (cmd === "hfill") {
+          pushRun(runs, HFILL_MARKER, activeStyle, activeColor, activeScale);
           i = cursor;
           continue;
         }
         if (cmd === "newline" || cmd === "par") {
-          pushRun(runs, "\n", baseStyle);
+          pushRun(runs, "\n", activeStyle, activeColor, activeScale);
           i = cursor;
           continue;
         }
+        if (cmd === "color") {
+          const optModel = readOptionalBracketArg(src, cursor);
+          if (optModel) cursor = optModel.nextPos;
+          const colorArg = readBracedArg(src, cursor);
+          if (colorArg) {
+            const resolved = optModel
+              ? parseLatexColorSpec(optModel.value, colorArg.value)
+              : resolveNamedColor(colorArg.value, colorPalette);
+            if (resolved) {
+              activeColor = resolved;
+            }
+            i = colorArg.nextPos;
+            continue;
+          }
+        }
         if (cmd === "textcolor") {
-          const opt = readOptionalBracketArg(src, cursor);
-          if (opt) cursor = opt.nextPos;
+          const optModel = readOptionalBracketArg(src, cursor);
+          if (optModel) cursor = optModel.nextPos;
           const colorArg = readBracedArg(src, cursor);
           if (colorArg) {
             const textArg = readBracedArg(src, colorArg.nextPos);
             if (textArg) {
-              for (const r of parseInlineLatexRuns(textArg.value, baseStyle)) {
-                pushRun(runs, r.text, r.style);
+              const resolved = optModel
+                ? parseLatexColorSpec(optModel.value, colorArg.value)
+                : resolveNamedColor(colorArg.value, colorPalette);
+              for (const r of parseInlineLatexRuns(textArg.value, activeStyle, {
+                colorPalette,
+                color: resolved ?? activeColor,
+                fontSizeScale: activeScale,
+                isNested: true,
+              })) {
+                pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
               }
               i = textArg.nextPos;
               continue;
             }
           }
         }
+        if (cmd === "raisebox") {
+          const dimArg = readBracedArg(src, cursor);
+          if (dimArg) {
+            cursor = dimArg.nextPos;
+            const opt1 = readOptionalBracketArg(src, cursor);
+            if (opt1) cursor = opt1.nextPos;
+            const opt2 = readOptionalBracketArg(src, cursor);
+            if (opt2) cursor = opt2.nextPos;
+            const contentArg = readBracedArg(src, cursor);
+            if (contentArg) {
+              for (const r of parseInlineLatexRuns(contentArg.value, activeStyle, {
+                colorPalette,
+                color: activeColor,
+                fontSizeScale: activeScale,
+                isNested: true,
+              })) {
+                pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
+              }
+              i = contentArg.nextPos;
+              continue;
+            }
+          }
+        }
+        if (SKIP_BRACED_MACROS.has(cmd)) {
+          const opt = readOptionalBracketArg(src, cursor);
+          if (opt) cursor = opt.nextPos;
+          const arg = readBracedArg(src, cursor, false);
+          i = arg ? arg.nextPos : cursor;
+          continue;
+        }
+        if (SKIP_TWO_ARG_MACROS.has(cmd)) {
+          const opt = readOptionalBracketArg(src, cursor);
+          if (opt) cursor = opt.nextPos;
+          const a1 = readBracedArg(src, cursor, false);
+          if (a1) cursor = a1.nextPos;
+          const a2 = readBracedArg(src, cursor, false);
+          if (a2) cursor = a2.nextPos;
+          i = cursor;
+          continue;
+        }
+        // FontAwesome icons (\faEnvelope, \faGlobe, \faGithub, \faLinkedin, \faMapMarker*, etc.)
+        if (/^fa[A-Z]/.test(cmd)) {
+          const opt = readOptionalBracketArg(src, cursor);
+          if (opt) cursor = opt.nextPos;
+          i = cursor;
+          continue;
+        }
         // Generic unknown formatting macro: skip optional [..] and expand or skip
         const opt = readOptionalBracketArg(src, cursor);
         if (opt) cursor = opt.nextPos;
         const brace = readBracedArg(src, cursor, false);
         if (brace) {
-          for (const r of parseInlineLatexRuns(brace.value, baseStyle)) {
-            pushRun(runs, r.text, r.style);
+          for (const r of parseInlineLatexRuns(brace.value, activeStyle, {
+            colorPalette,
+            color: activeColor,
+            fontSizeScale: activeScale,
+            isNested: true,
+          })) {
+            pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
           }
           i = brace.nextPos;
           continue;
         }
-        // Standalone switch like \small, \bfseries, \newline: skip trailing spaces if at start
+        // Standalone switch like \small, \bfseries, \newline
         i = cursor;
         continue;
       }
@@ -444,8 +771,13 @@ export function parseInlineLatexRuns(
     if (ch === "{") {
       const group = readBracedArg(src, i);
       if (group) {
-        for (const r of parseInlineLatexRuns(group.value, baseStyle)) {
-          pushRun(runs, r.text, r.style);
+        for (const r of parseInlineLatexRuns(group.value, activeStyle, {
+          colorPalette,
+          color: activeColor,
+          fontSizeScale: activeScale,
+          isNested: true,
+        })) {
+          pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
         }
         i = group.nextPos;
         continue;
@@ -460,18 +792,18 @@ export function parseInlineLatexRuns(
     }
 
     if (ch === "~") {
-      pushRun(runs, " ", baseStyle);
+      pushRun(runs, " ", activeStyle, activeColor, activeScale);
       i++;
       continue;
     }
 
     if (src.startsWith("---", i)) {
-      pushRun(runs, "—", baseStyle);
+      pushRun(runs, "—", activeStyle, activeColor, activeScale);
       i += 3;
       continue;
     }
     if (src.startsWith("--", i)) {
-      pushRun(runs, "–", baseStyle);
+      pushRun(runs, "–", activeStyle, activeColor, activeScale);
       i += 2;
       continue;
     }
@@ -488,12 +820,12 @@ export function parseInlineLatexRuns(
     ) {
       end++;
     }
-    pushRun(runs, src.slice(i, end), baseStyle);
+    pushRun(runs, src.slice(i, end), activeStyle, activeColor, activeScale);
     i = end;
   }
 
-  // Trim leading/trailing spaces on boundary runs
-  if (runs.length > 0) {
+  // Only trim outer boundary spaces on the top-level call so spaces around nested groups/macros are preserved
+  if (!options?.isNested && runs.length > 0) {
     runs[0].text = runs[0].text.replace(/^[ \t]+/, "");
     runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/[ \t]+$/, "");
   }
@@ -502,7 +834,7 @@ export function parseInlineLatexRuns(
 
 function unescapeLatexText(raw: string): string {
   return parseInlineLatexRuns(raw)
-    .map((r) => r.text)
+    .map((r) => (r.text === HFILL_MARKER ? " " : r.text))
     .join("")
     .replace(/[ \t]+/g, " ")
     .trim();
@@ -521,14 +853,43 @@ function extractCvMetadata(cleanSource: string): CvHeaderMetadata {
   const colorCmds = findCommandArgs(cleanSource, "moderncvcolor", 1, false);
   const cvColor = colorCmds.length > 0 ? colorCmds[0].args[0].trim().toLowerCase() : "blue";
 
+  const customColors: Record<string, RgbColor> = {};
+  for (const def of findCommandArgs(cleanSource, "definecolor", 3, false)) {
+    const colorName = def.args[0].trim().toLowerCase();
+    const parsed = parseLatexColorSpec(def.args[1], def.args[2]);
+    if (colorName && parsed) {
+      customColors[colorName] = parsed;
+    }
+  }
+
+  const uppercaseSections =
+    /\\titleformat\b[\s\S]{0,200}\\(?:MakeUppercase|uppercase)\b/i.test(cleanSource);
+
   let marginX = 48;
-  const geomMatch = /\\usepackage\[([^\]]*scale\s*=\s*([0-9.]+)[^\]]*)\]\{geometry\}/.exec(
-    cleanSource,
-  );
-  if (geomMatch) {
-    const scale = Number.parseFloat(geomMatch[2]);
-    if (Number.isFinite(scale) && scale >= 0.5 && scale <= 0.96) {
-      marginX = Math.max(28, Math.min(68, Math.round((595 * (1 - scale)) / 2)));
+  let marginY = 48;
+  const geomPkgMatch = /\\usepackage\[([^\]]*)\]\{geometry\}/.exec(cleanSource);
+  if (geomPkgMatch) {
+    const opts = geomPkgMatch[1];
+    const scaleMatch = /\bscale\s*=\s*([0-9.]+)/i.exec(opts);
+    if (scaleMatch) {
+      const scale = Number.parseFloat(scaleMatch[1]);
+      if (Number.isFinite(scale) && scale >= 0.5 && scale <= 0.96) {
+        marginX = Math.max(28, Math.min(68, Math.round((595 * (1 - scale)) / 2)));
+      }
+    }
+    const marginMatch = /\b(?:hmargin|left|margin)\s*=\s*([0-9.]+\s*(?:cm|mm|in|pt))/i.exec(opts);
+    if (marginMatch) {
+      const pt = parseLengthToPt(marginMatch[1]);
+      if (pt !== null) {
+        marginX = Math.max(24, Math.min(68, Math.round(pt)));
+      }
+    }
+    const vMarginMatch = /\b(?:vmargin|top|margin)\s*=\s*([0-9.]+\s*(?:cm|mm|in|pt))/i.exec(opts);
+    if (vMarginMatch) {
+      const pt = parseLengthToPt(vMarginMatch[1]);
+      if (pt !== null) {
+        marginY = Math.max(24, Math.min(68, Math.round(pt)));
+      }
     }
   }
 
@@ -605,6 +966,9 @@ function extractCvMetadata(cleanSource: string): CvHeaderMetadata {
     cvStyle,
     cvColor,
     marginX,
+    marginY,
+    customColors,
+    uppercaseSections,
     name: fullName,
     title,
     address,
@@ -643,12 +1007,13 @@ export function parseLatexToDocumentBlocks(texSource: string): LatexDocBlock[] {
       : cleanAll;
 
   let paraBuffer = "";
+  let inCenter = false;
   const flushPara = () => {
     const trimmed = paraBuffer.trim();
     paraBuffer = "";
     if (!trimmed) return;
     if (unescapeLatexText(trimmed)) {
-      blocks.push({ kind: "paragraph", text: trimmed });
+      blocks.push({ kind: "paragraph", text: trimmed, ...(inCenter ? { centered: true } : {}) });
     }
   };
 
@@ -739,6 +1104,9 @@ export function parseLatexToDocumentBlocks(texSource: string): LatexDocBlock[] {
               envName === "center"
             ) {
               flushPara();
+              if (envName === "center") {
+                inCenter = cmd === "begin";
+              }
               cursor = envArg.nextPos;
               const opt = readOptionalBracketArg(body, cursor);
               if (opt && cmd === "begin") cursor = opt.nextPos;
@@ -1044,7 +1412,9 @@ function measureTextWidth(text: string, style: InlineTextStyle, fontSize: number
 function measureRunsWidth(runs: StyledTextRun[], fontSize: number): number {
   let total = 0;
   for (const run of runs) {
-    total += measureTextWidth(run.text, run.style, fontSize);
+    if (run.text === HFILL_MARKER) continue;
+    const effSize = fontSize * (run.fontSizeScale ?? 1);
+    total += measureTextWidth(run.text, run.style, effSize);
   }
   return total;
 }
@@ -1052,22 +1422,61 @@ function measureRunsWidth(runs: StyledTextRun[], fontSize: number): number {
 interface StyledToken {
   text: string;
   style: InlineTextStyle;
+  color?: RgbColor;
+  fontSizeScale?: number;
   isSpace: boolean;
   isNewline: boolean;
+  isHfill: boolean;
 }
 
 function tokenizeStyledRuns(runs: StyledTextRun[]): StyledToken[] {
   const tokens: StyledToken[] = [];
   for (const run of runs) {
+    if (run.text === HFILL_MARKER) {
+      tokens.push({
+        text: HFILL_MARKER,
+        style: run.style,
+        color: run.color,
+        fontSizeScale: run.fontSizeScale,
+        isSpace: false,
+        isNewline: false,
+        isHfill: true,
+      });
+      continue;
+    }
     const parts = run.text.split(/(\n|[ \t]+)/);
     for (const part of parts) {
       if (!part) continue;
       if (part === "\n") {
-        tokens.push({ text: "\n", style: run.style, isSpace: false, isNewline: true });
+        tokens.push({
+          text: "\n",
+          style: run.style,
+          color: run.color,
+          fontSizeScale: run.fontSizeScale,
+          isSpace: false,
+          isNewline: true,
+          isHfill: false,
+        });
       } else if (/^[ \t]+$/.test(part)) {
-        tokens.push({ text: " ", style: run.style, isSpace: true, isNewline: false });
+        tokens.push({
+          text: " ",
+          style: run.style,
+          color: run.color,
+          fontSizeScale: run.fontSizeScale,
+          isSpace: true,
+          isNewline: false,
+          isHfill: false,
+        });
       } else {
-        tokens.push({ text: part, style: run.style, isSpace: false, isNewline: false });
+        tokens.push({
+          text: part,
+          style: run.style,
+          color: run.color,
+          fontSizeScale: run.fontSizeScale,
+          isSpace: false,
+          isNewline: false,
+          isHfill: false,
+        });
       }
     }
   }
@@ -1095,10 +1504,23 @@ function wrapStyledRuns(
     }
     const lineRuns: StyledTextRun[] = [];
     for (const tok of currentTokens) {
-      if (lineRuns.length > 0 && lineRuns[lineRuns.length - 1].style === tok.style) {
-        lineRuns[lineRuns.length - 1].text += tok.text;
+      const last = lineRuns[lineRuns.length - 1];
+      if (
+        last &&
+        !tok.isHfill &&
+        last.text !== HFILL_MARKER &&
+        last.style === tok.style &&
+        sameColor(last.color, tok.color) &&
+        last.fontSizeScale === tok.fontSizeScale
+      ) {
+        last.text += tok.text;
       } else {
-        lineRuns.push({ text: tok.text, style: tok.style });
+        lineRuns.push({
+          text: tok.text,
+          style: tok.style,
+          color: tok.color,
+          fontSizeScale: tok.fontSizeScale,
+        });
       }
     }
     if (lineRuns.length > 0) {
@@ -1113,10 +1535,15 @@ function wrapStyledRuns(
       commitLine();
       continue;
     }
+    if (tok.isHfill) {
+      currentTokens.push(tok);
+      continue;
+    }
     if (tok.isSpace && currentTokens.length === 0) {
       continue;
     }
-    const w = measureTextWidth(tok.text, tok.style, fontSize);
+    const effSize = fontSize * (tok.fontSizeScale ?? 1);
+    const w = measureTextWidth(tok.text, tok.style, effSize);
     if (!tok.isSpace && currentTokens.length > 0 && currentWidth + w > maxWidthPt) {
       commitLine();
     }
@@ -1129,8 +1556,6 @@ function wrapStyledRuns(
   commitLine();
   return lines;
 }
-
-type RgbColor = [number, number, number];
 
 const MODERNCV_COLORS: Record<string, RgbColor> = {
   blue: [0.22, 0.45, 0.70],
@@ -1168,6 +1593,7 @@ function formatSocialDisplay(s: { network: string; handle: string }): string {
  * with high-fidelity support for `moderncv` (banking, classic, casual) and `article` (0 Cloud Run RAM).
  */
 export function compileLatexToPdfFallback(texSource: string): Uint8Array {
+  const docMeta = extractCvMetadata(stripLatexComments(texSource));
   const blocks = parseLatexToDocumentBlocks(texSource);
   const pageWidth = 595;
   const pageHeight = 842;
@@ -1175,18 +1601,22 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
   const headerBlock = blocks.find((b) => b.kind === "cv_header") as
     | Extract<LatexDocBlock, { kind: "cv_header" }>
     | undefined;
-  const cvMeta = headerBlock?.metadata;
-  const isModernCv = cvMeta?.docClass === "moderncv";
-  const cvStyle: CvLayoutStyle = cvMeta?.cvStyle ?? "banking";
-  const accentRgb = resolveCvAccentRgb(cvMeta?.cvColor);
-  const marginX = cvMeta?.marginX ?? 48;
+  const cvMeta = headerBlock?.metadata ?? docMeta;
+  const isModernCv = cvMeta.docClass === "moderncv";
+  const cvStyle: CvLayoutStyle = cvMeta.cvStyle ?? "banking";
+  const colorPalette = cvMeta.customColors ?? {};
+  const hasCustomPrimary = Boolean(colorPalette.primary);
+  const accentRgb = colorPalette.primary ?? resolveCvAccentRgb(cvMeta.cvColor);
+  const marginX = cvMeta.marginX ?? 48;
+  const marginY = cvMeta.marginY ?? 48;
+  const isCompactCv = !isModernCv && (marginX <= 44 || marginY <= 44 || hasCustomPrimary);
   const contentWidth = pageWidth - marginX * 2;
-  const topY = pageHeight - 48;
-  const minY = 48;
+  const topY = pageHeight - marginY;
+  const minY = Math.max(24, marginY - 4);
 
-  const inkDark: RgbColor = [0.11, 0.12, 0.14];
-  const inkHeading: RgbColor = [0.16, 0.18, 0.21];
-  const inkMuted: RgbColor = [0.38, 0.40, 0.44];
+  const inkDark: RgbColor = colorPalette.text ?? [0.11, 0.12, 0.14];
+  const inkHeading: RgbColor = colorPalette.primary ?? [0.16, 0.18, 0.21];
+  const inkMuted: RgbColor = colorPalette.muted ?? [0.38, 0.40, 0.44];
 
   const pages: string[][] = [[]];
   let cursorY = topY;
@@ -1218,16 +1648,58 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
     rgb: RgbColor = inkDark,
   ) => {
     let curX = x;
-    const cmds: string[] = [rgbFillCmd(rgb)];
+    const cmds: string[] = [];
     for (const run of runs) {
+      if (run.text === HFILL_MARKER) continue;
       const font = fontIdForStyle(run.style);
+      const effSize = size * (run.fontSizeScale ?? 1);
+      const runColor = run.color ?? rgb;
+      cmds.push(rgbFillCmd(runColor));
       cmds.push(
-        `BT /${font} ${size} Tf 1 0 0 1 ${curX.toFixed(2)} ${y.toFixed(2)} Tm ${encodePdfWinAnsiLiteral(run.text)} Tj ET`,
+        `BT /${font} ${effSize.toFixed(2)} Tf 1 0 0 1 ${curX.toFixed(2)} ${y.toFixed(2)} Tm ${encodePdfWinAnsiLiteral(run.text)} Tj ET`,
       );
-      curX += measureTextWidth(run.text, run.style, size);
+      curX += measureTextWidth(run.text, run.style, effSize);
     }
-    pages[pages.length - 1].push(cmds.join("\n"));
+    if (cmds.length > 0) {
+      pages[pages.length - 1].push(cmds.join("\n"));
+    }
   };
+
+  const pushRunsWithOptionalHfill = (
+    x: number,
+    rightX: number,
+    y: number,
+    runs: StyledTextRun[],
+    size: number,
+    rgb: RgbColor = inkDark,
+    centered = false,
+  ) => {
+    const hfillIdx = runs.findIndex((r) => r.text === HFILL_MARKER);
+    if (hfillIdx !== -1 && !centered) {
+      const leftRuns = runs.slice(0, hfillIdx);
+      const rightRuns = runs.slice(hfillIdx + 1);
+      if (leftRuns.length > 0) {
+        pushRunsLine(x, y, leftRuns, size, rgb);
+      }
+      if (rightRuns.length > 0) {
+        const rw = measureRunsWidth(rightRuns, size);
+        pushRunsLine(Math.max(x, rightX - rw), y, rightRuns, size, rgb);
+      }
+      return;
+    }
+    if (centered) {
+      const w = measureRunsWidth(runs, size);
+      pushRunsLine(pageWidth / 2 - w / 2, y, runs, size, rgb);
+      return;
+    }
+    pushRunsLine(x, y, runs, size, rgb);
+  };
+
+  const lineMaxScale = (line: StyledTextRun[]): number =>
+    line.reduce((acc, r) => Math.max(acc, r.fontSizeScale ?? 1), 1);
+
+  const parseInline = (text: string, style: InlineTextStyle = "regular"): StyledTextRun[] =>
+    parseInlineLatexRuns(text, style, { colorPalette });
 
   const pushCenteredRuns = (
     centerX: number,
@@ -1369,27 +1841,34 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
 
     if (block.kind === "section") {
       const isMain = block.level === 1;
-      const size = isMain ? 12 : 10.5;
-      const gap = isMain ? 16 : 14;
-      ensureSpace(gap + 14);
-      cursorY -= isMain ? 8 : 4;
+      const size = isMain ? (isCompactCv ? 10.5 : 12) : (isCompactCv ? 9.5 : 10.5);
+      const gap = isMain ? (isCompactCv ? 13 : 16) : (isCompactCv ? 11.5 : 14);
+      const secText = isMain && cvMeta.uppercaseSections ? block.text.toUpperCase() : block.text;
+      ensureSpace(gap + 10);
+      cursorY -= isMain ? (isCompactCv ? 5 : 8) : (isCompactCv ? 2.5 : 4);
 
       if (isModernCv && cvStyle !== "banking" && isMain) {
         pushRect(marginX + twoColLeftW - 34, cursorY + 1, 34, 8.5, accentRgb);
-        for (const line of wrapStyledRuns([{ text: block.text, style: "bold" }], twoColRightW, size)) {
+        for (const line of wrapStyledRuns([{ text: secText, style: "bold" }], twoColRightW, size)) {
           pushRunsLine(twoColRightX, cursorY, line, size, accentRgb);
           cursorY -= gap;
         }
         cursorY -= 2;
       } else {
-        const secColor = isModernCv ? accentRgb : inkDark;
-        for (const line of wrapStyledRuns([{ text: block.text, style: "bold" }], contentWidth, size)) {
+        const secColor = isModernCv || hasCustomPrimary ? accentRgb : inkDark;
+        for (const line of wrapStyledRuns([{ text: secText, style: "bold" }], contentWidth, size)) {
           pushRunsLine(marginX, cursorY, line, size, secColor);
           cursorY -= gap;
         }
         if (isMain) {
-          pushRule(marginX, pageWidth - marginX, cursorY + 9, 0.75, isModernCv ? accentRgb : inkHeading);
-          cursorY -= 4;
+          pushRule(
+            marginX,
+            pageWidth - marginX,
+            cursorY + (isCompactCv ? 8 : 9),
+            0.75,
+            isModernCv || hasCustomPrimary ? accentRgb : inkHeading,
+          );
+          cursorY -= isCompactCv ? 2.5 : 4;
         }
       }
       continue;
@@ -1547,35 +2026,56 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
     }
 
     if (block.kind === "list_item") {
-      const fontSize = 10;
-      const lineGap = 13.5;
-      const baseX = isModernCv && cvStyle !== "banking" ? twoColRightX : marginX + 10;
-      const maxW = isModernCv && cvStyle !== "banking" ? twoColRightW - 10 : contentWidth - 16;
+      const fontSize = isCompactCv ? 9.0 : 10;
+      const lineGap = isCompactCv ? 11.8 : 13.5;
+      const baseX = isModernCv && cvStyle !== "banking" ? twoColRightX : marginX + (isCompactCv ? 8 : 10);
+      const maxW = isModernCv && cvStyle !== "banking" ? twoColRightW - 10 : contentWidth - (isCompactCv ? 12 : 16);
       const runs: StyledTextRun[] = [
-        { text: "• ", style: "bold" },
-        ...parseInlineLatexRuns(block.text),
+        { text: "• ", style: "bold", color: hasCustomPrimary ? accentRgb : undefined },
+        ...parseInline(block.text),
       ];
       const wrapped = wrapStyledRuns(runs, maxW, fontSize);
       ensureSpace(wrapped.length * lineGap + 2);
       for (let idx = 0; idx < wrapped.length; idx++) {
-        pushRunsLine(idx === 0 ? baseX : baseX + 8, cursorY, wrapped[idx], fontSize, inkDark);
+        pushRunsWithOptionalHfill(
+          idx === 0 ? baseX : baseX + 8,
+          pageWidth - marginX,
+          cursorY,
+          wrapped[idx],
+          fontSize,
+          inkDark,
+        );
         cursorY -= lineGap;
       }
       continue;
     }
 
     // paragraph
-    const fontSize = 10;
-    const lineGap = 14;
+    const fontSize = isCompactCv ? 9.1 : 10;
+    const baseLineGap = isCompactCv ? 12.0 : 14;
     const baseX = isModernCv && cvStyle !== "banking" ? twoColRightX : marginX;
     const maxW = isModernCv && cvStyle !== "banking" ? twoColRightW : contentWidth;
-    const wrapped = wrapStyledRuns(parseInlineLatexRuns(block.text), maxW, fontSize);
-    ensureSpace(wrapped.length * lineGap + 4);
+    const wrapped = wrapStyledRuns(parseInline(block.text), maxW, fontSize);
+    const totalNeeded = wrapped.reduce(
+      (sum, line) => sum + baseLineGap * Math.max(1, lineMaxScale(line) * 0.92),
+      4,
+    );
+    ensureSpace(totalNeeded);
     for (const line of wrapped) {
-      pushRunsLine(baseX, cursorY, line, fontSize, inkDark);
-      cursorY -= lineGap;
+      const scale = lineMaxScale(line);
+      const stepY = baseLineGap * Math.max(1, scale * 0.92);
+      pushRunsWithOptionalHfill(
+        baseX,
+        pageWidth - marginX,
+        cursorY,
+        line,
+        fontSize,
+        inkDark,
+        Boolean(block.centered),
+      );
+      cursorY -= stepY;
     }
-    cursorY -= 4;
+    cursorY -= isCompactCv ? 2.5 : 4;
   }
 
   if (pages[0].length === 0) {

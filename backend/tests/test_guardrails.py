@@ -509,3 +509,26 @@ def test_sandbox_html_sanitizer_strips_iframe_object_embed_links_forms_and_dom_e
     assert wrapped.count("</visitor_input>") == 1
     assert wrapped.count("<rag_context>") == 1
     assert wrapped.count("</rag_context>") == 1
+
+
+def test_deterministic_guardrail_blocks_meaningless_short_inputs_like_va() -> None:
+    """Short meaningless filler like 'va', 'ok', '?', or 'aaaa' must be blocked at 0 tokens."""
+    for sample in ("va", "ok", "?", "...", "  a ", "12", "aaaa"):
+        decision = DataPlaneGuardrailService.screen_deterministic(sample)
+        assert decision.blocked is True, f"Expected '{sample}' to be blocked"
+        assert decision.stage == "deterministic"
+        assert decision.reason == "input_too_short_or_meaningless"
+
+    # Substantive short questions/terms (>= 3 alphanumeric chars, not repeated) pass deterministic screen
+    assert DataPlaneGuardrailService.screen_deterministic("AWS").blocked is False
+    assert DataPlaneGuardrailService.screen_deterministic("¿Experiencia en GCP?").blocked is False
+
+    es_msg = DataPlaneGuardrailService.safe_refusal_message(
+        LocaleCode.ES, reason="input_too_short_or_meaningless"
+    )
+    en_msg = DataPlaneGuardrailService.safe_refusal_message(
+        LocaleCode.EN, reason="input_too_short_or_meaningless"
+    )
+    assert "demasiado corto" in es_msg.lower()
+    assert "too short" in en_msg.lower()
+

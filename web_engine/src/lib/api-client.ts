@@ -250,6 +250,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
       es: { site_title: "Portfolio Cloud & AI Architect" },
       en: { site_title: "Cloud & AI Architect Portfolio" },
     },
+    footer_config: null,
     export_config: {
       zip_export_enabled: true,
       cloudflare_pages_ready: true,
@@ -471,6 +472,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     visitor_rate_limit_per_min: 30,
     sources: [],
     i18n_dictionary: {},
+    footer_config: null,
     export_config: {
       zip_export_enabled: true,
       cloudflare_pages_ready: true,
@@ -618,6 +620,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     sources: [],
     media_catalogue: [],
     i18n_dictionary: {},
+    footer_config: null,
     export_config: {
       zip_export_enabled: true,
       cloudflare_pages_ready: true,
@@ -751,6 +754,7 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     sources: [],
     media_catalogue: [],
     i18n_dictionary: {},
+    footer_config: null,
     export_config: {
       zip_export_enabled: true,
       cloudflare_pages_ready: true,

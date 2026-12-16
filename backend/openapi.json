@@ -3480,6 +3480,82 @@
         "title": "FirestoreCollectionSchema",
         "type": "object"
       },
+      "FooterConfig": {
+        "additionalProperties": false,
+        "description": "Optional manual footer configuration edited at 0 tokens from Admin Studio.",
+        "properties": {
+          "brand_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Brand I18N",
+            "type": "object"
+          },
+          "copyright_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Copyright I18N",
+            "type": "object"
+          },
+          "custom_links": {
+            "items": {
+              "$ref": "#/components/schemas/FooterLinkSpec"
+            },
+            "maxItems": 12,
+            "title": "Custom Links",
+            "type": "array"
+          },
+          "show_powered_by": {
+            "default": true,
+            "title": "Show Powered By",
+            "type": "boolean"
+          },
+          "show_sections": {
+            "default": true,
+            "title": "Show Sections",
+            "type": "boolean"
+          },
+          "tagline_i18n": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Tagline I18N",
+            "type": "object"
+          }
+        },
+        "title": "FooterConfig",
+        "type": "object"
+      },
+      "FooterLinkSpec": {
+        "additionalProperties": false,
+        "description": "Single custom link rendered in the public site footer.",
+        "properties": {
+          "label_en": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Label En",
+            "type": "string"
+          },
+          "label_es": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Label Es",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "FooterLinkSpec",
+        "type": "object"
+      },
       "GenerateStyleRequest": {
         "additionalProperties": false,
         "description": "AI-assisted custom style theme generation request with WCAG AA guarantee.",
@@ -8166,6 +8242,17 @@
           "export_config": {
             "$ref": "#/components/schemas/ExportConfig"
           },
+          "footer_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FooterConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional manual footer text, visibility toggles, and custom links."
+          },
           "guardrail_connection_id": {
             "anyOf": [
               {
@@ -9213,7 +9300,7 @@
       },
       "UpdateSiteContentRequest": {
         "additionalProperties": false,
-        "description": "Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks.",
+        "description": "Direct 0-token edit payload for a published site's text, HTML, scoped CSS, footer, and blocks.",
         "properties": {
           "blocks": {
             "items": {
@@ -9227,6 +9314,16 @@
             "maxLength": 500,
             "title": "Change Summary",
             "type": "string"
+          },
+          "footer_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FooterConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "meta_description_i18n": {
             "anyOf": [
@@ -9819,6 +9916,17 @@
           "locale": {
             "$ref": "#/components/schemas/LocaleCode",
             "default": "es"
+          },
+          "requested_rag_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RagMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional mode override allowing a LaTeX-capable RAG widget to answer in Markdown Q&A mode."
           },
           "structured_inputs": {
             "additionalProperties": true,

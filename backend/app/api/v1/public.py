@@ -788,6 +788,10 @@ async def _execute_generative_rag_action(
     """Execute Data Plane GENERATIVE_RAG / SCHEDULED_EXTRACTOR flow with optional streaming hooks."""
     det_guardrail = DataPlaneGuardrailService.screen_deterministic(body.input_text)
     if det_guardrail.blocked:
+        refusal_msg = DataPlaneGuardrailService.safe_refusal_message(
+            body.locale,
+            reason=det_guardrail.reason,
+        )
         await _record_ai_telemetry(
             telemetry_service,
             event_type=TelemetryEventType.GUARDRAIL_BLOCKED,
@@ -800,7 +804,7 @@ async def _execute_generative_rag_action(
             model_used="deterministic-pattern-guard-v1",
             latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
             prompt_text=body.input_text,
-            response_text=DataPlaneGuardrailService.safe_refusal_message(body.locale),
+            response_text=refusal_msg,
             status_code=200,
             detail=f"{det_guardrail.stage}:{det_guardrail.reason}",
         )
@@ -814,7 +818,7 @@ async def _execute_generative_rag_action(
             latency_ms=round((time.perf_counter() - started) * 1000.0, 3),
             input_tokens=0,
             output_tokens=0,
-            generated_text=DataPlaneGuardrailService.safe_refusal_message(body.locale),
+            generated_text=refusal_msg,
         )
 
     effective_guardrail_conn = (
@@ -938,8 +942,12 @@ async def _execute_generative_rag_action(
                 *rag_context,
                 f"<untrusted_web_context>\n{rag_web_enrichment.merged_context}\n</untrusted_web_context>",
             ]
-    is_latex_mode = bool(
+    supports_latex_mode = bool(
         binding.latex_pdf_mode or binding.rag_mode == RagMode.LATEX_DOCUMENT
+    )
+    is_latex_mode = (
+        supports_latex_mode
+        and body.requested_rag_mode != RagMode.MARKDOWN_ASSISTANT
     )
     effective_base_instruction = binding.system_instructions
     if is_latex_mode:
@@ -968,7 +976,8 @@ async def _execute_generative_rag_action(
             "</latex_template>\n"
             "Edit ONLY the relevant body content of <latex_template> to fulfill the visitor request "
             "using facts from <rag_context>. Preserve the exact preamble, documentclass, style, "
-            "personal metadata, and LaTeX command structure."
+            "personal metadata, and LaTeX command structure. Keep the final CV strictly concise "
+            "within ONE SINGLE A4 PAGE (never longer than <latex_template>, and do not invent extra sections)."
         )
     effective_max_tokens = (
         max(binding.max_output_tokens, _MIN_LATEX_OUTPUT_TOKENS)
