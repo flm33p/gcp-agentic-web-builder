@@ -384,8 +384,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
 
   Widget _buildReadinessOverview(CapabilityReadiness r) {
     return AdminAccentFrame(
-      borderColor: AdminColors.border,
-      backgroundColor: AdminColors.surface,
+      borderColor: AdminColors.of(context).border,
+      backgroundColor: AdminColors.of(context).surface,
       child: Wrap(
         spacing: 10,
         runSpacing: 8,
@@ -394,31 +394,31 @@ class _ConfigurationViewState extends State<ConfigurationView> {
           AdminTagChip(
             label:
                 'Creación: ${r.creationConnectionsCount} (${r.creationReady ? "Lista" : "Sin conexión"})',
-            color: r.creationReady ? AdminColors.accent : AdminColors.warning,
+            color: r.creationReady ? AdminColors.of(context).accent : AdminColors.of(context).warning,
             icon: Icons.architecture_outlined,
           ),
           AdminTagChip(
             label:
                 'Webs: ${r.webConnectionsCount} (${r.webReady ? "Lista" : "Opcional / Sin conexión"})',
-            color: r.webReady ? AdminColors.accent : AdminColors.textMuted,
+            color: r.webReady ? AdminColors.of(context).accent : AdminColors.of(context).textMuted,
             icon: Icons.public_outlined,
           ),
           AdminTagChip(
             label:
                 'Decisiones: ${r.decisionConnectionsCount} (${r.decisionReady ? "Lista" : "Sin conexión"})',
-            color: r.decisionReady ? AdminColors.accent : AdminColors.textMuted,
+            color: r.decisionReady ? AdminColors.of(context).accent : AdminColors.of(context).textMuted,
             icon: Icons.speed_outlined,
           ),
           AdminTagChip(
             label:
                 'GitHub Token: ${r.githubReady ? "Configurado" : "Público 60 req/h"}',
-            color: r.githubReady ? AdminColors.accent : AdminColors.textMuted,
+            color: r.githubReady ? AdminColors.of(context).accent : AdminColors.of(context).textMuted,
             icon: Icons.code_outlined,
           ),
           AdminTagChip(
             label:
                 'Telegram: ${r.telegramReady ? "Activo" : "Opcional"}',
-            color: r.telegramReady ? AdminColors.accent : AdminColors.textMuted,
+            color: r.telegramReady ? AdminColors.of(context).accent : AdminColors.of(context).textMuted,
             icon: Icons.notifications_active_outlined,
           ),
         ],
@@ -454,23 +454,23 @@ class _ConfigurationViewState extends State<ConfigurationView> {
           ? Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AdminColors.surfaceElevated,
+                color: AdminColors.of(context).surfaceElevated,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AdminColors.borderSubtle),
+                border: Border.all(color: AdminColors.of(context).borderSubtle),
               ),
-              child: const Row(
+              child: Row(
                 children: <Widget>[
                   Icon(
                     Icons.info_outline,
                     size: 18,
-                    color: AdminColors.textMuted,
+                    color: AdminColors.of(context).textMuted,
                   ),
-                  SizedBox(width: 10),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'No hay conexiones guardadas en esta sección. Pulsa "Añadir conexión" para registrar tu endpoint, API key y modelo.',
                       style: TextStyle(
-                        color: AdminColors.textMuted,
+                        color: AdminColors.of(context).textMuted,
                         fontSize: 12.5,
                       ),
                     ),
@@ -495,18 +495,18 @@ class _ConfigurationViewState extends State<ConfigurationView> {
   ) {
     final String provLabel = AdminRepository.providerDisplayName(conn.provider);
     final Color stateColor =
-        conn.configured ? AdminColors.accent : AdminColors.warning;
+        conn.configured ? AdminColors.of(context).accent : AdminColors.of(context).warning;
 
     return Container(
       key: Key('connection_item_${conn.connectionId}'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated,
+        color: AdminColors.of(context).surfaceElevated,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: conn.configured
-              ? AdminColors.border
-              : AdminColors.warning.withValues(alpha: 0.6),
+              ? AdminColors.of(context).border
+              : AdminColors.of(context).warning.withValues(alpha: 0.6),
         ),
       ),
       child: Row(
@@ -523,15 +523,15 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   children: <Widget>[
                     Text(
                       conn.name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
-                        color: AdminColors.textPrimary,
+                        color: AdminColors.of(context).textPrimary,
                       ),
                     ),
                     AdminTagChip(
                       label: provLabel,
-                      color: AdminColors.primarySoft,
+                      color: AdminColors.of(context).primarySoft,
                     ),
                     AdminTagChip(
                       label: conn.configured ? 'Configurada' : 'Incompleta',
@@ -540,7 +540,7 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     if (conn.reasoningEffort != null)
                       AdminTagChip(
                         label: 'Esfuerzo: ${conn.reasoningEffort!.value}',
-                        color: AdminColors.textSecondary,
+                        color: AdminColors.of(context).textSecondary,
                       ),
                   ],
                 ),
@@ -551,8 +551,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   children: <Widget>[
                     Text(
                       'Modelo: ${conn.modelName}',
-                      style: const TextStyle(
-                        color: AdminColors.textSecondary,
+                      style: TextStyle(
+                        color: AdminColors.of(context).textSecondary,
                         fontSize: 12.5,
                       ),
                     ),
@@ -560,16 +560,16 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                         conn.endpointUrl!.trim().isNotEmpty)
                       Text(
                         'Endpoint: ${conn.endpointUrl}',
-                        style: const TextStyle(
-                          color: AdminColors.textMuted,
+                        style: TextStyle(
+                          color: AdminColors.of(context).textMuted,
                           fontSize: 12,
                         ),
                       ),
                     if (conn.hasApiKey)
-                      const Text(
+                      Text(
                         'Secreto cifrado en bóveda AES-256-GCM',
                         style: TextStyle(
-                          color: AdminColors.accent,
+                          color: AdminColors.of(context).accent,
                           fontSize: 12,
                         ),
                       ),
@@ -577,8 +577,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                         conn.missingRequirements.isNotEmpty)
                       Text(
                         'Falta: ${conn.missingRequirements.join(", ")}',
-                        style: const TextStyle(
-                          color: AdminColors.warning,
+                        style: TextStyle(
+                          color: AdminColors.of(context).warning,
                           fontSize: 12,
                         ),
                       ),
@@ -631,19 +631,19 @@ class _ConfigurationViewState extends State<ConfigurationView> {
           final Widget githubCard = Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AdminColors.surfaceElevated,
+              color: AdminColors.of(context).surfaceElevated,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AdminColors.border),
+              border: Border.all(color: AdminColors.of(context).border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    const Icon(
+                    Icon(
                       Icons.code_outlined,
                       size: 18,
-                      color: AdminColors.primarySoft,
+                      color: AdminColors.of(context).primarySoft,
                     ),
                     const SizedBox(width: 8),
                     const Expanded(
@@ -658,16 +658,16 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                     AdminTagChip(
                       label: vm.githubConfigured ? 'Configurada' : 'Opcional',
                       color: vm.githubConfigured
-                          ? AdminColors.accent
-                          : AdminColors.textMuted,
+                          ? AdminColors.of(context).accent
+                          : AdminColors.of(context).textMuted,
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Solo necesario para leer repositorios privados o superar el límite anónimo de 60 req/h. Para repos públicos puedes dejarlo vacío.',
                   style: TextStyle(
-                    color: AdminColors.textMuted,
+                    color: AdminColors.of(context).textMuted,
                     fontSize: 12,
                   ),
                 ),
@@ -675,8 +675,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   const SizedBox(height: 6),
                   Text(
                     'Huella SHA-256: ${ghStatus.fingerprintSha256}',
-                    style: const TextStyle(
-                      color: AdminColors.textSecondary,
+                    style: TextStyle(
+                      color: AdminColors.of(context).textSecondary,
                       fontSize: 11.5,
                     ),
                   ),
@@ -743,19 +743,19 @@ class _ConfigurationViewState extends State<ConfigurationView> {
             key: const Key('telegram_unified_card'),
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AdminColors.surfaceElevated,
+              color: AdminColors.of(context).surfaceElevated,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AdminColors.border),
+              border: Border.all(color: AdminColors.of(context).border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    const Icon(
+                    Icon(
                       Icons.send_outlined,
                       size: 18,
-                      color: AdminColors.accent,
+                      color: AdminColors.of(context).accent,
                     ),
                     const SizedBox(width: 8),
                     const Expanded(
@@ -775,19 +775,19 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                               ? 'Parcial'
                               : 'Opcional',
                       color: vm.telegramConfigured
-                          ? AdminColors.accent
+                          ? AdminColors.of(context).accent
                           : (vm.telegramBotConfigured ||
                                   vm.telegramChatConfigured)
-                              ? AdminColors.warning
-                              : AdminColors.textMuted,
+                              ? AdminColors.of(context).warning
+                              : AdminColors.of(context).textMuted,
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Unifica Bot Token y Chat ID en un único bloque. Notifica publicaciones /build, llamadas MCP y fallos Chaos 500.',
                   style: TextStyle(
-                    color: AdminColors.textMuted,
+                    color: AdminColors.of(context).textMuted,
                     fontSize: 12,
                   ),
                 ),
@@ -795,8 +795,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   const SizedBox(height: 6),
                   Text(
                     'Bot Token: ${botStatus.configured ? "Cifrado" : "Falta"} · Chat ID: ${chatStatus.configured ? "Cifrado" : "Falta"}',
-                    style: const TextStyle(
-                      color: AdminColors.textSecondary,
+                    style: TextStyle(
+                      color: AdminColors.of(context).textSecondary,
                       fontSize: 11.5,
                     ),
                   ),
@@ -1142,9 +1142,9 @@ class _ConfigurationViewState extends State<ConfigurationView> {
           ),
           if (!vm.passkeySupported) ...<Widget>[
             const SizedBox(height: 10),
-            const Text(
+            Text(
               'Disponible en navegadores web compatibles con WebAuthn.',
-              style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+              style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
             ),
           ],
           if (vm.passkeys.isNotEmpty) ...<Widget>[
@@ -1157,16 +1157,16 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                   vertical: 10,
                 ),
                 decoration: BoxDecoration(
-                  color: AdminColors.surfaceElevated,
+                  color: AdminColors.of(context).surfaceElevated,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AdminColors.border),
+                  border: Border.all(color: AdminColors.of(context).border),
                 ),
                 child: Row(
                   children: <Widget>[
-                    const Icon(
+                    Icon(
                       Icons.verified_user_outlined,
                       size: 18,
-                      color: AdminColors.accent,
+                      color: AdminColors.of(context).accent,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -1185,8 +1185,8 @@ class _ConfigurationViewState extends State<ConfigurationView> {
                             item.lastUsedAt != null
                                 ? '${item.email} · Último uso: ${item.lastUsedAt!.toLocal().toString().split('.').first}'
                                 : '${item.email} · Creada: ${item.createdAt.toLocal().toString().split('.').first}',
-                            style: const TextStyle(
-                              color: AdminColors.textMuted,
+                            style: TextStyle(
+                              color: AdminColors.of(context).textMuted,
                               fontSize: 11.5,
                             ),
                           ),
@@ -1434,7 +1434,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
     final bool editing = widget.existing != null;
 
     return AlertDialog(
-      backgroundColor: AdminColors.surface,
+      backgroundColor: AdminColors.of(context).surface,
       title: Text(
         editing
             ? 'Editar conexión · ${AdminRepository.roleDisplayName(widget.role)}'
@@ -1450,7 +1450,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
               if (_localError != null) ...<Widget>[
                 AdminStatusBanner(
                   message: _localError!,
-                  color: AdminColors.danger,
+                  color: AdminColors.of(context).danger,
                   icon: Icons.error_outline,
                 ),
                 const SizedBox(height: 12),
@@ -1602,8 +1602,8 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                               : 'OK · ${discovered.length} modelo(s)')
                           : 'Sin catálogo automático',
                       color: _probeResult!.reachable
-                          ? AdminColors.accent
-                          : AdminColors.warning,
+                          ? AdminColors.of(context).accent
+                          : AdminColors.of(context).warning,
                     ),
                 ],
               ),
@@ -1613,8 +1613,8 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                   _probeResult!.message,
                   style: TextStyle(
                     color: _probeResult!.reachable
-                        ? AdminColors.textSecondary
-                        : AdminColors.warning,
+                        ? AdminColors.of(context).textSecondary
+                        : AdminColors.of(context).warning,
                     fontSize: 12,
                   ),
                 ),
@@ -1624,7 +1624,7 @@ class _ConnectionEditorDialogState extends State<_ConnectionEditorDialog> {
                 AdminStatusBanner(
                   message:
                       'Modelo asignado automáticamente: $_fixedAutomaticModelId (no requiere especificar nombre de modelo).',
-                  color: AdminColors.accent,
+                  color: AdminColors.of(context).accent,
                   icon: Icons.auto_awesome_outlined,
                 ),
               ] else ...<Widget>[

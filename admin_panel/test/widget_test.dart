@@ -6,6 +6,7 @@ import 'package:admin_panel/data/models/openapi_models.dart';
 import 'package:admin_panel/data/repositories/admin_repository.dart';
 import 'package:admin_panel/data/services/admin_api_client.dart';
 import 'package:admin_panel/data/services/auth_service.dart';
+import 'package:admin_panel/ui/core/theme/admin_theme.dart';
 import 'package:admin_panel/ui/core/utils/picked_local_file.dart';
 import 'package:admin_panel/ui/core/widgets/admin_widgets.dart';
 import 'package:admin_panel/ui/features/configuration/view_models/configuration_view_model.dart';
@@ -667,5 +668,60 @@ void main() {
     await tester.tap(find.byKey(const Key('wizard_probe_web_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('wizard_feedback_block3')), findsOneWidget);
+  });
+
+  testWidgets(
+      'AdminPanelApp defaults to ThemeMode.system and toggles between Vercel Stark (Dark) and Swiss Paper (Light)',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 960);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final AuthService auth = AuthService(initialBaseUrl: '')..signInDemo();
+    final AdminThemeController themeController =
+        AdminThemeController(initialMode: ThemeMode.system);
+    addTearDown(themeController.dispose);
+
+    await tester.pumpWidget(
+      AdminPanelApp(
+        authService: auth,
+        themeController: themeController,
+        demoIsolatedOverride: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(themeController.themeMode, ThemeMode.system);
+    final Finder toggleFinder = find.byKey(const Key('theme_mode_toggle_button'));
+    expect(toggleFinder, findsOneWidget);
+
+    final BuildContext beforeCtx = tester.element(toggleFinder);
+    final Brightness initialBrightness = AdminColors.of(beforeCtx).brightness;
+
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+
+    final BuildContext afterFirstCtx = tester.element(toggleFinder);
+    final AdminPalette afterFirst = AdminColors.of(afterFirstCtx);
+    expect(afterFirst.brightness, isNot(initialBrightness));
+    expect(
+      afterFirst.background,
+      afterFirst.isDark
+          ? AdminPalette.vercelDark.background
+          : AdminPalette.swissLight.background,
+    );
+
+    await tester.tap(toggleFinder);
+    await tester.pumpAndSettle();
+
+    final BuildContext afterSecondCtx = tester.element(toggleFinder);
+    final AdminPalette afterSecond = AdminColors.of(afterSecondCtx);
+    expect(afterSecond.brightness, initialBrightness);
+    expect(
+      afterSecond.primary,
+      afterSecond.isDark
+          ? AdminPalette.vercelDark.primary
+          : AdminPalette.swissLight.primary,
+    );
   });
 }

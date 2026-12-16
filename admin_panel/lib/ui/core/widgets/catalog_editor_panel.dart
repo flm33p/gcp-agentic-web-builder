@@ -310,7 +310,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
       subtitle: widget.subtitle,
       countBadge: '${widget.items.length}',
       icon: Icons.view_list_outlined,
-      iconColor: AdminColors.accent,
+      iconColor: AdminColors.of(context).accent,
       headerTrailing: Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -336,13 +336,13 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AdminColors.surfaceElevated,
+                color: AdminColors.of(context).surfaceElevated,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AdminColors.borderSubtle),
+                border: Border.all(color: AdminColors.of(context).borderSubtle),
               ),
-              child: const Text(
+              child: Text(
                 'Aún no hay fichas en este catálogo. Pulsa "Nueva Ficha" para añadir tus proyectos o elementos con título, categoría, etiquetas y multimedia.',
-                style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+                style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12.5),
               ),
             )
           else
@@ -359,9 +359,9 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AdminColors.surfaceElevated,
+                  color: AdminColors.of(context).surfaceElevated,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AdminColors.border),
+                  border: Border.all(color: AdminColors.of(context).border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -385,18 +385,18 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                                   item.category!.trim().isNotEmpty)
                                 AdminTagChip(
                                   label: item.category!.trim(),
-                                  color: AdminColors.primarySoft,
+                                  color: AdminColors.of(context).primarySoft,
                                   icon: Icons.folder_outlined,
                                 ),
                               if (item.manuallyEdited)
-                                const AdminTagChip(
+                                AdminTagChip(
                                   label: 'Editado manual',
-                                  color: AdminColors.textSecondary,
+                                  color: AdminColors.of(context).textSecondary,
                                 ),
                               if (item.mediaAssetIds.isNotEmpty)
                                 AdminTagChip(
                                   label: '${item.mediaAssetIds.length} media',
-                                  color: AdminColors.accent,
+                                  color: AdminColors.of(context).accent,
                                   icon: Icons.perm_media_outlined,
                                 ),
                             ],
@@ -421,8 +421,8 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                       const SizedBox(height: 6),
                       Text(
                         item.summary!,
-                        style: const TextStyle(
-                          color: AdminColors.textSecondary,
+                        style: TextStyle(
+                          color: AdminColors.of(context).textSecondary,
                           fontSize: 12.5,
                         ),
                       ),
@@ -431,8 +431,8 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                       const SizedBox(height: 4),
                       Text(
                         item.url!,
-                        style: const TextStyle(
-                          color: AdminColors.accent,
+                        style: TextStyle(
+                          color: AdminColors.of(context).accent,
                           fontSize: 12,
                         ),
                       ),
@@ -446,7 +446,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                             .map(
                               (String tag) => AdminTagChip(
                                 label: tag,
-                                color: AdminColors.textSecondary,
+                                color: AdminColors.of(context).textSecondary,
                               ),
                             )
                             .toList(),
@@ -460,33 +460,33 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AdminColors.surfaceElevated,
+              color: AdminColors.of(context).surfaceElevated,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AdminColors.border),
+              border: Border.all(color: AdminColors.of(context).border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Wrap(
+                Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
-                    Icon(Icons.auto_awesome, size: 17, color: AdminColors.primarySoft),
-                    Text(
+                    Icon(Icons.auto_awesome, size: 17, color: AdminColors.of(context).primarySoft),
+                    const Text(
                       'Generación IA en Lote por Columna',
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                     ),
                     AdminTagChip(
                       label: 'Previsualización Antes → Después',
-                      color: AdminColors.accent,
+                      color: AdminColors.of(context).accent,
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Selecciona las columnas que quieres completar con IA y previsualiza exactamente qué fichas y campos cambiarán antes de guardarlos.',
-                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                  style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -536,11 +536,11 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                           'Permitir añadir nuevas fichas con IA',
                           style: TextStyle(fontSize: 12.5),
                         ),
-                        subtitle: const Text(
+                        subtitle: Text(
                           'Propone nuevas fichas sin duplicar las existentes (se revisan en la previsualización antes de guardar).',
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: AdminColors.textMuted,
+                            color: AdminColors.of(context).textMuted,
                           ),
                         ),
                         value: _allowNewItems,
@@ -552,12 +552,12 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                           padding: const EdgeInsets.only(top: 4, bottom: 4),
                           child: Row(
                             children: <Widget>[
-                              const Expanded(
+                              Expanded(
                                 child: Text(
                                   'Máx. fichas nuevas a proponer',
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: AdminColors.textSecondary,
+                                    color: AdminColors.of(context).textSecondary,
                                   ),
                                 ),
                               ),
@@ -646,8 +646,8 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                           '${_allowNewItems ? " + hasta $_newItemsCount fichas nuevas" : ""}'
                           ' · Columnas: $columnsSummary (${_onlyEmptyFields ? "solo campos vacíos" : "sobrescribir seleccionadas"}).',
                   color: (eligibleCount > 0 || _allowNewItems)
-                      ? AdminColors.primarySoft
-                      : AdminColors.textMuted,
+                      ? AdminColors.of(context).primarySoft
+                      : AdminColors.of(context).textMuted,
                   icon: Icons.info_outline,
                 ),
                 const SizedBox(height: 12),
@@ -677,7 +677,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                         label: _lastBatchResult!.itemsCreated > 0
                             ? '${_lastBatchResult!.itemsProcessed} procesadas · ${_lastBatchResult!.itemsCreated} nuevas · ${_lastBatchResult!.changes.length} cambios'
                             : '${_lastBatchResult!.itemsProcessed} analizadas · ${_lastBatchResult!.changes.length} cambios',
-                        color: AdminColors.accent,
+                        color: AdminColors.of(context).accent,
                       ),
                   ],
                 ),
@@ -688,7 +688,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
             const SizedBox(height: 10),
             AdminStatusBanner(
               message: _localError!,
-              color: AdminColors.danger,
+              color: AdminColors.of(context).danger,
               icon: Icons.error_outline,
             ),
           ],
@@ -696,7 +696,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
             const SizedBox(height: 10),
             AdminStatusBanner(
               message: _localInfo!,
-              color: AdminColors.accent,
+              color: AdminColors.of(context).accent,
               icon: Icons.check_circle_outline,
             ),
           ],
@@ -910,16 +910,16 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const Text(
+              Text(
                 'Todos los campos son opcionales, con la única regla de tener >= 1 campo relleno.',
-                style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
               ),
               const SizedBox(height: 12),
               if (_errorMessage != null) ...<Widget>[
                 AdminStatusBanner(
                   key: const Key('catalog_item_validation_error'),
                   message: _errorMessage!,
-                  color: AdminColors.danger,
+                  color: AdminColors.of(context).danger,
                   icon: Icons.error_outline,
                 ),
                 const SizedBox(height: 10),
@@ -1191,9 +1191,9 @@ class _CatalogBatchPreviewDialogState
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     if (isNewItem)
-                      const AdminTagChip(
+                      AdminTagChip(
                         label: 'Nueva ficha',
-                        color: AdminColors.accent,
+                        color: AdminColors.of(context).accent,
                       ),
                   ],
                 ),
@@ -1210,24 +1210,24 @@ class _CatalogBatchPreviewDialogState
                         children: <Widget>[
                           Text(
                             widget.columnLabel(diff.field),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
-                              color: AdminColors.primarySoft,
+                              color: AdminColors.of(context).primarySoft,
                             ),
                           ),
                           Text(
                             'Antes: $before',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AdminColors.textMuted,
+                              color: AdminColors.of(context).textMuted,
                             ),
                           ),
                           Text(
                             'Después: ${diff.afterValue}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AdminColors.accent,
+                              color: AdminColors.of(context).accent,
                             ),
                           ),
                         ],

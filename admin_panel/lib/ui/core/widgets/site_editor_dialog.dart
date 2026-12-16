@@ -230,7 +230,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
               padding: const EdgeInsets.fromLTRB(20, 16, 14, 8),
               child: Row(
                 children: <Widget>[
-                  const Icon(Icons.web_asset, color: AdminColors.primarySoft),
+                  Icon(Icons.web_asset, color: AdminColors.of(context).primarySoft),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -247,9 +247,9 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
                         const SizedBox(height: 2),
                         Text(
                           '${_activeSpec.subdomain} · v${_activeSpec.version} · ${_sortedBlocks.length} bloque(s)',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: AdminColors.textMuted,
+                            color: AdminColors.of(context).textMuted,
                           ),
                         ),
                       ],
@@ -344,10 +344,10 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: AdminColors.warning.withValues(alpha: 0.12),
+        color: AdminColors.of(context).warning.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: AdminColors.warning.withValues(alpha: 0.45),
+          color: AdminColors.of(context).warning.withValues(alpha: 0.45),
         ),
       ),
       child: Wrap(
@@ -361,9 +361,9 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                const Icon(
+                Icon(
                   Icons.rule_folder_outlined,
-                  color: AdminColors.warning,
+                  color: AdminColors.of(context).warning,
                   size: 18,
                 ),
                 const SizedBox(width: 8),
@@ -423,10 +423,10 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const AdminStatusBanner(
+          AdminStatusBanner(
             message:
                 'Edición quirúrgica: si no marcas bloques concretos, la IA elegirá automáticamente qué bloque(s) parchear. El resto de la web y tus secciones especiales quedan intactos.',
-            color: AdminColors.primarySoft,
+            color: AdminColors.of(context).primarySoft,
             icon: Icons.shield_outlined,
           ),
           const SizedBox(height: 14),
@@ -436,9 +436,9 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
           ),
           const SizedBox(height: 6),
           if (blocks.isEmpty)
-            const Text(
+            Text(
               'Esta web no tiene bloques editables.',
-              style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+              style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12.5),
             )
           else
             Wrap(
@@ -568,7 +568,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             AdminStatusBanner(
               key: const Key('iterate_stream_status_banner'),
               message: _iterateStatusMessage!,
-              color: AdminColors.primarySoft,
+              color: AdminColors.of(context).primarySoft,
               icon: Icons.stream,
             ),
           ],
@@ -576,7 +576,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             const SizedBox(height: 12),
             AdminStatusBanner(
               message: _iterateError!,
-              color: AdminColors.danger,
+              color: AdminColors.of(context).danger,
               icon: Icons.error_outline,
             ),
           ],
@@ -586,10 +586,10 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
               key: const Key('iterate_patch_result_banner'),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AdminColors.accent.withValues(alpha: 0.1),
+                color: AdminColors.of(context).accent.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: AdminColors.accent.withValues(alpha: 0.45),
+                  color: AdminColors.of(context).accent.withValues(alpha: 0.45),
                 ),
               ),
               child: Column(
@@ -597,9 +597,9 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      const Icon(
+                      Icon(
                         Icons.check_circle_outline,
-                        color: AdminColors.accent,
+                        color: AdminColors.of(context).accent,
                         size: 18,
                       ),
                       const SizedBox(width: 8),
@@ -622,18 +622,18 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
                     'Insertados: ${_lastPatchResult!.insertedBlockIds.isEmpty ? "ninguno" : _lastPatchResult!.insertedBlockIds.join(", ")} · '
                     'Eliminados: ${_lastPatchResult!.deletedBlockIds.isEmpty ? "ninguno" : _lastPatchResult!.deletedBlockIds.join(", ")}\n'
                     'Traducción: ${_lastPatchResult!.translatedVia} · Tokens: ${_lastPatchResult!.inputTokens} in / ${_lastPatchResult!.outputTokens} out',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
-                      color: AdminColors.textSecondary,
+                      color: AdminColors.of(context).textSecondary,
                     ),
                   ),
                   if (_lastPatchResult!.warnings.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 6),
                     Text(
                       'Avisos: ${_lastPatchResult!.warnings.join(" | ")}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AdminColors.warning,
+                        color: AdminColors.of(context).warning,
                       ),
                     ),
                   ],
@@ -674,26 +674,26 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
   Widget _buildCatalogTab() {
     final SitesViewModel vm = widget.viewModel;
     if (_activeSpec.collections.isEmpty && vm.catalogItems.isEmpty && !vm.isLoadingCatalog) {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Icon(
                 Icons.view_carousel_outlined,
                 size: 36,
-                color: AdminColors.textMuted,
+                color: AdminColors.of(context).textMuted,
               ),
-              SizedBox(height: 10),
-              Text(
+              const SizedBox(height: 10),
+              const Text(
                 'Este sitio no tiene colecciones de Catálogo configuradas.',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 'Para añadir una sección de Catálogo, usa "Editar Plan" en la tarjeta del sitio.',
-                style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+                style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12.5),
               ),
             ],
           ),
@@ -730,10 +730,10 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
       return const Center(child: CircularProgressIndicator());
     }
     if (list == null || list.versions.isEmpty) {
-      return const Center(
+      return Center(
         child: Text(
           'No hay snapshots guardados todavía.',
-          style: TextStyle(color: AdminColors.textMuted),
+          style: TextStyle(color: AdminColors.of(context).textMuted),
         ),
       );
     }
@@ -749,8 +749,8 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
           leading: CircleAvatar(
             radius: 15,
             backgroundColor: ver.isActive
-                ? AdminColors.accent.withValues(alpha: 0.2)
-                : AdminColors.surfaceElevated,
+                ? AdminColors.of(context).accent.withValues(alpha: 0.2)
+                : AdminColors.of(context).surfaceElevated,
             child: Text(
               'v${ver.version}',
               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
@@ -762,7 +762,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
           ),
           subtitle: Text(
             '${ver.status.value} · ${ver.publishedAt.toIso8601String()}',
-            style: const TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+            style: TextStyle(fontSize: 11.5, color: AdminColors.of(context).textMuted),
           ),
           trailing: ver.isActive
               ? const Chip(
@@ -827,9 +827,9 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             child: Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AdminColors.background,
+                color: AdminColors.of(context).background,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AdminColors.border),
+                border: Border.all(color: AdminColors.of(context).border),
               ),
               child: SingleChildScrollView(
                 child: SelectableText(

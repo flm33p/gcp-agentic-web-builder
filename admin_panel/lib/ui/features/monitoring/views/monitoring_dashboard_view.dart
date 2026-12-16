@@ -58,12 +58,12 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
 
   Color _eventTypeColor(TelemetryEventType kind) {
     return switch (kind) {
-      TelemetryEventType.pageview => AdminColors.textMuted,
-      TelemetryEventType.download => AdminColors.accent,
-      TelemetryEventType.aiAction => AdminColors.primarySoft,
-      TelemetryEventType.guardrailBlocked => AdminColors.warning,
-      TelemetryEventType.rateLimited => AdminColors.warning,
-      TelemetryEventType.providerError => AdminColors.danger,
+      TelemetryEventType.pageview => AdminColors.of(context).textMuted,
+      TelemetryEventType.download => AdminColors.of(context).accent,
+      TelemetryEventType.aiAction => AdminColors.of(context).primarySoft,
+      TelemetryEventType.guardrailBlocked => AdminColors.of(context).warning,
+      TelemetryEventType.rateLimited => AdminColors.of(context).warning,
+      TelemetryEventType.providerError => AdminColors.of(context).danger,
     };
   }
 
@@ -81,7 +81,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          backgroundColor: AdminColors.surface,
+          backgroundColor: AdminColors.of(context).surface,
           title: Row(
             children: <Widget>[
               AdminTagChip(
@@ -110,33 +110,33 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                     children: <Widget>[
                       AdminTagChip(
                         label: 'Hash: ${item.visitorHash}',
-                        color: AdminColors.textMuted,
+                        color: AdminColors.of(context).textMuted,
                       ),
                       if (item.country.isNotEmpty)
                         AdminTagChip(
                           label: 'País: ${item.country}',
-                          color: AdminColors.accent,
+                          color: AdminColors.of(context).accent,
                         ),
                       AdminTagChip(
                         label: 'Disp: ${item.deviceType}',
-                        color: AdminColors.textMuted,
+                        color: AdminColors.of(context).textMuted,
                       ),
                       if (item.providerUsed != null)
                         AdminTagChip(
                           label:
                               '${item.providerUsed} / ${item.modelUsed ?? ""}',
-                          color: AdminColors.primarySoft,
+                          color: AdminColors.of(context).primarySoft,
                         ),
                       if (item.latencyMs != null)
                         AdminTagChip(
                           label: '${item.latencyMs!.toStringAsFixed(0)} ms',
-                          color: AdminColors.accent,
+                          color: AdminColors.of(context).accent,
                         ),
                       if (item.inputTokens > 0 || item.outputTokens > 0)
                         AdminTagChip(
                           label:
                               'Tokens: ${item.inputTokens} in / ${item.outputTokens} out',
-                          color: AdminColors.primarySoft,
+                          color: AdminColors.of(context).primarySoft,
                         ),
                     ],
                   ),
@@ -151,9 +151,9 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                     const SizedBox(height: 8),
                     Text(
                       'Detalle: ${item.detail}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: AdminColors.textMuted,
+                        color: AdminColors.of(context).textMuted,
                       ),
                     ),
                   ],
@@ -170,9 +170,9 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AdminColors.surfaceElevated,
+                        color: AdminColors.of(context).surfaceElevated,
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AdminColors.borderSubtle),
+                        border: Border.all(color: AdminColors.of(context).borderSubtle),
                       ),
                       child: SelectableText(
                         item.promptText!,
@@ -193,9 +193,9 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: AdminColors.surfaceElevated,
+                        color: AdminColors.of(context).surfaceElevated,
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AdminColors.borderSubtle),
+                        border: Border.all(color: AdminColors.of(context).borderSubtle),
                       ),
                       child: SelectableText(
                         item.responseText!,
@@ -274,7 +274,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                   if (vm.errorMessage != null) ...<Widget>[
                     AdminStatusBanner(
                       message: vm.errorMessage!,
-                      color: AdminColors.danger,
+                      color: AdminColors.of(context).danger,
                       icon: Icons.error_outline,
                     ),
                     const SizedBox(height: 12),
@@ -282,7 +282,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                   if (vm.statusMessage != null) ...<Widget>[
                     AdminStatusBanner(
                       message: vm.statusMessage!,
-                      color: AdminColors.accent,
+                      color: AdminColors.of(context).accent,
                       icon: Icons.check_circle_outline,
                     ),
                     const SizedBox(height: 12),
@@ -470,11 +470,11 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
           ),
           const SizedBox(height: 14),
           if (events.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
               child: Text(
                 'Aún no hay eventos registrados con los filtros actuales.',
-                style: TextStyle(color: AdminColors.textMuted, fontSize: 13),
+                style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 13),
               ),
             )
           else
@@ -496,9 +496,9 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                       vertical: 10,
                     ),
                     decoration: BoxDecoration(
-                      color: AdminColors.surfaceElevated,
+                      color: AdminColors.of(context).surfaceElevated,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AdminColors.borderSubtle),
+                      border: Border.all(color: AdminColors.of(context).borderSubtle),
                     ),
                     child: Row(
                       children: <Widget>[
@@ -526,9 +526,9 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                                 '${item.country.isNotEmpty ? " · ${item.country}" : ""}'
                                 ' · ${item.deviceType}'
                                 '${item.modelUsed != null ? " · ${item.modelUsed}" : ""}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11,
-                                  color: AdminColors.textMuted,
+                                  color: AdminColors.of(context).textMuted,
                                 ),
                               ),
                             ],
@@ -538,17 +538,17 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
                           const SizedBox(width: 8),
                           Text(
                             '${item.latencyMs!.toStringAsFixed(0)} ms',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
-                              color: AdminColors.textMuted,
+                              color: AdminColors.of(context).textMuted,
                             ),
                           ),
                         ],
                         const SizedBox(width: 6),
-                        const Icon(
+                        Icon(
                           Icons.chevron_right,
                           size: 18,
-                          color: AdminColors.textMuted,
+                          color: AdminColors.of(context).textMuted,
                         ),
                       ],
                     ),
@@ -692,14 +692,14 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
           subtitle:
               'Cuota privada · /plan, /build, /sync · En RAM de esta instancia (/health, se reinicia al escalar a 0)',
           snapshot: health.controlPlaneQuota,
-          accent: AdminColors.primarySoft,
+          accent: AdminColors.of(context).primarySoft,
         );
         final Widget dataCard = _QuotaPlaneCard(
           title: 'Plano de Datos (Visitantes Públicos)',
           subtitle:
               'Cuota aislada · Rate Limit HTTP 429 + Caché SHA-256 · En RAM de esta instancia (/health, se reinicia al escalar a 0)',
           snapshot: health.dataPlaneQuota,
-          accent: AdminColors.accent,
+          accent: AdminColors.of(context).accent,
         );
         if (wide) {
           return Row(
@@ -729,7 +729,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
       subtitle:
           'Dispara un error HTTP 500 controlado en /api/v1/admin/chaos/trigger-500 para validar Cloud Monitoring y el envío al bot de Telegram.',
       icon: Icons.warning_amber_rounded,
-      iconColor: AdminColors.danger,
+      iconColor: AdminColors.of(context).danger,
       child: Wrap(
         spacing: 12,
         runSpacing: 12,
@@ -754,7 +754,7 @@ class _MonitoringDashboardViewState extends State<MonitoringDashboardView> {
           FilledButton.icon(
             key: const Key('chaos_trigger_button'),
             style: FilledButton.styleFrom(
-              backgroundColor: AdminColors.danger,
+              backgroundColor: AdminColors.of(context).danger,
               foregroundColor: Colors.white,
             ),
             onPressed: vm.isLoading
@@ -805,7 +805,7 @@ class _QuotaPlaneCard extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               subtitle,
-              style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+              style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
             ),
             const SizedBox(height: 14),
             Wrap(
@@ -846,9 +846,9 @@ class _MetricPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated,
+        color: AdminColors.of(context).surfaceElevated,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AdminColors.borderSubtle),
+        border: Border.all(color: AdminColors.of(context).borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -859,7 +859,7 @@ class _MetricPill extends StatelessWidget {
           ),
           Text(
             label,
-            style: const TextStyle(fontSize: 11, color: AdminColors.textMuted),
+            style: TextStyle(fontSize: 11, color: AdminColors.of(context).textMuted),
           ),
         ],
       ),

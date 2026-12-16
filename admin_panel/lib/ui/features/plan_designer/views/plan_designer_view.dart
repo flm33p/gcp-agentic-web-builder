@@ -24,15 +24,16 @@ class PlanDesignerView extends StatelessWidget {
     bool hasPublishedSite,
   })? onOpenInEditor;
 
-  Color _runStatusColor(HarnessRunStatus? status) {
+  Color _runStatusColor(BuildContext context, HarnessRunStatus? status) {
+    final AdminPalette colors = AdminColors.of(context);
     return switch (status) {
-      HarnessRunStatus.completed => AdminColors.accent,
-      HarnessRunStatus.failed => AdminColors.danger,
+      HarnessRunStatus.completed => colors.accent,
+      HarnessRunStatus.failed => colors.danger,
       HarnessRunStatus.cancelled ||
       HarnessRunStatus.interrupted =>
-        AdminColors.warning,
-      HarnessRunStatus.running => AdminColors.primary,
-      null => AdminColors.textMuted,
+        colors.warning,
+      HarnessRunStatus.running => colors.primary,
+      null => colors.textMuted,
     };
   }
 
@@ -70,7 +71,7 @@ class PlanDesignerView extends StatelessWidget {
               AdminStatusBanner(
                 icon: Icons.error_outline,
                 message: viewModel.errorMessage!,
-                color: AdminColors.danger,
+                color: AdminColors.of(context).danger,
               ),
               const SizedBox(height: 12),
             ],
@@ -78,7 +79,7 @@ class PlanDesignerView extends StatelessWidget {
               AdminStatusBanner(
                 icon: Icons.check_circle_outline,
                 message: viewModel.statusMessage!,
-                color: AdminColors.accent,
+                color: AdminColors.of(context).accent,
               ),
               const SizedBox(height: 12),
             ],
@@ -86,16 +87,16 @@ class PlanDesignerView extends StatelessWidget {
               title: 'Borradores y Planes Guardados',
               countBadge: '${plans.length}',
               icon: Icons.library_books_outlined,
-              iconColor: AdminColors.primarySoft,
+              iconColor: AdminColors.of(context).primarySoft,
               child: viewModel.isLoadingPlans && plans.isEmpty
                   ? const Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),
                       child: Center(child: CircularProgressIndicator()),
                     )
                   : plans.isEmpty
-                      ? const Text(
+                      ? Text(
                           'No hay borradores ni planes guardados todavía. Pulsa "Guardar Borrador" o ejecuta el Harness en Crear Proyecto.',
-                          style: TextStyle(color: AdminColors.textMuted),
+                          style: TextStyle(color: AdminColors.of(context).textMuted),
                         )
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -106,7 +107,7 @@ class PlanDesignerView extends StatelessWidget {
             ),
             if (viewModel.inspectedRun != null) ...<Widget>[
               const SizedBox(height: 16),
-              _buildRunTraceCard(viewModel.inspectedRun!),
+              _buildRunTraceCard(context, viewModel.inspectedRun!),
             ],
           ],
         );
@@ -115,7 +116,7 @@ class PlanDesignerView extends StatelessWidget {
   }
 
   Widget _buildPlanCard(BuildContext context, PlanSummary summary) {
-    final Color runColor = _runStatusColor(summary.lastRunStatus);
+    final Color runColor = _runStatusColor(context, summary.lastRunStatus);
     final bool canResume = summary.lastRunId != null &&
         (summary.lastRunStatus == HarnessRunStatus.failed ||
             summary.lastRunStatus == HarnessRunStatus.interrupted ||
@@ -126,12 +127,12 @@ class PlanDesignerView extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated,
+        color: AdminColors.of(context).surfaceElevated,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: summary.lastRunStatus == HarnessRunStatus.failed
-              ? AdminColors.danger.withValues(alpha: 0.45)
-              : AdminColors.border,
+              ? AdminColors.of(context).danger.withValues(alpha: 0.45)
+              : AdminColors.of(context).border,
         ),
       ),
       child: Column(
@@ -150,8 +151,8 @@ class PlanDesignerView extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       if (summary.siteIdLocked) ...<Widget>[
-                        const Icon(Icons.lock_outline,
-                            size: 15, color: AdminColors.warning),
+                        Icon(Icons.lock_outline,
+                            size: 15, color: AdminColors.of(context).warning),
                         const SizedBox(width: 5),
                       ],
                       Text(
@@ -164,8 +165,8 @@ class PlanDesignerView extends StatelessWidget {
                   const SizedBox(height: 3),
                   Text(
                     'site_id: ${summary.siteId} · ${summary.recommendedTheme.value} · ${summary.specialSectionsCount > 0 ? '${summary.specialSectionsCount} secciones especiales' : '${summary.sectionsCount} secciones'} · ${summary.sourcesCount} fuentes',
-                    style: const TextStyle(
-                        color: AdminColors.textMuted, fontSize: 12),
+                    style: TextStyle(
+                        color: AdminColors.of(context).textMuted, fontSize: 12),
                   ),
                 ],
               ),
@@ -200,7 +201,7 @@ class PlanDesignerView extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Último error guardado: ${summary.lastRunError!}',
-              style: const TextStyle(color: AdminColors.danger, fontSize: 12),
+              style: TextStyle(color: AdminColors.of(context).danger, fontSize: 12),
             ),
           ],
           const SizedBox(height: 10),
@@ -267,12 +268,12 @@ class PlanDesignerView extends StatelessWidget {
     );
   }
 
-  Widget _buildRunTraceCard(HarnessRunRecord run) {
+  Widget _buildRunTraceCard(BuildContext context, HarnessRunRecord run) {
     return AdminSectionCard(
       title:
           'Traza Harness ${run.runId} (${run.status.value.toUpperCase()} · ${run.totalInputTokens + run.totalOutputTokens} tokens)',
       icon: Icons.terminal,
-      iconColor: _runStatusColor(run.status),
+      iconColor: _runStatusColor(context, run.status),
       headerTrailing: IconButton(
         onPressed: viewModel.clearInspectedRun,
         icon: const Icon(Icons.close),
@@ -285,16 +286,16 @@ class PlanDesignerView extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
                 'Error: ${run.errorMessage}',
-                style: const TextStyle(color: AdminColors.danger, fontSize: 12),
+                style: TextStyle(color: AdminColors.of(context).danger, fontSize: 12),
               ),
             ),
           Container(
             constraints: const BoxConstraints(maxHeight: 240),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: AdminColors.background,
+              color: AdminColors.of(context).background,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AdminColors.border),
+              border: Border.all(color: AdminColors.of(context).border),
             ),
             child: ListView.builder(
               shrinkWrap: true,
