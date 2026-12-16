@@ -98,9 +98,9 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
 
     return Container(
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
+        color: AdminColors.of(context).surfaceElevated.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -113,10 +113,10 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: <Widget>[
-                  const Icon(
+                  Icon(
                     Icons.auto_awesome,
                     size: 17,
-                    color: AdminColors.primarySoft,
+                    color: AdminColors.of(context).primarySoft,
                   ),
                   const SizedBox(width: 8),
                   const Expanded(
@@ -132,13 +132,13 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
                       color: widget.mode == VisualEffectsMode.off
-                          ? AdminColors.surfaceTrack
-                          : AdminColors.primary.withValues(alpha: 0.16),
+                          ? AdminColors.of(context).surfaceTrack
+                          : AdminColors.of(context).primary.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
                         color: widget.mode == VisualEffectsMode.off
-                            ? AdminColors.border
-                            : AdminColors.primarySoft.withValues(alpha: 0.45),
+                            ? AdminColors.of(context).border
+                            : AdminColors.of(context).primarySoft.withValues(alpha: 0.45),
                       ),
                     ),
                     child: Text(
@@ -155,7 +155,7 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
                   Icon(
                     _expanded ? Icons.expand_less : Icons.expand_more,
                     size: 18,
-                    color: AdminColors.textMuted,
+                    color: AdminColors.of(context).textMuted,
                   ),
                 ],
               ),
@@ -191,9 +191,9 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
                       VisualEffectsMode.custom =>
                         'Marca los efectos exactos que la IA podrá aplicar (pulsa cualquiera para previsualizarlo).',
                     },
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AdminColors.textMuted,
+                      color: AdminColors.of(context).textMuted,
                     ),
                   ),
                   if (widget.mode != VisualEffectsMode.off &&
@@ -249,10 +249,10 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
               padding: const EdgeInsets.only(top: 6, bottom: 4),
               child: Text(
                 _categoryLabel(cat),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: AdminColors.textSecondary,
+                  color: AdminColors.of(context).textSecondary,
                 ),
               ),
             ),
@@ -273,13 +273,13 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                     decoration: BoxDecoration(
                       color: isFocused
-                          ? AdminColors.primary.withValues(alpha: 0.16)
-                          : AdminColors.surface,
+                          ? AdminColors.of(context).primary.withValues(alpha: 0.16)
+                          : AdminColors.of(context).surface,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: isFocused
-                            ? AdminColors.primarySoft
-                            : AdminColors.border,
+                            ? AdminColors.of(context).primarySoft
+                            : AdminColors.of(context).border,
                       ),
                     ),
                     child: Row(
@@ -332,19 +332,19 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AdminColors.surface,
+        color: AdminColors.of(context).surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              const Icon(
+              Icon(
                 Icons.play_circle_outline,
                 size: 15,
-                color: AdminColors.accent,
+                color: AdminColors.of(context).accent,
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -372,9 +372,9 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
               height: 150,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AdminColors.background,
+                color: AdminColors.of(context).background,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AdminColors.borderSubtle),
+                border: Border.all(color: AdminColors.of(context).borderSubtle),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -389,19 +389,19 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
                   const SizedBox(height: 4),
                   Text(
                     focused.descriptionEs,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AdminColors.textMuted,
+                      color: AdminColors.of(context).textMuted,
                     ),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 6),
                   Text(
                     '${focused.attrName}="${focused.effectId}"',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontFamily: 'monospace',
-                      color: AdminColors.primarySoft,
+                      color: AdminColors.of(context).primarySoft,
                     ),
                   ),
                 ],
@@ -410,7 +410,7 @@ class _VisualEffectsSelectorState extends State<VisualEffectsSelector> {
           const SizedBox(height: 6),
           Text(
             focused.descriptionEs,
-            style: const TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+            style: TextStyle(fontSize: 11.5, color: AdminColors.of(context).textMuted),
           ),
         ],
       ),

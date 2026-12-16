@@ -24,34 +24,34 @@ class WebIframeView extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AdminColors.background,
+        color: AdminColors.of(context).background,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.of(context).border),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          const Icon(
+          Icon(
             Icons.auto_awesome_outlined,
             size: 24,
-            color: AdminColors.primarySoft,
+            color: AdminColors.of(context).primarySoft,
           ),
           const SizedBox(height: 8),
           Text(
             fallbackTitle,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w700,
               fontSize: 13.5,
-              color: AdminColors.textPrimary,
+              color: AdminColors.of(context).textPrimary,
             ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 4),
           Text(
             fallbackSubtitle,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
-              color: AdminColors.textMuted,
+              color: AdminColors.of(context).textMuted,
             ),
             textAlign: TextAlign.center,
             maxLines: 3,

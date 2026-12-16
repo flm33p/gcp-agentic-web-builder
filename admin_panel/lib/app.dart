@@ -26,6 +26,7 @@ class AdminPanelApp extends StatefulWidget {
     super.key,
     this.apiClient,
     this.authService,
+    this.themeController,
     this.pickFilesOverride,
     this.googleIdTokenProviderOverride,
     this.demoIsolatedOverride,
@@ -33,6 +34,7 @@ class AdminPanelApp extends StatefulWidget {
 
   final AdminApiClient? apiClient;
   final AuthService? authService;
+  final AdminThemeController? themeController;
   final Future<List<PickedLocalFile>> Function()? pickFilesOverride;
   final Future<String> Function(String clientId)? googleIdTokenProviderOverride;
   final bool? demoIsolatedOverride;
@@ -44,6 +46,7 @@ class AdminPanelApp extends StatefulWidget {
 class _AdminPanelAppState extends State<AdminPanelApp> {
   late final AdminApiClient _apiClient;
   late final AuthService _authService;
+  late final AdminThemeController _themeController;
   late final AdminRepository _repository;
   late final AuthViewModel _authViewModel;
   late final ProjectWizardViewModel _wizardViewModel;
@@ -90,6 +93,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     super.initState();
     _apiClient = widget.apiClient ?? AdminApiClient();
     _authService = widget.authService ?? AuthService();
+    _themeController = widget.themeController ?? AdminThemeController();
     _repository = AdminRepository(
       apiClient: _apiClient,
       authService: _authService,
@@ -141,6 +145,9 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     if (widget.apiClient == null) {
       _apiClient.dispose();
     }
+    if (widget.themeController == null) {
+      _themeController.dispose();
+    }
     super.dispose();
   }
 
@@ -162,177 +169,215 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AI Web Engine Studio · Control Plane',
-      debugShowCheckedModeBanner: false,
-      theme: buildAdminTheme(),
-      home: ListenableBuilder(
-        listenable: _authService,
-        builder: (BuildContext context, _) {
-          final AdminSession? session = _authService.session;
-          if (session == null) {
-            return LoginView(
-              viewModel: _authViewModel,
-              isDemoIsolated: widget.demoIsolatedOverride,
-            );
-          }
+    return ListenableBuilder(
+      listenable: _themeController,
+      builder: (BuildContext context, _) {
+        return MaterialApp(
+          title: 'AI Web Engine Studio · Control Plane',
+          debugShowCheckedModeBanner: false,
+          theme: buildAdminLightTheme(),
+          darkTheme: buildAdminDarkTheme(),
+          themeMode: _themeController.themeMode,
+          home: ListenableBuilder(
+            listenable: _authService,
+            builder: (BuildContext context, _) {
+              final AdminPalette colors = AdminColors.of(context);
+              final AdminSession? session = _authService.session;
+              if (session == null) {
+                return LoginView(
+                  viewModel: _authViewModel,
+                  isDemoIsolated: widget.demoIsolatedOverride,
+                  themeController: _themeController,
+                );
+              }
 
-          return LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final bool useSidebar = constraints.maxWidth >= 900;
-              final Widget body = AdminStudioBackdrop(
-                child: IndexedStack(
-                  index: _selectedIndex,
-                  children: <Widget>[
-                    SitesView(
-                      viewModel: _sitesViewModel,
-                      pickFilesOverride: widget.pickFilesOverride,
-                      onGoToWizard: () => _onDestinationSelected(1),
-                      onReopenPlan: (SiteSummary site) async {
-                        final SiteBlueprint? bp =
-                            await _sitesViewModel.fetchBlueprintForSite(site);
-                        if (bp != null) {
-                          await _wizardViewModel.loadBlueprintForEditing(
-                            bp,
-                            hasPublishedSite:
-                                site.status == SiteStatus.published,
-                          );
-                          if (mounted) {
-                            _onDestinationSelected(1);
-                          }
-                        }
-                      },
-                    ),
-                    ProjectWizardView(
-                      viewModel: _wizardViewModel,
-                      pickFilesOverride: widget.pickFilesOverride,
-                      onNavigateToConfiguration: () =>
-                          _onDestinationSelected(4),
-                      onNavigateToPlans: () => _onDestinationSelected(2),
-                      onSitePublished: () {
-                        _sitesViewModel.loadSites();
-                        _planDesignerViewModel.loadPlans();
-                        _monitoringViewModel.refreshDashboard();
-                      },
-                    ),
-                    PlanDesignerView(
-                      viewModel: _planDesignerViewModel,
-                      onNavigateToWizard: () => _onDestinationSelected(1),
-                      onOpenInEditor: (
-                        SiteBlueprint bp, {
-                        String? resumeRunId,
-                        int? resumeStep,
-                        bool hasPublishedSite = false,
-                      }) async {
-                        await _wizardViewModel.loadBlueprintForEditing(
-                          bp,
-                          resumeRunId: resumeRunId,
-                          resumeStep: resumeStep,
-                          hasPublishedSite: hasPublishedSite,
-                        );
-                        if (mounted) {
-                          _onDestinationSelected(1);
-                        }
-                      },
-                    ),
-                    MonitoringDashboardView(
-                      viewModel: _monitoringViewModel,
-                    ),
-                    ConfigurationView(
-                      viewModel: _configurationViewModel,
-                    ),
-                  ],
-                ),
-              );
-
-              return Scaffold(
-                appBar: AppBar(
-                  toolbarHeight: 58,
-                  bottom: const PreferredSize(
-                    preferredSize: Size.fromHeight(1),
-                    child: Divider(height: 1),
-                  ),
-                  title: Wrap(
-                    spacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      const AdminBrandMark(),
-                      AdminTagChip(
-                        label: session.demoMode
-                            ? 'Modo Demo (builder.)'
-                            : 'Control Plane (studio.)',
-                        color: session.demoMode
-                            ? AdminColors.warning
-                            : AdminColors.accent,
-                      ),
-                    ],
-                  ),
-                  actions: <Widget>[
-                    if (constraints.maxWidth >= 680)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            AdminInitialsAvatar(
-                              label: session.adminEmail,
-                              size: 28,
-                              colorOverride: AdminColors.primary,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              session.adminEmail,
-                              style: const TextStyle(
-                                color: AdminColors.textSecondary,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
+              return LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final bool useSidebar = constraints.maxWidth >= 900;
+                  final Widget body = AdminStudioBackdrop(
+                    child: IndexedStack(
+                      index: _selectedIndex,
+                      children: <Widget>[
+                        SitesView(
+                          viewModel: _sitesViewModel,
+                          pickFilesOverride: widget.pickFilesOverride,
+                          onGoToWizard: () => _onDestinationSelected(1),
+                          onReopenPlan: (SiteSummary site) async {
+                            final SiteBlueprint? bp =
+                                await _sitesViewModel.fetchBlueprintForSite(site);
+                            if (bp != null) {
+                              await _wizardViewModel.loadBlueprintForEditing(
+                                bp,
+                                hasPublishedSite:
+                                    site.status == SiteStatus.published,
+                              );
+                              if (mounted) {
+                                _onDestinationSelected(1);
+                              }
+                            }
+                          },
                         ),
-                      ),
-                    IconButton(
-                      key: const Key('sign_out_button'),
-                      tooltip: 'Cerrar sesión',
-                      onPressed: _authViewModel.signOut,
-                      icon: const Icon(Icons.logout, size: 19),
+                        ProjectWizardView(
+                          viewModel: _wizardViewModel,
+                          pickFilesOverride: widget.pickFilesOverride,
+                          onNavigateToConfiguration: () =>
+                              _onDestinationSelected(4),
+                          onNavigateToPlans: () => _onDestinationSelected(2),
+                          onSitePublished: () {
+                            _sitesViewModel.loadSites();
+                            _planDesignerViewModel.loadPlans();
+                            _monitoringViewModel.refreshDashboard();
+                          },
+                        ),
+                        PlanDesignerView(
+                          viewModel: _planDesignerViewModel,
+                          onNavigateToWizard: () => _onDestinationSelected(1),
+                          onOpenInEditor: (
+                            SiteBlueprint bp, {
+                            String? resumeRunId,
+                            int? resumeStep,
+                            bool hasPublishedSite = false,
+                          }) async {
+                            await _wizardViewModel.loadBlueprintForEditing(
+                              bp,
+                              resumeRunId: resumeRunId,
+                              resumeStep: resumeStep,
+                              hasPublishedSite: hasPublishedSite,
+                            );
+                            if (mounted) {
+                              _onDestinationSelected(1);
+                            }
+                          },
+                        ),
+                        MonitoringDashboardView(
+                          viewModel: _monitoringViewModel,
+                        ),
+                        ConfigurationView(
+                          viewModel: _configurationViewModel,
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                  ],
-                ),
-                body: useSidebar
-                    ? Row(
+                  );
+
+                  return Scaffold(
+                    appBar: AppBar(
+                      toolbarHeight: 58,
+                      bottom: const PreferredSize(
+                        preferredSize: Size.fromHeight(1),
+                        child: Divider(height: 1),
+                      ),
+                      title: Wrap(
+                        spacing: 12,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: <Widget>[
-                          _StudioSidebar(
-                            selectedIndex: _selectedIndex,
-                            destinations: _navDestinations,
-                            onSelected: _onDestinationSelected,
+                          const AdminBrandMark(),
+                          AdminTagChip(
+                            label: session.demoMode
+                                ? 'Modo Demo (builder.)'
+                                : 'Control Plane (studio.)',
+                            color: session.demoMode
+                                ? colors.warning
+                                : colors.accent,
                           ),
-                          const VerticalDivider(width: 1),
-                          Expanded(child: body),
-                        ],
-                      )
-                    : body,
-                bottomNavigationBar: useSidebar
-                    ? null
-                    : NavigationBar(
-                        selectedIndex: _selectedIndex,
-                        onDestinationSelected: _onDestinationSelected,
-                        destinations: <NavigationDestination>[
-                          for (int i = 0; i < _navDestinations.length; i++)
-                            NavigationDestination(
-                              key: Key('nav_tab_$i'),
-                              icon: Icon(_navDestinations[i].icon),
-                              selectedIcon:
-                                  Icon(_navDestinations[i].selectedIcon),
-                              label: _navDestinations[i].label,
-                            ),
                         ],
                       ),
+                      actions: <Widget>[
+                        _ThemeModeToggleButton(
+                          controller: _themeController,
+                        ),
+                        if (constraints.maxWidth >= 680)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                AdminInitialsAvatar(
+                                  label: session.adminEmail,
+                                  size: 28,
+                                  colorOverride: colors.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  session.adminEmail,
+                                  style: TextStyle(
+                                    color: colors.textSecondary,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        IconButton(
+                          key: const Key('sign_out_button'),
+                          tooltip: 'Cerrar sesión',
+                          onPressed: _authViewModel.signOut,
+                          icon: const Icon(Icons.logout, size: 19),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ),
+                    body: useSidebar
+                        ? Row(
+                            children: <Widget>[
+                              _StudioSidebar(
+                                selectedIndex: _selectedIndex,
+                                destinations: _navDestinations,
+                                onSelected: _onDestinationSelected,
+                              ),
+                              const VerticalDivider(width: 1),
+                              Expanded(child: body),
+                            ],
+                          )
+                        : body,
+                    bottomNavigationBar: useSidebar
+                        ? null
+                        : NavigationBar(
+                            selectedIndex: _selectedIndex,
+                            onDestinationSelected: _onDestinationSelected,
+                            destinations: <NavigationDestination>[
+                              for (int i = 0; i < _navDestinations.length; i++)
+                                NavigationDestination(
+                                  key: Key('nav_tab_$i'),
+                                  icon: Icon(_navDestinations[i].icon),
+                                  selectedIcon:
+                                      Icon(_navDestinations[i].selectedIcon),
+                                  label: _navDestinations[i].label,
+                                ),
+                            ],
+                          ),
+                  );
+                },
               );
             },
-          );
-        },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ThemeModeToggleButton extends StatelessWidget {
+  const _ThemeModeToggleButton({required this.controller});
+
+  final AdminThemeController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
+    final bool isDark = colors.isDark;
+    return Tooltip(
+      message: isDark
+          ? 'Cambiar a Swiss Paper (Claro)'
+          : 'Cambiar a Vercel Stark (Oscuro)',
+      child: IconButton(
+        key: const Key('theme_mode_toggle_button'),
+        onPressed: () => controller.toggleBrightness(colors.brightness),
+        icon: Icon(
+          isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+          size: 19,
+          color: colors.textSecondary,
+        ),
       ),
     );
   }
@@ -352,19 +397,20 @@ class _StudioSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Container(
       width: 224,
-      color: const Color(0xFF141820),
+      color: colors.chrome,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             child: Text(
               'WORKSPACE',
               style: TextStyle(
-                color: AdminColors.textMuted,
+                color: colors.textMuted,
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 1.1,
@@ -387,12 +433,12 @@ class _StudioSidebar extends StatelessWidget {
           const Spacer(),
           const Divider(),
           const SizedBox(height: 10),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
               'Arquitectura \$0/mes · Firestore AES-256-GCM + Cloud Run',
               style: TextStyle(
-                color: AdminColors.textMuted,
+                color: colors.textMuted,
                 fontSize: 11,
               ),
             ),
@@ -420,19 +466,21 @@ class _SidebarNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
+    final BorderRadius radius = BorderRadius.circular(colors.controlRadius);
     return Material(
       key: itemKey,
-      color: selected ? AdminColors.surfaceHighlight : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
+      color: selected ? colors.navActiveBg : Colors.transparent,
+      borderRadius: radius,
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: radius,
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: radius,
             border: Border.all(
-              color: selected ? AdminColors.primary : Colors.transparent,
+              color: selected ? colors.navActiveBorder : Colors.transparent,
             ),
           ),
           child: Row(
@@ -440,9 +488,7 @@ class _SidebarNavItem extends StatelessWidget {
               Icon(
                 icon,
                 size: 18,
-                color: selected
-                    ? AdminColors.primarySoft
-                    : AdminColors.textMuted,
+                color: selected ? colors.textPrimary : colors.textMuted,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -452,10 +498,8 @@ class _SidebarNavItem extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected
-                        ? AdminColors.textPrimary
-                        : AdminColors.textSecondary,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? colors.textPrimary : colors.textSecondary,
                   ),
                 ),
               ),

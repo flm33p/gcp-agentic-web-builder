@@ -354,7 +354,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
 
   Widget _buildHexField(String label, TextEditingController controller) {
     final Color swatch =
-        parseHexColor(controller.text) ?? AdminColors.surfaceTrack;
+        parseHexColor(controller.text) ?? AdminColors.of(context).surfaceTrack;
     return SizedBox(
       width: 175,
       child: TextField(
@@ -371,7 +371,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
               decoration: BoxDecoration(
                 color: swatch,
                 borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: AdminColors.border),
+                border: Border.all(color: AdminColors.of(context).border),
               ),
             ),
           ),
@@ -401,11 +401,11 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
 
     return AlertDialog(
       key: const Key('custom_style_creator_dialog'),
-      title: const Row(
+      title: Row(
         children: <Widget>[
-          Icon(Icons.palette_outlined, color: AdminColors.accent),
-          SizedBox(width: 8),
-          Expanded(child: Text('Nuevo Estilo Visual (WCAG AA)')),
+          Icon(Icons.palette_outlined, color: AdminColors.of(context).accent),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Nuevo Estilo Visual (WCAG AA)')),
         ],
       ),
       content: SizedBox(
@@ -441,7 +441,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
               if (_errorMessage != null) ...<Widget>[
                 AdminStatusBanner(
                   message: _errorMessage!,
-                  color: AdminColors.danger,
+                  color: AdminColors.of(context).danger,
                   icon: Icons.error_outline,
                 ),
                 const SizedBox(height: 10),
@@ -449,7 +449,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
               if (_aiInfoMessage != null) ...<Widget>[
                 AdminStatusBanner(
                   message: _aiInfoMessage!,
-                  color: AdminColors.accent,
+                  color: AdminColors.of(context).accent,
                   icon: Icons.auto_awesome,
                 ),
                 const SizedBox(height: 10),
@@ -539,9 +539,9 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                   ),
                 ),
               ] else if (_mode == _StyleCreatorMode.designMd) ...<Widget>[
-                const Text(
+                Text(
                   'Pega tokens de diseño Markdown (DESIGN.md) o variables CSS (:root { --awb-* }) y los convertiremos en un estilo editable reutilizable (0 tokens).',
-                  style: TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+                  style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12.5),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -647,9 +647,9 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Fuentes autoalojadas (0 peticiones externas a Google Fonts):',
-                  style: TextStyle(fontSize: 11, color: AdminColors.textMuted),
+                  style: TextStyle(fontSize: 11, color: AdminColors.of(context).textMuted),
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -672,9 +672,9 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                 const SizedBox(height: 10),
                 AdminAccentFrame(
                   borderColor: violations.isEmpty
-                      ? AdminColors.accent
-                      : AdminColors.danger,
-                  backgroundColor: AdminColors.surfaceElevated,
+                      ? AdminColors.of(context).accent
+                      : AdminColors.of(context).danger,
+                  backgroundColor: AdminColors.of(context).surfaceElevated,
                   padding: const EdgeInsets.all(12),
                   child: Wrap(
                     spacing: 8,
@@ -684,29 +684,29 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                         label:
                             'Texto/Fondo: ${(ratios['text_on_background'] ?? 0).toStringAsFixed(1)}:1',
                         color: (ratios['text_on_background'] ?? 0) >= 4.5
-                            ? AdminColors.accent
-                            : AdminColors.danger,
+                            ? AdminColors.of(context).accent
+                            : AdminColors.of(context).danger,
                       ),
                       AdminTagChip(
                         label:
                             'Texto/Card: ${(ratios['text_on_surface'] ?? 0).toStringAsFixed(1)}:1',
                         color: (ratios['text_on_surface'] ?? 0) >= 4.5
-                            ? AdminColors.accent
-                            : AdminColors.danger,
+                            ? AdminColors.of(context).accent
+                            : AdminColors.of(context).danger,
                       ),
                       AdminTagChip(
                         label:
                             'Botón Activo: ${(ratios['active_text_on_active_bg'] ?? 0).toStringAsFixed(1)}:1',
                         color: (ratios['active_text_on_active_bg'] ?? 0) >= 4.5
-                            ? AdminColors.accent
-                            : AdminColors.danger,
+                            ? AdminColors.of(context).accent
+                            : AdminColors.of(context).danger,
                       ),
                       AdminTagChip(
                         label:
                             'Secundario: ${(ratios['muted_on_background'] ?? 0).toStringAsFixed(1)}:1',
                         color: (ratios['muted_on_background'] ?? 0) >= 3.0
-                            ? AdminColors.accent
-                            : AdminColors.danger,
+                            ? AdminColors.of(context).accent
+                            : AdminColors.of(context).danger,
                       ),
                     ],
                   ),
@@ -729,7 +729,7 @@ class _CustomStyleCreatorDialogState extends State<CustomStyleCreatorDialog> {
                   AdminTagChip(
                     label:
                         'Incluye DESIGN.md (${_importedCssVars.length} vars CSS)',
-                    color: AdminColors.accent,
+                    color: AdminColors.of(context).accent,
                   ),
                 ],
               ],

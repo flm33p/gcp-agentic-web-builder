@@ -361,8 +361,8 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    const Icon(Icons.palette_outlined,
-                        color: AdminColors.accent, size: 20),
+                    Icon(Icons.palette_outlined,
+                        color: AdminColors.of(context).accent, size: 20),
                     const SizedBox(width: 8),
                     Text(
                       'Sistema de Diseño (WCAG AA) y Previsualización',
@@ -380,8 +380,8 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                           horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: (hasCustomDesignMd
-                                ? AdminColors.accent
-                                : AdminColors.primary)
+                                ? AdminColors.of(context).accent
+                                : AdminColors.of(context).primary)
                             .withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(20),
                       ),
@@ -406,9 +406,9 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Elige uno de los 9 presets curados, crea estilos propios WCAG AA (manual o IA), o importa un DESIGN.md / variables CSS sin consumir tokens.',
-              style: TextStyle(color: AdminColors.textMuted, fontSize: 12),
+              style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -452,9 +452,9 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                 ...nonBuiltinStyles.map((CustomStyleTheme custom) {
                   final bool selected = activeCustom?.styleId == custom.styleId;
                   final Color dotPrimary =
-                      parseHexColor(custom.primaryColor) ?? AdminColors.primary;
+                      parseHexColor(custom.primaryColor) ?? AdminColors.of(context).primary;
                   final Color dotBg =
-                      parseHexColor(custom.backgroundColor) ?? AdminColors.surface;
+                      parseHexColor(custom.backgroundColor) ?? AdminColors.of(context).surface;
                   return InputChip(
                     key: Key('${widget.keyPrefix}theme_chip_${custom.styleId}'),
                     selected: selected,
@@ -485,9 +485,9 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: AdminColors.surfaceElevated,
+                  color: AdminColors.of(context).surfaceElevated,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AdminColors.borderSubtle),
+                  border: Border.all(color: AdminColors.of(context).borderSubtle),
                 ),
                 child: Material(
                   type: MaterialType.transparency,
@@ -499,9 +499,9 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
                       'Mostrar selector de temas en la web pública',
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                     ),
-                    subtitle: const Text(
+                    subtitle: Text(
                       'Si se desactiva, el visitante usará el estilo elegido sin barra de cambio de tema.',
-                      style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+                      style: TextStyle(fontSize: 11.5, color: AdminColors.of(context).textMuted),
                     ),
                     value: widget.showThemeSelector,
                     onChanged: widget.onShowThemeSelectorChanged,
@@ -684,9 +684,9 @@ class _ThemePreviewCardState extends State<ThemePreviewCard> {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated,
+        color: AdminColors.of(context).surfaceElevated,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AdminColors.borderSubtle),
+        border: Border.all(color: AdminColors.of(context).borderSubtle),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
