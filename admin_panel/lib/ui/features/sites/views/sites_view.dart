@@ -338,7 +338,7 @@ class _SitesViewState extends State<SitesView> {
             ),
             FilledButton(
               key: const Key('confirm_delete_site_button'),
-              style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+              style: FilledButton.styleFrom(backgroundColor: AdminColors.of(context).danger),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('Eliminar'),
             ),
@@ -385,7 +385,7 @@ class _SitesViewState extends State<SitesView> {
             ),
             FilledButton(
               key: Key('confirm_reject_proposal_${proposal.proposalId}'),
-              style: FilledButton.styleFrom(backgroundColor: AdminColors.danger),
+              style: FilledButton.styleFrom(backgroundColor: AdminColors.of(context).danger),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('Rechazar'),
             ),
@@ -442,7 +442,7 @@ class _SitesViewState extends State<SitesView> {
                   if (vm.errorMessage != null) ...<Widget>[
                     AdminStatusBanner(
                       message: vm.errorMessage!,
-                      color: AdminColors.danger,
+                      color: AdminColors.of(context).danger,
                       icon: Icons.error_outline,
                     ),
                     const SizedBox(height: 12),
@@ -451,7 +451,7 @@ class _SitesViewState extends State<SitesView> {
                     AdminStatusBanner(
                       key: const Key('sites_status_banner'),
                       message: vm.statusMessage!,
-                      color: AdminColors.accent,
+                      color: AdminColors.of(context).accent,
                       icon: Icons.check_circle_outline,
                     ),
                     const SizedBox(height: 12),
@@ -477,10 +477,10 @@ class _SitesViewState extends State<SitesView> {
     final bool hasRoot = rootSite != null;
     return AdminAccentFrame(
       key: const Key('root_portfolio_banner'),
-      borderColor: hasRoot ? AdminColors.primary : AdminColors.warning,
+      borderColor: hasRoot ? AdminColors.of(context).primary : AdminColors.of(context).warning,
       backgroundColor: hasRoot
-          ? AdminColors.surfaceHighlight
-          : AdminColors.warning.withValues(alpha: 0.08),
+          ? AdminColors.of(context).surfaceHighlight
+          : AdminColors.of(context).warning.withValues(alpha: 0.08),
       child: Wrap(
         spacing: 16,
         runSpacing: 12,
@@ -497,7 +497,7 @@ class _SitesViewState extends State<SitesView> {
                 children: <Widget>[
                   Icon(
                     hasRoot ? Icons.star_rounded : Icons.star_border_rounded,
-                    color: AdminColors.warning,
+                    color: AdminColors.of(context).warning,
                     size: 20,
                   ),
                   Text(
@@ -516,8 +516,8 @@ class _SitesViewState extends State<SitesView> {
                             : 'Híbrido GCP ↔ Edge')
                         : 'HTTP 503 Mantenimiento',
                     color: hasRoot && !rootSite.maintenanceMode
-                        ? AdminColors.accent
-                        : AdminColors.warning,
+                        ? AdminColors.of(context).accent
+                        : AdminColors.of(context).warning,
                   ),
                 ],
               ),
@@ -526,7 +526,7 @@ class _SitesViewState extends State<SitesView> {
                 hasRoot
                     ? 'Responde en https://${vm.publicBaseDomain} y https://www.${vm.publicBaseDomain}. Al marcar ⭐ en otro sitio se transfiere automáticamente.'
                     : 'Marca el tick ⭐ en cualquier tarjeta inferior para asignarlo a https://${vm.publicBaseDomain} con failover híbrido.',
-                style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+                style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
               ),
             ],
           ),
@@ -548,7 +548,7 @@ class _SitesViewState extends State<SitesView> {
       title: 'Propuestas MCP pendientes de aprobación',
       countBadge: '${pending.length}',
       icon: Icons.rule_folder_outlined,
-      iconColor: AdminColors.warning,
+      iconColor: AdminColors.of(context).warning,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: pending.map((SiteEditProposal p) {
@@ -558,10 +558,10 @@ class _SitesViewState extends State<SitesView> {
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AdminColors.surfaceElevated,
+              color: AdminColors.of(context).surfaceElevated,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: AdminColors.warning.withValues(alpha: 0.45),
+                color: AdminColors.of(context).warning.withValues(alpha: 0.45),
               ),
             ),
             child: Column(
@@ -587,19 +587,19 @@ class _SitesViewState extends State<SitesView> {
                         ),
                         AdminTagChip(
                           label: p.source.toUpperCase(),
-                          color: AdminColors.primarySoft,
+                          color: AdminColors.of(context).primarySoft,
                         ),
                         AdminTagChip(
                           label: '${p.siteId} · base v${p.baseVersion}',
-                          color: AdminColors.textMuted,
+                          color: AdminColors.of(context).textMuted,
                         ),
                       ],
                     ),
                     Text(
                       p.createdAt.toLocal().toIso8601String().substring(0, 16),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AdminColors.textMuted,
+                        color: AdminColors.of(context).textMuted,
                       ),
                     ),
                   ],
@@ -613,9 +613,9 @@ class _SitesViewState extends State<SitesView> {
                   const SizedBox(height: 8),
                   ...p.blockDiffs.map((SiteEditProposalBlockDiff d) {
                     final Color diffColor = switch (d.action) {
-                      'added' => AdminColors.accent,
-                      'removed' => AdminColors.danger,
-                      _ => AdminColors.primarySoft,
+                      'added' => AdminColors.of(context).accent,
+                      'removed' => AdminColors.of(context).danger,
+                      _ => AdminColors.of(context).primarySoft,
                     };
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 4),
@@ -631,17 +631,17 @@ class _SitesViewState extends State<SitesView> {
                           if (d.localesChanged.isNotEmpty)
                             Text(
                               '[${d.localesChanged.join(", ")}]',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
-                                color: AdminColors.textMuted,
+                                color: AdminColors.of(context).textMuted,
                               ),
                             ),
                           if (d.afterExcerpt.isNotEmpty)
                             Text(
                               d.afterExcerpt,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 11.5,
-                                color: AdminColors.textSecondary,
+                                color: AdminColors.of(context).textSecondary,
                               ),
                             ),
                         ],
@@ -654,9 +654,9 @@ class _SitesViewState extends State<SitesView> {
                   const SizedBox(height: 6),
                   Text(
                     'Catálogo: +${p.proposedCatalogUpserts.length} actualización(es)/alta(s), -${p.proposedCatalogDeletes.length} eliminación(es).',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: AdminColors.textSecondary,
+                      color: AdminColors.of(context).textSecondary,
                     ),
                   ),
                 ],
@@ -664,9 +664,9 @@ class _SitesViewState extends State<SitesView> {
                   const SizedBox(height: 6),
                   Text(
                     'Avisos: ${p.warnings.join(" | ")}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11.5,
-                      color: AdminColors.warning,
+                      color: AdminColors.of(context).warning,
                     ),
                   ),
                 ],
@@ -712,7 +712,7 @@ class _SitesViewState extends State<SitesView> {
       title: 'Catálogo de Sitios Gestionados',
       countBadge: '${vm.sites.length}',
       icon: Icons.public_outlined,
-      iconColor: AdminColors.accent,
+      iconColor: AdminColors.of(context).accent,
       headerTrailing: AdminSegmentedBar<SiteFilterTab>(
         selected: vm.filterTab,
         onChanged: vm.setFilter,
@@ -740,9 +740,9 @@ class _SitesViewState extends State<SitesView> {
               child: Center(child: CircularProgressIndicator()),
             )
           : visibleSites.isEmpty
-              ? const Text(
+              ? Text(
                   'No hay sitios web en esta vista. Publica un plan desde Revisar Planes.',
-                  style: TextStyle(color: AdminColors.textMuted),
+                  style: TextStyle(color: AdminColors.of(context).textMuted),
                 )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -755,12 +755,12 @@ class _SitesViewState extends State<SitesView> {
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: AdminColors.surfaceElevated,
+                        color: AdminColors.of(context).surfaceElevated,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: site.isRootPortfolio
-                              ? AdminColors.primary
-                              : AdminColors.border,
+                              ? AdminColors.of(context).primary
+                              : AdminColors.of(context).border,
                         ),
                       ),
                       child: Column(
@@ -806,24 +806,24 @@ class _SitesViewState extends State<SitesView> {
                                                   ? 'Mantenimiento · 503'
                                                   : 'Activo',
                                               color: site.maintenanceMode
-                                                  ? AdminColors.warning
-                                                  : AdminColors.accent,
+                                                  ? AdminColors.of(context).warning
+                                                  : AdminColors.of(context).accent,
                                             ),
                                             AdminTagChip(
                                               label: site.theme.value,
-                                              color: AdminColors.primarySoft,
+                                              color: AdminColors.of(context).primarySoft,
                                             ),
                                             AdminTagChip(
                                               label: site.deploymentTarget.value,
-                                              color: AdminColors.textMuted,
+                                              color: AdminColors.of(context).textMuted,
                                             ),
                                           ],
                                         ),
                                         const SizedBox(height: 3),
                                         Text(
                                           'site_id: ${site.siteId} · v${site.publishedVersion ?? 1} · \$${site.estimatedMonthlyCostUsd.toStringAsFixed(2)}/mes',
-                                          style: const TextStyle(
-                                            color: AdminColors.textMuted,
+                                          style: TextStyle(
+                                            color: AdminColors.of(context).textMuted,
                                             fontSize: 12,
                                           ),
                                         ),
@@ -862,8 +862,8 @@ class _SitesViewState extends State<SitesView> {
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w600,
                                           color: site.maintenanceMode
-                                              ? AdminColors.warning
-                                              : AdminColors.accent,
+                                              ? AdminColors.of(context).warning
+                                              : AdminColors.of(context).accent,
                                         ),
                                       ),
                                     ],
@@ -876,8 +876,8 @@ class _SitesViewState extends State<SitesView> {
                                           : Icons.palette,
                                       size: 15,
                                       color: vm.showThemeSelectorFor(site.siteId)
-                                          ? AdminColors.primarySoft
-                                          : AdminColors.textMuted,
+                                          ? AdminColors.of(context).primarySoft
+                                          : AdminColors.of(context).textMuted,
                                     ),
                                     label: const Text('Selector temas público'),
                                     selected: vm.showThemeSelectorFor(site.siteId),
@@ -897,8 +897,8 @@ class _SitesViewState extends State<SitesView> {
                                           : Icons.star_border_rounded,
                                       size: 16,
                                       color: site.isRootPortfolio
-                                          ? AdminColors.warning
-                                          : AdminColors.textMuted,
+                                          ? AdminColors.of(context).warning
+                                          : AdminColors.of(context).textMuted,
                                     ),
                                     label: Text(
                                       site.isRootPortfolio
@@ -906,7 +906,7 @@ class _SitesViewState extends State<SitesView> {
                                           : 'Asignar raíz ${vm.publicBaseDomain}',
                                     ),
                                     selected: site.isRootPortfolio,
-                                    selectedColor: AdminColors.warning
+                                    selectedColor: AdminColors.of(context).warning
                                         .withValues(alpha: 0.16),
                                     onSelected: busy
                                         ? null
@@ -926,10 +926,10 @@ class _SitesViewState extends State<SitesView> {
                             runSpacing: 8,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: <Widget>[
-                              const Text(
+                              Text(
                                 'URL(s):',
                                 style: TextStyle(
-                                  color: AdminColors.textMuted,
+                                  color: AdminColors.of(context).textMuted,
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -937,10 +937,10 @@ class _SitesViewState extends State<SitesView> {
                               for (int i = 0; i < urls.length; i++)
                                 ActionChip(
                                   key: Key('site_url_${site.siteId}_$i'),
-                                  avatar: const Icon(
+                                  avatar: Icon(
                                     Icons.open_in_new,
                                     size: 14,
-                                    color: AdminColors.accent,
+                                    color: AdminColors.of(context).accent,
                                   ),
                                   label: Text(
                                     urls[i],
@@ -1056,18 +1056,18 @@ class _SitesViewState extends State<SitesView> {
                                   PopupMenuItem<String>(
                                     key: Key('delete_site_${site.siteId}'),
                                     value: 'delete',
-                                    child: const ListTile(
+                                    child: ListTile(
                                       dense: true,
                                       contentPadding: EdgeInsets.zero,
                                       leading: Icon(
                                         Icons.delete_outline,
                                         size: 18,
-                                        color: AdminColors.danger,
+                                        color: AdminColors.of(context).danger,
                                       ),
                                       title: Text(
                                         'Eliminar sitio web',
                                         style: TextStyle(
-                                            color: AdminColors.danger),
+                                            color: AdminColors.of(context).danger),
                                       ),
                                     ),
                                   ),

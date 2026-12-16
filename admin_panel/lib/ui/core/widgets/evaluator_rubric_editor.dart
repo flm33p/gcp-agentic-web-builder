@@ -23,12 +23,12 @@ class LiveWebSubmodulesExpansion extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 10),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
+        color: AdminColors.of(context).surfaceElevated.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: hasAny
-              ? AdminColors.primary.withValues(alpha: 0.45)
-              : AdminColors.border,
+              ? AdminColors.of(context).primary.withValues(alpha: 0.45)
+              : AdminColors.of(context).border,
         ),
       ),
       child: Theme(
@@ -41,7 +41,7 @@ class LiveWebSubmodulesExpansion extends StatelessWidget {
           leading: Icon(
             Icons.travel_explore_outlined,
             size: 18,
-            color: hasAny ? AdminColors.primary : AdminColors.textMuted,
+            color: hasAny ? AdminColors.of(context).primary : AdminColors.of(context).textMuted,
           ),
           title: const Text(
             'Submódulos web en vivo (opcional)',
@@ -51,7 +51,7 @@ class LiveWebSubmodulesExpansion extends StatelessWidget {
             hasAny
                 ? 'Activos: ${config.enableUrlFetch ? "URL→MD " : ""}${config.enableWebSearch ? "Búsqueda web" : ""}'
                 : 'Permite leer enlaces HTTPS seguros (markdown.new) o buscar datos faltantes en la web.',
-            style: const TextStyle(fontSize: 11, color: AdminColors.textMuted),
+            style: TextStyle(fontSize: 11, color: AdminColors.of(context).textMuted),
           ),
           children: <Widget>[
             SwitchListTile.adaptive(
@@ -263,9 +263,9 @@ class EvaluatorRubricEditor extends StatelessWidget {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: AdminColors.surface,
+                color: AdminColors.of(context).surface,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AdminColors.border),
+                border: Border.all(color: AdminColors.of(context).border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -415,8 +415,8 @@ class EvaluatorRubricEditor extends StatelessWidget {
                       ),
                       IconButton(
                         tooltip: 'Eliminar criterio',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 18, color: AdminColors.danger),
+                        icon: Icon(Icons.delete_outline,
+                            size: 18, color: AdminColors.of(context).danger),
                         onPressed: () => _removeCriterionAt(i),
                       ),
                     ],

@@ -81,7 +81,10 @@ class _AdminExpandableTextFieldState extends State<AdminExpandableTextField> {
         return AlertDialog(
           title: Row(
             children: <Widget>[
-              const Icon(Icons.edit_note_outlined, color: AdminColors.primarySoft),
+              Icon(
+                Icons.edit_note_outlined,
+                color: AdminColors.of(dialogContext).primarySoft,
+              ),
               const SizedBox(width: 8),
               Expanded(child: Text(widget.labelText)),
             ],
@@ -130,6 +133,7 @@ class _AdminExpandableTextFieldState extends State<AdminExpandableTextField> {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -138,8 +142,8 @@ class _AdminExpandableTextFieldState extends State<AdminExpandableTextField> {
             Expanded(
               child: Text(
                 widget.labelText,
-                style: const TextStyle(
-                  color: AdminColors.textSecondary,
+                style: TextStyle(
+                  color: colors.textSecondary,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -204,7 +208,7 @@ class AdminLabeledDropdown<T> extends StatelessWidget {
           value: value,
           isExpanded: true,
           isDense: true,
-          dropdownColor: AdminColors.surfaceElevated,
+          dropdownColor: AdminColors.of(context).surfaceElevated,
           items: items,
           onChanged: onChanged,
         ),
@@ -237,37 +241,41 @@ class AdminStatusBanner extends StatelessWidget {
   const AdminStatusBanner({
     super.key,
     required this.message,
-    this.color = AdminColors.accent,
+    this.color,
     this.icon = Icons.info_outline,
     this.trailing,
     this.onDismiss,
   });
 
   final String message;
-  final Color color;
+  final Color? color;
   final IconData icon;
   final Widget? trailing;
   final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
+    final Color effectiveColor = color ?? colors.accent;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.11),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.55)),
+        color: effectiveColor.withValues(alpha: colors.isDark ? 0.12 : 0.08),
+        borderRadius: BorderRadius.circular(colors.cardRadius),
+        border: Border.all(
+          color: effectiveColor.withValues(alpha: colors.isDark ? 0.45 : 0.36),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
-          Icon(icon, color: color, size: 18),
+          Icon(icon, color: effectiveColor, size: 18),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
               style: TextStyle(
-                color: color,
+                color: effectiveColor,
                 fontWeight: FontWeight.w500,
                 fontSize: 13,
               ),
@@ -280,7 +288,7 @@ class AdminStatusBanner extends StatelessWidget {
           if (onDismiss != null) ...<Widget>[
             const SizedBox(width: 6),
             IconButton(
-              icon: Icon(Icons.close, size: 16, color: color),
+              icon: Icon(Icons.close, size: 16, color: effectiveColor),
               tooltip: 'Cerrar',
               onPressed: onDismiss,
               visualDensity: VisualDensity.compact,
@@ -309,11 +317,12 @@ class ContextualFeedbackBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     final (Color color, IconData icon) = switch (feedback.severity) {
-      FeedbackSeverity.success => (AdminColors.accent, Icons.check_circle_outline),
-      FeedbackSeverity.warning => (AdminColors.warning, Icons.warning_amber_rounded),
-      FeedbackSeverity.error => (AdminColors.danger, Icons.error_outline),
-      FeedbackSeverity.info => (AdminColors.primarySoft, Icons.info_outline),
+      FeedbackSeverity.success => (colors.accent, Icons.check_circle_outline),
+      FeedbackSeverity.warning => (colors.warning, Icons.warning_amber_rounded),
+      FeedbackSeverity.error => (colors.danger, Icons.error_outline),
+      FeedbackSeverity.info => (colors.primarySoft, Icons.info_outline),
     };
     return AdminStatusBanner(
       message: feedback.message,
@@ -325,7 +334,7 @@ class ContextualFeedbackBanner extends StatelessWidget {
   }
 }
 
-/// Dark Obsidian Studio backdrop with an original geometric vector watermark.
+/// Dual-theme studio backdrop with subtle geometric vector watermark.
 class AdminStudioBackdrop extends StatelessWidget {
   const AdminStudioBackdrop({
     super.key,
@@ -336,16 +345,24 @@ class AdminStudioBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return DecoratedBox(
-      decoration: const BoxDecoration(color: AdminColors.background),
+      decoration: BoxDecoration(color: colors.background),
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          const Positioned.fill(
+          Positioned.fill(
             child: IgnorePointer(
               child: RepaintBoundary(
                 child: CustomPaint(
-                  painter: _StudioWatermarkPainter(),
+                  painter: _StudioWatermarkPainter(
+                    strokeColor: colors.textPrimary.withValues(
+                      alpha: colors.isDark ? 0.025 : 0.032,
+                    ),
+                    accentColor: colors.border.withValues(
+                      alpha: colors.isDark ? 0.25 : 0.45,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -358,7 +375,13 @@ class AdminStudioBackdrop extends StatelessWidget {
 }
 
 class _StudioWatermarkPainter extends CustomPainter {
-  const _StudioWatermarkPainter();
+  const _StudioWatermarkPainter({
+    required this.strokeColor,
+    required this.accentColor,
+  });
+
+  final Color strokeColor;
+  final Color accentColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -367,7 +390,7 @@ class _StudioWatermarkPainter extends CustomPainter {
     final double radius = (size.shortestSide * 0.42).clamp(180.0, 420.0);
 
     final Paint strokePaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.032)
+      ..color = strokeColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = radius * 0.11
       ..strokeJoin = StrokeJoin.round
@@ -387,14 +410,16 @@ class _StudioWatermarkPainter extends CustomPainter {
     canvas.drawPath(crossBeam, strokePaint);
 
     final Paint accentPaint = Paint()
-      ..color = AdminColors.primary.withValues(alpha: 0.045)
+      ..color = accentColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.2;
     canvas.drawCircle(Offset(cx, cy), radius * 1.04, accentPaint);
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _StudioWatermarkPainter oldDelegate) =>
+      oldDelegate.strokeColor != strokeColor ||
+      oldDelegate.accentColor != accentColor;
 }
 
 /// Brand mark rendered in the sidebar header and login card.
@@ -408,6 +433,7 @@ class AdminBrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -415,41 +441,37 @@ class AdminBrandMark extends StatelessWidget {
           width: 30,
           height: 30,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[AdminColors.primary, Color(0xFF4338CA)],
-            ),
+            borderRadius: BorderRadius.circular(colors.controlRadius),
+            color: colors.primary,
             border: Border.all(
-              color: AdminColors.primarySoft.withValues(alpha: 0.45),
+              color: colors.border,
             ),
           ),
-          child: const Icon(
+          child: Icon(
             Icons.hexagon_outlined,
             size: 18,
-            color: Colors.white,
+            color: colors.onPrimary,
           ),
         ),
         if (!compact) ...<Widget>[
           const SizedBox(width: 10),
-          const Column(
+          Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(
                 'AI Web Studio',
                 style: TextStyle(
-                  color: AdminColors.textPrimary,
+                  color: colors.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 0.1,
+                  letterSpacing: -0.1,
                 ),
               ),
               Text(
                 'Control Plane · \$0/mes',
                 style: TextStyle(
-                  color: AdminColors.textMuted,
+                  color: colors.textMuted,
                   fontSize: 11,
                 ),
               ),
@@ -478,6 +500,7 @@ class AdminPageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return SizedBox(
       width: double.infinity,
       child: Wrap(
@@ -498,11 +521,11 @@ class AdminPageHeader extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       title,
-                      style: const TextStyle(
-                        fontSize: 24,
+                      style: TextStyle(
+                        fontSize: 22,
                         fontWeight: FontWeight.w700,
-                        color: AdminColors.textPrimary,
-                        letterSpacing: -0.3,
+                        color: colors.textPrimary,
+                        letterSpacing: -0.4,
                       ),
                     ),
                     ...badges,
@@ -511,8 +534,8 @@ class AdminPageHeader extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   subtitle,
-                  style: const TextStyle(
-                    color: AdminColors.textMuted,
+                  style: TextStyle(
+                    color: colors.textMuted,
                     fontSize: 13,
                   ),
                 ),
@@ -532,24 +555,24 @@ class AdminPageHeader extends StatelessWidget {
   }
 }
 
-/// Structured Obsidian card with clean header, optional counter, and hairline divider.
+/// Structured card with clean header, optional counter, and hairline divider.
 class AdminSectionCard extends StatelessWidget {
   const AdminSectionCard({
     super.key,
     required this.title,
     this.subtitle,
     this.icon,
-    this.iconColor = AdminColors.primarySoft,
+    this.iconColor,
     this.countBadge,
     this.headerTrailing,
     required this.child,
-    this.padding = const EdgeInsets.all(20),
+    this.padding = const EdgeInsets.all(18),
   });
 
   final String title;
   final String? subtitle;
   final IconData? icon;
-  final Color iconColor;
+  final Color? iconColor;
   final String? countBadge;
   final Widget? headerTrailing;
   final Widget child;
@@ -557,6 +580,7 @@ class AdminSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Card(
       child: Padding(
         padding: padding,
@@ -575,16 +599,21 @@ class AdminSectionCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       if (icon != null) ...<Widget>[
-                        Icon(icon, color: iconColor, size: 19),
+                        Icon(
+                          icon,
+                          color: iconColor ?? colors.primarySoft,
+                          size: 19,
+                        ),
                         const SizedBox(width: 8),
                       ],
                       Flexible(
                         child: Text(
                           title,
-                          style: const TextStyle(
-                            fontSize: 16,
+                          style: TextStyle(
+                            fontSize: 15.5,
                             fontWeight: FontWeight.w700,
-                            color: AdminColors.textPrimary,
+                            color: colors.textPrimary,
+                            letterSpacing: -0.15,
                           ),
                         ),
                       ),
@@ -596,14 +625,14 @@ class AdminSectionCard extends StatelessWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: AdminColors.surfaceTrack,
+                            color: colors.surfaceTrack,
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: AdminColors.border),
+                            border: Border.all(color: colors.border),
                           ),
                           child: Text(
                             countBadge!,
-                            style: const TextStyle(
-                              color: AdminColors.textSecondary,
+                            style: TextStyle(
+                              color: colors.textSecondary,
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                             ),
@@ -620,7 +649,7 @@ class AdminSectionCard extends StatelessWidget {
               const SizedBox(height: 5),
               Text(
                 subtitle!,
-                style: const TextStyle(color: AdminColors.textMuted, fontSize: 12.5),
+                style: TextStyle(color: colors.textMuted, fontSize: 12.5),
               ),
             ],
             const SizedBox(height: 14),
@@ -634,37 +663,41 @@ class AdminSectionCard extends StatelessWidget {
   }
 }
 
-/// Indigo-framed highlight container modeled after modern SaaS plan/seat spotlight cards.
+/// Framed highlight container adapting cleanly to Vercel Stark & Swiss Paper.
 class AdminAccentFrame extends StatelessWidget {
   const AdminAccentFrame({
     super.key,
     required this.child,
-    this.borderColor = AdminColors.primary,
-    this.backgroundColor = AdminColors.surfaceHighlight,
+    this.borderColor,
+    this.backgroundColor,
     this.padding = const EdgeInsets.all(16),
   });
 
   final Widget child;
-  final Color borderColor;
-  final Color backgroundColor;
+  final Color? borderColor;
+  final Color? backgroundColor;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Container(
       width: double.infinity,
       padding: padding,
       decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: borderColor, width: 1.25),
+        color: backgroundColor ?? colors.surfaceHighlight,
+        borderRadius: BorderRadius.circular(colors.cardRadius),
+        border: Border.all(
+          color: borderColor ?? colors.navActiveBorder,
+          width: 1.15,
+        ),
       ),
       child: child,
     );
   }
 }
 
-/// Dark segmented pill switch (e.g., "Todos | Activos | Mantenimiento").
+/// Segmented pill switch (e.g., "Todos | Activos | Mantenimiento").
 class AdminSegmentedBar<T> extends StatelessWidget {
   const AdminSegmentedBar({
     super.key,
@@ -679,12 +712,13 @@ class AdminSegmentedBar<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceTrack,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: AdminColors.borderSubtle),
+        color: colors.surfaceTrack,
+        borderRadius: BorderRadius.circular(colors.cardRadius),
+        border: Border.all(color: colors.border),
       ),
       child: Wrap(
         spacing: 4,
@@ -693,10 +727,10 @@ class AdminSegmentedBar<T> extends StatelessWidget {
           final bool active = opt.value == selected;
           return Material(
             key: opt.key,
-            color: active ? AdminColors.background : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
+            color: active ? colors.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(colors.controlRadius),
             child: InkWell(
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(colors.controlRadius),
               onTap: () => onChanged(opt.value),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -705,7 +739,7 @@ class AdminSegmentedBar<T> extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? AdminColors.textPrimary : AdminColors.textMuted,
+                    color: active ? colors.textPrimary : colors.textMuted,
                   ),
                 ),
               ),
@@ -795,15 +829,16 @@ class AdminDangerIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AdminPalette colors = AdminColors.of(context);
     return Tooltip(
       message: tooltip,
       child: Material(
         color: onPressed == null
-            ? AdminColors.surfaceElevated
-            : AdminColors.danger,
-        borderRadius: BorderRadius.circular(6),
+            ? colors.surfaceElevated
+            : colors.danger,
+        borderRadius: BorderRadius.circular(colors.controlRadius),
         child: InkWell(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(colors.controlRadius),
           onTap: onPressed,
           child: SizedBox(
             width: 30,
@@ -811,7 +846,7 @@ class AdminDangerIconButton extends StatelessWidget {
             child: Icon(
               icon,
               size: 16,
-              color: onPressed == null ? AdminColors.textMuted : Colors.white,
+              color: onPressed == null ? colors.textMuted : Colors.white,
             ),
           ),
         ),

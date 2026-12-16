@@ -75,15 +75,15 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
 
   Color _statusColor() {
     if (widget.isRunning || widget.status == HarnessRunStatus.running) {
-      return AdminColors.primary;
+      return AdminColors.of(context).primary;
     }
     return switch (widget.status) {
-      HarnessRunStatus.completed => AdminColors.accent,
-      HarnessRunStatus.failed => AdminColors.danger,
+      HarnessRunStatus.completed => AdminColors.of(context).accent,
+      HarnessRunStatus.failed => AdminColors.of(context).danger,
       HarnessRunStatus.cancelled ||
       HarnessRunStatus.interrupted =>
-        AdminColors.warning,
-      _ => AdminColors.textMuted,
+        AdminColors.of(context).warning,
+      _ => AdminColors.of(context).textMuted,
     };
   }
 
@@ -110,13 +110,13 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
       HarnessEventKind.checkpointSaved ||
       HarnessEventKind.toolResult ||
       HarnessEventKind.handoff =>
-        AdminColors.accent,
-      HarnessEventKind.error => AdminColors.danger,
+        AdminColors.of(context).accent,
+      HarnessEventKind.error => AdminColors.of(context).danger,
       HarnessEventKind.warning ||
       HarnessEventKind.repairAttempt =>
-        AdminColors.warning,
-      HarnessEventKind.heartbeat => AdminColors.textMuted,
-      _ => AdminColors.primarySoft,
+        AdminColors.of(context).warning,
+      HarnessEventKind.heartbeat => AdminColors.of(context).textMuted,
+      _ => AdminColors.of(context).primarySoft,
     };
   }
 
@@ -162,22 +162,22 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
       'thinking' => (
           'Razonando…',
           Icons.psychology_outlined,
-          AdminColors.primarySoft,
+          AdminColors.of(context).primarySoft,
         ),
       'generating' => (
           'Generando respuesta…',
           Icons.auto_awesome_outlined,
-          AdminColors.accent,
+          AdminColors.of(context).accent,
         ),
       'retrying' => (
           'Reintentando conexión…',
           Icons.sync_problem_outlined,
-          AdminColors.warning,
+          AdminColors.of(context).warning,
         ),
       _ => (
           'Esperando respuesta del modelo…',
           Icons.hourglass_top_outlined,
-          AdminColors.primarySoft,
+          AdminColors.of(context).primarySoft,
         ),
     };
 
@@ -237,9 +237,9 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                 if (telemetryParts.isNotEmpty)
                   Text(
                     telemetryParts.join(' · '),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
-                      color: AdminColors.textMuted,
+                      color: AdminColors.of(context).textMuted,
                     ),
                   ),
               ],
@@ -327,8 +327,8 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                   widget.isRunning ? Icons.sensors : Icons.timer_outlined,
                   size: 14,
                   color: widget.isRunning
-                      ? AdminColors.accent
-                      : AdminColors.textMuted,
+                      ? AdminColors.of(context).accent
+                      : AdminColors.of(context).textMuted,
                 ),
                 label: Text(
                   widget.isRunning
@@ -337,18 +337,18 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                   style: TextStyle(
                     fontSize: 11,
                     color: widget.isRunning
-                        ? AdminColors.accent
-                        : AdminColors.textMuted,
+                        ? AdminColors.of(context).accent
+                        : AdminColors.of(context).textMuted,
                   ),
                 ),
                 backgroundColor: (widget.isRunning
-                        ? AdminColors.accent
-                        : AdminColors.textMuted)
+                        ? AdminColors.of(context).accent
+                        : AdminColors.of(context).textMuted)
                     .withValues(alpha: 0.10),
                 side: BorderSide(
                   color: (widget.isRunning
-                          ? AdminColors.accent
-                          : AdminColors.textMuted)
+                          ? AdminColors.of(context).accent
+                          : AdminColors.of(context).textMuted)
                       .withValues(alpha: 0.30),
                 ),
                 visualDensity: VisualDensity.compact,
@@ -362,8 +362,8 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
               OutlinedButton.icon(
                 key: const Key('harness_cancel_button'),
                 onPressed: widget.onCancel,
-                icon: const Icon(Icons.stop_circle_outlined,
-                    size: 16, color: AdminColors.danger),
+                icon: Icon(Icons.stop_circle_outlined,
+                    size: 16, color: AdminColors.of(context).danger),
                 label: const Text('Cancelar'),
               ),
             if (canResume && widget.onResumeFromStep != null)
@@ -390,7 +390,7 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                 LinearProgressIndicator(
                   value: widget.isRunning && progress == 0 ? null : progress,
                   minHeight: 5,
-                  backgroundColor: AdminColors.surfaceHighlight,
+                  backgroundColor: AdminColors.of(context).surfaceHighlight,
                   valueColor: AlwaysStoppedAnimation<Color>(statusColor),
                 ),
                 if (widget.isRunning && widget.liveStreamPhase != null)
@@ -401,15 +401,15 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: AdminColors.danger.withValues(alpha: 0.12),
+                      color: AdminColors.of(context).danger.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
-                          color: AdminColors.danger.withValues(alpha: 0.45)),
+                          color: AdminColors.of(context).danger.withValues(alpha: 0.45)),
                     ),
                     child: Text(
                       widget.errorMessage!,
-                      style: const TextStyle(
-                        color: AdminColors.danger,
+                      style: TextStyle(
+                        color: AdminColors.of(context).danger,
                         fontSize: 12,
                       ),
                     ),
@@ -421,9 +421,9 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                     constraints: const BoxConstraints(maxHeight: 260),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: AdminColors.background,
+                      color: AdminColors.of(context).background,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AdminColors.border),
+                      border: Border.all(color: AdminColors.of(context).border),
                     ),
                     child: ListView.separated(
                       controller: _scrollController,
@@ -445,17 +445,17 @@ class _HarnessLiveConsoleState extends State<HarnessLiveConsole> {
                                 children: <Widget>[
                                   Text(
                                     '[${ev.stepIndex}/${widget.totalSteps} · ${ev.stepName}] ${ev.message}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12,
-                                      color: AdminColors.textPrimary,
+                                      color: AdminColors.of(context).textPrimary,
                                     ),
                                   ),
                                   if (meta.isNotEmpty)
                                     Text(
                                       meta,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 11,
-                                        color: AdminColors.textMuted,
+                                        color: AdminColors.of(context).textMuted,
                                       ),
                                     ),
                                 ],

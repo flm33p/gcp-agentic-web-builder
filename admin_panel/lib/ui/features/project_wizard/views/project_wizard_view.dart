@@ -197,14 +197,14 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: (analysis.isSafe
-                              ? AdminColors.accent
-                              : AdminColors.danger)
+                              ? AdminColors.of(context).accent
+                              : AdminColors.of(context).danger)
                           .withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: analysis.isSafe
-                            ? AdminColors.accent
-                            : AdminColors.danger,
+                            ? AdminColors.of(context).accent
+                            : AdminColors.of(context).danger,
                       ),
                     ),
                     child: Column(
@@ -218,8 +218,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: analysis.isSafe
-                                ? AdminColors.accent
-                                : AdminColors.danger,
+                                ? AdminColors.of(context).accent
+                                : AdminColors.of(context).danger,
                           ),
                         ),
                         for (final String err in analysis.safetyErrors)
@@ -278,9 +278,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   ),
                   const SizedBox(height: 6),
                   if (analysis.sections.isEmpty)
-                    const Text(
+                    Text(
                       'No se detectaron bloques \\section{...}.',
-                      style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
+                      style: TextStyle(fontSize: 12, color: AdminColors.of(context).textMuted),
                     )
                   else
                     for (int i = 0; i < analysis.sections.length; i++)
@@ -417,7 +417,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 icon: Icons.auto_awesome,
                 message:
                     'Los cambios realizados modifican instrucciones, idiomas o secciones y requieren pulsar "Generar y Publicar con IA".',
-                color: AdminColors.warning,
+                color: AdminColors.of(context).warning,
                 onDismiss: vm.dismissRegenerationPrompt,
                 trailing: TextButton(
                   onPressed: vm.isRunningHarness
@@ -464,7 +464,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return AdminSectionCard(
       title: 'Plantillas de Inicio Rápido',
       icon: Icons.auto_awesome_mosaic_outlined,
-      iconColor: AdminColors.primarySoft,
+      iconColor: AdminColors.of(context).primarySoft,
       child: Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -486,17 +486,17 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   Widget _buildMissingConnectionsBanner(ProjectWizardViewModel vm) {
     return AdminAccentFrame(
       key: const Key('wizard_blocking_banner'),
-      borderColor: AdminColors.warning,
-      backgroundColor: AdminColors.warning.withValues(alpha: 0.10),
+      borderColor: AdminColors.of(context).warning,
+      backgroundColor: AdminColors.of(context).warning.withValues(alpha: 0.10),
       padding: const EdgeInsets.all(14),
       child: Row(
         children: <Widget>[
-          const Icon(Icons.warning_amber_rounded, color: AdminColors.warning),
+          Icon(Icons.warning_amber_rounded, color: AdminColors.of(context).warning),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               'Faltan credenciales en Configuración: ${vm.missingConfigPrerequisites.join(' · ')}.',
-              style: const TextStyle(color: AdminColors.textPrimary, fontSize: 13),
+              style: TextStyle(color: AdminColors.of(context).textPrimary, fontSize: 13),
             ),
           ),
           OutlinedButton(
@@ -513,12 +513,12 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return AdminSectionCard(
       title: 'Bloque 1 · Identidad, Instrucciones, Medios y Conexión de Creación',
       icon: Icons.badge_outlined,
-      iconColor: AdminColors.primary,
+      iconColor: AdminColors.of(context).primary,
       headerTrailing: Chip(
         avatar: Icon(
           vm.siteIdLocked ? Icons.lock : Icons.public,
           size: 14,
-          color: vm.siteIdLocked ? AdminColors.warning : AdminColors.accent,
+          color: vm.siteIdLocked ? AdminColors.of(context).warning : AdminColors.of(context).accent,
         ),
         label: Text(
           vm.siteIdLocked ? 'ID bloqueado (ya publicado)' : vm.previewPublicUrl,
@@ -680,9 +680,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
-                const AdminTagChip(
+                AdminTagChip(
                   label: 'Solo inspiración visual · no se suben ni persisten',
-                  color: AdminColors.warning,
+                  color: AdminColors.of(context).warning,
                 ),
                 ...vm.ephemeralReferenceImages.map(
                   (MultimodalAttachment att) => InputChip(
@@ -765,7 +765,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             title: Text(
               'Presupuesto Creación (max ${vm.harnessLimits.maxTotalTokens} tok · salida ${vm.harnessLimits.maxOutputTokensPerCall?.toString() ?? 'Auto'} · ${vm.harnessLimits.maxDurationSeconds}s · tramo ${vm.harnessLimits.streamSliceMaxSeconds}s · ${vm.harnessLimits.maxRepairAttempts} rep.)',
               style:
-                  const TextStyle(fontSize: 12, color: AdminColors.textMuted),
+                  TextStyle(fontSize: 12, color: AdminColors.of(context).textMuted),
             ),
             children: <Widget>[
               Builder(
@@ -979,19 +979,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
+        color: AdminColors.of(context).surfaceElevated.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const Row(
+          Row(
             children: <Widget>[
               Icon(Icons.brightness_auto_outlined,
-                  size: 18, color: AdminColors.primarySoft),
-              SizedBox(width: 8),
-              Expanded(
+                  size: 18, color: AdminColors.of(context).primarySoft),
+              const SizedBox(width: 8),
+              const Expanded(
                 child: Text(
                   'Comportamiento del Tema por Defecto (Claro / Oscuro) y Layout',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
@@ -1049,7 +1049,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 : themeMode == 'force_light'
                     ? 'La web se abrirá siempre con el tema claro elegido abajo, ignorando el modo oscuro del sistema.'
                     : 'La web se abrirá siempre con el tema oscuro elegido abajo, ignorando el modo claro del sistema.',
-            style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+            style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
           ),
           const SizedBox(height: 10),
           if (themeMode == 'system')
@@ -1277,7 +1277,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return AdminSectionCard(
       title: 'Bloque 2 · Diseño Visual, Tokens CSS e Idiomas',
       icon: Icons.brush_outlined,
-      iconColor: AdminColors.accent,
+      iconColor: AdminColors.of(context).accent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1385,7 +1385,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return AdminSectionCard(
       title: 'Bloque 3 · Conexiones de la Web Pública (Visitantes)',
       icon: Icons.hub_outlined,
-      iconColor: AdminColors.primarySoft,
+      iconColor: AdminColors.of(context).primarySoft,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1485,9 +1485,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
           ),
           if (webSlots.length > 1) ...<Widget>[
             const SizedBox(height: 6),
-            const Text(
+            Text(
               'Pool Web/RAG activo (hasta 3 modelos): las consultas públicas reparten carga en round-robin y conmutan automáticamente si un proveedor falla.',
-              style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+              style: TextStyle(fontSize: 11.5, color: AdminColors.of(context).textMuted),
             ),
           ],
           const SizedBox(height: 10),
@@ -1550,7 +1550,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       title: 'Bloque 4 · Secciones Especiales Repetibles (0..N instancias)',
       countBadge: '${vm.specialSections.length}',
       icon: Icons.view_module_outlined,
-      iconColor: AdminColors.accent,
+      iconColor: AdminColors.of(context).accent,
       headerTrailing: Wrap(
         spacing: 8,
         runSpacing: 6,
@@ -1583,9 +1583,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
         ],
       ),
       child: vm.specialSections.isEmpty
-          ? const Text(
+          ? Text(
               'Opcional: la IA diseñará libremente HTML/CSS desde tus Instrucciones Generales, o puedes añadir secciones especiales individuales arriba.',
-              style: TextStyle(color: AdminColors.textMuted, fontSize: 13),
+              style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 13),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1607,9 +1607,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated,
+        color: AdminColors.of(context).surfaceElevated,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1649,8 +1649,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 key: Key('remove_section_${sec.sectionId}'),
                 tooltip: 'Eliminar sección',
                 onPressed: () => vm.removeSpecialSection(sec.sectionId),
-                icon: const Icon(Icons.delete_outline,
-                    size: 18, color: AdminColors.danger),
+                icon: Icon(Icons.delete_outline,
+                    size: 18, color: AdminColors.of(context).danger),
               ),
             ],
           ),
@@ -1751,9 +1751,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        const Text(
+        Text(
           'Campos a traducir al generar (ES ↔ EN · por defecto se conservan Título y Etiquetas):',
-          style: TextStyle(fontSize: 12, color: AdminColors.textMuted),
+          style: TextStyle(fontSize: 12, color: AdminColors.of(context).textMuted),
         ),
         const SizedBox(height: 6),
         Wrap(
@@ -2018,19 +2018,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       key: Key('rag_latex_template_card_${sec.sectionId}'),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AdminColors.surfaceElevated.withValues(alpha: 0.45),
+        color: AdminColors.of(context).surfaceElevated.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AdminColors.border),
+        border: Border.all(color: AdminColors.of(context).border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Row(
+          Row(
             children: <Widget>[
               Icon(Icons.description_outlined,
-                  size: 16, color: AdminColors.accent),
-              SizedBox(width: 6),
-              Expanded(
+                  size: 16, color: AdminColors.of(context).accent),
+              const SizedBox(width: 6),
+              const Expanded(
                 child: Text(
                   'Plantilla LaTeX base (.tex / .txt)',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
@@ -2039,9 +2039,9 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Pega tu plantilla o carga un archivo .tex/.txt. La IA conservará el preámbulo, clase (ej. moderncv), datos personales y comandos, modificando únicamente el contenido para adaptarlo a cada consulta.',
-            style: TextStyle(fontSize: 11.5, color: AdminColors.textMuted),
+            style: TextStyle(fontSize: 11.5, color: AdminColors.of(context).textMuted),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -2222,8 +2222,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
   Widget _buildActionBar(ProjectWizardViewModel vm) {
     return AdminAccentFrame(
       borderColor:
-          vm.isBlockedByConfig ? AdminColors.border : AdminColors.primary,
-      backgroundColor: AdminColors.surface,
+          vm.isBlockedByConfig ? AdminColors.of(context).border : AdminColors.of(context).primary,
+      backgroundColor: AdminColors.of(context).surface,
       padding: const EdgeInsets.all(16),
       child: Wrap(
         spacing: 12,
@@ -2338,11 +2338,13 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     await vm.runHarness(onSitePublished: widget.onSitePublished);
                   },
             icon: vm.isRunningHarness
-                ? const SizedBox(
+                ? SizedBox(
                     width: 15,
                     height: 15,
                     child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
+                      strokeWidth: 2,
+                      color: AdminColors.of(context).onPrimary,
+                    ),
                   )
                 : Icon(
                     vm.hasPublishedSite
