@@ -93,18 +93,22 @@ _SYSTEM1_RUBRIC_SKILL = SkillDefinition(
 _LATEX_CV_SKILL = SkillDefinition(
     skill_id=HarnessSkillId.LATEX_CV,
     title="Safe Self-Contained LaTeX Document Synthesis",
-    version="3.1.0",
-    description="Generates or updates clean self-contained LaTeX documents (including moderncv and article) compatible with the client-side PDF renderer without dangerous system primitives.",
+    version="3.2.0",
+    description="Generates or updates concise 1-page self-contained LaTeX documents (including moderncv and article) compatible with the client-side PDF renderer without dangerous system primitives.",
     instructions=(
         "Skill: latex-cv\n"
         "- Output ONLY valid, self-contained LaTeX source code starting with \\documentclass and containing \\begin{document} ... \\end{document}.\n"
         "- Support both standard `article` packages (geometry, enumitem, hyperref, titlesec, xcolor, fontenc, inputenc) and `\\documentclass[...]{moderncv}` (`\\moderncvstyle`, `\\moderncvcolor`, `\\name`, `\\title`, `\\address`, `\\phone`, `\\email`, `\\social`, `\\makecvtitle`, `\\cvitem`, `\\cventry`, `\\cvdoubleitem`, `\\cvlistitem`).\n"
+        "- STRICT 1-PAGE CONCISENESS BUDGET (CRITICAL): The resulting CV/document MUST fit on ONE SINGLE A4 PAGE and NEVER be longer than `<latex_template>`.\n"
+        "  * Keep the exact section set and compact density of `<latex_template>` — DO NOT invent or add extra sections (such as separate Homelab or Extra Experience sections) that expand the document beyond 1 page.\n"
+        "  * Keep the professional summary to 3–4 crisp, concrete lines tailored to the visitor's target role/offer.\n"
+        "  * Keep every bullet concise (1–2 lines max) and concrete: prioritize and re-order the most relevant skills, projects, and credentials instead of writing verbose filler.\n"
         "- When a `<latex_template>` block is provided, preserve its preamble (everything before \\begin{document}), documentclass, style/color, personal metadata, and macro structure verbatim; edit ONLY the document body content to satisfy the visitor request.\n"
         "- Ground all factual claims, dates, roles, projects, and metrics strictly in <rag_context> and <latex_template> without inventing experience.\n"
         "- Escape all LaTeX special characters inside text content (\\%, \\&, \\_, \\$, \\#) and keep all curly braces `{}` strictly balanced.\n"
         "- SECURITY PROHIBITION: NEVER emit \\write18, \\openout, \\openin, \\immediate, \\newwrite, \\catcode, \\directlua, \\ShellEscape, \\readline, or \\input{/etc/...} / absolute path includes."
     ),
-    output_contract="Valid self-contained LaTeX document string starting with \\documentclass and ending with \\end{document}.",
+    output_contract="Valid concise 1-page self-contained LaTeX document string starting with \\documentclass and ending with \\end{document}.",
 )
 
 _CATALOG_MULTIMODAL_SKILL = SkillDefinition(

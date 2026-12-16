@@ -393,6 +393,13 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                                   label: 'Editado manual',
                                   color: AdminColors.of(context).textSecondary,
                                 ),
+                              if (item.translations['en'] is Map &&
+                                  (item.translations['en'] as Map).isNotEmpty)
+                                AdminTagChip(
+                                  label: 'EN',
+                                  color: AdminColors.of(context).primarySoft,
+                                  icon: Icons.translate,
+                                ),
                               if (item.mediaAssetIds.isNotEmpty)
                                 AdminTagChip(
                                   label: '${item.mediaAssetIds.length} media',
@@ -729,6 +736,7 @@ class _CatalogItemEditorDialog extends StatefulWidget {
 }
 
 class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
+  String _editLocale = 'es';
   late final TextEditingController _titleController;
   late final TextEditingController _categoryController;
   late final TextEditingController _summaryController;
@@ -736,9 +744,17 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
   late final TextEditingController _urlController;
   final TextEditingController _tagInputController = TextEditingController();
 
+  late final TextEditingController _enTitleController;
+  late final TextEditingController _enCategoryController;
+  late final TextEditingController _enSummaryController;
+  late final TextEditingController _enDescriptionController;
+  final TextEditingController _enTagInputController = TextEditingController();
+
   late final List<String> _tags;
+  late final List<String> _enTags;
   late final List<String> _mediaAssetIds;
   late final Map<String, dynamic> _attributes;
+  late final Map<String, dynamic> _otherTranslations;
 
   bool _uploadingMedia = false;
   bool _saving = false;
@@ -758,6 +774,35 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
     _attributes = Map<String, dynamic>.from(
       ex?.attributes ?? const <String, dynamic>{},
     );
+
+    final Map<String, dynamic> rawTranslations = Map<String, dynamic>.from(
+      ex?.translations ?? const <String, dynamic>{},
+    );
+    final Map<String, dynamic> enMap = rawTranslations['en'] is Map
+        ? Map<String, dynamic>.from(rawTranslations['en'] as Map<dynamic, dynamic>)
+        : <String, dynamic>{};
+    rawTranslations.remove('en');
+    _otherTranslations = rawTranslations;
+
+    _enTitleController = TextEditingController(
+      text: (enMap['title'] ?? '').toString(),
+    );
+    _enCategoryController = TextEditingController(
+      text: (enMap['category'] ?? '').toString(),
+    );
+    _enSummaryController = TextEditingController(
+      text: (enMap['summary'] ?? '').toString(),
+    );
+    _enDescriptionController = TextEditingController(
+      text: (enMap['description'] ?? '').toString(),
+    );
+    final Object? rawEnTags = enMap['tags'];
+    _enTags = rawEnTags is List
+        ? rawEnTags
+            .map((Object? e) => (e ?? '').toString().trim())
+            .where((String s) => s.isNotEmpty)
+            .toList()
+        : <String>[];
   }
 
   @override
@@ -768,10 +813,16 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
     _descriptionController.dispose();
     _urlController.dispose();
     _tagInputController.dispose();
+    _enTitleController.dispose();
+    _enCategoryController.dispose();
+    _enSummaryController.dispose();
+    _enDescriptionController.dispose();
+    _enTagInputController.dispose();
     super.dispose();
   }
 
-  bool get _hasAtLeastOneField => AdminRepository.hasCatalogItemContent(
+  bool get _hasAtLeastOneField =>
+      AdminRepository.hasCatalogItemContent(
         title: _titleController.text,
         category: _categoryController.text,
         summary: _summaryController.text,
@@ -780,7 +831,12 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
         tags: _tags,
         mediaAssetIds: _mediaAssetIds,
         attributes: _attributes,
-      );
+      ) ||
+      _enTitleController.text.trim().isNotEmpty ||
+      _enSummaryController.text.trim().isNotEmpty ||
+      _enDescriptionController.text.trim().isNotEmpty ||
+      _enCategoryController.text.trim().isNotEmpty ||
+      _enTags.isNotEmpty;
 
   Future<void> _uploadDirectMedia() async {
     if (widget.onUploadMediaFile == null) {
@@ -827,11 +883,14 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
   }
 
   void _addTag() {
-    final String clean = _tagInputController.text.trim();
-    if (clean.isNotEmpty && !_tags.contains(clean)) {
+    final TextEditingController ctrl =
+        _editLocale == 'en' ? _enTagInputController : _tagInputController;
+    final List<String> list = _editLocale == 'en' ? _enTags : _tags;
+    final String clean = ctrl.text.trim();
+    if (clean.isNotEmpty && !list.contains(clean)) {
       setState(() {
-        _tags.add(clean);
-        _tagInputController.clear();
+        list.add(clean);
+        ctrl.clear();
         _errorMessage = null;
       });
     }
@@ -866,6 +925,28 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
           ? null
           : _urlController.text.trim();
 
+      final Map<String, dynamic> translations =
+          Map<String, dynamic>.from(_otherTranslations);
+      final Map<String, dynamic> enPayload = <String, dynamic>{};
+      if (_enTitleController.text.trim().isNotEmpty) {
+        enPayload['title'] = _enTitleController.text.trim();
+      }
+      if (_enCategoryController.text.trim().isNotEmpty) {
+        enPayload['category'] = _enCategoryController.text.trim();
+      }
+      if (_enSummaryController.text.trim().isNotEmpty) {
+        enPayload['summary'] = _enSummaryController.text.trim();
+      }
+      if (_enDescriptionController.text.trim().isNotEmpty) {
+        enPayload['description'] = _enDescriptionController.text.trim();
+      }
+      if (_enTags.isNotEmpty) {
+        enPayload['tags'] = List<String>.from(_enTags);
+      }
+      if (enPayload.isNotEmpty) {
+        translations['en'] = enPayload;
+      }
+
       final bool ok = await widget.onSave(
         UpsertCatalogItemRequest(
           collectionName: widget.collectionName,
@@ -877,6 +958,7 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
           tags: List<String>.from(_tags),
           mediaAssetIds: List<String>.from(_mediaAssetIds),
           attributes: Map<String, dynamic>.from(_attributes),
+          translations: translations,
           manuallyEdited: true,
         ),
       );
@@ -896,12 +978,54 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isEn = _editLocale == 'en';
+    final TextEditingController activeTitleCtrl =
+        isEn ? _enTitleController : _titleController;
+    final TextEditingController activeSummaryCtrl =
+        isEn ? _enSummaryController : _summaryController;
+    final TextEditingController activeDescCtrl =
+        isEn ? _enDescriptionController : _descriptionController;
+    final TextEditingController activeCatCtrl =
+        isEn ? _enCategoryController : _categoryController;
+    final TextEditingController activeTagInputCtrl =
+        isEn ? _enTagInputController : _tagInputController;
+    final List<String> activeTags = isEn ? _enTags : _tags;
+
     return AlertDialog(
       key: const Key('catalog_item_editor_dialog'),
-      title: Text(
-        widget.existing == null
-            ? 'Nueva Ficha de Catálogo'
-            : 'Editar Ficha · ${widget.existing!.itemId}',
+      title: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: <Widget>[
+          Text(
+            widget.existing == null
+                ? 'Nueva Ficha de Catálogo'
+                : 'Editar Ficha · ${widget.existing!.itemId}',
+          ),
+          Wrap(
+            spacing: 6,
+            children: <Widget>[
+              ChoiceChip(
+                key: const Key('catalog_item_locale_es'),
+                label: const Text('ES (Base)'),
+                selected: !isEn,
+                onSelected: _saving
+                    ? null
+                    : (_) => setState(() => _editLocale = 'es'),
+              ),
+              ChoiceChip(
+                key: const Key('catalog_item_locale_en'),
+                label: const Text('EN (Inglés)'),
+                selected: isEn,
+                onSelected: _saving
+                    ? null
+                    : (_) => setState(() => _editLocale = 'en'),
+              ),
+            ],
+          ),
+        ],
       ),
       content: SizedBox(
         width: 740,
@@ -911,7 +1035,9 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(
-                'Todos los campos son opcionales, con la única regla de tener >= 1 campo relleno.',
+                isEn
+                    ? 'Traducción manual al inglés (0 tokens). Los campos que dejes vacíos mostrarán automáticamente el texto base en español.'
+                    : 'Todos los campos son opcionales, con la única regla de tener >= 1 campo relleno.',
                 style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
               ),
               const SizedBox(height: 12),
@@ -925,28 +1051,32 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
                 const SizedBox(height: 10),
               ],
               TextField(
-                key: const Key('catalog_item_title_input'),
-                controller: _titleController,
+                key: Key(isEn ? 'catalog_item_title_en_input' : 'catalog_item_title_input'),
+                controller: activeTitleCtrl,
                 onChanged: (_) => setState(() => _errorMessage = null),
-                decoration: const InputDecoration(
-                  labelText: 'Título (opcional)',
+                decoration: InputDecoration(
+                  labelText: isEn ? 'Title (EN, optional)' : 'Título (opcional)',
                 ),
               ),
               const SizedBox(height: 10),
               TextField(
-                key: const Key('catalog_item_summary_input'),
-                controller: _summaryController,
+                key: Key(isEn ? 'catalog_item_summary_en_input' : 'catalog_item_summary_input'),
+                controller: activeSummaryCtrl,
                 maxLines: 2,
                 onChanged: (_) => setState(() => _errorMessage = null),
-                decoration: const InputDecoration(
-                  labelText: 'Resumen breve (opcional)',
+                decoration: InputDecoration(
+                  labelText: isEn ? 'Short summary (EN, optional)' : 'Resumen breve (opcional)',
                 ),
               ),
               const SizedBox(height: 10),
               AdminExpandableTextField(
-                fieldKey: const Key('catalog_item_description_input'),
-                controller: _descriptionController,
-                labelText: 'Descripción detallada (opcional)',
+                fieldKey: Key(
+                  isEn ? 'catalog_item_description_en_input' : 'catalog_item_description_input',
+                ),
+                controller: activeDescCtrl,
+                labelText: isEn
+                    ? 'Detailed description (EN, optional)'
+                    : 'Descripción detallada (opcional)',
                 minLines: 3,
                 maxLines: 8,
                 onChanged: (_) => setState(() => _errorMessage = null),
@@ -1031,11 +1161,13 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
                 children: <Widget>[
                   Expanded(
                     child: TextField(
-                      key: const Key('catalog_item_tag_input'),
-                      controller: _tagInputController,
+                      key: Key(isEn ? 'catalog_item_tag_en_input' : 'catalog_item_tag_input'),
+                      controller: activeTagInputCtrl,
                       onSubmitted: (_) => _addTag(),
-                      decoration: const InputDecoration(
-                        labelText: 'Añadir etiqueta / tag (opcional)',
+                      decoration: InputDecoration(
+                        labelText: isEn
+                            ? 'Add tag (EN, optional)'
+                            : 'Añadir etiqueta / tag (opcional)',
                       ),
                     ),
                   ),
@@ -1047,16 +1179,16 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
                   ),
                 ],
               ),
-              if (_tags.isNotEmpty) ...<Widget>[
+              if (activeTags.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
-                  children: _tags
+                  children: activeTags
                       .map(
                         (String tag) => InputChip(
                           label: Text(tag),
-                          onDeleted: () => setState(() => _tags.remove(tag)),
+                          onDeleted: () => setState(() => activeTags.remove(tag)),
                         ),
                       )
                       .toList(),
@@ -1064,11 +1196,13 @@ class _CatalogItemEditorDialogState extends State<_CatalogItemEditorDialog> {
               ],
               const SizedBox(height: 12),
               TextField(
-                key: const Key('catalog_item_category_input'),
-                controller: _categoryController,
-                decoration: const InputDecoration(
-                  labelText: 'Categoría (opcional)',
-                  hintText: 'ej. En desarrollo, Completado, Investigación',
+                key: Key(isEn ? 'catalog_item_category_en_input' : 'catalog_item_category_input'),
+                controller: activeCatCtrl,
+                decoration: InputDecoration(
+                  labelText: isEn ? 'Category (EN, optional)' : 'Categoría (opcional)',
+                  hintText: isEn
+                      ? 'e.g. In progress, Completed, Research'
+                      : 'ej. En desarrollo, Completado, Investigación',
                 ),
               ),
               if (_attributes.isNotEmpty) ...<Widget>[

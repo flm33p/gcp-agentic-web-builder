@@ -766,6 +766,27 @@ export function SiteExperience({
     .charAt(0)
     .toUpperCase();
 
+  const footerCfg = spec.footer_config ?? null;
+  const footerBrand =
+    pickLocalizedText(footerCfg?.brand_i18n, locale, "").trim() || pageTitle;
+  const footerTagline =
+    pickLocalizedText(footerCfg?.tagline_i18n, locale, "").trim() || pageDesc;
+  const footerCopyright =
+    pickLocalizedText(footerCfg?.copyright_i18n, locale, "").trim() ||
+    `© ${new Date().getFullYear()} ${footerBrand}`;
+  const showFooterSections = footerCfg?.show_sections !== false;
+  const showFooterPoweredBy = footerCfg?.show_powered_by !== false;
+  const footerCustomLinks = (footerCfg?.custom_links ?? [])
+    .map((lnk) => ({
+      url: (lnk.url ?? "").trim(),
+      label: (
+        locale === "en"
+          ? lnk.label_en || lnk.label_es
+          : lnk.label_es || lnk.label_en
+      ).trim(),
+    }))
+    .filter((lnk) => lnk.url.length > 0 && lnk.label.length > 0);
+
   const tabbableBlocks = useMemo(() => {
     if (desktopLayoutMode !== "horizontal_tabs" || blocks.length <= 2) {
       return [];
@@ -1077,7 +1098,7 @@ export function SiteExperience({
           className="mt-8 border-t border-awb-border/70 bg-awb-surface/50 text-awb-muted"
         >
           <div className={`mx-auto flex ${containerWidthClass} flex-col gap-3 px-4 py-6 text-xs sm:px-6 lg:px-8`}>
-            {navLinks.length > 0 && (
+            {showFooterSections && navLinks.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-awb-muted/80">
                   {t(spec, locale, "footer_sections_label")}:
@@ -1094,10 +1115,27 @@ export function SiteExperience({
               </div>
             )}
 
+            {footerCustomLinks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                {footerCustomLinks.map((lnk, idx) => {
+                  const isExternal = /^https?:\/\//i.test(lnk.url);
+                  return (
+                    <a
+                      key={`${lnk.url}-${idx}`}
+                      href={lnk.url}
+                      target={isExternal ? "_blank" : undefined}
+                      rel={isExternal ? "noopener noreferrer" : undefined}
+                      className="font-medium text-awb-text/80 underline-offset-2 transition hover:text-awb-text hover:underline"
+                    >
+                      {lnk.label}
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 text-[11px]">
-              <span>
-                © {new Date().getFullYear()} {pageTitle}
-              </span>
+              <span>{footerCopyright}</span>
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="button"
@@ -1112,17 +1150,19 @@ export function SiteExperience({
                 >
                   {t(spec, locale, "footer_back_to_top")} ↑
                 </a>
-                <span>
-                  {t(spec, locale, "footer_powered")}{" "}
-                  <a
-                    href="https://github.com/flm33p/gcp-agentic-web-builder"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline underline-offset-2 transition hover:text-awb-text"
-                  >
-                    gcp-agentic-web-builder
-                  </a>
-                </span>
+                {showFooterPoweredBy && (
+                  <span>
+                    {t(spec, locale, "footer_powered")}{" "}
+                    <a
+                      href="https://github.com/flm33p/gcp-agentic-web-builder"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline underline-offset-2 transition hover:text-awb-text"
+                    >
+                      gcp-agentic-web-builder
+                    </a>
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1133,37 +1173,56 @@ export function SiteExperience({
             <div className="flex flex-wrap items-start justify-between gap-6">
               <div className="max-w-md space-y-2">
                 <p className="font-heading text-base font-bold text-white">
-                  {pageTitle}
+                  {footerBrand}
                 </p>
-                {pageDesc && (
+                {footerTagline && (
                   <p className="text-xs leading-relaxed text-zinc-400">
-                    {pageDesc}
+                    {footerTagline}
                   </p>
                 )}
               </div>
 
-              {navLinks.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                    {t(spec, locale, "footer_sections_label")}:
-                  </span>
-                  {navLinks.map((lnk) => (
-                    <a
-                      key={lnk.href}
-                      href={lnk.href}
-                      className="text-zinc-400 transition hover:text-white"
-                    >
-                      {lnk.label}
-                    </a>
-                  ))}
-                </div>
-              )}
+              <div className="flex flex-col items-start gap-2.5 sm:items-end">
+                {showFooterSections && navLinks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      {t(spec, locale, "footer_sections_label")}:
+                    </span>
+                    {navLinks.map((lnk) => (
+                      <a
+                        key={lnk.href}
+                        href={lnk.href}
+                        className="text-zinc-400 transition hover:text-white"
+                      >
+                        {lnk.label}
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {footerCustomLinks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                    {footerCustomLinks.map((lnk, idx) => {
+                      const isExternal = /^https?:\/\//i.test(lnk.url);
+                      return (
+                        <a
+                          key={`${lnk.url}-${idx}`}
+                          href={lnk.url}
+                          target={isExternal ? "_blank" : undefined}
+                          rel={isExternal ? "noopener noreferrer" : undefined}
+                          className="text-zinc-300 underline-offset-2 transition hover:text-white hover:underline"
+                        >
+                          {lnk.label}
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-[11px] text-zinc-400">
-              <span>
-                © {new Date().getFullYear()} {pageTitle}
-              </span>
+              <span>{footerCopyright}</span>
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="button"
@@ -1178,17 +1237,19 @@ export function SiteExperience({
                 >
                   {t(spec, locale, "footer_back_to_top")} ↑
                 </a>
-                <span>
-                  {t(spec, locale, "footer_powered")}{" "}
-                  <a
-                    href="https://github.com/flm33p/gcp-agentic-web-builder"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline underline-offset-2 transition hover:text-white"
-                  >
-                    gcp-agentic-web-builder
-                  </a>
-                </span>
+                {showFooterPoweredBy && (
+                  <span>
+                    {t(spec, locale, "footer_powered")}{" "}
+                    <a
+                      href="https://github.com/flm33p/gcp-agentic-web-builder"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline underline-offset-2 transition hover:text-white"
+                    >
+                      gcp-agentic-web-builder
+                    </a>
+                  </span>
+                )}
               </div>
             </div>
           </div>

@@ -4733,6 +4733,106 @@ class FirestoreCollectionSchema {
   }
 }
 
+/// Optional manual footer configuration edited at 0 tokens from Admin Studio.
+class FooterConfig {
+  const FooterConfig({
+    this.brandI18n = const <String, String>{},
+    this.copyrightI18n = const <String, String>{},
+    this.customLinks = const <FooterLinkSpec>[],
+    this.showPoweredBy = true,
+    this.showSections = true,
+    this.taglineI18n = const <String, String>{},
+  });
+
+  final Map<String, String> brandI18n;
+  final Map<String, String> copyrightI18n;
+  final List<FooterLinkSpec> customLinks;
+  final bool showPoweredBy;
+  final bool showSections;
+  final Map<String, String> taglineI18n;
+
+  factory FooterConfig.fromJson(Map<String, dynamic> json) {
+    return FooterConfig(
+      brandI18n: json['brand_i18n'] == null ? const <String, String>{} : (json['brand_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      copyrightI18n: json['copyright_i18n'] == null ? const <String, String>{} : (json['copyright_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+      customLinks: json['custom_links'] == null ? const <FooterLinkSpec>[] : (json['custom_links'] as List<dynamic>).map<FooterLinkSpec>((dynamic e) => FooterLinkSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
+      showPoweredBy: json['show_powered_by'] as bool? ?? true,
+      showSections: json['show_sections'] as bool? ?? true,
+      taglineI18n: json['tagline_i18n'] == null ? const <String, String>{} : (json['tagline_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'brand_i18n': brandI18n,
+      'copyright_i18n': copyrightI18n,
+      'custom_links': customLinks.map((FooterLinkSpec e) => e.toJson()).toList(),
+      'show_powered_by': showPoweredBy,
+      'show_sections': showSections,
+      'tagline_i18n': taglineI18n,
+    };
+  }
+
+  FooterConfig copyWith({
+    Map<String, String>? brandI18n,
+    Map<String, String>? copyrightI18n,
+    List<FooterLinkSpec>? customLinks,
+    bool? showPoweredBy,
+    bool? showSections,
+    Map<String, String>? taglineI18n,
+  }) {
+    return FooterConfig(
+      brandI18n: brandI18n ?? this.brandI18n,
+      copyrightI18n: copyrightI18n ?? this.copyrightI18n,
+      customLinks: customLinks ?? this.customLinks,
+      showPoweredBy: showPoweredBy ?? this.showPoweredBy,
+      showSections: showSections ?? this.showSections,
+      taglineI18n: taglineI18n ?? this.taglineI18n,
+    );
+  }
+}
+
+/// Single custom link rendered in the public site footer.
+class FooterLinkSpec {
+  const FooterLinkSpec({
+    this.labelEn = '',
+    this.labelEs = '',
+    required this.url,
+  });
+
+  final String labelEn;
+  final String labelEs;
+  final String url;
+
+  factory FooterLinkSpec.fromJson(Map<String, dynamic> json) {
+    return FooterLinkSpec(
+      labelEn: json['label_en'] as String? ?? '',
+      labelEs: json['label_es'] as String? ?? '',
+      url: json['url'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'label_en': labelEn,
+      'label_es': labelEs,
+      'url': url,
+    };
+  }
+
+  FooterLinkSpec copyWith({
+    String? labelEn,
+    String? labelEs,
+    String? url,
+  }) {
+    return FooterLinkSpec(
+      labelEn: labelEn ?? this.labelEn,
+      labelEs: labelEs ?? this.labelEs,
+      url: url ?? this.url,
+    );
+  }
+}
+
 /// AI-assisted custom style theme generation request with WCAG AA guarantee.
 class GenerateStyleRequest {
   const GenerateStyleRequest({
@@ -9460,6 +9560,7 @@ class SiteSpec {
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.designTokens = const DesignTokens(),
     this.exportConfig = const ExportConfig(),
+    this.footerConfig,
     this.guardrailConnectionId,
     this.guardrailConnectionName,
     this.i18nDictionary = const <String, Map<String, String>>{},
@@ -9499,6 +9600,7 @@ class SiteSpec {
   final DeploymentTarget deploymentTarget;
   final DesignTokens designTokens;
   final ExportConfig exportConfig;
+  final FooterConfig? footerConfig;
   final String? guardrailConnectionId;
   final String? guardrailConnectionName;
   final Map<String, Map<String, String>> i18nDictionary;
@@ -9539,6 +9641,7 @@ class SiteSpec {
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
       exportConfig: json['export_config'] == null ? const ExportConfig() : ExportConfig.fromJson(Map<String, dynamic>.from(json['export_config'] as Map<dynamic, dynamic>)),
+      footerConfig: json['footer_config'] == null ? null : FooterConfig.fromJson(Map<String, dynamic>.from(json['footer_config'] as Map<dynamic, dynamic>)),
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
       guardrailConnectionName: json['guardrail_connection_name'] as String?,
       i18nDictionary: json['i18n_dictionary'] == null ? const <String, Map<String, String>>{} : (json['i18n_dictionary'] as Map<dynamic, dynamic>).map<String, Map<String, String>>((dynamic k, dynamic v) => MapEntry<String, Map<String, String>>(k as String, (v as Map<dynamic, dynamic>).map<String, String>((dynamic ik, dynamic iv) => MapEntry<String, String>(ik as String, iv as String)))),
@@ -9581,6 +9684,7 @@ class SiteSpec {
       'deployment_target': deploymentTarget.toJson(),
       'design_tokens': designTokens.toJson(),
       'export_config': exportConfig.toJson(),
+      if (footerConfig case final v?) 'footer_config': v.toJson(),
       if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
       if (guardrailConnectionName case final v?) 'guardrail_connection_name': v,
       'i18n_dictionary': i18nDictionary,
@@ -9622,6 +9726,7 @@ class SiteSpec {
     DeploymentTarget? deploymentTarget,
     DesignTokens? designTokens,
     ExportConfig? exportConfig,
+    Object? footerConfig = _unset,
     Object? guardrailConnectionId = _unset,
     Object? guardrailConnectionName = _unset,
     Map<String, Map<String, String>>? i18nDictionary,
@@ -9661,6 +9766,7 @@ class SiteSpec {
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       designTokens: designTokens ?? this.designTokens,
       exportConfig: exportConfig ?? this.exportConfig,
+      footerConfig: identical(footerConfig, _unset) ? this.footerConfig : footerConfig as FooterConfig?,
       guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
       guardrailConnectionName: identical(guardrailConnectionName, _unset) ? this.guardrailConnectionName : guardrailConnectionName as String?,
       i18nDictionary: i18nDictionary ?? this.i18nDictionary,
@@ -10513,17 +10619,19 @@ class TelemetrySummaryResponse {
   }
 }
 
-/// Direct 0-token edit payload for a published site's text, HTML, scoped CSS, and blocks.
+/// Direct 0-token edit payload for a published site's text, HTML, scoped CSS, footer, and blocks.
 class UpdateSiteContentRequest {
   const UpdateSiteContentRequest({
     required this.blocks,
     this.changeSummary = 'Edición manual de contenido y código',
+    this.footerConfig,
     this.metaDescriptionI18n,
     this.titleI18n,
   });
 
   final List<PageBlockSpec> blocks;
   final String changeSummary;
+  final FooterConfig? footerConfig;
   final Map<String, String>? metaDescriptionI18n;
   final Map<String, String>? titleI18n;
 
@@ -10531,6 +10639,7 @@ class UpdateSiteContentRequest {
     return UpdateSiteContentRequest(
       blocks: (json['blocks'] as List<dynamic>).map<PageBlockSpec>((dynamic e) => PageBlockSpec.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       changeSummary: json['change_summary'] as String? ?? 'Edición manual de contenido y código',
+      footerConfig: json['footer_config'] == null ? null : FooterConfig.fromJson(Map<String, dynamic>.from(json['footer_config'] as Map<dynamic, dynamic>)),
       metaDescriptionI18n: json['meta_description_i18n'] == null ? null : (json['meta_description_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       titleI18n: json['title_i18n'] == null ? null : (json['title_i18n'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
     );
@@ -10540,6 +10649,7 @@ class UpdateSiteContentRequest {
     return <String, dynamic>{
       'blocks': blocks.map((PageBlockSpec e) => e.toJson()).toList(),
       'change_summary': changeSummary,
+      if (footerConfig case final v?) 'footer_config': v.toJson(),
       if (metaDescriptionI18n case final v?) 'meta_description_i18n': v,
       if (titleI18n case final v?) 'title_i18n': v,
     };
@@ -10548,12 +10658,14 @@ class UpdateSiteContentRequest {
   UpdateSiteContentRequest copyWith({
     List<PageBlockSpec>? blocks,
     String? changeSummary,
+    Object? footerConfig = _unset,
     Object? metaDescriptionI18n = _unset,
     Object? titleI18n = _unset,
   }) {
     return UpdateSiteContentRequest(
       blocks: blocks ?? this.blocks,
       changeSummary: changeSummary ?? this.changeSummary,
+      footerConfig: identical(footerConfig, _unset) ? this.footerConfig : footerConfig as FooterConfig?,
       metaDescriptionI18n: identical(metaDescriptionI18n, _unset) ? this.metaDescriptionI18n : metaDescriptionI18n as Map<String, String>?,
       titleI18n: identical(titleI18n, _unset) ? this.titleI18n : titleI18n as Map<String, String>?,
     );
@@ -11045,6 +11157,7 @@ class VisitorAIActionRequest {
     this.filters = const <String, String>{},
     required this.inputText,
     this.locale = LocaleCode.es,
+    this.requestedRagMode,
     this.structuredInputs = const <String, dynamic>{},
     required this.widgetId,
   });
@@ -11054,6 +11167,7 @@ class VisitorAIActionRequest {
   final Map<String, String> filters;
   final String inputText;
   final LocaleCode locale;
+  final RagMode? requestedRagMode;
   final Map<String, dynamic> structuredInputs;
   final String widgetId;
 
@@ -11064,6 +11178,7 @@ class VisitorAIActionRequest {
       filters: json['filters'] == null ? const <String, String>{} : (json['filters'] as Map<dynamic, dynamic>).map<String, String>((dynamic k, dynamic v) => MapEntry<String, String>(k as String, v as String)),
       inputText: json['input_text'] as String,
       locale: json['locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['locale'] as String),
+      requestedRagMode: json['requested_rag_mode'] == null ? null : RagMode.fromJson(json['requested_rag_mode'] as String),
       structuredInputs: json['structured_inputs'] == null ? const <String, dynamic>{} : Map<String, dynamic>.from(json['structured_inputs'] as Map<dynamic, dynamic>),
       widgetId: json['widget_id'] as String,
     );
@@ -11076,6 +11191,7 @@ class VisitorAIActionRequest {
       'filters': filters,
       'input_text': inputText,
       'locale': locale.toJson(),
+      if (requestedRagMode case final v?) 'requested_rag_mode': v.toJson(),
       'structured_inputs': structuredInputs,
       'widget_id': widgetId,
     };
@@ -11087,6 +11203,7 @@ class VisitorAIActionRequest {
     Map<String, String>? filters,
     String? inputText,
     LocaleCode? locale,
+    Object? requestedRagMode = _unset,
     Map<String, dynamic>? structuredInputs,
     String? widgetId,
   }) {
@@ -11096,6 +11213,7 @@ class VisitorAIActionRequest {
       filters: filters ?? this.filters,
       inputText: inputText ?? this.inputText,
       locale: locale ?? this.locale,
+      requestedRagMode: identical(requestedRagMode, _unset) ? this.requestedRagMode : requestedRagMode as RagMode?,
       structuredInputs: structuredInputs ?? this.structuredInputs,
       widgetId: widgetId ?? this.widgetId,
     );

@@ -152,6 +152,25 @@ class ExportConfig(StrictBaseModel):
     deployment_target: DeploymentTarget = Field(default=DeploymentTarget.GCP_PRIMARY)
 
 
+class FooterLinkSpec(StrictBaseModel):
+    """Single custom link rendered in the public site footer."""
+
+    label_es: str = Field(default="", max_length=120)
+    label_en: str = Field(default="", max_length=120)
+    url: str = Field(..., min_length=1, max_length=512)
+
+
+class FooterConfig(StrictBaseModel):
+    """Optional manual footer configuration edited at 0 tokens from Admin Studio."""
+
+    brand_i18n: dict[str, str] = Field(default_factory=dict)
+    tagline_i18n: dict[str, str] = Field(default_factory=dict)
+    copyright_i18n: dict[str, str] = Field(default_factory=dict)
+    show_powered_by: bool = Field(default=True)
+    show_sections: bool = Field(default=True)
+    custom_links: list[FooterLinkSpec] = Field(default_factory=list, max_length=12)
+
+
 class SiteSpec(StrictBaseModel):
     """Published, immutable site specification consumed by Astro + React and ZIP exporter."""
 
@@ -219,6 +238,10 @@ class SiteSpec(StrictBaseModel):
     visitor_rate_limit_per_min: int = Field(default=30, ge=1, le=600)
     media_catalogue: list[MediaAssetRef] = Field(default_factory=list)
     i18n_dictionary: dict[str, dict[str, str]] = Field(default_factory=dict)
+    footer_config: FooterConfig | None = Field(
+        default=None,
+        description="Optional manual footer text, visibility toggles, and custom links.",
+    )
     export_config: ExportConfig = Field(default_factory=ExportConfig)
     published_at: datetime
 
@@ -242,6 +265,8 @@ __all__ = [
     "CustomStyleTheme",
     "DesignTokens",
     "ExportConfig",
+    "FooterConfig",
+    "FooterLinkSpec",
     "MediaAssetRef",
     "PageBlockSpec",
     "PageSectionSpec",

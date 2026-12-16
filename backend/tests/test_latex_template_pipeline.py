@@ -471,3 +471,67 @@ def test_public_ai_action_extracts_prose_wrapped_latex_and_falls_back_on_pure_pr
         payload_prose = resp_prose.json()
         assert payload_prose["latex_source"] is None
         assert "No tengo suficiente información" in payload_prose["generated_text"]
+
+        # Visitor explicitly choosing 'markdown_assistant' on a LaTeX-capable widget gets Markdown Q&A
+        resp_ask = client.post(
+            f"/api/v1/sites/{site_id}/ai-action",
+            json={
+                "widget_id": "rag-cv",
+                "locale": "es",
+                "input_text": "¿Qué proyectos de Terraform y GCP tienes?",
+                "requested_rag_mode": "markdown_assistant",
+            },
+        )
+        assert resp_ask.status_code == 200, resp_ask.text
+        payload_ask = resp_ask.json()
+        assert payload_ask["rag_mode"] == "markdown_assistant"
+        assert payload_ask["latex_source"] is None
+
+        # Short meaningless input 'va' is blocked deterministically at 0 tokens before calling LLM
+        resp_va = client.post(
+            f"/api/v1/sites/{site_id}/ai-action",
+            json={
+                "widget_id": "rag-cv",
+                "locale": "es",
+                "input_text": "va",
+                "requested_rag_mode": "latex_document",
+            },
+        )
+        assert resp_va.status_code == 200, resp_va.text
+        payload_va = resp_va.json()
+        assert payload_va["provider_used"] == "guardrail_deterministic"
+        assert payload_va["input_tokens"] == 0
+        assert payload_va["output_tokens"] == 0
+        assert payload_va["latex_source"] is None
+        assert "demasiado corto" in (payload_va["generated_text"] or "").lower()
+
+        # Manual 0-token footer configuration update via UpdateSiteContentRequest
+        headers = {"Authorization": "Bearer test-admin-token"}
+        footer_resp = client.put(
+            f"/api/v1/admin/sites/{site_id}/content",
+            headers=headers,
+            json={
+                "blocks": [b.model_dump(mode="json") for b in spec.pages[0].blocks],
+                "footer_config": {
+                    "brand_i18n": {"es": "Francisco Latorre", "en": "Francisco Latorre"},
+                    "tagline_i18n": {"es": "Cloud & Platform", "en": "Cloud & Platform"},
+                    "copyright_i18n": {"es": "© 2026 FLM", "en": "© 2026 FLM"},
+                    "show_powered_by": False,
+                    "show_sections": True,
+                    "custom_links": [
+                        {"label_es": "GitHub", "label_en": "GitHub", "url": "https://github.com/flm33p"},
+                        {"label_es": "Bad", "label_en": "Bad", "url": "javascript:alert(1)"},
+                    ],
+                },
+                "change_summary": "Editar pie de página manualmente",
+            },
+        )
+        assert footer_resp.status_code == 200, footer_resp.text
+        footer_data = footer_resp.json()
+        saved_footer = footer_data["site_spec"]["footer_config"]
+        assert saved_footer["brand_i18n"]["es"] == "Francisco Latorre"
+        assert saved_footer["show_powered_by"] is False
+        assert len(saved_footer["custom_links"]) == 1
+        assert saved_footer["custom_links"][0]["url"] == "https://github.com/flm33p"
+        assert any("esquema no permitido" in w for w in footer_data["warnings"])
+
