@@ -995,6 +995,53 @@ class ProjectWizardViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get autoSystemTheme => _designTokens.autoSystemTheme;
+  String? get lightStyleId => _designTokens.lightStyleId;
+  String? get darkStyleId => _designTokens.darkStyleId;
+  LayoutWidthMode get layoutWidth => _designTokens.layoutWidth;
+  LayoutDensityMode get layoutDensity => _designTokens.layoutDensity;
+  DesktopLayoutMode get desktopLayout => _designTokens.desktopLayout;
+
+  void setAutoSystemTheme(bool value) {
+    _designTokens = _designTokens.copyWith(autoSystemTheme: value);
+    notifyListeners();
+  }
+
+  void setLightStyleId(String? styleId) {
+    final String? cleaned =
+        (styleId == null || styleId.trim().isEmpty) ? null : styleId.trim();
+    _designTokens = _designTokens.copyWith(
+      lightStyleId: cleaned,
+      clearLightStyleId: cleaned == null,
+    );
+    notifyListeners();
+  }
+
+  void setDarkStyleId(String? styleId) {
+    final String? cleaned =
+        (styleId == null || styleId.trim().isEmpty) ? null : styleId.trim();
+    _designTokens = _designTokens.copyWith(
+      darkStyleId: cleaned,
+      clearDarkStyleId: cleaned == null,
+    );
+    notifyListeners();
+  }
+
+  void setLayoutWidth(LayoutWidthMode width) {
+    _designTokens = _designTokens.copyWith(layoutWidth: width);
+    notifyListeners();
+  }
+
+  void setLayoutDensity(LayoutDensityMode density) {
+    _designTokens = _designTokens.copyWith(layoutDensity: density);
+    notifyListeners();
+  }
+
+  void setDesktopLayout(DesktopLayoutMode layout) {
+    _designTokens = _designTokens.copyWith(desktopLayout: layout);
+    notifyListeners();
+  }
+
   void setVisualEffectsMode(VisualEffectsMode mode) {
     _visualEffectsMode = mode;
     notifyListeners();

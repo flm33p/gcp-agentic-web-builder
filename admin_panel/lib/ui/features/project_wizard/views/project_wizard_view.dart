@@ -947,6 +947,212 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
     );
   }
 
+  Widget _buildSystemThemeAndLayoutPanel(ProjectWizardViewModel vm) {
+    final List<CustomStyleTheme> lightStyles = vm.availableStyles
+        .where((CustomStyleTheme s) => s.colorScheme == ColorSchemeMode.light)
+        .toList();
+    final List<CustomStyleTheme> darkStyles = vm.availableStyles
+        .where((CustomStyleTheme s) => s.colorScheme == ColorSchemeMode.dark)
+        .toList();
+    final String? safeLightId =
+        lightStyles.any((CustomStyleTheme s) => s.styleId == vm.lightStyleId)
+            ? vm.lightStyleId
+            : null;
+    final String? safeDarkId =
+        darkStyles.any((CustomStyleTheme s) => s.styleId == vm.darkStyleId)
+            ? vm.darkStyleId
+            : null;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AdminColors.surfaceAlt.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AdminColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(Icons.brightness_auto_outlined,
+                  size: 18, color: AdminColors.primarySoft),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Tema automático del sistema (Claro / Oscuro) y Layout en Escritorio',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+              ),
+              Switch(
+                key: const Key('wizard_auto_system_theme_switch'),
+                value: vm.autoSystemTheme,
+                onChanged: vm.setAutoSystemTheme,
+              ),
+            ],
+          ),
+          Text(
+            vm.autoSystemTheme
+                ? 'La web detecta el modo claro/oscuro del sistema del visitante sin flash (anti-FOUC) y aplica el estilo elegido en cada grupo.'
+                : 'Se aplicará siempre el tema principal seleccionado arriba, sin adaptar al sistema del visitante.',
+            style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
+          ),
+          if (vm.autoSystemTheme) ...<Widget>[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              children: <Widget>[
+                SizedBox(
+                  width: 260,
+                  child: DropdownButtonFormField<String?>(
+                    key: const Key('wizard_light_style_dropdown'),
+                    value: safeLightId,
+                    decoration: const InputDecoration(
+                      labelText: '☀ Tema Claro por defecto',
+                      isDense: true,
+                    ),
+                    items: <DropdownMenuItem<String?>>[
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Automático (primer claro disponible)'),
+                      ),
+                      for (final CustomStyleTheme st in lightStyles)
+                        DropdownMenuItem<String?>(
+                          value: st.styleId,
+                          child: Text(st.name),
+                        ),
+                    ],
+                    onChanged: vm.setLightStyleId,
+                  ),
+                ),
+                SizedBox(
+                  width: 260,
+                  child: DropdownButtonFormField<String?>(
+                    key: const Key('wizard_dark_style_dropdown'),
+                    value: safeDarkId,
+                    decoration: const InputDecoration(
+                      labelText: '☾ Tema Oscuro por defecto',
+                      isDense: true,
+                    ),
+                    items: <DropdownMenuItem<String?>>[
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Automático (primer oscuro disponible)'),
+                      ),
+                      for (final CustomStyleTheme st in darkStyles)
+                        DropdownMenuItem<String?>(
+                          value: st.styleId,
+                          child: Text(st.name),
+                        ),
+                    ],
+                    onChanged: vm.setDarkStyleId,
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const Divider(height: 22),
+          const Text(
+            'Layout y Estructura en Escritorio (aplicable también sin IA):',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: <Widget>[
+              SizedBox(
+                width: 220,
+                child: DropdownButtonFormField<LayoutWidthMode>(
+                  key: const Key('wizard_layout_width_dropdown'),
+                  value: vm.layoutWidth,
+                  decoration: const InputDecoration(
+                    labelText: 'Ancho del lienzo',
+                    isDense: true,
+                  ),
+                  items: const <DropdownMenuItem<LayoutWidthMode>>[
+                    DropdownMenuItem<LayoutWidthMode>(
+                      value: LayoutWidthMode.standard,
+                      child: Text('Estándar (1152px)'),
+                    ),
+                    DropdownMenuItem<LayoutWidthMode>(
+                      value: LayoutWidthMode.wide,
+                      child: Text('Ancho (1360px)'),
+                    ),
+                    DropdownMenuItem<LayoutWidthMode>(
+                      value: LayoutWidthMode.ultrawide,
+                      child: Text('Ultra-ancho (1536px)'),
+                    ),
+                  ],
+                  onChanged: (LayoutWidthMode? v) {
+                    if (v != null) vm.setLayoutWidth(v);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 200,
+                child: DropdownButtonFormField<LayoutDensityMode>(
+                  key: const Key('wizard_layout_density_dropdown'),
+                  value: vm.layoutDensity,
+                  decoration: const InputDecoration(
+                    labelText: 'Densidad vertical',
+                    isDense: true,
+                  ),
+                  items: const <DropdownMenuItem<LayoutDensityMode>>[
+                    DropdownMenuItem<LayoutDensityMode>(
+                      value: LayoutDensityMode.compact,
+                      child: Text('Compacta (menos scroll)'),
+                    ),
+                    DropdownMenuItem<LayoutDensityMode>(
+                      value: LayoutDensityMode.balanced,
+                      child: Text('Equilibrada'),
+                    ),
+                    DropdownMenuItem<LayoutDensityMode>(
+                      value: LayoutDensityMode.editorial,
+                      child: Text('Editorial (amplia)'),
+                    ),
+                  ],
+                  onChanged: (LayoutDensityMode? v) {
+                    if (v != null) vm.setLayoutDensity(v);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 260,
+                child: DropdownButtonFormField<DesktopLayoutMode>(
+                  key: const Key('wizard_desktop_layout_dropdown'),
+                  value: vm.desktopLayout,
+                  decoration: const InputDecoration(
+                    labelText: 'Disposición en escritorio',
+                    isDense: true,
+                  ),
+                  items: const <DropdownMenuItem<DesktopLayoutMode>>[
+                    DropdownMenuItem<DesktopLayoutMode>(
+                      value: DesktopLayoutMode.verticalGrids,
+                      child: Text('Vertical con grids horizontales'),
+                    ),
+                    DropdownMenuItem<DesktopLayoutMode>(
+                      value: DesktopLayoutMode.horizontalSplit,
+                      child: Text('Horizontal Split (2 columnas)'),
+                    ),
+                    DropdownMenuItem<DesktopLayoutMode>(
+                      value: DesktopLayoutMode.horizontalTabs,
+                      child: Text('Pestañas horizontales'),
+                    ),
+                  ],
+                  onChanged: (DesktopLayoutMode? v) {
+                    if (v != null) vm.setDesktopLayout(v);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBlock2DesignAndLocales(ProjectWizardViewModel vm) {
     return AdminSectionCard(
       title: 'Bloque 2 · Diseño Visual, Tokens CSS e Idiomas',
@@ -975,6 +1181,8 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             isImporting: vm.isImportingDesignMd,
             onImportDesignMd: vm.importDesignMd,
           ),
+          const SizedBox(height: 12),
+          _buildSystemThemeAndLayoutPanel(vm),
           const SizedBox(height: 12),
           VisualEffectsSelector(
             catalog: vm.visualEffectsCatalog,
@@ -1575,6 +1783,25 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                     ),
                   ),
                   title: const Text('Guardrail System 1 activo',
+                      style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 280,
+              child: Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile.adaptive(
+                  key: Key('rag_include_sync_switch_${sec.sectionId}'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: cfg.includeSyncSources,
+                  onChanged: (bool v) => vm.updateSpecialSection(
+                    sec.copyWith(
+                      ragConfig: cfg.copyWith(includeSyncSources: v),
+                    ),
+                  ),
+                  title: const Text('Leer fuentes sincronizadas (sync_sources)',
                       style: TextStyle(fontSize: 12)),
                 ),
               ),

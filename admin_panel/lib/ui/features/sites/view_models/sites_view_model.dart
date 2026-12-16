@@ -447,6 +447,62 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
+  List<CustomStyleTheme> get availableStyles => _repository.availableStyles;
+
+  Future<SiteSpec?> loadSiteSpecForAppearance(String siteId) async {
+    _busySiteIds.add(siteId);
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final SiteSpec spec = await _repository.getPublishedSiteSpec(siteId);
+      _showThemeSelectorBySite[siteId] = spec.showThemeSelector;
+      return spec;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return null;
+    } finally {
+      _busySiteIds.remove(siteId);
+      notifyListeners();
+    }
+  }
+
+  Future<bool> updateSiteAppearanceAndLayout(
+    SiteSummary site, {
+    required bool autoSystemTheme,
+    String? lightStyleId,
+    String? darkStyleId,
+    required LayoutWidthMode layoutWidth,
+    required LayoutDensityMode layoutDensity,
+    required DesktopLayoutMode desktopLayout,
+  }) async {
+    _busySiteIds.add(site.siteId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      await _repository.updateSiteState(
+        site.siteId,
+        UpdateSiteStateRequest(
+          autoSystemTheme: autoSystemTheme,
+          lightStyleId: lightStyleId ?? '',
+          darkStyleId: darkStyleId ?? '',
+          layoutWidth: layoutWidth,
+          layoutDensity: layoutDensity,
+          desktopLayout: desktopLayout,
+        ),
+      );
+      _statusMessage =
+          'Tema automático y layout actualizados a 0 tokens en "${site.siteTitle}".';
+      return true;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return false;
+    } finally {
+      _busySiteIds.remove(site.siteId);
+      notifyListeners();
+    }
+  }
+
   Future<void> openCatalogEditor(SiteSummary site) async {
     _activeCatalogSiteId = site.siteId;
     _isLoadingCatalog = true;

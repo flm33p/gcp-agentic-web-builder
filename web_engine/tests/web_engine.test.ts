@@ -43,10 +43,12 @@ import {
 import {
   ALL_STYLE_THEMES,
   buildDesignTokensStylesheet,
+  buildEarlyThemePayload,
   designTokensToCssVars,
   getSelectableStyles,
   resolveDesignTokens,
   resolveStyleById,
+  resolveSystemStyleId,
   SELF_HOSTED_FONTS,
 } from "../src/lib/design-tokens.ts";
 import {
@@ -1852,6 +1854,41 @@ Deno.test("SiteExperience dispatches awb:fill-rag-prompt and RagSynthesisBox lis
   assert.ok(mdViewSrc.includes("start={olStart}"));
   assert.ok(i18nSrc.includes("Generar documento PDF"));
   assert.ok(i18nSrc.includes("Generate PDF document"));
+});
+
+Deno.test("resolveSystemStyleId and buildEarlyThemePayload support explicit light/dark system themes and anti-FOUC", async () => {
+  const spec: SiteSpec = {
+    ...FALLBACK_SITE_SPECS.portfolio,
+    design_tokens: {
+      ...FALLBACK_SITE_SPECS.portfolio.design_tokens,
+      auto_system_theme: true,
+      light_style_id: "swiss",
+      dark_style_id: "obsidian",
+      layout_width: "ultrawide",
+      layout_density: "compact",
+      desktop_layout: "horizontal_split",
+    },
+  };
+  const styles = getSelectableStyles(spec);
+  assert.equal(resolveSystemStyleId(spec, styles, false), "swiss");
+  assert.equal(resolveSystemStyleId(spec, styles, true), "obsidian");
+
+  const payload = buildEarlyThemePayload(spec);
+  assert.equal(payload.autoSystem, true);
+  assert.equal(payload.lightStyleId, "swiss");
+  assert.equal(payload.darkStyleId, "obsidian");
+  assert.equal(payload.themesById.swiss.colorScheme, "light");
+  assert.equal(payload.themesById.obsidian.colorScheme, "dark");
+
+  const layoutSrc = await Deno.readTextFile("src/layouts/SiteLayout.astro");
+  assert.ok(layoutSrc.includes('meta name="color-scheme"'));
+  assert.ok(layoutSrc.includes("prefers-color-scheme: dark"));
+
+  const expSrc = await Deno.readTextFile("src/components/islands/SiteExperience.tsx");
+  assert.ok(expSrc.includes('a[href^="mailto:"]'));
+  assert.ok(expSrc.includes("awb-toast-card"));
+  assert.ok(expSrc.includes("awb-desktop-split-grid"));
+  assert.ok(expSrc.includes('role="tablist"'));
 });
 
 

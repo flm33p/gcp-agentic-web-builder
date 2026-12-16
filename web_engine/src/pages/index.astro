@@ -30,6 +30,7 @@ const pageData = await loadSsrSitePage({
   description={pageData.docDesc}
   locale={pageData.locale}
   tokens={pageData.resolvedSpec?.design_tokens ?? pageData.maintenanceTokens}
+  spec={pageData.resolvedSpec}
   seo={pageData.seo}
 >
   {pageData.resolvedSpec ? (

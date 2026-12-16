@@ -2400,6 +2400,12 @@
             "title": "Active Text Color",
             "type": "string"
           },
+          "auto_system_theme": {
+            "default": true,
+            "description": "When true, automatically applies light_style_id or dark_style_id based on visitor prefers-color-scheme.",
+            "title": "Auto System Theme",
+            "type": "boolean"
+          },
           "background_color": {
             "default": "#0B0F19",
             "pattern": "^#[0-9A-Fa-f]{6}$",
@@ -2442,6 +2448,24 @@
             ],
             "title": "Custom Design Md"
           },
+          "dark_style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional default dark theme style_id when visitor OS prefers dark mode.",
+            "title": "Dark Style Id"
+          },
+          "desktop_layout": {
+            "$ref": "#/components/schemas/DesktopLayoutMode",
+            "default": "vertical_grids",
+            "description": "Desktop composition mode (vertical_grids, horizontal_split, horizontal_tabs)."
+          },
           "font_body": {
             "default": "Inter",
             "maxLength": 128,
@@ -2453,6 +2477,29 @@
             "maxLength": 128,
             "title": "Font Heading",
             "type": "string"
+          },
+          "layout_density": {
+            "$ref": "#/components/schemas/LayoutDensityMode",
+            "default": "balanced",
+            "description": "Vertical spacing density (compact, balanced, editorial)."
+          },
+          "layout_width": {
+            "$ref": "#/components/schemas/LayoutWidthMode",
+            "default": "wide",
+            "description": "Desktop container max-width preset (standard 1152px, wide 1360px, ultrawide 1536px)."
+          },
+          "light_style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional default light theme style_id when visitor OS prefers light mode.",
+            "title": "Light Style Id"
           },
           "muted_color": {
             "default": "#94A3B8",
@@ -2509,6 +2556,16 @@
         },
         "title": "DesignTokens",
         "type": "object"
+      },
+      "DesktopLayoutMode": {
+        "description": "Desktop multi-section arrangement mode for public websites.",
+        "enum": [
+          "vertical_grids",
+          "horizontal_split",
+          "horizontal_tabs"
+        ],
+        "title": "DesktopLayoutMode",
+        "type": "string"
       },
       "DiscoveredModelInfo": {
         "additionalProperties": false,
@@ -4453,6 +4510,12 @@
             "title": "Guardrail System1 Enabled",
             "type": "boolean"
           },
+          "include_sync_sources": {
+            "default": true,
+            "description": "When true, Data Plane RAG retrieval also includes chunks indexed by sync_sources sections on the same site.",
+            "title": "Include Sync Sources",
+            "type": "boolean"
+          },
           "latex_pdf_mode": {
             "default": false,
             "title": "Latex Pdf Mode",
@@ -4465,8 +4528,8 @@
             "type": "string"
           },
           "max_output_tokens": {
-            "default": 1024,
-            "maximum": 8192.0,
+            "default": 8192,
+            "maximum": 32768.0,
             "minimum": 0.0,
             "title": "Max Output Tokens",
             "type": "integer"
@@ -4935,6 +4998,26 @@
         ],
         "title": "IterateSitePatchResponse",
         "type": "object"
+      },
+      "LayoutDensityMode": {
+        "description": "Vertical spacing and section density preset for public websites.",
+        "enum": [
+          "compact",
+          "balanced",
+          "editorial"
+        ],
+        "title": "LayoutDensityMode",
+        "type": "string"
+      },
+      "LayoutWidthMode": {
+        "description": "Maximum desktop container width preset for public websites.",
+        "enum": [
+          "standard",
+          "wide",
+          "ultrawide"
+        ],
+        "title": "LayoutWidthMode",
+        "type": "string"
       },
       "ListPasskeysResponse": {
         "additionalProperties": false,
@@ -6722,6 +6805,12 @@
           "guardrail_system1_enabled": {
             "default": true,
             "title": "Guardrail System1 Enabled",
+            "type": "boolean"
+          },
+          "include_sync_sources": {
+            "default": true,
+            "description": "When true, RAG retrieval also queries chunks indexed by the site's sync_sources sections.",
+            "title": "Include Sync Sources",
             "type": "boolean"
           },
           "latex_pdf_mode": {
@@ -9218,8 +9307,41 @@
       },
       "UpdateSiteStateRequest": {
         "additionalProperties": false,
-        "description": "Toggle maintenance mode, root portfolio flag, or theme selector visibility.",
+        "description": "Toggle maintenance mode, root portfolio flag, system theme pairing, or layout preferences.",
         "properties": {
+          "auto_system_theme": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto System Theme"
+          },
+          "dark_style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dark Style Id"
+          },
+          "desktop_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesktopLayoutMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "is_root_portfolio": {
             "anyOf": [
               {
@@ -9230,6 +9352,38 @@
               }
             ],
             "title": "Is Root Portfolio"
+          },
+          "layout_density": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutDensityMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layout_width": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LayoutWidthMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "light_style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Light Style Id"
           },
           "maintenance_mode": {
             "anyOf": [
