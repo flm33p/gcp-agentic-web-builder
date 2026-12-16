@@ -1007,6 +1007,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   width: 260,
                   child: DropdownButtonFormField<String?>(
                     key: const Key('wizard_light_style_dropdown'),
+                    isExpanded: true,
                     value: safeLightId,
                     decoration: const InputDecoration(
                       labelText: '☀ Tema Claro por defecto',
@@ -1030,6 +1031,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   width: 260,
                   child: DropdownButtonFormField<String?>(
                     key: const Key('wizard_dark_style_dropdown'),
+                    isExpanded: true,
                     value: safeDarkId,
                     decoration: const InputDecoration(
                       labelText: '☾ Tema Oscuro por defecto',
@@ -1066,6 +1068,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 width: 220,
                 child: DropdownButtonFormField<LayoutWidthMode>(
                   key: const Key('wizard_layout_width_dropdown'),
+                  isExpanded: true,
                   value: vm.layoutWidth,
                   decoration: const InputDecoration(
                     labelText: 'Ancho del lienzo',
@@ -1094,6 +1097,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 width: 200,
                 child: DropdownButtonFormField<LayoutDensityMode>(
                   key: const Key('wizard_layout_density_dropdown'),
+                  isExpanded: true,
                   value: vm.layoutDensity,
                   decoration: const InputDecoration(
                     labelText: 'Densidad vertical',
@@ -1122,6 +1126,7 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                 width: 260,
                 child: DropdownButtonFormField<DesktopLayoutMode>(
                   key: const Key('wizard_desktop_layout_dropdown'),
+                  isExpanded: true,
                   value: vm.desktopLayout,
                   decoration: const InputDecoration(
                     labelText: 'Disposición en escritorio',

@@ -93,6 +93,7 @@ class _SitesViewState extends State<SitesView> {
                       if (autoSystem) ...<Widget>[
                         const SizedBox(height: 8),
                         DropdownButtonFormField<String?>(
+                          isExpanded: true,
                           value: lightId,
                           decoration: const InputDecoration(
                             labelText: '☀ Tema Claro por defecto',
@@ -114,6 +115,7 @@ class _SitesViewState extends State<SitesView> {
                         ),
                         const SizedBox(height: 10),
                         DropdownButtonFormField<String?>(
+                          isExpanded: true,
                           value: darkId,
                           decoration: const InputDecoration(
                             labelText: '☾ Tema Oscuro por defecto',
@@ -136,6 +138,7 @@ class _SitesViewState extends State<SitesView> {
                       ],
                       const Divider(height: 24),
                       DropdownButtonFormField<LayoutWidthMode>(
+                        isExpanded: true,
                         value: widthMode,
                         decoration: const InputDecoration(
                           labelText: 'Ancho del lienzo en escritorio',
@@ -161,6 +164,7 @@ class _SitesViewState extends State<SitesView> {
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<LayoutDensityMode>(
+                        isExpanded: true,
                         value: densityMode,
                         decoration: const InputDecoration(
                           labelText: 'Densidad vertical',
@@ -186,6 +190,7 @@ class _SitesViewState extends State<SitesView> {
                       ),
                       const SizedBox(height: 10),
                       DropdownButtonFormField<DesktopLayoutMode>(
+                        isExpanded: true,
                         value: desktopMode,
                         decoration: const InputDecoration(
                           labelText: 'Disposición en escritorio',
