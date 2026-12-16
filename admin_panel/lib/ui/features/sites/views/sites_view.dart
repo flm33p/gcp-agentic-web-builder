@@ -52,7 +52,13 @@ class _SitesViewState extends State<SitesView> {
         .where((CustomStyleTheme s) => s.colorScheme == ColorSchemeMode.dark)
         .toList();
 
-    bool autoSystem = spec.designTokens.autoSystemTheme;
+    final String currentStyleId =
+        spec.designTokens.styleId ?? spec.designTokens.theme.value;
+    final bool currentIsLight =
+        spec.designTokens.colorScheme == ColorSchemeMode.light;
+    String themeMode = spec.designTokens.autoSystemTheme
+        ? 'system'
+        : (currentIsLight ? 'force_light' : 'force_dark');
     String? lightId = lightStyles.any(
             (CustomStyleTheme s) => s.styleId == spec.designTokens.lightStyleId)
         ? spec.designTokens.lightStyleId
@@ -61,6 +67,15 @@ class _SitesViewState extends State<SitesView> {
             (CustomStyleTheme s) => s.styleId == spec.designTokens.darkStyleId)
         ? spec.designTokens.darkStyleId
         : null;
+    String? forcedLightId = lightStyles
+            .any((CustomStyleTheme s) => s.styleId == currentStyleId)
+        ? currentStyleId
+        : (lightId ??
+            (lightStyles.isNotEmpty ? lightStyles.first.styleId : null));
+    String? forcedDarkId = darkStyles
+            .any((CustomStyleTheme s) => s.styleId == currentStyleId)
+        ? currentStyleId
+        : (darkId ?? (darkStyles.isNotEmpty ? darkStyles.first.styleId : null));
     LayoutWidthMode widthMode = spec.designTokens.layoutWidth;
     LayoutDensityMode densityMode = spec.designTokens.layoutDensity;
     DesktopLayoutMode desktopMode = spec.designTokens.desktopLayout;
@@ -71,7 +86,7 @@ class _SitesViewState extends State<SitesView> {
         return StatefulBuilder(
           builder: (BuildContext ctx, StateSetter setDialogState) {
             return AlertDialog(
-              title: Text('Tema automático y Layout · ${site.siteTitle}'),
+              title: Text('Tema y Layout · ${site.siteTitle}'),
               content: SizedBox(
                 width: 480,
                 child: SingleChildScrollView(
@@ -79,19 +94,38 @@ class _SitesViewState extends State<SitesView> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Autoaplicar tema según sistema'),
-                        subtitle: const Text(
-                          'Adapta automáticamente claro/oscuro según el SO del visitante (anti-FOUC).',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                        value: autoSystem,
-                        onChanged: (bool v) =>
-                            setDialogState(() => autoSystem = v),
+                      const Text(
+                        'Modo de tema por defecto:',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 12.5),
                       ),
-                      if (autoSystem) ...<Widget>[
-                        const SizedBox(height: 8),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          ChoiceChip(
+                            label: const Text('◐ Automático (Sistema)'),
+                            selected: themeMode == 'system',
+                            onSelected: (_) =>
+                                setDialogState(() => themeMode = 'system'),
+                          ),
+                          ChoiceChip(
+                            label: const Text('☀ Forzar Claro'),
+                            selected: themeMode == 'force_light',
+                            onSelected: (_) =>
+                                setDialogState(() => themeMode = 'force_light'),
+                          ),
+                          ChoiceChip(
+                            label: const Text('☾ Forzar Oscuro'),
+                            selected: themeMode == 'force_dark',
+                            onSelected: (_) =>
+                                setDialogState(() => themeMode = 'force_dark'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (themeMode == 'system') ...<Widget>[
                         DropdownButtonFormField<String?>(
                           isExpanded: true,
                           value: lightId,
@@ -134,6 +168,44 @@ class _SitesViewState extends State<SitesView> {
                           ],
                           onChanged: (String? v) =>
                               setDialogState(() => darkId = v),
+                        ),
+                      ] else if (themeMode == 'force_light' &&
+                          lightStyles.isNotEmpty) ...<Widget>[
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          value: forcedLightId ?? lightStyles.first.styleId,
+                          decoration: const InputDecoration(
+                            labelText: '☀ Tema Claro fijo',
+                            isDense: true,
+                          ),
+                          items: <DropdownMenuItem<String>>[
+                            for (final CustomStyleTheme st in lightStyles)
+                              DropdownMenuItem<String>(
+                                value: st.styleId,
+                                child: Text(st.name),
+                              ),
+                          ],
+                          onChanged: (String? v) =>
+                              setDialogState(() => forcedLightId = v),
+                        ),
+                      ] else if (themeMode == 'force_dark' &&
+                          darkStyles.isNotEmpty) ...<Widget>[
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          value: forcedDarkId ?? darkStyles.first.styleId,
+                          decoration: const InputDecoration(
+                            labelText: '☾ Tema Oscuro fijo',
+                            isDense: true,
+                          ),
+                          items: <DropdownMenuItem<String>>[
+                            for (final CustomStyleTheme st in darkStyles)
+                              DropdownMenuItem<String>(
+                                value: st.styleId,
+                                child: Text(st.name),
+                              ),
+                          ],
+                          onChanged: (String? v) =>
+                              setDialogState(() => forcedDarkId = v),
                         ),
                       ],
                       const Divider(height: 24),
@@ -237,7 +309,10 @@ class _SitesViewState extends State<SitesView> {
     if (confirmed == true && mounted) {
       await vm.updateSiteAppearanceAndLayout(
         site,
-        autoSystemTheme: autoSystem,
+        autoSystemTheme: themeMode == 'system',
+        forcedStyleId: themeMode == 'force_light'
+            ? forcedLightId
+            : (themeMode == 'force_dark' ? forcedDarkId : null),
         lightStyleId: lightId,
         darkStyleId: darkId,
         layoutWidth: widthMode,

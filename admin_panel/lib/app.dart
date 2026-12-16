@@ -59,6 +59,11 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
       _navDestinations =
       <({String label, IconData icon, IconData selectedIcon})>[
     (
+      label: 'Mis Sitios Web',
+      icon: Icons.public_outlined,
+      selectedIcon: Icons.public,
+    ),
+    (
       label: 'Crear Proyecto',
       icon: Icons.add_box_outlined,
       selectedIcon: Icons.add_box,
@@ -67,11 +72,6 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
       label: 'Revisar Planes',
       icon: Icons.architecture_outlined,
       selectedIcon: Icons.architecture,
-    ),
-    (
-      label: 'Mis Sitios Web',
-      icon: Icons.public_outlined,
-      selectedIcon: Icons.public,
     ),
     (
       label: 'Monitor',
@@ -148,11 +148,11 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
     setState(() => _selectedIndex = idx);
     switch (idx) {
       case 0:
-        _wizardViewModel.refreshReadiness();
-      case 1:
-        _planDesignerViewModel.loadPlans();
-      case 2:
         _sitesViewModel.loadSites();
+      case 1:
+        _wizardViewModel.refreshReadiness();
+      case 2:
+        _planDesignerViewModel.loadPlans();
       case 3:
         _monitoringViewModel.refreshDashboard();
       case 4:
@@ -184,12 +184,31 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                 child: IndexedStack(
                   index: _selectedIndex,
                   children: <Widget>[
+                    SitesView(
+                      viewModel: _sitesViewModel,
+                      pickFilesOverride: widget.pickFilesOverride,
+                      onGoToWizard: () => _onDestinationSelected(1),
+                      onReopenPlan: (SiteSummary site) async {
+                        final SiteBlueprint? bp =
+                            await _sitesViewModel.fetchBlueprintForSite(site);
+                        if (bp != null) {
+                          await _wizardViewModel.loadBlueprintForEditing(
+                            bp,
+                            hasPublishedSite:
+                                site.status == SiteStatus.published,
+                          );
+                          if (mounted) {
+                            _onDestinationSelected(1);
+                          }
+                        }
+                      },
+                    ),
                     ProjectWizardView(
                       viewModel: _wizardViewModel,
                       pickFilesOverride: widget.pickFilesOverride,
                       onNavigateToConfiguration: () =>
                           _onDestinationSelected(4),
-                      onNavigateToPlans: () => _onDestinationSelected(1),
+                      onNavigateToPlans: () => _onDestinationSelected(2),
                       onSitePublished: () {
                         _sitesViewModel.loadSites();
                         _planDesignerViewModel.loadPlans();
@@ -198,7 +217,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                     ),
                     PlanDesignerView(
                       viewModel: _planDesignerViewModel,
-                      onNavigateToWizard: () => _onDestinationSelected(0),
+                      onNavigateToWizard: () => _onDestinationSelected(1),
                       onOpenInEditor: (
                         SiteBlueprint bp, {
                         String? resumeRunId,
@@ -212,26 +231,7 @@ class _AdminPanelAppState extends State<AdminPanelApp> {
                           hasPublishedSite: hasPublishedSite,
                         );
                         if (mounted) {
-                          _onDestinationSelected(0);
-                        }
-                      },
-                    ),
-                    SitesView(
-                      viewModel: _sitesViewModel,
-                      pickFilesOverride: widget.pickFilesOverride,
-                      onGoToWizard: () => _onDestinationSelected(0),
-                      onReopenPlan: (SiteSummary site) async {
-                        final SiteBlueprint? bp =
-                            await _sitesViewModel.fetchBlueprintForSite(site);
-                        if (bp != null) {
-                          await _wizardViewModel.loadBlueprintForEditing(
-                            bp,
-                            hasPublishedSite:
-                                site.status == SiteStatus.published,
-                          );
-                          if (mounted) {
-                            _onDestinationSelected(0);
-                          }
+                          _onDestinationSelected(1);
                         }
                       },
                     ),

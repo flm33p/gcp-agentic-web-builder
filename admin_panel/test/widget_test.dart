@@ -60,12 +60,15 @@ void main() {
     await tester.tap(find.byKey(const Key('login_demo_button')));
     await tester.pumpAndSettle();
 
-    // Verify 5 navigation tabs preserved in exact order
+    // Verify 5 navigation tabs preserved in exact order (Mis Sitios Web first)
     for (int i = 0; i < 5; i++) {
       expect(find.byKey(Key('nav_tab_$i')), findsOneWidget);
     }
+    expect(find.byKey(const Key('site_card_portfolio')), findsOneWidget);
 
-    // 2. Estudio Unificado preloads 1. Portfolio in Demo mode, and still allows switching to 0. Vacío
+    // 2. Navigate to Crear Proyecto (Estudio Unificado preloads 1. Portfolio in Demo mode)
+    await tester.tap(find.text('Crear Proyecto'));
+    await tester.pumpAndSettle();
     final ChoiceChip demoDefaultChip = tester.widget<ChoiceChip>(
       find.byKey(const Key('template_portfolio')),
     );
@@ -233,6 +236,9 @@ void main() {
         demoIsolatedOverride: false,
       ),
     );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Crear Proyecto'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('wizard_blocking_banner')), findsOneWidget);
