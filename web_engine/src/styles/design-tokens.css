@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+:root[data-awb-color-scheme="dark"] {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+:root[data-awb-color-scheme="light"] {
+  color-scheme: light;
+}
+
 :root,
 [data-awb-theme="minimal"] {
   --awb-primary: #18181b;
@@ -142,6 +156,78 @@ body {
   background-color: var(--awb-bg);
   color: var(--awb-text);
   font-family: var(--awb-font-body), system-ui, sans-serif;
+}
+
+/* Accessible floating toast notification (Popover manual + graceful fixed fallback) */
+.awb-toast-region {
+  position: fixed;
+  inset: auto 1rem 1.25rem 1rem;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.awb-toast-card {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  max-width: min(32rem, calc(100vw - 2rem));
+  padding: 0.68rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--awb-border);
+  background-color: var(--awb-active-bg);
+  color: var(--awb-active-text);
+  box-shadow: 0 18px 40px -16px rgba(2, 6, 23, 0.55);
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0;
+  inset: auto;
+  position: fixed;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition-behavior: allow-discrete;
+}
+
+.awb-toast-card[popover] {
+  border: 1px solid var(--awb-border);
+  background-color: var(--awb-active-bg);
+  color: var(--awb-active-text);
+  overflow: visible;
+}
+
+.awb-toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+  background: transparent;
+  color: inherit;
+  font-size: 0.75rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.awb-toast-close:hover,
+.awb-toast-close:focus-visible {
+  background-color: color-mix(in srgb, currentColor 16%, transparent);
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .awb-toast-card {
+    transition: none;
+  }
 }
 
 .awb-sticky-nav {

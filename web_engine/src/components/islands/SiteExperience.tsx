@@ -12,6 +12,7 @@ import {
   designTokensToCssVars,
   getSelectableStyles,
   resolveStyleById,
+  resolveSystemStyleId,
 } from "../../lib/design-tokens.ts";
 import { FilterableCardGrid } from "./FilterableCardGrid.tsx";
 import { LegalPrivacyModal } from "./LegalPrivacyModal.tsx";
@@ -36,8 +37,14 @@ export function SiteExperience({
   legal,
 }: SiteExperienceProps) {
   const selectableStyles = useMemo(() => getSelectableStyles(spec), [spec]);
-  const [activeStyleId, setActiveStyleId] = useState<string>(
-    spec.design_tokens.style_id ?? spec.design_tokens.theme,
+  const defaultStyleId = (
+    spec.design_tokens.style_id ?? spec.design_tokens.theme
+  ).trim();
+  const autoSystemEnabled = spec.design_tokens.auto_system_theme !== false;
+  const styleStorageKey = `awb:style:${spec.site_id}`;
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(false);
+  const [themeSelection, setThemeSelection] = useState<string>(
+    autoSystemEnabled ? "system" : defaultStyleId,
   );
   const [locale, setLocale] = useState<LocaleCode>(initialLocale);
   const [scrolledPastHero, setScrolledPastHero] = useState<boolean>(false);
@@ -46,9 +53,138 @@ export function SiteExperience({
   const [legalModalOpen, setLegalModalOpen] = useState<boolean>(false);
   const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
   const [copyAnnouncement, setCopyAnnouncement] = useState<string>("");
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastPaused, setToastPaused] = useState<boolean>(false);
+  const [activeDesktopTab, setActiveDesktopTab] = useState<string>("all");
   const pageviewSentRef = useRef<boolean>(false);
   const mainRef = useRef<HTMLElement | null>(null);
+  const toastRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const copyResetTimersRef = useRef<WeakMap<HTMLElement, number>>(new WeakMap());
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (mq) {
+      setSystemPrefersDark(mq.matches);
+    }
+    try {
+      const saved = window.localStorage.getItem(styleStorageKey);
+      if (saved && saved !== "system") {
+        setThemeSelection(saved);
+      } else if (autoSystemEnabled) {
+        setThemeSelection("system");
+      } else {
+        setThemeSelection(defaultStyleId);
+      }
+    } catch {
+      setThemeSelection(autoSystemEnabled ? "system" : defaultStyleId);
+    }
+
+    const onMediaChange = (event: MediaQueryListEvent) => {
+      setSystemPrefersDark(event.matches);
+    };
+    const onStorageChange = (event: StorageEvent) => {
+      if (event.key !== styleStorageKey) return;
+      if (event.newValue && event.newValue !== "system") {
+        setThemeSelection(event.newValue);
+      } else {
+        setThemeSelection(autoSystemEnabled ? "system" : defaultStyleId);
+      }
+    };
+
+    mq?.addEventListener?.("change", onMediaChange);
+    window.addEventListener("storage", onStorageChange);
+    return () => {
+      mq?.removeEventListener?.("change", onMediaChange);
+      window.removeEventListener("storage", onStorageChange);
+    };
+  }, [styleStorageKey, autoSystemEnabled, defaultStyleId]);
+
+  const isSystemMode = autoSystemEnabled && themeSelection === "system";
+  const activeStyleId = useMemo(() => {
+    if (isSystemMode) {
+      return resolveSystemStyleId(spec, selectableStyles, systemPrefersDark);
+    }
+    return themeSelection || defaultStyleId;
+  }, [isSystemMode, spec, selectableStyles, systemPrefersDark, themeSelection, defaultStyleId]);
+
+  const handleManualStyleChange = (nextStyleId: string) => {
+    setThemeSelection(nextStyleId);
+    try {
+      window.localStorage.setItem(styleStorageKey, nextStyleId);
+    } catch {
+      // Ignore storage errors when site data is restricted
+    }
+  };
+
+  const handleSelectSystemMode = () => {
+    setThemeSelection("system");
+    try {
+      window.localStorage.removeItem(styleStorageKey);
+    } catch {
+      // Ignore storage errors when site data is restricted
+    }
+  };
+
+  const showToast = (message: string) => {
+    setToastMessage(message);
+    setCopyAnnouncement(message);
+    if (typeof document !== "undefined") {
+      const docWithAria = document as Document & {
+        ariaNotify?: (text: string, opts?: { priority?: string }) => void;
+      };
+      if (typeof docWithAria.ariaNotify === "function") {
+        try {
+          docWithAria.ariaNotify(message);
+        } catch {
+          // Fallback live region already receives copyAnnouncement
+        }
+      }
+    }
+  };
+
+  const dismissToast = () => {
+    if (toastTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    const el = toastRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null;
+    if (el && typeof el.hidePopover === "function") {
+      try {
+        if (el.matches(":popover-open")) {
+          el.hidePopover();
+        }
+      } catch {
+        // Ignore if popover was already closed
+      }
+    }
+    setToastMessage(null);
+  };
+
+  useEffect(() => {
+    if (!toastMessage || typeof window === "undefined") return;
+    const el = toastRef.current as (HTMLDivElement & { showPopover?: () => void }) | null;
+    if (el && typeof el.showPopover === "function" && Object.hasOwn(HTMLElement.prototype, "popover")) {
+      try {
+        if (!el.matches(":popover-open")) {
+          el.showPopover();
+        }
+      } catch {
+        // Fallback fixed styling still keeps toast visible
+      }
+    }
+    if (toastPaused) return;
+    toastTimerRef.current = window.setTimeout(() => {
+      dismissToast();
+    }, 2800);
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, [toastMessage, toastPaused]);
 
   const activeTokens = useMemo(
     () =>
@@ -68,8 +204,21 @@ export function SiteExperience({
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
+    const resolvedScheme = activeTokens.color_scheme ?? "dark";
     root.dataset.awbTheme = activeTokens.theme;
+    root.dataset.awbColorScheme = resolvedScheme;
     root.lang = locale;
+    const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (schemeMeta) {
+      schemeMeta.setAttribute(
+        "content",
+        isSystemMode ? "light dark" : resolvedScheme,
+      );
+    }
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta && activeTokens.background_color) {
+      themeColorMeta.setAttribute("content", activeTokens.background_color);
+    }
     for (const prevKey of appliedRootVarsRef.current) {
       if (!(prevKey in cssVars)) {
         root.style.removeProperty(prevKey);
@@ -81,7 +230,7 @@ export function SiteExperience({
       nextKeys.push(k);
     }
     appliedRootVarsRef.current = nextKeys;
-  }, [activeTokens.theme, cssVars, locale]);
+  }, [activeTokens.theme, activeTokens.color_scheme, activeTokens.background_color, isSystemMode, cssVars, locale]);
 
   useEffect(() => {
     if (typeof window === "undefined" || pageviewSentRef.current) return;
@@ -125,11 +274,6 @@ export function SiteExperience({
         });
       }
 
-      const target = eventEl?.closest("[data-awb-copy]") as HTMLElement | null;
-      if (!target) return;
-      const value = target.getAttribute("data-awb-copy") ?? "";
-      if (!value) return;
-
       const copyWithFallback = async (text: string): Promise<boolean> => {
         if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
           try {
@@ -159,6 +303,38 @@ export function SiteExperience({
         return ok;
       };
 
+      // Copy email on mailto: clicks and show visible toast while keeping native mailto: action
+      const mailtoAnchor = eventEl?.closest(
+        'a[href^="mailto:"]',
+      ) as HTMLAnchorElement | null;
+      if (mailtoAnchor) {
+        const rawHref = mailtoAnchor.getAttribute("href") ?? "";
+        const emailAddr = decodeURIComponent(
+          rawHref.slice(7).split("?")[0] ?? "",
+        ).trim();
+        if (emailAddr) {
+          void copyWithFallback(emailAddr).then((ok) => {
+            if (!ok) return;
+            showToast(`${t(spec, locale, "copied_email_label")}: ${emailAddr}`);
+          });
+        }
+        return;
+      }
+
+      // If horizontal tabs are active and an anchor targets a tabbed block/slot, reveal it
+      const hashAnchor = eventEl?.closest('a[href^="#"]') as HTMLAnchorElement | null;
+      if (hashAnchor) {
+        const rawHash = (hashAnchor.getAttribute("href") ?? "").slice(1).trim();
+        if (rawHash) {
+          setActiveDesktopTab((prev) => (prev === "all" ? "all" : rawHash));
+        }
+      }
+
+      const target = eventEl?.closest("[data-awb-copy]") as HTMLElement | null;
+      if (!target) return;
+      const value = target.getAttribute("data-awb-copy") ?? "";
+      if (!value) return;
+
       void copyWithFallback(value).then((ok) => {
         if (!ok) return;
         const copiedLabel = t(spec, locale, "copied_prompt_label");
@@ -180,7 +356,7 @@ export function SiteExperience({
         }
 
         target.setAttribute("data-awb-copied", "true");
-        setCopyAnnouncement(copiedLabel);
+        showToast(copiedLabel);
         window.dispatchEvent(
           new CustomEvent("awb:fill-rag-prompt", {
             detail: { text: value },
@@ -513,6 +689,76 @@ export function SiteExperience({
       .filter((lnk) => lnk.label.length > 0);
   }, [blocks, legacySections, locale]);
 
+  const layoutWidthMode = activeTokens.layout_width ?? "wide";
+  const layoutDensityMode = activeTokens.layout_density ?? "balanced";
+  const desktopLayoutMode = activeTokens.desktop_layout ?? "vertical_grids";
+
+  const containerWidthClass =
+    layoutWidthMode === "ultrawide"
+      ? "max-w-[1536px]"
+      : layoutWidthMode === "standard"
+        ? "max-w-6xl"
+        : "max-w-[1360px]";
+
+  const sectionGapCss =
+    layoutDensityMode === "compact"
+      ? "clamp(1.15rem, 2.2vw, 1.65rem)"
+      : layoutDensityMode === "editorial"
+        ? "clamp(2.75rem, 4.8vw, 3.75rem)"
+        : "clamp(1.85rem, 3.4vw, 2.55rem)";
+
+  const mainPaddingClass =
+    layoutDensityMode === "compact"
+      ? "px-4 py-5 sm:px-6 sm:py-7 lg:px-8"
+      : layoutDensityMode === "editorial"
+        ? "px-4 py-10 sm:px-6 sm:py-16 lg:px-8"
+        : "px-4 py-8 sm:px-6 sm:py-11 lg:px-8";
+
+  const getBlockDomId = (blk: PageBlockSpec): string =>
+    blk.kind === "special_slot"
+      ? `slot-${blk.slot_section_id ?? blk.block_id}`
+      : `blk-${blk.block_id}`;
+
+  const getBlockTabLabel = (blk: PageBlockSpec, idx: number): string => {
+    if (blk.kind === "special_slot" && blk.component) {
+      const raw = String(
+        blk.component.props[`title_${locale}`] ??
+          blk.component.props.title ??
+          blk.slot_section_id ??
+          blk.block_id,
+      ).trim();
+      if (raw) return raw;
+    }
+    if (blk.kind === "free_html") {
+      const html = pickLocalizedText(
+        blk.html_i18n,
+        locale,
+        blk.html_i18n[spec.default_locale] ?? "",
+      );
+      const headingMatch = html.match(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/i);
+      if (headingMatch?.[1]) {
+        const plain = headingMatch[1].replace(/<[^>]+>/g, "").trim();
+        if (plain) return plain.slice(0, 42);
+      }
+    }
+    return blk.block_id.replace(/[-_]+/g, " ").trim() || `#${idx + 1}`;
+  };
+
+  const isBlockFullSpanInSplit = (blk: PageBlockSpec, idx: number): boolean => {
+    if (idx === 0) return true;
+    if (blk.kind === "free_html") {
+      const html = pickLocalizedText(
+        blk.html_i18n,
+        locale,
+        blk.html_i18n[spec.default_locale] ?? "",
+      );
+      if (/<footer\b|awb-hero|awb-cta-band|awb-showcase-stage/i.test(html)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const navBrandTitle =
     pageTitle.split(/\s+[—–|]\s+/)[0]?.trim() || pageTitle;
   const initials = (pageTitle || spec.subdomain || "A")
@@ -520,22 +766,64 @@ export function SiteExperience({
     .charAt(0)
     .toUpperCase();
 
+  const tabbableBlocks = useMemo(() => {
+    if (desktopLayoutMode !== "horizontal_tabs" || blocks.length <= 2) {
+      return [];
+    }
+    return blocks.slice(1).map((blk, i) => ({
+      id: getBlockDomId(blk),
+      label: getBlockTabLabel(blk, i + 1),
+      block: blk,
+    }));
+  }, [desktopLayoutMode, blocks, locale]);
+
   return (
     <div
       data-awb-theme={activeTokens.theme}
       data-style-id={activeTokens.style_id ?? activeTokens.theme}
+      data-awb-density={layoutDensityMode}
+      data-awb-desktop-layout={desktopLayoutMode}
       style={cssVars as CSSProperties}
       className="min-h-screen overflow-x-clip bg-awb-bg text-awb-text transition-colors duration-200"
     >
       <span role="status" aria-live="polite" className="sr-only">
         {copyAnnouncement}
       </span>
+      <div
+        role="region"
+        aria-label={t(spec, locale, "notifications_region_label")}
+        className="awb-toast-region"
+      >
+        {toastMessage && (
+          <div
+            ref={toastRef}
+            {...({ popover: "manual" } as Record<string, string>)}
+            role="status"
+            onMouseEnter={() => setToastPaused(true)}
+            onMouseLeave={() => setToastPaused(false)}
+            onFocus={() => setToastPaused(true)}
+            onBlur={() => setToastPaused(false)}
+            className="awb-toast-card"
+          >
+            <span aria-hidden="true">✓</span>
+            <span className="truncate">{toastMessage}</span>
+            <button
+              type="button"
+              onClick={dismissToast}
+              aria-label={t(spec, locale, "close_label")}
+              className="awb-toast-close"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+      </div>
       {/* Sticky Minimalist Editorial Navbar */}
       <nav
         aria-label="Site navigation"
         className="awb-sticky-nav sticky top-0 z-30"
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6 lg:px-8">
+        <div className={`mx-auto flex ${containerWidthClass} items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6 lg:px-8`}>
           <a
             href="#"
             title={pageTitle}
@@ -576,8 +864,12 @@ export function SiteExperience({
                 spec={spec}
                 styles={selectableStyles}
                 activeStyleId={activeStyleId}
+                isSystemMode={isSystemMode}
+                autoSystemAvailable={autoSystemEnabled}
+                systemPrefersDark={systemPrefersDark}
                 locale={locale}
-                onStyleChange={setActiveStyleId}
+                onStyleChange={handleManualStyleChange}
+                onSelectSystemMode={handleSelectSystemMode}
                 onLocaleChange={setLocale}
                 compact
               />
@@ -638,7 +930,7 @@ export function SiteExperience({
         )}
       </nav>
 
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+      <div className={`mx-auto ${containerWidthClass} ${mainPaddingClass}`}>
         {blocks.length === 0 && (
           <header className="mb-10 space-y-4">
             <div className="min-w-0 flex-1 space-y-2">
@@ -656,34 +948,124 @@ export function SiteExperience({
 
         <main
           ref={mainRef}
-          className="flex min-w-0 flex-col"
-          style={{ gap: "var(--awb-section-gap, clamp(2rem, 3.8vw, 2.75rem))" }}
+          className={
+            blocks.length > 0 && desktopLayoutMode === "horizontal_split"
+              ? "awb-desktop-split-grid min-w-0"
+              : "flex min-w-0 flex-col"
+          }
+          style={{ gap: sectionGapCss }}
         >
-          {blocks.length > 0
-            ? blocks.map((blk) => renderBlock(blk))
-            : legacySections.map((section) => {
-                const secTitle = pickLocalizedText(
-                  section.title_i18n,
-                  locale,
-                  section.section_id,
-                );
-                return (
-                  <section
-                    key={section.section_id}
-                    id={section.section_id}
-                    className="space-y-4"
+          {blocks.length > 0 ? (
+            desktopLayoutMode === "horizontal_tabs" && tabbableBlocks.length > 0 ? (
+              <>
+                {renderBlock(blocks[0])}
+                <div
+                  role="tablist"
+                  aria-label={t(spec, locale, "footer_sections_label")}
+                  className="flex flex-wrap items-center gap-2 border-b border-awb-border pb-3"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDesktopTab === "all"}
+                    onClick={() => setActiveDesktopTab("all")}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                      activeDesktopTab === "all"
+                        ? "shadow-sm"
+                        : "border-awb-border bg-awb-surface text-awb-text hover:opacity-85"
+                    }`}
+                    style={
+                      activeDesktopTab === "all"
+                        ? {
+                            backgroundColor: "var(--awb-active-bg)",
+                            color: "var(--awb-active-text)",
+                            borderColor: "var(--awb-active-bg)",
+                          }
+                        : undefined
+                    }
                   >
-                    <div className="border-b border-awb-border pb-2">
-                      <h2 className="font-heading text-2xl font-semibold">
-                        {secTitle}
-                      </h2>
+                    {t(spec, locale, "tabs_all_sections")}
+                  </button>
+                  {tabbableBlocks.map((tab) => {
+                    const isSelected = activeDesktopTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => setActiveDesktopTab(tab.id)}
+                        className={`max-w-[16rem] truncate rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                          isSelected
+                            ? "shadow-sm"
+                            : "border-awb-border bg-awb-surface text-awb-text hover:opacity-85"
+                        }`}
+                        style={
+                          isSelected
+                            ? {
+                                backgroundColor: "var(--awb-active-bg)",
+                                color: "var(--awb-active-text)",
+                                borderColor: "var(--awb-active-bg)",
+                              }
+                            : undefined
+                        }
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {tabbableBlocks
+                  .filter(
+                    (tab) =>
+                      activeDesktopTab === "all" || activeDesktopTab === tab.id,
+                  )
+                  .map((tab) => (
+                    <div key={tab.id} role="tabpanel">
+                      {renderBlock(tab.block)}
                     </div>
-                    <div className="space-y-6">
-                      {section.components.map((comp) => renderComponent(comp))}
-                    </div>
-                  </section>
+                  ))}
+              </>
+            ) : desktopLayoutMode === "horizontal_split" ? (
+              blocks.map((blk, idx) => {
+                const fullSpan = isBlockFullSpanInSplit(blk, idx);
+                return (
+                  <div
+                    key={blk.block_id}
+                    className={fullSpan ? "awb-split-full min-w-0" : "min-w-0"}
+                  >
+                    {renderBlock(blk)}
+                  </div>
                 );
-              })}
+              })
+            ) : (
+              blocks.map((blk) => renderBlock(blk))
+            )
+          ) : (
+            legacySections.map((section) => {
+              const secTitle = pickLocalizedText(
+                section.title_i18n,
+                locale,
+                section.section_id,
+              );
+              return (
+                <section
+                  key={section.section_id}
+                  id={section.section_id}
+                  className="space-y-4"
+                >
+                  <div className="border-b border-awb-border pb-2">
+                    <h2 className="font-heading text-2xl font-semibold">
+                      {secTitle}
+                    </h2>
+                  </div>
+                  <div className="space-y-6">
+                    {section.components.map((comp) => renderComponent(comp))}
+                  </div>
+                </section>
+              );
+            })
+          )}
         </main>
       </div>
 
@@ -694,7 +1076,7 @@ export function SiteExperience({
           aria-label={t(spec, locale, "footer_powered")}
           className="mt-8 border-t border-awb-border/70 bg-awb-surface/50 text-awb-muted"
         >
-          <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-xs sm:px-6 lg:px-8">
+          <div className={`mx-auto flex ${containerWidthClass} flex-col gap-3 px-4 py-6 text-xs sm:px-6 lg:px-8`}>
             {navLinks.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-awb-muted/80">
@@ -747,7 +1129,7 @@ export function SiteExperience({
         </div>
       ) : (
         <footer className="mt-16 border-t border-zinc-800 bg-zinc-950 text-zinc-300">
-          <div className="mx-auto max-w-6xl space-y-8 px-4 py-12 sm:px-6 lg:px-8">
+          <div className={`mx-auto ${containerWidthClass} space-y-8 px-4 py-12 sm:px-6 lg:px-8`}>
             <div className="flex flex-wrap items-start justify-between gap-6">
               <div className="max-w-md space-y-2">
                 <p className="font-heading text-base font-bold text-white">

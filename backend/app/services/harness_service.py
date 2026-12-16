@@ -2464,11 +2464,13 @@ class HarnessService:
             "Design & Safety Rules:\n"
             "- Use sanitized HTML5 `.awb-*` classes (`.awb-hero`, `.awb-hero-split`, `.awb-eyebrow`, `.awb-title`, "
             "`.awb-subtitle`, `.awb-actions`, `.awb-showcase-stage`, `.awb-window`, `.awb-window-bar`, `.awb-window-dots`, "
-            "`.awb-bento`, `.awb-bento-1-2`, `.awb-bento-wide`, `.awb-bento-tall`, `.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, "
+            "`.awb-bento`, `.awb-bento-1-2`, `.awb-bento-wide`, `.awb-bento-tall`, `.awb-grid`, `.awb-grid-2`, `.awb-grid-3`, `.awb-grid-4`, "
             "`.awb-card`, `.awb-glass`, `.awb-kpi-strip`, `.awb-kpi-card`, `.awb-kpi`, `.awb-kpi-label`, `.awb-timeline`, "
             "`.awb-timeline-item`, `.awb-prompt-grid`, `.awb-prompt-card`, `.awb-copy-btn`, `.awb-faq`, `.awb-quote`, "
             "`.awb-logo-grid`, `.awb-badge`, `.awb-cta`, `.awb-cta-secondary`, `.awb-media-frame`, `.awb-doc-card`, `.awb-fade-up`), "
             "crisp inline `<svg>` accents, and CSS custom properties `--awb-*`.\n"
+            f"- Desktop Layout Preferences: width=`{bp.design_tokens.layout_width.value}`, density=`{bp.design_tokens.layout_density.value}`, desktop_layout=`{bp.design_tokens.desktop_layout.value}`. "
+            "Prefer horizontal desktop scannability (`.awb-hero-split`, multi-column `.awb-grid-3`/`.awb-grid-4`/`.awb-bento`, compact cards) over long vertical stacks; when density=`compact` keep to 3-5 crisp blocks.\n"
             "- Keep non-special `<section>` blocks frameless on `var(--awb-bg)` without outer section boxes or duplicate `id=\"blk-...\"`.\n"
             "- Do NOT use `<script>` inside `AWB_BLOCK` (`free_html`). Never output raw theme names (BRUTALIST, BENTO, MINIMAL, SHOWCASE, etc.) as badges.\n"
             "- Always use `var(--awb-active-text)` on `var(--awb-active-bg)`. Every CTA linking to a special section MUST use `#slot-<section_id>`.\n"
@@ -3896,7 +3898,13 @@ class HarnessService:
                         guardrail_connection_id=(cfg.guardrail_connection_id or bp.guardrail_connection_id),
                         guardrail_failure_policy=cfg.guardrail_failure_policy,
                         web_context_config=cfg.web_context_config,
+                        include_sync_sources=cfg.include_sync_sources,
                         rag_collection=rag_id,
+                        max_output_tokens=(
+                            16384
+                            if (cfg.latex_pdf_mode or cfg.rag_mode == RagMode.LATEX_DOCUMENT)
+                            else 8192
+                        ),
                         rate_limit=RateLimitPolicy(
                             requests_per_minute=bp.visitor_rate_limit_per_min,
                             requests_per_day=max(bp.visitor_rate_limit_per_min * 60, 1000),
@@ -4025,17 +4033,26 @@ class HarnessService:
             or bp.design_tokens.custom_design_md
             or bp.design_tokens.custom_css_vars
         )
+        layout_theme_prefs = {
+            "auto_system_theme": bp.design_tokens.auto_system_theme,
+            "light_style_id": bp.design_tokens.light_style_id,
+            "dark_style_id": bp.design_tokens.dark_style_id,
+            "layout_width": bp.design_tokens.layout_width,
+            "layout_density": bp.design_tokens.layout_density,
+            "desktop_layout": bp.design_tokens.desktop_layout,
+        }
         if has_custom_tokens:
             merged_tokens = bp.design_tokens.model_copy(
                 update={
                     "theme": bp.recommended_theme,
                     "custom_design_md": bp.custom_design_md or bp.design_tokens.custom_design_md,
+                    **layout_theme_prefs,
                 }
             )
         elif style_service is not None and bp.style_id:
-            merged_tokens = await style_service.resolve_design_tokens(
-                bp.recommended_theme, bp.style_id
-            )
+            merged_tokens = (
+                await style_service.resolve_design_tokens(bp.recommended_theme, bp.style_id)
+            ).model_copy(update=layout_theme_prefs)
         elif bp.design_tokens.theme == bp.recommended_theme:
             merged_tokens = bp.design_tokens
         else:
@@ -4051,13 +4068,20 @@ class HarnessService:
                     "active_bg_color": palette.active_bg_color,
                     "active_text_color": palette.active_text_color,
                     "border_color": palette.border_color,
+                    **layout_theme_prefs,
                 }
             )
 
         active_style_id = merged_tokens.style_id or bp.style_id or bp.recommended_theme.value
         if style_service is not None:
             available_styles = style_service.filter_available_styles(
-                all_styles, bp.selectable_style_ids, active_style_id
+                all_styles,
+                bp.selectable_style_ids,
+                active_style_id,
+                extra_required_ids=[
+                    merged_tokens.light_style_id,
+                    merged_tokens.dark_style_id,
+                ],
             )
         else:
             available_styles = all_styles

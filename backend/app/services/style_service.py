@@ -340,14 +340,18 @@ class StyleService:
         all_styles: list[CustomStyleTheme],
         selectable_style_ids: list[str] | None,
         active_style_id: str | None = None,
+        extra_required_ids: list[str | None] | None = None,
     ) -> list[CustomStyleTheme]:
-        """Filter available styles by selectable_style_ids while always preserving the active style."""
+        """Filter available styles by selectable_style_ids while preserving active & light/dark default styles."""
         clean_selected = [sid.strip() for sid in (selectable_style_ids or []) if sid and sid.strip()]
         if not clean_selected:
             return list(all_styles)
         allowed = set(clean_selected)
         if active_style_id and active_style_id.strip():
             allowed.add(active_style_id.strip())
+        for extra_id in extra_required_ids or ():
+            if extra_id and extra_id.strip():
+                allowed.add(extra_id.strip())
         filtered = [style for style in all_styles if style.style_id in allowed]
         return filtered or list(all_styles)
 

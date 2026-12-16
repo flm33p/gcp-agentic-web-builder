@@ -20,6 +20,7 @@ from app.schemas.common import (
     DecisionProvider,
     DeploymentTarget,
     DesignTokens,
+    DesktopLayoutMode,
     EditProposalStatus,
     GenerativeProvider,
     HarnessRunMode,
@@ -27,6 +28,8 @@ from app.schemas.common import (
     HarnessSkillId,
     InferenceEngineType,
     InferencePlane,
+    LayoutDensityMode,
+    LayoutWidthMode,
     LocaleCode,
     ModelTier,
     PageBlockKind,
@@ -156,12 +159,18 @@ class DuplicatePlanRequest(StrictBaseModel):
 
 
 class UpdateSiteStateRequest(StrictBaseModel):
-    """Toggle maintenance mode, root portfolio flag, or theme selector visibility."""
+    """Toggle maintenance mode, root portfolio flag, system theme pairing, or layout preferences."""
 
     maintenance_mode: bool | None = None
     is_root_portfolio: bool | None = None
     show_theme_selector: bool | None = None
     selectable_style_ids: list[str] | None = None
+    auto_system_theme: bool | None = None
+    light_style_id: str | None = Field(default=None, max_length=128)
+    dark_style_id: str | None = Field(default=None, max_length=128)
+    layout_width: LayoutWidthMode | None = None
+    layout_density: LayoutDensityMode | None = None
+    desktop_layout: DesktopLayoutMode | None = None
 
 
 class UpdateSiteContentRequest(StrictBaseModel):

@@ -171,7 +171,19 @@ def _is_byok_thinking_model(model_name: str) -> bool:
     lower = (model_name or "").strip().lower()
     return any(
         kw in lower
-        for kw in ("qwen3", "deepseek-r1", "qwq", "thinking", "o1", "o3", "o4")
+        for kw in (
+            "qwen3",
+            "qwen4",
+            "nemotron",
+            "deepseek-r1",
+            "reasoner",
+            "qwq",
+            "thinking",
+            "gpt-oss",
+            "o1",
+            "o3",
+            "o4",
+        )
     )
 
 

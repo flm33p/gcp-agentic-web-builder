@@ -271,7 +271,6 @@ class AdminRepository {
       liveUrls: const <String>[
         'https://flm33p.com',
         'https://www.flm33p.com',
-        'https://awb-web-engine-demo.run.app/sites/portfolio',
       ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 10, 30),
       publishedVersion: 1,
@@ -280,15 +279,15 @@ class AdminRepository {
     SiteSummary(
       siteId: 'repo-landing',
       blueprintId: 'bp-repo-landing-demo',
-      subdomain: 'repo-landing',
-      siteTitle: 'Landing Open Source · GitHub + CDN',
+      subdomain: 'gcp-agentic-web-builder',
+      siteTitle: 'AI Web & Portfolio Engine · Showcase',
       status: SiteStatus.published,
-      theme: StyleTheme.terminal,
-      deploymentTarget: DeploymentTarget.gcpPrimary,
+      theme: StyleTheme.obsidian,
+      deploymentTarget: DeploymentTarget.hybridLoadBalanced,
       isRootPortfolio: false,
       maintenanceMode: false,
       liveUrls: const <String>[
-        'https://awb-web-engine-demo.run.app/sites/repo-landing',
+        'https://gcp-agentic-web-builder.flm33p.com',
       ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 11, 0),
       publishedVersion: 1,
@@ -300,12 +299,12 @@ class AdminRepository {
       subdomain: 'laptop-comparator',
       siteTitle: 'Comparador IA de Portátiles · Decisión',
       status: SiteStatus.published,
-      theme: StyleTheme.minimal,
-      deploymentTarget: DeploymentTarget.gcpPrimary,
+      theme: StyleTheme.swiss,
+      deploymentTarget: DeploymentTarget.hybridLoadBalanced,
       isRootPortfolio: false,
       maintenanceMode: false,
       liveUrls: const <String>[
-        'https://awb-web-engine-demo.run.app/sites/laptop-comparator',
+        'https://laptop-comparator.flm33p.com',
       ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 11, 15),
       publishedVersion: 1,
@@ -318,11 +317,11 @@ class AdminRepository {
       siteTitle: 'Radar de Novedades IA · SHA-256',
       status: SiteStatus.published,
       theme: StyleTheme.brutalist,
-      deploymentTarget: DeploymentTarget.gcpPrimary,
+      deploymentTarget: DeploymentTarget.hybridLoadBalanced,
       isRootPortfolio: false,
-      maintenanceMode: true,
+      maintenanceMode: false,
       liveUrls: const <String>[
-        'https://awb-web-engine-demo.run.app/sites/ai-news',
+        'https://ai-news.flm33p.com',
       ],
       lastSyncedAt: DateTime.utc(2026, 11, 17, 11, 30),
       publishedVersion: 1,
@@ -1027,7 +1026,7 @@ class AdminRepository {
       githubReady: hasGithub,
       telegramReady: hasTelegram,
       publicBaseDomain: 'flm33p.com',
-      webEnginePublicUrl: 'https://awb-web-engine-demo.run.app',
+      webEnginePublicUrl: 'https://flm33p.com',
     );
   }
 
@@ -1915,9 +1914,29 @@ class AdminRepository {
         nextSelectableIds,
         baseSpec.designTokens.styleId ?? baseSpec.designTokens.theme.value,
       );
+      final DesignTokens nextTokens = baseSpec.designTokens.copyWith(
+        autoSystemTheme:
+            request.autoSystemTheme ?? baseSpec.designTokens.autoSystemTheme,
+        lightStyleId: request.lightStyleId != null
+            ? (request.lightStyleId!.trim().isEmpty
+                ? null
+                : request.lightStyleId!.trim())
+            : baseSpec.designTokens.lightStyleId,
+        darkStyleId: request.darkStyleId != null
+            ? (request.darkStyleId!.trim().isEmpty
+                ? null
+                : request.darkStyleId!.trim())
+            : baseSpec.designTokens.darkStyleId,
+        layoutWidth: request.layoutWidth ?? baseSpec.designTokens.layoutWidth,
+        layoutDensity:
+            request.layoutDensity ?? baseSpec.designTokens.layoutDensity,
+        desktopLayout:
+            request.desktopLayout ?? baseSpec.designTokens.desktopLayout,
+      );
       final SiteSpec updatedSpec = baseSpec.copyWith(
         isRootPortfolio: nextRoot,
         maintenanceMode: nextMaintenance,
+        designTokens: nextTokens,
         showThemeSelector: request.showThemeSelector ?? baseSpec.showThemeSelector,
         selectableStyleIds: nextSelectableIds,
         availableStyles: filteredStyles,
@@ -2830,8 +2849,6 @@ class AdminRepository {
     String? customDomain,
   }) {
     final String baseDomain = _cachedReadiness.publicBaseDomain ?? 'flm33p.com';
-    final String webEngineUrl =
-        _cachedReadiness.webEnginePublicUrl ?? 'https://awb-web-engine-demo.run.app';
     final List<String> urls = <String>[];
     if (isRootPortfolio) {
       urls.add('https://$baseDomain');
@@ -2839,15 +2856,10 @@ class AdminRepository {
       if (customDomain != null && customDomain.trim().isNotEmpty) {
         urls.add('https://${customDomain.trim().toLowerCase()}');
       }
-      urls.add('$webEngineUrl/sites/$siteId');
-    } else if (deploymentTarget == DeploymentTarget.hybridLoadBalanced) {
-      urls.add('https://$subdomain.$baseDomain');
-      if (customDomain != null && customDomain.trim().isNotEmpty) {
-        urls.add('https://${customDomain.trim().toLowerCase()}');
-      }
-      urls.add('$webEngineUrl/sites/$siteId');
     } else {
-      urls.add('$webEngineUrl/sites/$siteId');
+      final String effectiveSubdomain =
+          subdomain.trim().isEmpty ? siteId.trim() : subdomain.trim();
+      urls.add('https://$effectiveSubdomain.$baseDomain');
       if (customDomain != null && customDomain.trim().isNotEmpty) {
         urls.add('https://${customDomain.trim().toLowerCase()}');
       }
