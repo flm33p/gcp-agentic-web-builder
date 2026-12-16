@@ -319,6 +319,19 @@ async def test_update_site_state_persists_system_themes_and_desktop_layout() -> 
     assert "swiss" in avail_ids
     assert "obsidian" in avail_ids
 
+    # Forcing a specific dark style at 0 tokens switches design_tokens and disables auto_system_theme
+    forced_resp = await svc.update_site_state(
+        "demo-layout",
+        UpdateSiteStateRequest(
+            style_id="terminal",
+            auto_system_theme=False,
+        ),
+    )
+    assert forced_resp.site_spec.design_tokens.auto_system_theme is False
+    assert forced_resp.site_spec.design_tokens.style_id == "terminal"
+    assert forced_resp.site_spec.design_tokens.theme == StyleTheme.TERMINAL
+    assert forced_resp.site_spec.design_tokens.layout_width == LayoutWidthMode.ULTRAWIDE
+
 
 @pytest.mark.asyncio
 async def test_sync_sources_section_upserts_ai_auto_catalog_items() -> None:

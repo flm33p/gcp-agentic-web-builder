@@ -963,6 +963,19 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
             ? vm.darkStyleId
             : null;
 
+    final CustomStyleTheme? activeSelectedStyle = vm.availableStyles
+        .cast<CustomStyleTheme?>()
+        .firstWhere(
+          (CustomStyleTheme? s) => s?.styleId == vm.selectedStyleId,
+          orElse: () => null,
+        );
+    final bool activeIsLight =
+        (activeSelectedStyle?.colorScheme ?? vm.designTokens.colorScheme) ==
+            ColorSchemeMode.light;
+    final String themeMode = vm.autoSystemTheme
+        ? 'system'
+        : (activeIsLight ? 'force_light' : 'force_dark');
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -973,32 +986,73 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
+          const Row(
             children: <Widget>[
-              const Icon(Icons.brightness_auto_outlined,
+              Icon(Icons.brightness_auto_outlined,
                   size: 18, color: AdminColors.primarySoft),
-              const SizedBox(width: 8),
-              const Expanded(
+              SizedBox(width: 8),
+              Expanded(
                 child: Text(
-                  'Tema automático del sistema (Claro / Oscuro) y Layout en Escritorio',
+                  'Comportamiento del Tema por Defecto (Claro / Oscuro) y Layout',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 ),
               ),
-              Switch(
-                key: const Key('wizard_auto_system_theme_switch'),
-                value: vm.autoSystemTheme,
-                onChanged: vm.setAutoSystemTheme,
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              ChoiceChip(
+                key: const Key('wizard_theme_mode_system'),
+                label: const Text('◐ Automático (Sistema)'),
+                selected: themeMode == 'system',
+                onSelected: (_) => vm.setAutoSystemTheme(true),
+              ),
+              ChoiceChip(
+                key: const Key('wizard_theme_mode_force_light'),
+                label: const Text('☀ Forzar Claro'),
+                selected: themeMode == 'force_light',
+                onSelected: (_) {
+                  vm.setAutoSystemTheme(false);
+                  if (!activeIsLight && lightStyles.isNotEmpty) {
+                    final CustomStyleTheme pick = lightStyles.firstWhere(
+                      (CustomStyleTheme s) => s.styleId == safeLightId,
+                      orElse: () => lightStyles.first,
+                    );
+                    vm.selectCustomStyle(pick);
+                  }
+                },
+              ),
+              ChoiceChip(
+                key: const Key('wizard_theme_mode_force_dark'),
+                label: const Text('☾ Forzar Oscuro'),
+                selected: themeMode == 'force_dark',
+                onSelected: (_) {
+                  vm.setAutoSystemTheme(false);
+                  if (activeIsLight && darkStyles.isNotEmpty) {
+                    final CustomStyleTheme pick = darkStyles.firstWhere(
+                      (CustomStyleTheme s) => s.styleId == safeDarkId,
+                      orElse: () => darkStyles.first,
+                    );
+                    vm.selectCustomStyle(pick);
+                  }
+                },
               ),
             ],
           ),
+          const SizedBox(height: 6),
           Text(
-            vm.autoSystemTheme
-                ? 'La web detecta el modo claro/oscuro del sistema del visitante sin flash (anti-FOUC) y aplica el estilo elegido en cada grupo.'
-                : 'Se aplicará siempre el tema principal seleccionado arriba, sin adaptar al sistema del visitante.',
+            themeMode == 'system'
+                ? 'La web detecta el modo claro/oscuro del sistema del visitante sin flash (anti-FOUC) y aplica el tema por defecto que elijas en cada grupo.'
+                : themeMode == 'force_light'
+                    ? 'La web se abrirá siempre con el tema claro elegido abajo, ignorando el modo oscuro del sistema.'
+                    : 'La web se abrirá siempre con el tema oscuro elegido abajo, ignorando el modo claro del sistema.',
             style: const TextStyle(color: AdminColors.textMuted, fontSize: 12),
           ),
-          if (vm.autoSystemTheme) ...<Widget>[
-            const SizedBox(height: 10),
+          const SizedBox(height: 10),
+          if (themeMode == 'system')
             Wrap(
               spacing: 12,
               runSpacing: 10,
@@ -1052,8 +1106,69 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
                   ),
                 ),
               ],
+            )
+          else if (themeMode == 'force_light' && lightStyles.isNotEmpty)
+            SizedBox(
+              width: 300,
+              child: DropdownButtonFormField<String>(
+                key: const Key('wizard_forced_light_dropdown'),
+                isExpanded: true,
+                value: lightStyles.any(
+                        (CustomStyleTheme s) => s.styleId == vm.selectedStyleId)
+                    ? vm.selectedStyleId
+                    : lightStyles.first.styleId,
+                decoration: const InputDecoration(
+                  labelText: '☀ Tema Claro fijo por defecto',
+                  isDense: true,
+                ),
+                items: <DropdownMenuItem<String>>[
+                  for (final CustomStyleTheme st in lightStyles)
+                    DropdownMenuItem<String>(
+                      value: st.styleId,
+                      child: Text(st.name),
+                    ),
+                ],
+                onChanged: (String? id) {
+                  if (id == null) return;
+                  final CustomStyleTheme pick = lightStyles.firstWhere(
+                    (CustomStyleTheme s) => s.styleId == id,
+                    orElse: () => lightStyles.first,
+                  );
+                  vm.selectCustomStyle(pick);
+                },
+              ),
+            )
+          else if (themeMode == 'force_dark' && darkStyles.isNotEmpty)
+            SizedBox(
+              width: 300,
+              child: DropdownButtonFormField<String>(
+                key: const Key('wizard_forced_dark_dropdown'),
+                isExpanded: true,
+                value: darkStyles.any(
+                        (CustomStyleTheme s) => s.styleId == vm.selectedStyleId)
+                    ? vm.selectedStyleId
+                    : darkStyles.first.styleId,
+                decoration: const InputDecoration(
+                  labelText: '☾ Tema Oscuro fijo por defecto',
+                  isDense: true,
+                ),
+                items: <DropdownMenuItem<String>>[
+                  for (final CustomStyleTheme st in darkStyles)
+                    DropdownMenuItem<String>(
+                      value: st.styleId,
+                      child: Text(st.name),
+                    ),
+                ],
+                onChanged: (String? id) {
+                  if (id == null) return;
+                  final CustomStyleTheme pick = darkStyles.firstWhere(
+                    (CustomStyleTheme s) => s.styleId == id,
+                    orElse: () => darkStyles.first,
+                  );
+                  vm.selectCustomStyle(pick);
+                },
+              ),
             ),
-          ],
           const Divider(height: 22),
           const Text(
             'Layout y Estructura en Escritorio (aplicable también sin IA):',

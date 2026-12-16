@@ -9420,6 +9420,18 @@
               }
             ],
             "title": "Show Theme Selector"
+          },
+          "style_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Id"
           }
         },
         "title": "UpdateSiteStateRequest",
