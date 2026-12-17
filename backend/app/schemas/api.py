@@ -363,6 +363,7 @@ class SyncSiteResponse(StrictBaseModel):
     skipped_unchanged: int = Field(..., ge=0)
     embeddings_recomputed: int = Field(..., ge=0)
     synced_at: datetime
+    failed_sections: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SignedUrlFileItem(StrictBaseModel):

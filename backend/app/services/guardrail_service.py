@@ -515,7 +515,7 @@ class ControlPlaneStructuredHarness:
                     f"Parse error: {last_error}\n\n"
                     "Convert the malformed output below into ONE valid JSON object that satisfies the requested schema. "
                     "Return ONLY the repaired JSON object with no markdown prose or commentary.\n\n"
-                    f"Original malformed output:\n{last_synth.output_text[:1200]}"
+                    f"Original malformed output:\n{last_synth.output_text[:12000]}"
                 )
                 repair_request = json_request.model_copy(
                     update={

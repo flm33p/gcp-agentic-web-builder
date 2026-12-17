@@ -272,7 +272,7 @@ export function RagSynthesisBox({
   const placeholderText = isLatexMode
     ? t(spec, locale, "latex_placeholder")
     : webEnrichmentEnabled
-      ? t(spec, locale, "smart_input_placeholder")
+      ? t(spec, locale, "rag_web_placeholder")
       : t(spec, locale, "rag_placeholder");
   const submitCtaLabel = isLatexMode
     ? t(spec, locale, "latex_submit_cta")

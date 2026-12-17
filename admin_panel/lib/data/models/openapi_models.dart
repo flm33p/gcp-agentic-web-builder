@@ -10138,6 +10138,7 @@ class SyncSiteResponse {
   const SyncSiteResponse({
     required this.checkedSources,
     required this.embeddingsRecomputed,
+    this.failedSections = const <Map<String, dynamic>>[],
     required this.siteId,
     required this.skippedUnchanged,
     required this.syncedAt,
@@ -10146,6 +10147,7 @@ class SyncSiteResponse {
 
   final int checkedSources;
   final int embeddingsRecomputed;
+  final List<Map<String, dynamic>> failedSections;
   final String siteId;
   final int skippedUnchanged;
   final DateTime syncedAt;
@@ -10155,6 +10157,7 @@ class SyncSiteResponse {
     return SyncSiteResponse(
       checkedSources: (json['checked_sources'] as num).toInt(),
       embeddingsRecomputed: (json['embeddings_recomputed'] as num).toInt(),
+      failedSections: json['failed_sections'] == null ? const <Map<String, dynamic>>[] : (json['failed_sections'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
       siteId: json['site_id'] as String,
       skippedUnchanged: (json['skipped_unchanged'] as num).toInt(),
       syncedAt: DateTime.parse(json['synced_at'] as String),
@@ -10166,6 +10169,7 @@ class SyncSiteResponse {
     return <String, dynamic>{
       'checked_sources': checkedSources,
       'embeddings_recomputed': embeddingsRecomputed,
+      'failed_sections': failedSections,
       'site_id': siteId,
       'skipped_unchanged': skippedUnchanged,
       'synced_at': syncedAt.toUtc().toIso8601String(),
@@ -10176,6 +10180,7 @@ class SyncSiteResponse {
   SyncSiteResponse copyWith({
     int? checkedSources,
     int? embeddingsRecomputed,
+    List<Map<String, dynamic>>? failedSections,
     String? siteId,
     int? skippedUnchanged,
     DateTime? syncedAt,
@@ -10184,6 +10189,7 @@ class SyncSiteResponse {
     return SyncSiteResponse(
       checkedSources: checkedSources ?? this.checkedSources,
       embeddingsRecomputed: embeddingsRecomputed ?? this.embeddingsRecomputed,
+      failedSections: failedSections ?? this.failedSections,
       siteId: siteId ?? this.siteId,
       skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
       syncedAt: syncedAt ?? this.syncedAt,
