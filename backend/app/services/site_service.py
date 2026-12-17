@@ -5602,7 +5602,7 @@ class SiteService:
             for sec in bp.special_sections
         )
 
-        per_source_budget = max(1200, min(2600, 12000 // max(1, len(changed_sources))))
+        per_source_budget = max(1600, min(3200, 16000 // max(1, len(changed_sources))))
         delta_text = "\n\n".join(
             f"[{src.title or src.source_id} | {src.uri_or_ref}]\n{res.cleaned_markdown[:per_source_budget]}"
             for src, res in changed_sources
@@ -5640,7 +5640,7 @@ class SiteService:
             f"locales={[loc.value for loc in spec.supported_locales]}\n"
             f"target_sync_block={json.dumps(existing_blocks_payload, ensure_ascii=False)[:5000]}\n"
             "Updated external content:\n"
-            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:11000])}"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:16000])}"
         )
         for conn_id in candidate_conn_ids:
             llm_data = await self._try_creation_llm_json(
@@ -5652,7 +5652,7 @@ class SiteService:
                     "using .awb-* classes and --awb-* variables. Never use <script>. Output strict JSON only."
                 ),
                 prompt=html_prompt,
-                max_output_tokens=4096,
+                max_output_tokens=16384,
                 connection_id=conn_id,
             )
             raw_blocks: Any = None
