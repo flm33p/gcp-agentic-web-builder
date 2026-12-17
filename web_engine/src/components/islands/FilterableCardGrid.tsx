@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { LocaleCode, SiteSpec } from "../../types/openapi.ts";
 import { DataPlaneClient } from "../../lib/api-client.ts";
 import {
+  type CatalogDetailModalMode,
   type NormalizedCatalogCard,
   collectAvailableCategories,
   collectAvailableTags,
   filterCatalogItems,
+  formatCatalogLinkLabel,
   normalizeCatalogCard,
+  shouldShowCatalogDetailButton,
 } from "../../lib/catalog-helpers.ts";
 import { t } from "../../lib/i18n.ts";
 import { MarkdownBlocksView } from "./MarkdownBlocksView.tsx";
@@ -18,6 +21,7 @@ export interface FilterableCardGridProps {
   locale: LocaleCode;
   spec: SiteSpec;
   initialItems: Record<string, unknown>[];
+  detailModalMode?: CatalogDetailModalMode;
   onEvaluateCard?: (cardSummary: string) => void;
   onAskRagCard?: (cardSummary: string) => void;
 }
@@ -29,6 +33,7 @@ export function FilterableCardGrid({
   locale,
   spec,
   initialItems,
+  detailModalMode = "auto",
   onEvaluateCard,
   onAskRagCard,
 }: FilterableCardGridProps) {
@@ -503,26 +508,53 @@ export function FilterableCardGrid({
                       </span>
                     ))}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setQuickViewCard(card)}
-                      className="border border-awb-border px-2.5 py-1 text-xs font-semibold text-awb-text hover:opacity-80"
-                      style={{ borderRadius: "var(--awb-radius)" }}
-                    >
-                      {t(spec, locale, "quick_view")}
-                    </button>
-                    {card.url && (
-                      <a
-                        href={card.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs font-semibold text-awb-accent underline underline-offset-4"
-                      >
-                        URL →
-                      </a>
-                    )}
-                  </div>
+                  {(() => {
+                    const showDetailBtn = shouldShowCatalogDetailButton(
+                      card,
+                      detailModalMode,
+                    );
+                    if (!showDetailBtn && !card.url) {
+                      return null;
+                    }
+                    return (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {showDetailBtn && (
+                          <button
+                            type="button"
+                            onClick={() => setQuickViewCard(card)}
+                            className="border border-awb-border bg-awb-bg px-3 py-1 text-xs font-semibold text-awb-text transition hover:border-awb-primary hover:text-awb-primary"
+                            style={{ borderRadius: "999px" }}
+                          >
+                            {t(spec, locale, "quick_view")}
+                          </button>
+                        )}
+                        {card.url && (
+                          <a
+                            href={card.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 border border-awb-border bg-awb-surface px-3 py-1 text-xs font-semibold text-awb-text transition hover:border-awb-primary hover:text-awb-primary"
+                            style={{ borderRadius: "999px" }}
+                          >
+                            <span>{formatCatalogLinkLabel(card.url, locale)}</span>
+                            <svg
+                              aria-hidden="true"
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.75"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className="h-3 w-3 shrink-0 opacity-80"
+                            >
+                              <path d="M5 11L11 5" />
+                              <path d="M6 5h5v5" />
+                            </svg>
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </article>
             );
@@ -653,9 +685,23 @@ export function FilterableCardGrid({
                     href={quickViewCard.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="ml-auto text-xs font-semibold text-awb-accent underline underline-offset-4"
+                    className="ml-auto inline-flex items-center gap-1.5 border border-awb-border bg-awb-bg px-3.5 py-1.5 text-xs font-semibold text-awb-text transition hover:border-awb-primary hover:text-awb-primary"
+                    style={{ borderRadius: "999px" }}
                   >
-                    URL →
+                    <span>{formatCatalogLinkLabel(quickViewCard.url, locale)}</span>
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-3 w-3 shrink-0 opacity-80"
+                    >
+                      <path d="M5 11L11 5" />
+                      <path d="M6 5h5v5" />
+                    </svg>
                   </a>
                 )}
               </div>

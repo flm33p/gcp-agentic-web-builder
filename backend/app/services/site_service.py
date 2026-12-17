@@ -1803,6 +1803,16 @@ class SiteService:
             if body.selectable_style_ids is None
             else [sid.strip() for sid in body.selectable_style_ids if sid and sid.strip()]
         )
+        new_visual_effects_speed = (
+            spec.visual_effects_speed
+            if body.visual_effects_speed is None
+            else body.visual_effects_speed
+        )
+        new_disabled_visual_effects = (
+            list(spec.disabled_visual_effects)
+            if body.disabled_visual_effects is None
+            else sorted({eid.strip().lower() for eid in body.disabled_visual_effects if eid and eid.strip()})
+        )
         token_updates: dict[str, Any] = {}
         if body.auto_system_theme is not None:
             token_updates["auto_system_theme"] = body.auto_system_theme
@@ -1926,6 +1936,8 @@ class SiteService:
                     "maintenance_mode": new_maintenance,
                     "design_tokens": next_design_tokens,
                     "show_theme_selector": new_show_theme_selector,
+                    "visual_effects_speed": new_visual_effects_speed,
+                    "disabled_visual_effects": new_disabled_visual_effects,
                     "selectable_style_ids": new_selectable_style_ids,
                     "available_styles": next_available_styles,
                     "deployment_target": new_target,

@@ -2283,6 +2283,61 @@ class AdminRepository {
           'Lightweight ambient floating 2D canvas particles reacting gently to pointer movement.',
       usageHint: '<div class="awb-hero" data-awb-bg="particles">',
     ),
+    VisualEffectDescriptor(
+      effectId: 'variable-proximity',
+      name: 'VariableProximity',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Varía dinámicamente el peso tipográfico de cada carácter según la cercanía del cursor.',
+      descriptionEn:
+          'Dynamically morphs character font weight based on pointer proximity.',
+      usageHint: '<h1 class="awb-title" data-awb-fx="variable-proximity">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'text-type',
+      name: 'TextType',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Efecto máquina de escribir con cursor parpadeante (soporta frases separadas por "|").',
+      descriptionEn:
+          'Typewriter text animation with blinking accent cursor.',
+      usageHint: '<span data-awb-fx="text-type">Cloud Native|Terraform|Kubernetes</span>',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'click-spark',
+      name: 'ClickSpark',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Emite chispas radiales ligeras en los colores del tema al hacer clic sobre botones o tarjetas.',
+      descriptionEn:
+          'Emits subtle theme-colored radial sparks on click over buttons or cards.',
+      usageHint: '<div class="awb-card" data-awb-fx="click-spark">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'border-beam',
+      name: 'BorderBeam',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Haz fino y minimalista que recorre suavemente el contorno de una tarjeta destacada.',
+      descriptionEn:
+          'Minimalist luminous gradient beam gliding smoothly along a featured card border.',
+      usageHint: '<article class="awb-card" data-awb-fx="border-beam">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'waves',
+      name: 'Waves',
+      category: 'background',
+      attrName: 'data-awb-bg',
+      descriptionEs:
+          'Líneas onduladas interactivas en Canvas 2D que responden suavemente al movimiento del cursor.',
+      descriptionEn:
+          'Interactive lightweight 2D canvas topographic waves reacting smoothly to pointer movement.',
+      usageHint: '<section class="awb-section" data-awb-bg="waves">',
+    ),
   ];
 
   VisualEffectsCatalogResponse? _cachedVisualEffectsCatalog;

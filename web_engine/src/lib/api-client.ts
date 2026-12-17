@@ -51,6 +51,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    visual_effects_speed: "normal",
+    disabled_visual_effects: [],
     selectable_style_ids: [],
     design_tokens: {
       theme: "bento",
@@ -273,6 +275,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    visual_effects_speed: "normal",
+    disabled_visual_effects: [],
     selectable_style_ids: [],
     design_tokens: {
       theme: "terminal",
@@ -495,6 +499,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    visual_effects_speed: "normal",
+    disabled_visual_effects: [],
     selectable_style_ids: [],
     design_tokens: {
       theme: "brutalist",
@@ -643,6 +649,8 @@ export const FALLBACK_SITE_SPECS: Record<string, SiteSpec> = {
     supported_locales: ["es", "en"],
     default_locale: "es",
     show_theme_selector: true,
+    visual_effects_speed: "normal",
+    disabled_visual_effects: [],
     selectable_style_ids: [],
     design_tokens: {
       theme: "minimal",

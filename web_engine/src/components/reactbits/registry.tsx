@@ -20,7 +20,12 @@ export type ReactBitEffectId =
   | "aurora"
   | "dot-grid"
   | "squares"
-  | "particles";
+  | "particles"
+  | "variable-proximity"
+  | "text-type"
+  | "click-spark"
+  | "border-beam"
+  | "waves";
 
 export interface ReactBitDescriptor {
   id: ReactBitEffectId;
@@ -194,6 +199,51 @@ export const REACTBITS_CATALOG: readonly ReactBitDescriptor[] = [
     replayable: false,
     hintEs: "Partículas ambientales en Canvas 2D reactivas al cursor",
     hintEn: "Ambient 2D canvas particles reacting to pointer",
+  },
+  {
+    id: "variable-proximity",
+    name: "VariableProximity",
+    category: "text",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Mueve el cursor cerca del texto para variar el peso tipográfico",
+    hintEn: "Move pointer near text to morph variable font weight",
+  },
+  {
+    id: "text-type",
+    name: "TextType",
+    category: "text",
+    attrName: "data-awb-fx",
+    replayable: true,
+    hintEs: "Efecto máquina de escribir con cursor parpadeante",
+    hintEn: "Typewriter animation with blinking accent cursor",
+  },
+  {
+    id: "click-spark",
+    name: "ClickSpark",
+    category: "card",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Haz clic en el botón o tarjeta para ver las chispas radiales",
+    hintEn: "Click the button or card to emit radial sparks",
+  },
+  {
+    id: "border-beam",
+    name: "BorderBeam",
+    category: "card",
+    attrName: "data-awb-fx",
+    replayable: false,
+    hintEs: "Haz fino luminoso recorriendo el borde de la tarjeta",
+    hintEn: "Minimalist luminous beam gliding along the card border",
+  },
+  {
+    id: "waves",
+    name: "Waves",
+    category: "background",
+    attrName: "data-awb-bg",
+    replayable: false,
+    hintEs: "Mueve el puntero sobre las ondas topográficas en Canvas 2D",
+    hintEn: "Move pointer across lightweight 2D canvas topographic waves",
   },
 ] as const;
 
@@ -1005,7 +1055,197 @@ function PreviewDemoShell({ effectId, replayKey }: { effectId: ReactBitEffectId;
           </div>
         </ParticlesBackdrop>
       );
+    case "variable-proximity":
+      return <VariableProximityPreview text="Platform & Cloud Engineer" />;
+    case "text-type":
+      return <TextTypePreview key={replayKey} phrases={["Cloud Native", "Terraform IaC", "Kubernetes"]} />;
+    case "click-spark":
+      return <ClickSparkPreview />;
+    case "border-beam":
+      return (
+        <div className="awb-fx-border-beam max-w-xs w-full rounded-xl border border-awb-border bg-awb-surface p-5">
+          <div className="text-xs font-bold uppercase tracking-wider text-awb-primary mb-1">
+            BorderBeam
+          </div>
+          <div className="font-heading text-base font-bold text-awb-text">
+            Contorno luminoso minimalista
+          </div>
+          <p className="text-xs text-awb-muted mt-1">
+            Destaca tarjetas clave sin ruido visual excesivo.
+          </p>
+        </div>
+      );
+    case "waves":
+      return <WavesBackdropPreview />;
   }
+}
+
+function VariableProximityPreview({ text }: { text: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [weights, setWeights] = useState<number[]>(() => text.split("").map(() => 450));
+  const chars = useMemo(() => text.split(""), [text]);
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={(e) => {
+        const spans = containerRef.current?.querySelectorAll<HTMLSpanElement>("[data-vp-char]");
+        if (!spans) return;
+        const next: number[] = [];
+        spans.forEach((span) => {
+          const r = span.getBoundingClientRect();
+          const dist = Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+          const t = Math.max(0, 1 - dist / 120);
+          next.push(Math.round(450 + t * t * 450));
+        });
+        setWeights(next);
+      }}
+      onMouseLeave={() => setWeights(chars.map(() => 450))}
+      className="cursor-default select-none font-heading text-2xl text-center text-awb-text py-2"
+    >
+      {chars.map((ch, idx) => (
+        <span
+          key={idx}
+          data-vp-char="1"
+          className="awb-fx-var-char"
+          style={{
+            fontWeight: weights[idx] ?? 450,
+            fontVariationSettings: `'wght' ${weights[idx] ?? 450}`,
+          }}
+        >
+          {ch === " " ? "\u00A0" : ch}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function TextTypePreview({ phrases }: { phrases: string[] }) {
+  const [display, setDisplay] = useState("");
+  useEffect(() => {
+    let pIdx = 0;
+    let cIdx = 0;
+    let del = false;
+    let timer = 0;
+    const step = () => {
+      const target = phrases[pIdx];
+      if (!del) {
+        cIdx += 1;
+        setDisplay(target.slice(0, cIdx));
+        if (cIdx >= target.length) {
+          del = true;
+          timer = window.setTimeout(step, 1100);
+          return;
+        }
+        timer = window.setTimeout(step, 60);
+      } else {
+        cIdx -= 1;
+        setDisplay(target.slice(0, Math.max(0, cIdx)));
+        if (cIdx <= 0) {
+          del = false;
+          pIdx = (pIdx + 1) % phrases.length;
+          timer = window.setTimeout(step, 260);
+          return;
+        }
+        timer = window.setTimeout(step, 34);
+      }
+    };
+    timer = window.setTimeout(step, 140);
+    return () => window.clearTimeout(timer);
+  }, [phrases]);
+  return (
+    <h2 className="font-heading text-2xl font-extrabold text-awb-text text-center">
+      <span>Stack: </span>
+      <span className="awb-fx-text-type text-awb-primary">
+        {display}
+        <span className="awb-fx-type-cursor" aria-hidden="true" />
+      </span>
+    </h2>
+  );
+}
+
+function ClickSparkPreview() {
+  const [clicks, setClicks] = useState(0);
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        setClicks((c) => c + 1);
+        const primary = getComputedStyle(e.currentTarget).getPropertyValue("--awb-primary").trim() || "#2563EB";
+        const accent = getComputedStyle(e.currentTarget).getPropertyValue("--awb-accent").trim() || "#10B981";
+        for (let i = 0; i < 8; i += 1) {
+          const dot = document.createElement("span");
+          dot.className = "awb-fx-click-spark-dot";
+          dot.style.left = `${e.clientX - 3}px`;
+          dot.style.top = `${e.clientY - 3}px`;
+          dot.style.backgroundColor = i % 2 === 0 ? primary : accent;
+          document.body.appendChild(dot);
+          const a = (Math.PI * 2 * i) / 8;
+          dot.animate(
+            [
+              { transform: "translate(0,0) scale(1)", opacity: 0.95 },
+              { transform: `translate(${Math.cos(a) * 28}px, ${Math.sin(a) * 28}px) scale(0.15)`, opacity: 0 },
+            ],
+            { duration: 380, easing: "cubic-bezier(0.22,1,0.36,1)", fill: "forwards" },
+          );
+          window.setTimeout(() => dot.remove(), 410);
+        }
+      }}
+      className="rounded-xl border border-awb-primary bg-awb-surface px-5 py-2.5 text-sm font-bold text-awb-text shadow-sm transition active:scale-95"
+    >
+      Haz clic para chispas ({clicks})
+    </button>
+  );
+}
+
+function WavesBackdropPreview() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let phase = 0;
+    let raf = 0;
+    const render = () => {
+      const w = canvas.clientWidth || 320;
+      const h = canvas.clientHeight || 120;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const primary = getComputedStyle(canvas).getPropertyValue("--awb-primary").trim() || "#2563EB";
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 1.2;
+      for (let r = 0; r < 6; r += 1) {
+        const y0 = ((r + 1) / 7) * h;
+        ctx.beginPath();
+        ctx.globalAlpha = 0.22;
+        for (let x = 0; x <= w; x += 10) {
+          const y = y0 + Math.sin(x * 0.02 + phase + r * 0.7) * 8;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      phase += 0.025;
+      raf = requestAnimationFrame(render);
+    };
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <div className="relative w-full overflow-hidden rounded-xl border border-awb-border bg-awb-surface p-6 text-center">
+      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" />
+      <div className="relative z-10 font-heading text-lg font-bold text-awb-text">Waves Canvas 2D</div>
+      <div className="relative z-10 text-xs text-awb-muted mt-1">
+        Ondas topográficas ligeras tintadas con --awb-primary
+      </div>
+    </div>
+  );
 }
 
 export const REACTBITS_REGISTRY: Record<ReactBitEffectId, PreviewEntry> =

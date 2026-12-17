@@ -1108,6 +1108,17 @@
             "title": "Collection Name",
             "type": "string"
           },
+          "detail_modal_mode": {
+            "default": "auto",
+            "description": "Controls visibility of the public 'Ver detalle' quick-view button: 'auto' shows it only when the card has additional detail (description, multi-media, extra attributes), 'always' forces it on every card, 'never' hides it.",
+            "enum": [
+              "auto",
+              "always",
+              "never"
+            ],
+            "title": "Detail Modal Mode",
+            "type": "string"
+          },
           "manual_items": {
             "items": {
               "$ref": "#/components/schemas/CatalogManualItem"
@@ -8239,6 +8250,14 @@
           "design_tokens": {
             "$ref": "#/components/schemas/DesignTokens"
           },
+          "disabled_visual_effects": {
+            "description": "React Bits effect IDs suppressed at runtime at 0 tokens without modifying block HTML.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Disabled Visual Effects",
+            "type": "array"
+          },
           "export_config": {
             "$ref": "#/components/schemas/ExportConfig"
           },
@@ -8405,6 +8424,17 @@
             "minimum": 1.0,
             "title": "Visitor Rate Limit Per Min",
             "type": "integer"
+          },
+          "visual_effects_speed": {
+            "default": "normal",
+            "description": "Global animation speed multiplier for React Bits visual effects ('slow' 0.6x, 'normal' 1x, 'fast' 1.5x).",
+            "enum": [
+              "slow",
+              "normal",
+              "fast"
+            ],
+            "title": "Visual Effects Speed",
+            "type": "string"
           },
           "web_connection_id": {
             "anyOf": [
@@ -9439,6 +9469,20 @@
               }
             ]
           },
+          "disabled_visual_effects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Visual Effects"
+          },
           "is_root_portfolio": {
             "anyOf": [
               {
@@ -9529,6 +9573,22 @@
               }
             ],
             "title": "Style Id"
+          },
+          "visual_effects_speed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slow",
+                  "normal",
+                  "fast"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Effects Speed"
           }
         },
         "title": "UpdateSiteStateRequest",
