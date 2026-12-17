@@ -1242,7 +1242,7 @@ class MarkdownUrlExtractor:
         active_client = self._http_client or self._shared_http_client
         if active_client is not None:
             return await execute_with_retry(
-                lambda: active_client.get(url, headers=headers)
+                lambda: active_client.get(url, headers=headers, follow_redirects=True)
             )
         async with httpx.AsyncClient(
             timeout=self._settings.request_timeout_seconds,
