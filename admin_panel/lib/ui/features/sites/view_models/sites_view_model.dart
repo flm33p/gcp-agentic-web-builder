@@ -512,6 +512,35 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
+  Future<bool> updateSiteVisualEffects(
+    SiteSummary site, {
+    required String speed,
+    required List<String> disabledEffects,
+  }) async {
+    _busySiteIds.add(site.siteId);
+    _errorMessage = null;
+    _statusMessage = null;
+    notifyListeners();
+    try {
+      await _repository.updateSiteState(
+        site.siteId,
+        UpdateSiteStateRequest(
+          visualEffectsSpeed: speed,
+          disabledVisualEffects: disabledEffects,
+        ),
+      );
+      _statusMessage =
+          'Efectos React Bits actualizados a 0 tokens en "${site.siteTitle}" (velocidad: $speed).';
+      return true;
+    } catch (err) {
+      _errorMessage = err.toString();
+      return false;
+    } finally {
+      _busySiteIds.remove(site.siteId);
+      notifyListeners();
+    }
+  }
+
   (List<String>, Map<String, String>) _extractCatalogCollections(SiteSpec spec) {
     final List<String> names = <String>[];
     final Map<String, String> labels = <String, String>{};

@@ -454,6 +454,8 @@ export interface SiteSpec {
   supported_locales: LocaleCode[];
   default_locale: LocaleCode;
   show_theme_selector: boolean;
+  visual_effects_speed?: "slow" | "normal" | "fast";
+  disabled_visual_effects?: string[];
   selectable_style_ids?: string[];
   design_tokens: DesignTokens;
   available_styles: CustomStyleTheme[];

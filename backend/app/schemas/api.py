@@ -1,7 +1,7 @@
 """REST API request and response contracts frozen in OpenAPI 3.1."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -178,6 +178,8 @@ class UpdateSiteStateRequest(StrictBaseModel):
     layout_width: LayoutWidthMode | None = None
     layout_density: LayoutDensityMode | None = None
     desktop_layout: DesktopLayoutMode | None = None
+    visual_effects_speed: Literal["slow", "normal", "fast"] | None = None
+    disabled_visual_effects: list[str] | None = None
 
 
 class UpdateSiteContentRequest(StrictBaseModel):

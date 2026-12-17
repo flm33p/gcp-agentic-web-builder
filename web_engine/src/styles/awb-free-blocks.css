@@ -837,11 +837,11 @@
 }
 
 .awb-fx-blur-text .awb-fx-word {
-  animation: awbFxBlurIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: awbFxBlurIn calc(0.55s * var(--awb-fx-duration-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .awb-fx-split-text .awb-fx-split-word {
-  animation: awbFxSplitRise 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: awbFxSplitRise calc(0.48s * var(--awb-fx-duration-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .awb-fx-shiny-text {
@@ -855,7 +855,7 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: awbFxShinySweep 4.2s linear infinite;
+  animation: awbFxShinySweep calc(4.2s * var(--awb-fx-duration-scale, 1)) linear infinite;
 }
 
 .awb-fx-gradient-text {
@@ -869,7 +869,7 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: awbFxGradientFlow 6s ease infinite;
+  animation: awbFxGradientFlow calc(6s * var(--awb-fx-duration-scale, 1)) ease infinite;
 }
 
 .awb-fx-spotlight-card {
@@ -899,7 +899,9 @@
   .awb-fx-animated-content {
     opacity: 0;
     transform: translateY(14px);
-    transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      opacity calc(0.52s * var(--awb-fx-duration-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1),
+      transform calc(0.52s * var(--awb-fx-duration-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -914,7 +916,7 @@
   overflow: hidden;
 }
 
-.awb-fx-bg-host > :not(.awb-fx-aurora-layer):not(.awb-fx-dotgrid-canvas):not(.awb-fx-squares-canvas):not(.awb-fx-particles-canvas) {
+.awb-fx-bg-host > :not(.awb-fx-aurora-layer):not(.awb-fx-dotgrid-canvas):not(.awb-fx-squares-canvas):not(.awb-fx-particles-canvas):not(.awb-fx-waves-canvas) {
   position: relative;
   z-index: 1;
 }
@@ -931,12 +933,13 @@
   filter: blur(28px);
   -webkit-mask-image: radial-gradient(ellipse 72% 70% at 50% 50%, #000 28%, transparent 92%);
   mask-image: radial-gradient(ellipse 72% 70% at 50% 50%, #000 28%, transparent 92%);
-  animation: awbFxAuroraDrift 14s ease-in-out infinite;
+  animation: awbFxAuroraDrift calc(14s * var(--awb-fx-duration-scale, 1)) ease-in-out infinite;
 }
 
 .awb-fx-dotgrid-canvas,
 .awb-fx-squares-canvas,
-.awb-fx-particles-canvas {
+.awb-fx-particles-canvas,
+.awb-fx-waves-canvas {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -945,14 +948,15 @@
 
 .awb-fx-bg-host:not(.awb-card):not(.awb-window):not(.awb-section-boxed):not(.awb-cta-band) > .awb-fx-dotgrid-canvas,
 .awb-fx-bg-host:not(.awb-card):not(.awb-window):not(.awb-section-boxed):not(.awb-cta-band) > .awb-fx-squares-canvas,
-.awb-fx-bg-host:not(.awb-card):not(.awb-window):not(.awb-section-boxed):not(.awb-cta-band) > .awb-fx-particles-canvas {
+.awb-fx-bg-host:not(.awb-card):not(.awb-window):not(.awb-section-boxed):not(.awb-cta-band) > .awb-fx-particles-canvas,
+.awb-fx-bg-host:not(.awb-card):not(.awb-window):not(.awb-section-boxed):not(.awb-cta-band) > .awb-fx-waves-canvas {
   -webkit-mask-image: radial-gradient(ellipse 80% 78% at 50% 50%, #000 45%, transparent 98%);
   mask-image: radial-gradient(ellipse 80% 78% at 50% 50%, #000 45%, transparent 98%);
 }
 
 .awb-fx-glitch-text {
   display: inline-block;
-  animation: awbFxGlitchJitter 3.6s steps(2, end) infinite;
+  animation: awbFxGlitchJitter calc(3.6s * var(--awb-fx-duration-scale, 1)) steps(2, end) infinite;
 }
 
 .awb-fx-rotating-text {
@@ -964,7 +968,7 @@
 
 .awb-fx-rotating-word {
   display: inline-block;
-  animation: awbFxRotateIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: awbFxRotateIn calc(0.38s * var(--awb-fx-duration-scale, 1)) cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .awb-fx-glare-hover {
@@ -1011,7 +1015,7 @@
     var(--awb-accent) 345deg,
     transparent 360deg
   );
-  animation: awbFxStarSpin 4.5s linear infinite;
+  animation: awbFxStarSpin calc(4.5s * var(--awb-fx-duration-scale, 1)) linear infinite;
 }
 
 .awb-fx-star-border-inner {
@@ -1033,6 +1037,83 @@
   will-change: transform;
 }
 
+.awb-fx-var-char {
+  display: inline-block;
+  transition:
+    font-variation-settings 0.1s ease-out,
+    font-weight 0.1s ease-out,
+    transform 0.1s ease-out;
+  will-change: font-variation-settings, transform;
+}
+
+.awb-fx-text-type {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.awb-fx-type-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.1em;
+  background-color: var(--awb-primary);
+  animation: awbFxCaretBlink calc(0.9s * var(--awb-fx-duration-scale, 1)) steps(2, end) infinite;
+}
+
+@keyframes awbFxCaretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.awb-fx-border-beam {
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--awb-primary) 42%, var(--awb-border)) !important;
+}
+
+.awb-fx-border-beam::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--awb-beam-angle, 0deg),
+    transparent 0deg 300deg,
+    var(--awb-primary) 332deg,
+    var(--awb-accent) 352deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: awbFxBorderBeamSpin calc(5.5s * var(--awb-fx-duration-scale, 1)) linear infinite;
+}
+
+@property --awb-beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes awbFxBorderBeamSpin {
+  to {
+    --awb-beam-angle: 360deg;
+  }
+}
+
+.awb-fx-click-spark-dot {
+  position: fixed;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 9999;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .awb-fx-word,
   .awb-fx-split-word,
@@ -1041,7 +1122,9 @@
   .awb-fx-aurora-layer,
   .awb-fx-glitch-text,
   .awb-fx-rotating-word,
-  .awb-fx-star-border::before {
+  .awb-fx-star-border::before,
+  .awb-fx-border-beam::after,
+  .awb-fx-type-cursor {
     animation: none !important;
   }
   .awb-fx-glare-hover::after {

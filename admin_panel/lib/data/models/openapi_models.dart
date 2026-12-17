@@ -9565,6 +9565,7 @@ class SiteSpec {
     this.defaultLocale = LocaleCode.es,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.designTokens = const DesignTokens(),
+    this.disabledVisualEffects = const <String>[],
     this.exportConfig = const ExportConfig(),
     this.footerConfig,
     this.guardrailConnectionId,
@@ -9588,6 +9589,7 @@ class SiteSpec {
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     this.version = 1,
     this.visitorRateLimitPerMin = 30,
+    this.visualEffectsSpeed = 'normal',
     this.webConnectionId,
     this.webConnectionIds = const <String>[],
     this.webConnectionName,
@@ -9605,6 +9607,7 @@ class SiteSpec {
   final LocaleCode defaultLocale;
   final DeploymentTarget deploymentTarget;
   final DesignTokens designTokens;
+  final List<String> disabledVisualEffects;
   final ExportConfig exportConfig;
   final FooterConfig? footerConfig;
   final String? guardrailConnectionId;
@@ -9628,6 +9631,7 @@ class SiteSpec {
   final List<LocaleCode> supportedLocales;
   final int version;
   final int visitorRateLimitPerMin;
+  final String visualEffectsSpeed;
   final String? webConnectionId;
   final List<String> webConnectionIds;
   final String? webConnectionName;
@@ -9646,6 +9650,7 @@ class SiteSpec {
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
+      disabledVisualEffects: json['disabled_visual_effects'] == null ? const <String>[] : (json['disabled_visual_effects'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       exportConfig: json['export_config'] == null ? const ExportConfig() : ExportConfig.fromJson(Map<String, dynamic>.from(json['export_config'] as Map<dynamic, dynamic>)),
       footerConfig: json['footer_config'] == null ? null : FooterConfig.fromJson(Map<String, dynamic>.from(json['footer_config'] as Map<dynamic, dynamic>)),
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
@@ -9669,6 +9674,7 @@ class SiteSpec {
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       version: (json['version'] as num?)?.toInt() ?? 1,
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      visualEffectsSpeed: json['visual_effects_speed'] as String? ?? 'normal',
       webConnectionId: json['web_connection_id'] as String?,
       webConnectionIds: json['web_connection_ids'] == null ? const <String>[] : (json['web_connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       webConnectionName: json['web_connection_name'] as String?,
@@ -9689,6 +9695,7 @@ class SiteSpec {
       'default_locale': defaultLocale.toJson(),
       'deployment_target': deploymentTarget.toJson(),
       'design_tokens': designTokens.toJson(),
+      'disabled_visual_effects': disabledVisualEffects,
       'export_config': exportConfig.toJson(),
       if (footerConfig case final v?) 'footer_config': v.toJson(),
       if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
@@ -9712,6 +9719,7 @@ class SiteSpec {
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'version': version,
       'visitor_rate_limit_per_min': visitorRateLimitPerMin,
+      'visual_effects_speed': visualEffectsSpeed,
       if (webConnectionId case final v?) 'web_connection_id': v,
       'web_connection_ids': webConnectionIds,
       if (webConnectionName case final v?) 'web_connection_name': v,
@@ -9731,6 +9739,7 @@ class SiteSpec {
     LocaleCode? defaultLocale,
     DeploymentTarget? deploymentTarget,
     DesignTokens? designTokens,
+    List<String>? disabledVisualEffects,
     ExportConfig? exportConfig,
     Object? footerConfig = _unset,
     Object? guardrailConnectionId = _unset,
@@ -9754,6 +9763,7 @@ class SiteSpec {
     List<LocaleCode>? supportedLocales,
     int? version,
     int? visitorRateLimitPerMin,
+    String? visualEffectsSpeed,
     Object? webConnectionId = _unset,
     List<String>? webConnectionIds,
     Object? webConnectionName = _unset,
@@ -9771,6 +9781,7 @@ class SiteSpec {
       defaultLocale: defaultLocale ?? this.defaultLocale,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       designTokens: designTokens ?? this.designTokens,
+      disabledVisualEffects: disabledVisualEffects ?? this.disabledVisualEffects,
       exportConfig: exportConfig ?? this.exportConfig,
       footerConfig: identical(footerConfig, _unset) ? this.footerConfig : footerConfig as FooterConfig?,
       guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
@@ -9794,6 +9805,7 @@ class SiteSpec {
       supportedLocales: supportedLocales ?? this.supportedLocales,
       version: version ?? this.version,
       visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
+      visualEffectsSpeed: visualEffectsSpeed ?? this.visualEffectsSpeed,
       webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
       webConnectionIds: webConnectionIds ?? this.webConnectionIds,
       webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
@@ -10754,6 +10766,7 @@ class UpdateSiteStateRequest {
     this.autoSystemTheme,
     this.darkStyleId,
     this.desktopLayout,
+    this.disabledVisualEffects,
     this.isRootPortfolio,
     this.layoutDensity,
     this.layoutWidth,
@@ -10762,11 +10775,13 @@ class UpdateSiteStateRequest {
     this.selectableStyleIds,
     this.showThemeSelector,
     this.styleId,
+    this.visualEffectsSpeed,
   });
 
   final bool? autoSystemTheme;
   final String? darkStyleId;
   final DesktopLayoutMode? desktopLayout;
+  final List<String>? disabledVisualEffects;
   final bool? isRootPortfolio;
   final LayoutDensityMode? layoutDensity;
   final LayoutWidthMode? layoutWidth;
@@ -10775,12 +10790,14 @@ class UpdateSiteStateRequest {
   final List<String>? selectableStyleIds;
   final bool? showThemeSelector;
   final String? styleId;
+  final String? visualEffectsSpeed;
 
   factory UpdateSiteStateRequest.fromJson(Map<String, dynamic> json) {
     return UpdateSiteStateRequest(
       autoSystemTheme: json['auto_system_theme'] as bool?,
       darkStyleId: json['dark_style_id'] as String?,
       desktopLayout: json['desktop_layout'] == null ? null : DesktopLayoutMode.fromJson(json['desktop_layout'] as String),
+      disabledVisualEffects: json['disabled_visual_effects'] == null ? null : (json['disabled_visual_effects'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       isRootPortfolio: json['is_root_portfolio'] as bool?,
       layoutDensity: json['layout_density'] == null ? null : LayoutDensityMode.fromJson(json['layout_density'] as String),
       layoutWidth: json['layout_width'] == null ? null : LayoutWidthMode.fromJson(json['layout_width'] as String),
@@ -10789,6 +10806,7 @@ class UpdateSiteStateRequest {
       selectableStyleIds: json['selectable_style_ids'] == null ? null : (json['selectable_style_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       showThemeSelector: json['show_theme_selector'] as bool?,
       styleId: json['style_id'] as String?,
+      visualEffectsSpeed: json['visual_effects_speed'] as String?,
     );
   }
 
@@ -10797,6 +10815,7 @@ class UpdateSiteStateRequest {
       if (autoSystemTheme case final v?) 'auto_system_theme': v,
       if (darkStyleId case final v?) 'dark_style_id': v,
       if (desktopLayout case final v?) 'desktop_layout': v.toJson(),
+      if (disabledVisualEffects case final v?) 'disabled_visual_effects': v,
       if (isRootPortfolio case final v?) 'is_root_portfolio': v,
       if (layoutDensity case final v?) 'layout_density': v.toJson(),
       if (layoutWidth case final v?) 'layout_width': v.toJson(),
@@ -10805,6 +10824,7 @@ class UpdateSiteStateRequest {
       if (selectableStyleIds case final v?) 'selectable_style_ids': v,
       if (showThemeSelector case final v?) 'show_theme_selector': v,
       if (styleId case final v?) 'style_id': v,
+      if (visualEffectsSpeed case final v?) 'visual_effects_speed': v,
     };
   }
 
@@ -10812,6 +10832,7 @@ class UpdateSiteStateRequest {
     Object? autoSystemTheme = _unset,
     Object? darkStyleId = _unset,
     Object? desktopLayout = _unset,
+    Object? disabledVisualEffects = _unset,
     Object? isRootPortfolio = _unset,
     Object? layoutDensity = _unset,
     Object? layoutWidth = _unset,
@@ -10820,11 +10841,13 @@ class UpdateSiteStateRequest {
     Object? selectableStyleIds = _unset,
     Object? showThemeSelector = _unset,
     Object? styleId = _unset,
+    Object? visualEffectsSpeed = _unset,
   }) {
     return UpdateSiteStateRequest(
       autoSystemTheme: identical(autoSystemTheme, _unset) ? this.autoSystemTheme : autoSystemTheme as bool?,
       darkStyleId: identical(darkStyleId, _unset) ? this.darkStyleId : darkStyleId as String?,
       desktopLayout: identical(desktopLayout, _unset) ? this.desktopLayout : desktopLayout as DesktopLayoutMode?,
+      disabledVisualEffects: identical(disabledVisualEffects, _unset) ? this.disabledVisualEffects : disabledVisualEffects as List<String>?,
       isRootPortfolio: identical(isRootPortfolio, _unset) ? this.isRootPortfolio : isRootPortfolio as bool?,
       layoutDensity: identical(layoutDensity, _unset) ? this.layoutDensity : layoutDensity as LayoutDensityMode?,
       layoutWidth: identical(layoutWidth, _unset) ? this.layoutWidth : layoutWidth as LayoutWidthMode?,
@@ -10833,6 +10856,7 @@ class UpdateSiteStateRequest {
       selectableStyleIds: identical(selectableStyleIds, _unset) ? this.selectableStyleIds : selectableStyleIds as List<String>?,
       showThemeSelector: identical(showThemeSelector, _unset) ? this.showThemeSelector : showThemeSelector as bool?,
       styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
+      visualEffectsSpeed: identical(visualEffectsSpeed, _unset) ? this.visualEffectsSpeed : visualEffectsSpeed as String?,
     );
   }
 }

@@ -79,10 +79,18 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
   IterateSitePatchResponse? _lastPatchResult;
   bool _copiedSpecJson = false;
 
+  // Live 0-token React Bits runtime controls
+  late String _liveFxSpeed;
+  late Set<String> _liveDisabledFx;
+  bool _liveFxExpanded = false;
+  bool _savingLiveFx = false;
+
   @override
   void initState() {
     super.initState();
     _activeSpec = widget.initialSpec;
+    _liveFxSpeed = widget.initialSpec.visualEffectsSpeed;
+    _liveDisabledFx = Set<String>.from(widget.initialSpec.disabledVisualEffects);
     _selectedConnectionId = widget.initialSpec.creationConnectionId ??
         (widget.viewModel.creationConnections.isNotEmpty
             ? widget.viewModel.creationConnections.first.connectionId
@@ -653,27 +661,238 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
     );
   }
 
+  List<String> get _detectedSiteFxIds {
+    final Set<String> found = <String>{};
+    final RegExp attrRe = RegExp(
+      r'''data-awb-(?:fx|bg)\s*=\s*["']([a-z0-9-]+)["']''',
+      caseSensitive: false,
+    );
+    for (final PageSpec page in _activeSpec.pages) {
+      for (final PageBlockSpec blk in page.blocks) {
+        for (final String html in blk.htmlI18n.values) {
+          for (final RegExpMatch m in attrRe.allMatches(html)) {
+            final String id = (m.group(1) ?? '').trim().toLowerCase();
+            if (id.isNotEmpty) found.add(id);
+          }
+        }
+      }
+    }
+    final List<String> sorted = found.toList()..sort();
+    return sorted;
+  }
+
+  Future<void> _saveLiveVisualEffects() async {
+    setState(() => _savingLiveFx = true);
+    try {
+      final List<String> disabledList = _liveDisabledFx.toList()..sort();
+      final bool ok = await widget.viewModel.updateSiteVisualEffects(
+        widget.site,
+        speed: _liveFxSpeed,
+        disabledEffects: disabledList,
+      );
+      if (!mounted) return;
+      if (ok) {
+        setState(() {
+          _activeSpec = _activeSpec.copyWith(
+            visualEffectsSpeed: _liveFxSpeed,
+            disabledVisualEffects: disabledList,
+          );
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Efectos React Bits guardados a 0 tokens (velocidad: $_liveFxSpeed, desactivados: ${disabledList.length}).',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _savingLiveFx = false);
+      }
+    }
+  }
+
+  Widget _buildLiveFxControlsCard() {
+    final List<String> detected = _detectedSiteFxIds;
+    const List<(String, String)> speedOptions = <(String, String)>[
+      ('slow', 'Lenta (0.6x)'),
+      ('normal', 'Normal (1x)'),
+      ('fast', 'Rápida (1.5x)'),
+    ];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AdminColors.of(context).surfaceElevated,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AdminColors.of(context).border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          InkWell(
+            key: const Key('site_editor_live_fx_toggle'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _liveFxExpanded = !_liveFxExpanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.bolt,
+                    size: 17,
+                    color: AdminColors.of(context).primarySoft,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Efectos React Bits en Vivo (0 tokens)',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                  ),
+                  AdminTagChip(
+                    label: '${detected.length} detectado(s) · $_liveFxSpeed',
+                    color: AdminColors.of(context).accent,
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    _liveFxExpanded ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                    color: AdminColors.of(context).textMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_liveFxExpanded) ...<Widget>[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Text(
+                        'Velocidad global:',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: speedOptions.map(((String, String) opt) {
+                            return ChoiceChip(
+                              key: Key('site_live_fx_speed_${opt.$1}'),
+                              label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                              selected: _liveFxSpeed == opt.$1,
+                              onSelected: (_) => setState(() => _liveFxSpeed = opt.$1),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (detected.isEmpty)
+                    Text(
+                      'Esta web no contiene atributos data-awb-fx / data-awb-bg actualmente.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AdminColors.of(context).textMuted,
+                      ),
+                    )
+                  else ...<Widget>[
+                    Text(
+                      'Activa o desactiva efectos detectados en esta web sin regenerar HTML:',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AdminColors.of(context).textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: detected.map((String fxId) {
+                        final bool isActive = !_liveDisabledFx.contains(fxId);
+                        return FilterChip(
+                          key: Key('site_live_fx_chip_$fxId'),
+                          label: Text(fxId, style: const TextStyle(fontSize: 11.5)),
+                          selected: isActive,
+                          onSelected: (bool nextActive) {
+                            setState(() {
+                              if (nextActive) {
+                                _liveDisabledFx.remove(fxId);
+                              } else {
+                                _liveDisabledFx.add(fxId);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      key: const Key('site_live_fx_save_button'),
+                      onPressed: _savingLiveFx ? null : _saveLiveVisualEffects,
+                      icon: _savingLiveFx
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.save_outlined, size: 16),
+                      label: Text(
+                        _savingLiveFx ? 'Guardando...' : 'Aplicar efectos (0 tokens)',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildManualContentTab() {
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: SiteContentEditorPane(
-        spec: _activeSpec,
-        onSave: (UpdateSiteContentRequest req) =>
-            widget.viewModel.updateSiteContent(widget.site.siteId, req),
-        onSaved: (UpdateSiteContentResponse resp) {
-          if (!mounted) return;
-          setState(() {
-            _activeSpec = resp.siteSpec;
-          });
-          widget.viewModel.loadVersions(widget.site.siteId);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Guardada v${resp.version} (0 tokens IA).',
-              ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildLiveFxControlsCard(),
+          Expanded(
+            child: SiteContentEditorPane(
+              spec: _activeSpec,
+              onSave: (UpdateSiteContentRequest req) =>
+                  widget.viewModel.updateSiteContent(widget.site.siteId, req),
+              onSaved: (UpdateSiteContentResponse resp) {
+                if (!mounted) return;
+                setState(() {
+                  _activeSpec = resp.siteSpec;
+                  _liveFxSpeed = resp.siteSpec.visualEffectsSpeed;
+                  _liveDisabledFx =
+                      Set<String>.from(resp.siteSpec.disabledVisualEffects);
+                });
+                widget.viewModel.loadVersions(widget.site.siteId);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Guardada v${resp.version} (0 tokens IA).',
+                    ),
+                  ),
+                );
+              },
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
