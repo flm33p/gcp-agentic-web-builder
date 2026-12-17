@@ -1974,6 +1974,41 @@ Deno.test("formatCatalogLinkLabel and shouldShowCatalogDetailButton adapt links 
   assert.equal(shouldShowCatalogDetailButton(richCard, "never"), false);
 });
 
+Deno.test("compileLatexToPdfFallback emits clickable /Link /URI annotations and preserves line breaks", () => {
+  const tex = `\\documentclass[10pt,a4paper]{article}
+\\usepackage[margin=1.2cm]{geometry}
+\\usepackage{hyperref}
+\\begin{document}
+\\begin{center}
+{\\Large\\bfseries FRANCISCO LATORRE MENA}\\\\[4pt]
+Platform \\& Cloud Engineer\\\\[4pt]
+flm33p@gmail.com \\quad \\href{https://github.com/flm33p}{github.com/flm33p}
+\\end{center}
+\\section*{Proyectos Técnicos}
+\\textbf{gcp-agentic-web-builder} (\\href{https://github.com/flm33p/gcp-agentic-web-builder}{Ver repositorio}) \\hfill En mantenimiento\\\\
+GCP, Terraform, Cloud Run
+\\section*{Formación}
+\\textbf{Grado en Ingeniería Informática} --- Universidad de Jaén \\hfill Graduado en 2026\\vspace{2pt}TFG: Streaming RTSP/RTP.
+\\end{document}`;
+
+  const pdfBytes = compileLatexToPdfFallback(tex);
+  const pdfText = new TextDecoder("latin1").decode(pdfBytes);
+
+  assert.ok(pdfText.startsWith("%PDF-1.4"));
+  assert.ok(pdfText.includes("/Annots ["), "Page must declare /Annots array for clickable links");
+  assert.ok(pdfText.includes("/Subtype /Link"), "PDF must include /Subtype /Link annotations");
+  assert.ok(pdfText.includes("/URI (mailto:flm33p@gmail.com)"), "Auto-linked email must emit mailto: URI");
+  assert.ok(
+    pdfText.includes("/URI (https://github.com/flm33p)"),
+    "\\href GitHub profile link must emit clickable URI",
+  );
+  assert.ok(
+    pdfText.includes("/URI (https://github.com/flm33p/gcp-agentic-web-builder)"),
+    "\\href repo link must emit clickable URI",
+  );
+  assert.equal(pdfText.includes("2026TFG:"), false, "\\vspace must separate 2026 and TFG:");
+});
+
 
 
 
