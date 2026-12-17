@@ -8,6 +8,7 @@ import binascii
 import hashlib
 import html
 import importlib
+import ipaddress
 import logging
 import re
 import zlib
@@ -1175,9 +1176,54 @@ def discover_rss_feed_url(raw_html: str, base_url: str) -> str | None:
         if not href:
             continue
         resolved = urljoin(base_url, href)
-        if resolved.startswith(("https://", "http://")):
+        if resolved.startswith("https://"):
             return resolved
     return None
+
+
+_SSRF_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_SSRF_BLOCKED_HOSTS = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata",
+        "metadata.google.internal",
+        "metadata.goog",
+        "instance-data",
+    }
+)
+_SSRF_BLOCKED_SUFFIXES = (".local", ".internal", ".localhost", ".arpa", ".lan", ".home")
+
+
+def _validate_safe_https_url(raw_url: str) -> str:
+    """Enforce public HTTPS-only URLs and block loopback/private/metadata SSRF targets."""
+    cleaned = raw_url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise httpx.InvalidURL(f"Only HTTPS URLs are permitted: {cleaned!r}")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in _SSRF_BLOCKED_HOSTS or host.endswith(_SSRF_BLOCKED_SUFFIXES):
+        raise httpx.InvalidURL(f"Blocked internal/metadata host: {host!r}")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        return cleaned
+    if (
+        isinstance(ip_obj, ipaddress.IPv6Address)
+        and ip_obj.ipv4_mapped is not None
+    ):
+        ip_obj = ip_obj.ipv4_mapped
+    if (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+        or (isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _SSRF_CGNAT_NET)
+    ):
+        raise httpx.InvalidURL(f"Blocked non-public IP target: {host!r}")
+    return cleaned
 
 
 def strip_leading_nav_boilerplate(cleaned_markdown: str) -> str:
@@ -1238,19 +1284,34 @@ class MarkdownUrlExtractor:
         url: str,
         *,
         headers: dict[str, str],
+        max_redirects: int = 3,
     ) -> httpx.Response:
+        current_url = _validate_safe_https_url(url)
         active_client = self._http_client or self._shared_http_client
-        if active_client is not None:
-            return await execute_with_retry(
-                lambda: active_client.get(url, headers=headers, follow_redirects=True)
-            )
-        async with httpx.AsyncClient(
-            timeout=self._settings.request_timeout_seconds,
-            follow_redirects=True,
-        ) as client:
-            return await execute_with_retry(
-                lambda: client.get(url, headers=headers)
-            )
+
+        async def _single_get(target: str) -> httpx.Response:
+            if active_client is not None:
+                return await execute_with_retry(
+                    lambda: active_client.get(target, headers=headers, follow_redirects=False)
+                )
+            async with httpx.AsyncClient(
+                timeout=self._settings.request_timeout_seconds,
+                follow_redirects=False,
+            ) as client:
+                return await execute_with_retry(
+                    lambda: client.get(target, headers=headers)
+                )
+
+        resp = await _single_get(current_url)
+        for _ in range(max_redirects):
+            if resp.status_code not in {301, 302, 303, 307, 308}:
+                break
+            location = resp.headers.get("Location") or resp.headers.get("location")
+            if not location:
+                break
+            current_url = _validate_safe_https_url(urljoin(current_url, location))
+            resp = await _single_get(current_url)
+        return resp
 
     def _build_live_result(
         self,
@@ -1296,8 +1357,8 @@ class MarkdownUrlExtractor:
     ) -> tuple[ExtractedSourceResult | None, int | None, str | None]:
         """Attempt direct HTTP GET with native RSS/Atom parsing and feed auto-discovery."""
         target_url = source.uri_or_ref.strip()
-        if not target_url.startswith(("https://", "http://")):
-            return None, None, "non_http_url"
+        if not target_url.startswith("https://"):
+            return None, None, "non_https_url"
 
         headers: dict[str, str] = {
             "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5",
