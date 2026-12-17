@@ -409,3 +409,77 @@ export function filterCatalogItems(
     );
   });
 }
+
+export type CatalogDetailModalMode = "auto" | "always" | "never";
+
+export function formatCatalogLinkLabel(
+  rawUrl: string,
+  locale: LocaleCode,
+): string {
+  const isEs = locale === "es";
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "github.com" || host.endsWith(".github.io")) {
+      return isEs ? "Ver en GitHub" : "View on GitHub";
+    }
+    if (host === "gitlab.com") {
+      return isEs ? "Ver en GitLab" : "View on GitLab";
+    }
+    if (host === "linkedin.com" || host.endsWith(".linkedin.com")) {
+      return isEs ? "Ver en LinkedIn" : "View on LinkedIn";
+    }
+    if (host === "youtube.com" || host === "youtu.be") {
+      return isEs ? "Ver vídeo" : "Watch video";
+    }
+    if (
+      host === "coursera.org" ||
+      host === "credly.com" ||
+      host === "udemy.com" ||
+      host === "edx.org"
+    ) {
+      return isEs ? "Ver credencial" : "View credential";
+    }
+    if (host === "figma.com") {
+      return isEs ? "Ver en Figma" : "View in Figma";
+    }
+    if (host === "npmjs.com" || host === "pypi.org" || host === "pub.dev") {
+      return isEs ? "Ver paquete" : "View package";
+    }
+    if (host === "huggingface.co") {
+      return "Hugging Face";
+    }
+    if (
+      host.endsWith(".vercel.app") ||
+      host.endsWith(".pages.dev") ||
+      host.endsWith(".netlify.app") ||
+      host.endsWith(".run.app")
+    ) {
+      return isEs ? "Ver demo" : "Live demo";
+    }
+    if (host && host.length <= 24) {
+      return host;
+    }
+  } catch {
+    // Fallback to generic label when URL parsing fails
+  }
+  return isEs ? "Abrir enlace" : "Open link";
+}
+
+export function shouldShowCatalogDetailButton(
+  card: NormalizedCatalogCard,
+  mode: CatalogDetailModalMode = "auto",
+): boolean {
+  if (mode === "always") return true;
+  if (mode === "never") return false;
+  if (card.media.length > 1) return true;
+  if (card.attributes.length > 4) return true;
+  const desc = (card.description ?? "").trim();
+  const sum = (card.summary ?? "").trim();
+  if (desc && desc !== sum) {
+    if (desc.length > 110 || /\n|\*\*|^- |^# /m.test(desc)) {
+      return true;
+    }
+  }
+  return false;
+}

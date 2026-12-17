@@ -976,8 +976,11 @@ async def _execute_generative_rag_action(
             "</latex_template>\n"
             "Edit ONLY the relevant body content of <latex_template> to fulfill the visitor request "
             "using facts from <rag_context>. Preserve the exact preamble, documentclass, style, "
-            "personal metadata, and LaTeX command structure. Keep the final CV strictly concise "
-            "within ONE SINGLE A4 PAGE (never longer than <latex_template>, and do not invent extra sections)."
+            "personal contact metadata, core education, languages, and real clickable \\href{url}{label} links "
+            "(never replace real URLs with plain unlinked text or leave literal brackets like [Universidad]). "
+            "Actively prune/omit lines irrelevant to the target role (such as driving license, own vehicle, "
+            "employment subsidies, generic soft skills, or unrelated stacks/courses), reorder to lead with "
+            "role-relevant experience/skills, and keep the final CV strictly concise within ONE SINGLE A4 PAGE."
         )
     effective_max_tokens = (
         max(binding.max_output_tokens, _MIN_LATEX_OUTPUT_TOKENS)

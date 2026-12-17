@@ -3784,6 +3784,7 @@ class HarnessService:
                         "instructions": sec.instructions,
                         "mode": cfg.mode.value,
                         "collection_name": col_name,
+                        "detail_modal_mode": cfg.detail_modal_mode,
                         "supported_locales": [loc.value for loc in bp.supported_locales],
                         "default_locale": bp.default_locale.value,
                     },

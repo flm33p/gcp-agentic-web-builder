@@ -148,6 +148,14 @@ class CatalogSectionConfig(StrictBaseModel):
     collection_name: str = Field(default="", max_length=64)
     manual_items: list[CatalogManualItem] = Field(default_factory=list)
     media_sources: list[ContextSource] = Field(default_factory=list)
+    detail_modal_mode: Literal["auto", "always", "never"] = Field(
+        default="auto",
+        description=(
+            "Controls visibility of the public 'Ver detalle' quick-view button: "
+            "'auto' shows it only when the card has additional detail (description, multi-media, extra attributes), "
+            "'always' forces it on every card, 'never' hides it."
+        ),
+    )
     translatable_fields: list[CatalogGeneratableField] = Field(
         default_factory=lambda: [
             CatalogGeneratableField.CATEGORY,
