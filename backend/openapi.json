@@ -8845,6 +8845,14 @@
             "title": "Embeddings Recomputed",
             "type": "integer"
           },
+          "failed_sections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Failed Sections",
+            "type": "array"
+          },
           "site_id": {
             "title": "Site Id",
             "type": "string"
