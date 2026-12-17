@@ -457,5 +457,61 @@ async def test_manual_sync_site_runs_v3_sync_sources_and_reports_counts() -> Non
     )
     assert res_updated.checked_sources == 1
     assert res_updated.updated_sources == 1
+    assert res_updated.failed_sections == []
     assert app.state.site_registry.specs[bp.site_id].version == version_before + 1
+
+
+@pytest.mark.asyncio
+async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """sync_site surfaces failed_sections on LLM failure, and flat/single-block JSON patches cleanly."""
+    from app.schemas.api import SyncSiteRequest
+
+    settings = _make_settings()
+    app = create_app(settings)
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    feed_state = {"body": "# AI News\nInitial snapshot v1"}
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=feed_state["body"])
+
+    app.state.site_service.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    bp = _sync_blueprint(site_id="sync-fail-and-flat")
+    await _publish_via_harness(app, bp)
+
+    # 1) When LLM returns None, sync_site surfaces failed_sections instead of hiding the failure
+    async def _fail_llm(**kwargs):
+        return None
+
+    monkeypatch.setattr(app.state.site_service, "_try_creation_llm_json", _fail_llm)
+    feed_state["body"] = "# AI News\nDec 17 release"
+    failed = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
+    )
+    assert failed.updated_sources == 0
+    assert failed.failed_sections == [
+        {"section_id": "feed-1", "reason": "invalid_or_failed_llm_patch"}
+    ]
+
+    # 2) When LLM returns a top-level single block with flat html_es/html_en, it patches cleanly
+    async def _flat_llm(**kwargs):
+        return {
+            "block_id": "sync-feed-1",
+            "html_es": "<section><h2>Actualizado 17 dic</h2></section>",
+            "html_en": "<section><h2>Updated Dec 17</h2></section>",
+        }
+
+    monkeypatch.setattr(app.state.site_service, "_try_creation_llm_json", _flat_llm)
+    ok = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
+    )
+    assert ok.updated_sources == 1
+    assert ok.failed_sections == []
+
 
