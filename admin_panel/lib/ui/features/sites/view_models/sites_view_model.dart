@@ -30,6 +30,9 @@ class SitesViewModel extends ChangeNotifier {
   final Map<String, bool> _showThemeSelectorBySite = <String, bool>{};
   String? _activeCatalogSiteId;
   String _activeCatalogCollection = 'projects';
+  List<String> _activeCatalogCollections = <String>[];
+  Map<String, String> _activeCatalogLabels = <String, String>{};
+  int _catalogLoadSeq = 0;
   List<CatalogItem> _catalogItems = <CatalogItem>[];
   List<MediaAssetRef> _activeCatalogMedia = <MediaAssetRef>[];
   bool _isLoadingCatalog = false;
@@ -53,6 +56,10 @@ class SitesViewModel extends ChangeNotifier {
   bool get isLoadingVersions => _isLoadingVersions;
   String? get activeCatalogSiteId => _activeCatalogSiteId;
   String get activeCatalogCollection => _activeCatalogCollection;
+  List<String> get activeCatalogCollections =>
+      List<String>.unmodifiable(_activeCatalogCollections);
+  String catalogCollectionLabel(String collectionName) =>
+      _activeCatalogLabels[collectionName] ?? collectionName;
   List<CatalogItem> get catalogItems =>
       List<CatalogItem>.unmodifiable(_catalogItems);
   List<MediaAssetRef> get activeCatalogMedia =>
@@ -505,40 +512,161 @@ class SitesViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> openCatalogEditor(SiteSummary site) async {
+  (List<String>, Map<String, String>) _extractCatalogCollections(SiteSpec spec) {
+    final List<String> names = <String>[];
+    final Map<String, String> labels = <String, String>{};
+    for (final FirestoreCollectionSchema col in spec.collections) {
+      final String name = col.collectionName.trim();
+      if (name.isEmpty) continue;
+      if (!names.contains(name)) {
+        names.add(name);
+      }
+    }
+    for (final PageSpec page in spec.pages) {
+      for (final PageBlockSpec block in page.blocks) {
+        if (block.kind != PageBlockKind.specialSlot) continue;
+        final ComponentSpec? comp = block.component;
+        if (comp == null || comp.componentKind != 'catalog') continue;
+        final String name = (comp.collectionName ?? '').trim();
+        if (name.isEmpty) continue;
+        if (!names.contains(name)) {
+          names.add(name);
+        }
+        final Object? rawTitle =
+            comp.props['title'] ?? comp.props['title_es'] ?? comp.props['title_en'];
+        final String title = rawTitle is String ? rawTitle.trim() : '';
+        if (title.isNotEmpty && !labels.containsKey(name)) {
+          labels[name] = title;
+        }
+      }
+    }
+    return (names, labels);
+  }
+
+  Future<void> openCatalogEditor(
+    SiteSummary site, {
+    SiteSpec? initialSpec,
+    String? preferredCollection,
+  }) async {
+    final int seq = ++_catalogLoadSeq;
     _activeCatalogSiteId = site.siteId;
     _isLoadingCatalog = true;
     _errorMessage = null;
+    if (initialSpec != null) {
+      final (List<String> initCols, Map<String, String> initLabels) =
+          _extractCatalogCollections(initialSpec);
+      _activeCatalogCollections = initCols;
+      _activeCatalogLabels = initLabels;
+      _activeCatalogMedia = List<MediaAssetRef>.from(initialSpec.mediaCatalogue);
+      if (preferredCollection != null &&
+          initCols.contains(preferredCollection)) {
+        _activeCatalogCollection = preferredCollection;
+      } else if (initCols.isNotEmpty &&
+          !initCols.contains(_activeCatalogCollection)) {
+        _activeCatalogCollection = initCols.first;
+      }
+    }
     notifyListeners();
     try {
       final SiteSpec spec = await _repository.getPublishedSiteSpec(site.siteId);
+      if (seq != _catalogLoadSeq || _activeCatalogSiteId != site.siteId) {
+        return;
+      }
       _showThemeSelectorBySite[site.siteId] = spec.showThemeSelector;
       _activeCatalogMedia = List<MediaAssetRef>.from(spec.mediaCatalogue);
-      final String? col = spec.collections.isNotEmpty
-          ? spec.collections.first.collectionName
-          : null;
-      _activeCatalogCollection = col ?? 'projects';
+      final (List<String> cols, Map<String, String> labels) =
+          _extractCatalogCollections(spec);
+      _activeCatalogCollections = cols;
+      _activeCatalogLabels = labels;
+
+      String? targetCol;
+      if (preferredCollection != null && cols.contains(preferredCollection)) {
+        targetCol = preferredCollection;
+      } else if (cols.contains(_activeCatalogCollection)) {
+        targetCol = _activeCatalogCollection;
+      } else if (cols.isNotEmpty) {
+        targetCol = cols.first;
+      }
+      _activeCatalogCollection = targetCol ?? 'projects';
+
       final CatalogItemsListResponse listResp =
           await _repository.listCatalogItems(
         site.siteId,
-        collectionName: col,
+        collectionName: targetCol,
       );
+      if (seq != _catalogLoadSeq || _activeCatalogSiteId != site.siteId) {
+        return;
+      }
       _activeCatalogCollection = listResp.collectionName;
+      if (listResp.collectionName.isNotEmpty &&
+          !_activeCatalogCollections.contains(listResp.collectionName)) {
+        _activeCatalogCollections = <String>[
+          ..._activeCatalogCollections,
+          listResp.collectionName,
+        ];
+      }
       _catalogItems = List<CatalogItem>.from(listResp.items);
       _statusMessage =
           'Catálogo "${listResp.collectionName}" de "${site.siteTitle}" cargado (${_catalogItems.length} fichas).';
     } catch (err) {
+      if (seq != _catalogLoadSeq || _activeCatalogSiteId != site.siteId) {
+        return;
+      }
       _errorMessage = err.toString();
     } finally {
-      _isLoadingCatalog = false;
-      notifyListeners();
+      if (seq == _catalogLoadSeq && _activeCatalogSiteId == site.siteId) {
+        _isLoadingCatalog = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> selectCatalogCollection(String collectionName) async {
+    final String? siteId = _activeCatalogSiteId;
+    final String trimmed = collectionName.trim();
+    if (siteId == null || trimmed.isEmpty) {
+      return;
+    }
+    final int seq = ++_catalogLoadSeq;
+    _activeCatalogCollection = trimmed;
+    _catalogItems = <CatalogItem>[];
+    _isLoadingCatalog = true;
+    _errorMessage = null;
+    notifyListeners();
+    try {
+      final CatalogItemsListResponse listResp =
+          await _repository.listCatalogItems(
+        siteId,
+        collectionName: trimmed,
+      );
+      if (seq != _catalogLoadSeq || _activeCatalogSiteId != siteId) {
+        return;
+      }
+      _activeCatalogCollection = listResp.collectionName;
+      _catalogItems = List<CatalogItem>.from(listResp.items);
+      _statusMessage =
+          'Catálogo "${listResp.collectionName}" cargado (${_catalogItems.length} fichas).';
+    } catch (err) {
+      if (seq != _catalogLoadSeq || _activeCatalogSiteId != siteId) {
+        return;
+      }
+      _errorMessage = err.toString();
+    } finally {
+      if (seq == _catalogLoadSeq && _activeCatalogSiteId == siteId) {
+        _isLoadingCatalog = false;
+        notifyListeners();
+      }
     }
   }
 
   void closeCatalogEditor({bool notify = true}) {
+    _catalogLoadSeq += 1;
     _activeCatalogSiteId = null;
+    _activeCatalogCollections = <String>[];
+    _activeCatalogLabels = <String, String>{};
     _catalogItems = <CatalogItem>[];
     _activeCatalogMedia = <MediaAssetRef>[];
+    _isLoadingCatalog = false;
     if (notify) {
       notifyListeners();
     }
@@ -552,6 +680,9 @@ class SitesViewModel extends ChangeNotifier {
     if (siteId == null) {
       return false;
     }
+    final String rawReqCol = request.collectionName.trim();
+    final String targetCollection =
+        rawReqCol.isNotEmpty ? rawReqCol : _activeCatalogCollection;
     _errorMessage = null;
     try {
       if (existingItemId != null && existingItemId.isNotEmpty) {
@@ -560,13 +691,22 @@ class SitesViewModel extends ChangeNotifier {
           existingItemId,
           request,
         );
-        _catalogItems = _catalogItems
-            .map((CatalogItem it) => it.itemId == existingItemId ? updated : it)
-            .toList();
+        if (_activeCatalogSiteId == siteId &&
+            _activeCatalogCollection == targetCollection) {
+          _catalogItems = _catalogItems
+              .map((CatalogItem it) => it.itemId == existingItemId ? updated : it)
+              .toList();
+        }
       } else {
         final CatalogItem created =
             await _repository.createCatalogItem(siteId, request);
-        _catalogItems = <CatalogItem>[..._catalogItems, created];
+        if (_activeCatalogSiteId == siteId &&
+            _activeCatalogCollection == targetCollection) {
+          _catalogItems = <CatalogItem>[
+            ..._catalogItems.where((CatalogItem it) => it.itemId != created.itemId),
+            created,
+          ];
+        }
       }
       _statusMessage =
           'Ficha de catálogo guardada manualmente (0 tokens IA, protegida con manually_edited=true).';
@@ -584,16 +724,20 @@ class SitesViewModel extends ChangeNotifier {
     if (siteId == null) {
       return false;
     }
+    final String targetCollection = _activeCatalogCollection;
     _errorMessage = null;
     try {
       await _repository.deleteCatalogItem(
         siteId,
         itemId,
-        collectionName: _activeCatalogCollection,
+        collectionName: targetCollection,
       );
-      _catalogItems = _catalogItems
-          .where((CatalogItem it) => it.itemId != itemId)
-          .toList();
+      if (_activeCatalogSiteId == siteId &&
+          _activeCatalogCollection == targetCollection) {
+        _catalogItems = _catalogItems
+            .where((CatalogItem it) => it.itemId != itemId)
+            .toList();
+      }
       _statusMessage = 'Ficha "$itemId" eliminada del catálogo.';
       notifyListeners();
       return true;
@@ -611,13 +755,18 @@ class SitesViewModel extends ChangeNotifier {
     if (siteId == null) {
       return null;
     }
+    final String rawReqCol = (request.collectionName ?? '').trim();
+    final String targetCollection =
+        rawReqCol.isNotEmpty ? rawReqCol : _activeCatalogCollection;
     _isBatchGeneratingCatalog = true;
     _errorMessage = null;
     notifyListeners();
     try {
       final CatalogBatchGenerateResponse resp =
           await _repository.batchGenerateSiteCatalog(siteId, request);
-      if (!request.dryRun) {
+      if (!request.dryRun &&
+          _activeCatalogSiteId == siteId &&
+          _activeCatalogCollection == targetCollection) {
         final Map<String, CatalogItem> updatedById = <String, CatalogItem>{
           for (final CatalogItem it in resp.updatedItems) it.itemId: it,
         };

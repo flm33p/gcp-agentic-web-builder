@@ -102,8 +102,10 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
   Future<void> _bootstrapData() async {
     await Future.wait<void>(<Future<void>>[
       widget.viewModel.loadVersions(widget.site.siteId),
-      if (_activeSpec.collections.isNotEmpty)
-        widget.viewModel.openCatalogEditor(widget.site),
+      widget.viewModel.openCatalogEditor(
+        widget.site,
+        initialSpec: _activeSpec,
+      ),
       _loadVisualEffects(),
     ]);
   }
@@ -201,6 +203,11 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
         );
       });
       await widget.viewModel.loadVersions(widget.site.siteId);
+      await widget.viewModel.openCatalogEditor(
+        widget.site,
+        initialSpec: _activeSpec,
+        preferredCollection: widget.viewModel.activeCatalogCollection,
+      );
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -673,7 +680,11 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
 
   Widget _buildCatalogTab() {
     final SitesViewModel vm = widget.viewModel;
-    if (_activeSpec.collections.isEmpty && vm.catalogItems.isEmpty && !vm.isLoadingCatalog) {
+    final List<String> collections = vm.activeCatalogCollections;
+    if (collections.isEmpty &&
+        _activeSpec.collections.isEmpty &&
+        vm.catalogItems.isEmpty &&
+        !vm.isLoadingCatalog) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -703,22 +714,87 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
-      child: CatalogEditorPanel(
-        panelKey: Key('site_catalog_panel_${widget.site.siteId}'),
-        keyPrefix: 'site_catalog_',
-        title: 'Catálogo en Vivo · ${widget.site.siteId}',
-        subtitle:
-            'Edita fichas 1 a 1 o enriquece columnas vacías con IA respetando manually_edited.',
-        collectionName: vm.activeCatalogCollection,
-        items: vm.catalogItems,
-        availableMedia: vm.activeCatalogMedia,
-        isLoading: vm.isLoadingCatalog,
-        isBatchGenerating: vm.isBatchGeneratingCatalog,
-        onSaveItem: vm.saveCatalogItem,
-        onDeleteItem: vm.deleteCatalogItem,
-        onBatchGenerate: vm.batchGenerateCatalog,
-        onUploadMediaFile: vm.uploadCatalogMediaFile,
-        pickFilesOverride: widget.pickFilesOverride,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (collections.length > 1) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AdminColors.of(context).surfaceElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AdminColors.of(context).border),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.collections_bookmark_outlined,
+                    size: 17,
+                    color: AdminColors.of(context).primarySoft,
+                  ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Colección:',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: collections.map((String col) {
+                        final bool selected = col == vm.activeCatalogCollection;
+                        final String label = vm.catalogCollectionLabel(col);
+                        final String chipText =
+                            label != col ? '$label ($col)' : col;
+                        return ChoiceChip(
+                          key: Key('site_catalog_collection_chip_$col'),
+                          label: Text(chipText),
+                          selected: selected,
+                          onSelected: selected
+                              ? null
+                              : (_) => vm.selectCatalogCollection(col),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('site_catalog_refresh_button'),
+                    tooltip: 'Recargar fichas de esta colección',
+                    onPressed: vm.isLoadingCatalog
+                        ? null
+                        : () => vm.selectCatalogCollection(
+                              vm.activeCatalogCollection,
+                            ),
+                    icon: const Icon(Icons.refresh, size: 18),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          CatalogEditorPanel(
+            key: ValueKey<String>(
+              'catalog_panel_${widget.site.siteId}_${vm.activeCatalogCollection}',
+            ),
+            panelKey: Key('site_catalog_panel_${widget.site.siteId}'),
+            keyPrefix: 'site_catalog_',
+            title:
+                'Catálogo en Vivo · ${vm.catalogCollectionLabel(vm.activeCatalogCollection)}',
+            subtitle:
+                'Edita fichas 1 a 1 o enriquece columnas vacías con IA respetando manually_edited.',
+            collectionName: vm.activeCatalogCollection,
+            items: vm.catalogItems,
+            availableMedia: vm.activeCatalogMedia,
+            isLoading: vm.isLoadingCatalog,
+            isBatchGenerating: vm.isBatchGeneratingCatalog,
+            onSaveItem: vm.saveCatalogItem,
+            onDeleteItem: vm.deleteCatalogItem,
+            onBatchGenerate: vm.batchGenerateCatalog,
+            onUploadMediaFile: vm.uploadCatalogMediaFile,
+            pickFilesOverride: widget.pickFilesOverride,
+          ),
+        ],
       ),
     );
   }
@@ -782,6 +858,11 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
                             setState(() {
                               _activeSpec = restored;
                             });
+                            await vm.openCatalogEditor(
+                              widget.site,
+                              initialSpec: restored,
+                              preferredCollection: vm.activeCatalogCollection,
+                            );
                           }
                         },
                   child: const Text('Restaurar (0 tokens)'),
