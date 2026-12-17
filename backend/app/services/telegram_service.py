@@ -170,7 +170,7 @@ class TelegramNotifier:
                 f"| Unchanged: `{sync_result.skipped_unchanged}` | Failed: `{sync_result.failed_sources}`"
             ),
             (
-                f"- Catalog items: `{sync_result.catalog_items_upserted}` | HTML blocks: `{sync_result.patched_blocks}` "
+                f"- HTML blocks patched: `{sync_result.patched_blocks}` "
                 f"| Embeddings: `{sync_result.embeddings_recomputed}`"
             ),
         ]
@@ -193,7 +193,6 @@ class TelegramNotifier:
                 "checked_sources": sync_result.checked_sources,
                 "updated_sources": sync_result.updated_sources,
                 "failed_sources": sync_result.failed_sources,
-                "catalog_items_upserted": sync_result.catalog_items_upserted,
                 "patched_blocks": sync_result.patched_blocks,
                 "embeddings_recomputed": sync_result.embeddings_recomputed,
             },

@@ -8894,12 +8894,6 @@
         "additionalProperties": false,
         "description": "Result of conditional ETag / SHA-256 synchronization.",
         "properties": {
-          "catalog_items_upserted": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Catalog Items Upserted",
-            "type": "integer"
-          },
           "checked_sources": {
             "minimum": 0.0,
             "title": "Checked Sources",

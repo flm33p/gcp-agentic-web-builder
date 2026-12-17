@@ -377,7 +377,6 @@ class SyncSiteResponse(StrictBaseModel):
     updated_sources: int = Field(..., ge=0)
     skipped_unchanged: int = Field(..., ge=0)
     failed_sources: int = Field(default=0, ge=0)
-    catalog_items_upserted: int = Field(default=0, ge=0)
     patched_blocks: int = Field(default=0, ge=0)
     embeddings_recomputed: int = Field(..., ge=0)
     synced_at: datetime

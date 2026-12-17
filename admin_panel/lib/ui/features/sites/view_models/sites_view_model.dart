@@ -304,11 +304,8 @@ class SitesViewModel extends ChangeNotifier {
       if (syncResp.failedSources > 0) {
         summaryParts.add('${syncResp.failedSources} con error');
       }
-      if (syncResp.catalogItemsUpserted > 0) {
-        summaryParts.add('${syncResp.catalogItemsUpserted} fichas catálogo');
-      }
       if (syncResp.patchedBlocks > 0) {
-        summaryParts.add('${syncResp.patchedBlocks} bloques HTML');
+        summaryParts.add('${syncResp.patchedBlocks} bloque HTML actualizado');
       }
       if (syncResp.embeddingsRecomputed > 0) {
         summaryParts.add('${syncResp.embeddingsRecomputed} embeddings');

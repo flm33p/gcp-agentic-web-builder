@@ -10201,7 +10201,6 @@ class SyncSiteRequest {
 /// Result of conditional ETag / SHA-256 synchronization.
 class SyncSiteResponse {
   const SyncSiteResponse({
-    this.catalogItemsUpserted = 0,
     required this.checkedSources,
     required this.embeddingsRecomputed,
     this.failedSections = const <Map<String, dynamic>>[],
@@ -10215,7 +10214,6 @@ class SyncSiteResponse {
     this.warnings = const <String>[],
   });
 
-  final int catalogItemsUpserted;
   final int checkedSources;
   final int embeddingsRecomputed;
   final List<Map<String, dynamic>> failedSections;
@@ -10230,7 +10228,6 @@ class SyncSiteResponse {
 
   factory SyncSiteResponse.fromJson(Map<String, dynamic> json) {
     return SyncSiteResponse(
-      catalogItemsUpserted: (json['catalog_items_upserted'] as num?)?.toInt() ?? 0,
       checkedSources: (json['checked_sources'] as num).toInt(),
       embeddingsRecomputed: (json['embeddings_recomputed'] as num).toInt(),
       failedSections: json['failed_sections'] == null ? const <Map<String, dynamic>>[] : (json['failed_sections'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
@@ -10247,7 +10244,6 @@ class SyncSiteResponse {
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
-      'catalog_items_upserted': catalogItemsUpserted,
       'checked_sources': checkedSources,
       'embeddings_recomputed': embeddingsRecomputed,
       'failed_sections': failedSections,
@@ -10263,7 +10259,6 @@ class SyncSiteResponse {
   }
 
   SyncSiteResponse copyWith({
-    int? catalogItemsUpserted,
     int? checkedSources,
     int? embeddingsRecomputed,
     List<Map<String, dynamic>>? failedSections,
@@ -10277,7 +10272,6 @@ class SyncSiteResponse {
     List<String>? warnings,
   }) {
     return SyncSiteResponse(
-      catalogItemsUpserted: catalogItemsUpserted ?? this.catalogItemsUpserted,
       checkedSources: checkedSources ?? this.checkedSources,
       embeddingsRecomputed: embeddingsRecomputed ?? this.embeddingsRecomputed,
       failedSections: failedSections ?? this.failedSections,

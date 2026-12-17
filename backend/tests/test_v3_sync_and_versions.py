@@ -516,16 +516,35 @@ async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json
 
 
 @pytest.mark.asyncio
-async def test_sync_feed_catalog_preserves_clean_cover_and_falls_back_to_rss(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Clean cover + ai_auto catalog syncs structured items via RSS fallback without mutating hero or RAG."""
+async def test_sync_sources_isolated_single_block_preserves_hero_catalog_and_independent_rag() -> None:
+    """sync_sources acts as its own special section: RSS auto-discovery patches ONLY its single HTML block without touching hero, catalogs, or independent RAG."""
     from app.schemas.api import SyncSiteRequest
     from app.schemas.blueprint import RagSectionConfig
 
     settings = _make_settings()
     app = create_app(settings)
-    install_fake_creation_llm(app.state.dual_gateway)
+    ctrl = FakeCreationController(
+        raw_override_by_widget={
+            "sync-patch": json.dumps(
+                {
+                    "blocks": [
+                        {
+                            "block_id": "sync-1-updates",
+                            "html_i18n": {
+                                "es": '<section class="awb-card"><h2>Vertex AI Agent Engine GA</h2><a href="https://cloud.google.com/blog/vertex-agent-ga">Leer</a></section>',
+                                "en": '<section class="awb-card"><h2>Vertex AI Agent Engine GA</h2><a href="https://cloud.google.com/blog/vertex-agent-ga">Read</a></section>',
+                            },
+                        },
+                        {
+                            "block_id": "extra-block-must-be-ignored",
+                            "html_i18n": {"es": "<p>Extra</p>", "en": "<p>Extra</p>"},
+                        },
+                    ]
+                }
+            )
+        }
+    )
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
 
     rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel><title>Cloud AI Feed</title>
@@ -561,8 +580,8 @@ async def test_sync_feed_catalog_preserves_clean_cover_and_falls_back_to_rss(
         site_id="clean-radar",
         subdomain="clean-radar",
         site_title="Clean AI Radar",
-        site_description="Clean cover + catalog + independent RAG",
-        general_instructions="Portada limpia + catálogo noticias + RAG independiente.",
+        site_description="Clean cover + isolated sync block + catalog + independent RAG",
+        general_instructions="Portada limpia + bloque sync independiente + RAG independiente.",
         recommended_theme=StyleTheme.BRUTALIST,
         design_tokens=DesignTokens(theme=StyleTheme.BRUTALIST),
         supported_locales=[LocaleCode.ES, LocaleCode.EN],
@@ -571,8 +590,8 @@ async def test_sync_feed_catalog_preserves_clean_cover_and_falls_back_to_rss(
             SpecialSectionSpec(
                 section_id="cat-news",
                 kind=SpecialSectionKind.CATALOG,
-                title="Noticias",
-                instructions="Catálogo automático de lanzamientos.",
+                title="Fuentes",
+                instructions="Catálogo independiente.",
                 catalog_config=CatalogSectionConfig(
                     mode=CatalogMode.AI_AUTO,
                     collection_name="news_feed",
@@ -588,7 +607,7 @@ async def test_sync_feed_catalog_preserves_clean_cover_and_falls_back_to_rss(
             SpecialSectionSpec(
                 section_id="sync-1",
                 kind=SpecialSectionKind.SYNC_SOURCES,
-                title="Fuentes",
+                title="Novedades",
                 instructions="Monitoriza blogs oficiales.",
                 sync_config=SyncSourcesSectionConfig(
                     source_urls=[
@@ -611,39 +630,29 @@ async def test_sync_feed_catalog_preserves_clean_cover_and_falls_back_to_rss(
     assert bp.special_sections[1].rag_config.include_sync_sources is False
 
     await _publish_via_harness(app, bp)
-    # Remove any sync-tagged HTML blocks to simulate clean cover (like ai-news)
-    spec = app.state.site_registry.specs[bp.site_id]
-    clean_blocks = [b for b in spec.pages[0].blocks if b.source_section_id != "sync-1"]
-    app.state.site_registry.specs[bp.site_id] = spec.model_copy(
-        update={"pages": [spec.pages[0].model_copy(update={"blocks": clean_blocks})]}
-    )
-    hero_before = [b.model_dump(mode="json") for b in clean_blocks]
-    version_before = spec.version
+    spec_before = app.state.site_registry.specs[bp.site_id]
+    hero_before = next(b for b in spec_before.pages[0].blocks if b.kind == PageBlockKind.FREE_HTML and b.source_section_id != "sync-1")
+    catalog_before = list(app.state.site_registry.collections.get(bp.site_id, {}).get("news_feed") or [])
 
-    # Even if catalog LLM fails, RSS auto-discovery + deterministic fallback populates news_feed!
-    async def _fail_llm(**_kwargs):
-        return None
-
-    monkeypatch.setattr(app.state.site_service, "_try_creation_llm_json", _fail_llm)
     res = await app.state.site_service.sync_site(
         bp.site_id, SyncSiteRequest(force=True), notify_telegram=False
     )
     assert res.failed_sources == 0
     assert res.failed_sections == []
     assert res.updated_sources == 1
-    assert res.catalog_items_upserted == 1
-    assert res.patched_blocks == 0
+    assert res.patched_blocks == 1  # Strictly 1 block even when LLM returned 2
     assert res.embeddings_recomputed == 0  # Independent RAG skipped sync embeddings
-    assert "catalog_llm_fallback_to_rss" in res.warnings
     assert res.source_results[0].extractor == "rss_atom"
     assert res.source_results[0].status == "updated"
 
-    # Cover HTML and SiteSpec version remain untouched
+    # Hero, sibling catalog, and special_slots remain untouched; ONLY sync-1's single block updated
     spec_after = app.state.site_registry.specs[bp.site_id]
-    assert spec_after.version == version_before
-    assert [b.model_dump(mode="json") for b in spec_after.pages[0].blocks] == hero_before
-    synced_items = app.state.site_registry.collections[bp.site_id]["news_feed"]
-    assert any(item.get("title") == "Vertex AI Agent Engine GA" for item in synced_items)
+    hero_after = next(b for b in spec_after.pages[0].blocks if b.block_id == hero_before.block_id)
+    assert hero_after.html_i18n == hero_before.html_i18n
+    sync_blocks = [b for b in spec_after.pages[0].blocks if b.source_section_id == "sync-1"]
+    assert len(sync_blocks) == 1
+    assert "Vertex AI Agent Engine GA" in sync_blocks[0].html_i18n["es"]
+    assert list(app.state.site_registry.collections.get(bp.site_id, {}).get("news_feed") or []) == catalog_before
 
 
 @pytest.mark.asyncio
