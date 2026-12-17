@@ -453,6 +453,8 @@ async def test_sync_sources_section_upserts_ai_auto_catalog_items() -> None:
 
     res = await svc.sync_sync_sources_section("ai-radar-test", "sync-3", force=True, notify_telegram=False)
     assert res["status"] == "patched"
-    assert res["catalog_items_upserted"] == 1
-    col = await svc.query_collection("ai-radar-test", "news_items")
-    assert any(item.get("title") == "Forge V2.0 on Hugging Face" for item in col.items)
+    assert res["patched_blocks"] == 1
+    updated_block = svc.registry.specs["ai-radar-test"].pages[0].blocks[0]
+    assert "Forge V2.0" in updated_block.html_i18n["es"]
+    # sync_sources is strictly isolated to its own block and does not mutate sibling catalogs
+    assert svc.registry.collections.get("ai-radar-test", {}).get("news_items") is None
