@@ -335,17 +335,18 @@ async def test_sync_sources_can_iterate_sibling_blocks_and_preserve_special_slot
     spec_v1 = app.state.site_registry.specs[bp.site_id]
     hero_block = next(b for b in spec_v1.pages[0].blocks if b.kind == PageBlockKind.FREE_HTML)
 
-    # Configure sync LLM mock to iterate hero_block by its existing block_id
+    # Even if sync LLM tries to target hero_block by block_id, sync strictly protects hero
+    # and writes the update into an isolated source_section_id="feed-1" block.
     ctrl.raw_override_by_widget["sync-patch"] = json.dumps(
         {
             "blocks": [
                 {
                     "block_id": hero_block.block_id,
                     "html_i18n": {
-                        "es": '<section class="awb-hero"><h1>Principal AI Architect</h1></section>',
-                        "en": '<section class="awb-hero"><h1>Principal AI Architect</h1></section>',
+                        "es": '<section class="awb-card"><h2>Principal AI Architect</h2></section>',
+                        "en": '<section class="awb-card"><h2>Principal AI Architect</h2></section>',
                     },
-                    "scoped_css": ".awb-hero { border-left: 4px solid var(--awb-primary); }",
+                    "scoped_css": ".awb-card { border-left: 4px solid var(--awb-primary); }",
                 }
             ]
         }
@@ -358,8 +359,11 @@ async def test_sync_sources_can_iterate_sibling_blocks_and_preserve_special_slot
     )
     assert res["status"] == "patched"
     spec_v2 = app.state.site_registry.specs[bp.site_id]
-    updated_hero = next(b for b in spec_v2.pages[0].blocks if b.block_id == hero_block.block_id)
-    assert "Principal AI Architect" in updated_hero.html_i18n["es"]
+    preserved_hero = next(b for b in spec_v2.pages[0].blocks if b.block_id == hero_block.block_id)
+    assert preserved_hero.html_i18n == hero_block.html_i18n
+    synced_blocks = [b for b in spec_v2.pages[0].blocks if b.source_section_id == "feed-1"]
+    assert len(synced_blocks) == 1
+    assert "Principal AI Architect" in synced_blocks[0].html_i18n["es"]
     assert any(
         b.kind == PageBlockKind.SPECIAL_SLOT and b.slot_section_id == "cat-keep"
         for b in spec_v2.pages[0].blocks

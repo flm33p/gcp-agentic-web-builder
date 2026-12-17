@@ -13,7 +13,7 @@ import re
 import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from pydantic import Field
@@ -108,6 +108,9 @@ class ExtractedSourceResult(StrictBaseModel):
     chunks: list[IngestionChunk] = Field(default_factory=list)
     structured_items: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, str] = Field(default_factory=dict)
+    extractor_used: str = ""
+    http_status: int | None = None
+    fetch_error: str | None = None
 
 
 def compute_sha256(text: str) -> str:
@@ -685,7 +688,12 @@ class GitHubRepoExtractor:
         )
 
     @staticmethod
-    def _offline_fallback(source: ContextSource) -> ExtractedSourceResult:
+    def _offline_fallback(
+        source: ContextSource,
+        *,
+        fetch_error: str | None = None,
+        http_status: int | None = None,
+    ) -> ExtractedSourceResult:
         text = _fallback_source_text(source)
         sha = source.content_sha256 or compute_sha256(text)
         return ExtractedSourceResult(
@@ -706,6 +714,9 @@ class GitHubRepoExtractor:
                 )
             ],
             metadata=dict(source.metadata),
+            extractor_used="offline_fallback",
+            http_status=http_status,
+            fetch_error=fetch_error,
         )
 
 
@@ -1005,8 +1016,195 @@ class DocumentParser:
         )
 
 
+_RSS_ITEM_RE = re.compile(r"<(item|entry)\b[^>]*>(.*?)</\1>", re.IGNORECASE | re.DOTALL)
+_XML_CDATA_RE = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
+_RSS_LINK_TAG_RE = re.compile(
+    r"""<link\b([^>]*)/?>(?:(.*?)</link>)?""",
+    re.IGNORECASE | re.DOTALL,
+)
+_RSS_ALTERNATE_LINK_RE = re.compile(
+    r"""<link\b[^>]*rel=["'][^"']*alternate[^"']*["'][^>]*>""",
+    re.IGNORECASE,
+)
+_HREF_ATTR_RE = re.compile(r"""href=["']([^"']+)["']""", re.IGNORECASE)
+_TYPE_ATTR_RE = re.compile(r"""type=["']([^"']+)["']""", re.IGNORECASE)
+_NAV_LINK_ONLY_RE = re.compile(r"^(?:[-*•]\s*)?\[[^\]]{1,80}\]\([^)]+\)(?:\s*[|·/]\s*\[[^\]]{1,80}\]\([^)]+\))*$")
+_FEED_URL_HINT_RE = re.compile(r"(?:/(?:rss|feed|atom)(?:/|$|\?)|\.xml(?:\?|$)|\.rss(?:\?|$))", re.IGNORECASE)
+
+
+def _extract_xml_tag(block: str, *tag_names: str) -> str:
+    """Extract first matching XML tag text (CDATA-aware) without unsafe XML parsers."""
+    for tag in tag_names:
+        match = re.search(
+            rf"<{tag}\b[^>]*>(.*?)</{tag}>",
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if not match:
+            continue
+        raw = match.group(1).strip()
+        cdata = _XML_CDATA_RE.search(raw)
+        if cdata:
+            raw = cdata.group(1)
+        cleaned = _HTML_TAG_RE.sub(" ", html.unescape(raw))
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def _extract_xml_tags_all(block: str, tag: str) -> list[str]:
+    """Extract all values for a repeated XML tag (e.g. <category>)."""
+    values: list[str] = []
+    for match in re.finditer(rf"<{tag}\b([^>]*)>(.*?)</{tag}>", block, re.IGNORECASE | re.DOTALL):
+        attrs, inner = match.group(1), match.group(2).strip()
+        cdata = _XML_CDATA_RE.search(inner)
+        raw = cdata.group(1) if cdata else inner
+        val = re.sub(r"\s+", " ", _HTML_TAG_RE.sub(" ", html.unescape(raw))).strip()
+        if not val:
+            term = re.search(r"""term=["']([^"']+)["']""", attrs, re.IGNORECASE)
+            if term:
+                val = html.unescape(term.group(1)).strip()
+        if val and val not in values:
+            values.append(val[:48])
+    return values[:6]
+
+
+def _extract_feed_item_link(block: str) -> str:
+    """Extract canonical HTTP(S) link from an RSS <item> or Atom <entry>."""
+    fallback_link = ""
+    for match in _RSS_LINK_TAG_RE.finditer(block):
+        attrs, inner = match.group(1) or "", (match.group(2) or "").strip()
+        href_match = _HREF_ATTR_RE.search(attrs)
+        if href_match:
+            href = html.unescape(href_match.group(1)).strip()
+            if href.startswith(("https://", "http://")):
+                if 'rel="alternate"' in attrs.lower() or "rel='alternate'" in attrs.lower() or "rel=" not in attrs.lower():
+                    return href
+                if not fallback_link:
+                    fallback_link = href
+        if inner:
+            cdata = _XML_CDATA_RE.search(inner)
+            candidate = html.unescape(cdata.group(1) if cdata else inner).strip()
+            if candidate.startswith(("https://", "http://")):
+                return candidate
+    guid = _extract_xml_tag(block, "guid", "id")
+    if guid.startswith(("https://", "http://")):
+        return guid
+    return fallback_link
+
+
+def is_rss_or_atom_document(raw_text: str) -> bool:
+    """Return True when response body looks like an RSS 2.0 or Atom XML feed."""
+    head = raw_text.lstrip()[:600].lower()
+    return (
+        "<rss" in head
+        or "<feed" in head
+        or "<rdf:rdf" in head
+        or ("<?xml" in head and ("<channel" in raw_text[:2000].lower() or "<entry" in raw_text[:2000].lower()))
+    )
+
+
+def parse_rss_or_atom_feed(
+    raw_xml: str,
+    source: ContextSource,
+    *,
+    max_items: int = 15,
+) -> tuple[str, list[dict[str, Any]]] | None:
+    """Parse RSS 2.0 or Atom XML into clean Markdown and structured news items."""
+    if not is_rss_or_atom_document(raw_xml):
+        return None
+
+    entries = _RSS_ITEM_RE.findall(raw_xml)
+    if not entries:
+        return None
+
+    host = urlparse(source.uri_or_ref).netloc.replace("www.", "") or source.source_id
+    feed_title = source.title or host
+    items: list[dict[str, Any]] = []
+    md_sections: list[str] = [f"# {feed_title}"]
+
+    for _tag, block in entries[:max_items]:
+        title = _extract_xml_tag(block, "title")
+        if not title:
+            continue
+        link = _extract_feed_item_link(block) or source.uri_or_ref
+        published = _extract_xml_tag(block, "pubDate", "published", "updated", "dc:date")
+        summary_raw = _extract_xml_tag(block, "description", "summary", "content:encoded", "content")
+        summary = summary_raw[:420].strip() if summary_raw else title
+        description = summary_raw[:1500].strip() if summary_raw else summary
+        tags = _extract_xml_tags_all(block, "category")
+
+        slug_hash = hashlib.sha256(f"{title.lower()}|{link.lower()}".encode()).hexdigest()[:12]
+        item: dict[str, Any] = {
+            "id": f"sync-{slug_hash}",
+            "source_id": source.source_id,
+            "title": title[:200],
+            "category": host,
+            "summary": summary,
+            "description": description,
+            "url": link[:2048],
+            "tags": tags or ["ai", "news"],
+            "published_at": published[:64] if published else "",
+            "content_sha256": compute_sha256(f"{title}\n{published}\n{summary}"),
+        }
+        items.append(item)
+
+        meta_line = f"{published} · [{link}]({link})" if published else f"[{link}]({link})"
+        md_sections.append(f"## {title}\n{meta_line}\n\n{summary}")
+
+    if not items:
+        return None
+    return "\n\n".join(md_sections), items
+
+
+def discover_rss_feed_url(raw_html: str, base_url: str) -> str | None:
+    """Detect <link rel='alternate' type='application/rss+xml|atom+xml'> in HTML."""
+    for match in _RSS_ALTERNATE_LINK_RE.finditer(raw_html[:30000]):
+        tag = match.group(0)
+        type_match = _TYPE_ATTR_RE.search(tag)
+        if not type_match:
+            continue
+        mime = type_match.group(1).lower()
+        if "rss" not in mime and "atom" not in mime and "xml" not in mime:
+            continue
+        href_match = _HREF_ATTR_RE.search(tag)
+        if not href_match:
+            continue
+        href = html.unescape(href_match.group(1)).strip()
+        if not href:
+            continue
+        resolved = urljoin(base_url, href)
+        if resolved.startswith(("https://", "http://")):
+            return resolved
+    return None
+
+
+def strip_leading_nav_boilerplate(cleaned_markdown: str) -> str:
+    """Trim leading navigation link walls before the first real heading or paragraph."""
+    lines = cleaned_markdown.split("\n")
+    first_substantive_idx = 0
+    for idx, line in enumerate(lines[:120]):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if _MARKDOWN_HEADING_RE.match(stripped):
+            first_substantive_idx = idx
+            break
+        if _NAV_LINK_ONLY_RE.match(stripped):
+            continue
+        if len(stripped) >= 60 and not stripped.startswith(("[", "![", "Skip to", "Menu")):
+            first_substantive_idx = idx
+            break
+    if first_substantive_idx > 0:
+        trimmed = "\n".join(lines[first_substantive_idx:]).strip()
+        if len(trimmed) >= 120:
+            return trimmed
+    return cleaned_markdown
+
+
 class MarkdownUrlExtractor:
-    """Lightweight web extractor via markdown.new with ETag + SHA-256 noise filtering."""
+    """Resilient web/feed extractor (RSS/Atom native + markdown.new + direct HTTP fallback)."""
 
     def __init__(
         self,
@@ -1035,6 +1233,186 @@ class MarkdownUrlExtractor:
             return cleaned
         return f"{base}/{cleaned.lstrip('/')}"
 
+    async def _http_get(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        active_client = self._http_client or self._shared_http_client
+        if active_client is not None:
+            return await execute_with_retry(
+                lambda: active_client.get(url, headers=headers)
+            )
+        async with httpx.AsyncClient(
+            timeout=self._settings.request_timeout_seconds,
+            follow_redirects=True,
+        ) as client:
+            return await execute_with_retry(
+                lambda: client.get(url, headers=headers)
+            )
+
+    def _build_live_result(
+        self,
+        source: ContextSource,
+        *,
+        cleaned: str,
+        structured_items: list[dict[str, Any]],
+        etag: str | None,
+        last_modified: str | None,
+        extractor_used: str,
+        http_status: int,
+        extra_metadata: dict[str, str] | None = None,
+    ) -> ExtractedSourceResult:
+        chunks = chunk_markdown_by_sections(source.source_id, cleaned)
+        content_sha = compute_sha256(cleaned)
+        return ExtractedSourceResult(
+            source_id=source.source_id,
+            source_type=source.source_type,
+            not_modified=False,
+            from_live_source=True,
+            etag=etag,
+            last_modified=last_modified,
+            content_sha256=content_sha,
+            cleaned_markdown=cleaned,
+            chunks=chunks,
+            structured_items=structured_items,
+            metadata={
+                **source.metadata,
+                **(extra_metadata or {}),
+            },
+            extractor_used=extractor_used,
+            http_status=http_status,
+            fetch_error=None,
+        )
+
+    async def _try_direct_fetch(
+        self,
+        source: ContextSource,
+        *,
+        effective_etag: str | None,
+        stored_last_modified: str | None,
+        force: bool,
+    ) -> tuple[ExtractedSourceResult | None, int | None, str | None]:
+        """Attempt direct HTTP GET with native RSS/Atom parsing and feed auto-discovery."""
+        target_url = source.uri_or_ref.strip()
+        if not target_url.startswith(("https://", "http://")):
+            return None, None, "non_http_url"
+
+        headers: dict[str, str] = {
+            "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5",
+            "User-Agent": (
+                "Mozilla/5.0 (compatible; AWB-SyncBot/1.0; +https://github.com/flm33p/gcp-agentic-web-builder)"
+            ),
+        }
+        if effective_etag:
+            headers["If-None-Match"] = effective_etag
+        if not force and stored_last_modified:
+            headers["If-Modified-Since"] = stored_last_modified
+
+        try:
+            resp = await self._http_get(target_url, headers=headers)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            return None, None, f"direct_http_error: {exc}"
+
+        if resp.status_code == 304:
+            return (
+                ExtractedSourceResult(
+                    source_id=source.source_id,
+                    source_type=source.source_type,
+                    not_modified=True,
+                    from_live_source=True,
+                    etag=resp.headers.get("ETag") or effective_etag,
+                    last_modified=resp.headers.get("Last-Modified") or stored_last_modified,
+                    content_sha256=source.content_sha256 or "",
+                    metadata=dict(source.metadata),
+                    extractor_used="direct_http",
+                    http_status=304,
+                ),
+                304,
+                None,
+            )
+
+        if resp.status_code >= 400:
+            return None, resp.status_code, f"direct_http_{resp.status_code}"
+
+        body = resp.text or ""
+        new_etag = resp.headers.get("ETag") or effective_etag
+        new_last_mod = resp.headers.get("Last-Modified") or stored_last_modified
+
+        # 1) Direct RSS / Atom XML
+        parsed_feed = parse_rss_or_atom_feed(body, source)
+        if parsed_feed is not None:
+            feed_md, feed_items = parsed_feed
+            return (
+                self._build_live_result(
+                    source,
+                    cleaned=feed_md,
+                    structured_items=feed_items,
+                    etag=new_etag,
+                    last_modified=new_last_mod,
+                    extractor_used="rss_atom",
+                    http_status=resp.status_code,
+                    extra_metadata={"feed_url": target_url},
+                ),
+                resp.status_code,
+                None,
+            )
+
+        # 2) Auto-discover RSS / Atom link advertised by HTML page
+        discovered_feed = discover_rss_feed_url(body, target_url)
+        if discovered_feed and discovered_feed != target_url:
+            try:
+                feed_resp = await self._http_get(
+                    discovered_feed,
+                    headers={
+                        "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
+                        "User-Agent": headers["User-Agent"],
+                    },
+                )
+                if feed_resp.status_code == 200:
+                    parsed_discovered = parse_rss_or_atom_feed(feed_resp.text or "", source)
+                    if parsed_discovered is not None:
+                        feed_md, feed_items = parsed_discovered
+                        return (
+                            self._build_live_result(
+                                source,
+                                cleaned=feed_md,
+                                structured_items=feed_items,
+                                etag=feed_resp.headers.get("ETag") or new_etag,
+                                last_modified=feed_resp.headers.get("Last-Modified") or new_last_mod,
+                                extractor_used="rss_atom",
+                                http_status=feed_resp.status_code,
+                                extra_metadata={"feed_url": discovered_feed},
+                            ),
+                            feed_resp.status_code,
+                            None,
+                        )
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                logger.debug("Auto-discovered feed fetch failed for '%s': %s", discovered_feed, exc)
+
+        # 3) Clean HTML -> Markdown fallback
+        cleaned = strip_leading_nav_boilerplate(clean_dynamic_noise(body))
+        if not cleaned or len(cleaned) < 40:
+            return None, resp.status_code, "direct_html_empty"
+
+        content_sha = compute_sha256(cleaned)
+        news_items = self._extract_news_items(source, cleaned, content_sha)
+        return (
+            self._build_live_result(
+                source,
+                cleaned=cleaned,
+                structured_items=news_items,
+                etag=new_etag,
+                last_modified=new_last_mod,
+                extractor_used="direct_html",
+                http_status=resp.status_code,
+                extra_metadata={"direct_url": target_url},
+            ),
+            resp.status_code,
+            None,
+        )
+
     async def extract(
         self,
         source: ContextSource,
@@ -1043,10 +1421,28 @@ class MarkdownUrlExtractor:
         stored_last_modified: str | None = None,
         force: bool = False,
     ) -> ExtractedSourceResult:
-        """Run two-stage ETag + SHA-256 extraction for web pages and AI news feeds."""
-        fetch_url = self.build_markdown_new_url(source.uri_or_ref)
+        """Run two-stage ETag + SHA-256 extraction (RSS/Atom native, markdown.new, or direct HTML)."""
+        target_url = source.uri_or_ref.strip()
         effective_etag = None if force else (stored_etag or source.etag)
 
+        # Prefer direct RSS/Atom fetch when URL explicitly looks like a feed
+        if _FEED_URL_HINT_RE.search(target_url):
+            direct_res, direct_status, direct_err = await self._try_direct_fetch(
+                source,
+                effective_etag=effective_etag,
+                stored_last_modified=stored_last_modified,
+                force=force,
+            )
+            if direct_res is not None:
+                return direct_res
+            logger.warning(
+                "Direct feed fetch failed for '%s' (status=%s, err=%s); trying markdown.new",
+                target_url,
+                direct_status,
+                direct_err,
+            )
+
+        fetch_url = self.build_markdown_new_url(target_url)
         headers: dict[str, str] = {
             "Accept": "text/markdown, text/plain;q=0.9, text/html;q=0.8",
             "User-Agent": "gcp-agentic-web-builder/0.1",
@@ -1056,24 +1452,17 @@ class MarkdownUrlExtractor:
         if not force and stored_last_modified:
             headers["If-Modified-Since"] = stored_last_modified
 
+        md_error: str | None = None
+        md_status: int | None = None
+        resp: httpx.Response | None = None
         try:
-            active_client = self._http_client or self._shared_http_client
-            if active_client is not None:
-                resp = await execute_with_retry(
-                    lambda: active_client.get(fetch_url, headers=headers)
-                )
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self._settings.request_timeout_seconds
-                ) as client:
-                    resp = await execute_with_retry(
-                        lambda: client.get(fetch_url, headers=headers)
-                    )
+            resp = await self._http_get(fetch_url, headers=headers)
+            md_status = resp.status_code
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            md_error = f"markdown_new_error: {exc}"
             logger.warning("markdown.new fetch failed for '%s': %s", fetch_url, exc)
-            return self._offline_fallback(source)
 
-        if resp.status_code == 304:
+        if resp is not None and resp.status_code == 304:
             return ExtractedSourceResult(
                 source_id=source.source_id,
                 source_type=source.source_type,
@@ -1083,39 +1472,68 @@ class MarkdownUrlExtractor:
                 last_modified=resp.headers.get("Last-Modified") or stored_last_modified,
                 content_sha256=source.content_sha256 or "",
                 metadata=dict(source.metadata),
+                extractor_used="markdown_new",
+                http_status=304,
             )
 
-        if resp.status_code >= 400:
+        if resp is not None and resp.status_code < 400:
+            raw_body = resp.text or ""
+            parsed_feed = parse_rss_or_atom_feed(raw_body, source)
+            if parsed_feed is not None:
+                feed_md, feed_items = parsed_feed
+                return self._build_live_result(
+                    source,
+                    cleaned=feed_md,
+                    structured_items=feed_items,
+                    etag=resp.headers.get("ETag") or effective_etag,
+                    last_modified=resp.headers.get("Last-Modified") or stored_last_modified,
+                    extractor_used="rss_atom",
+                    http_status=resp.status_code,
+                    extra_metadata={"markdown_new_url": fetch_url},
+                )
+
+            cleaned = strip_leading_nav_boilerplate(clean_dynamic_noise(raw_body))
+            if cleaned:
+                content_sha = compute_sha256(cleaned)
+                news_items = self._extract_news_items(source, cleaned, content_sha)
+                return self._build_live_result(
+                    source,
+                    cleaned=cleaned,
+                    structured_items=news_items,
+                    etag=resp.headers.get("ETag") or effective_etag,
+                    last_modified=resp.headers.get("Last-Modified") or stored_last_modified,
+                    extractor_used="markdown_new",
+                    http_status=resp.status_code,
+                    extra_metadata={"markdown_new_url": fetch_url},
+                )
+            md_error = "markdown_new_empty"
+        elif resp is not None:
+            md_error = f"markdown_new_http_{resp.status_code}"
             logger.warning(
                 "markdown.new endpoint %s returned %s", fetch_url, resp.status_code
             )
-            return self._offline_fallback(source)
 
-        cleaned = clean_dynamic_noise(resp.text)
-        if not cleaned:
-            cleaned = _fallback_source_text(source)
+        # Fallback to direct HTTP GET + RSS auto-discovery when markdown.new failed
+        if not _FEED_URL_HINT_RE.search(target_url) and target_url != fetch_url:
+            direct_res, direct_status, direct_err = await self._try_direct_fetch(
+                source,
+                effective_etag=effective_etag,
+                stored_last_modified=stored_last_modified,
+                force=force,
+            )
+            if direct_res is not None:
+                return direct_res
+            combined_error = "; ".join(part for part in (md_error, direct_err) if part)
+            return self._offline_fallback(
+                source,
+                fetch_error=combined_error or "fetch_failed",
+                http_status=direct_status or md_status,
+            )
 
-        chunks = chunk_markdown_by_sections(source.source_id, cleaned)
-        content_sha = compute_sha256(cleaned)
-        new_etag = resp.headers.get("ETag") or effective_etag
-        new_last_mod = resp.headers.get("Last-Modified") or stored_last_modified
-        news_items = self._extract_news_items(source, cleaned, content_sha)
-
-        return ExtractedSourceResult(
-            source_id=source.source_id,
-            source_type=source.source_type,
-            not_modified=False,
-            from_live_source=True,
-            etag=new_etag,
-            last_modified=new_last_mod,
-            content_sha256=content_sha,
-            cleaned_markdown=cleaned,
-            chunks=chunks,
-            structured_items=news_items,
-            metadata={
-                **source.metadata,
-                "markdown_new_url": fetch_url,
-            },
+        return self._offline_fallback(
+            source,
+            fetch_error=md_error or "fetch_failed",
+            http_status=md_status,
         )
 
     @staticmethod
@@ -1183,7 +1601,12 @@ class MarkdownUrlExtractor:
         return items[:20]
 
     @staticmethod
-    def _offline_fallback(source: ContextSource) -> ExtractedSourceResult:
+    def _offline_fallback(
+        source: ContextSource,
+        *,
+        fetch_error: str | None = None,
+        http_status: int | None = None,
+    ) -> ExtractedSourceResult:
         text = _fallback_source_text(source)
         sha = source.content_sha256 or compute_sha256(text)
         return ExtractedSourceResult(
@@ -1204,6 +1627,9 @@ class MarkdownUrlExtractor:
                 )
             ],
             metadata=dict(source.metadata),
+            extractor_used="offline_fallback",
+            http_status=http_status,
+            fetch_error=fetch_error,
         )
 
 

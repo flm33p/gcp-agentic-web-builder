@@ -296,8 +296,46 @@ class SitesViewModel extends ChangeNotifier {
           await _repository.syncSite(siteId, force: force);
       final ListSitesResponse listResp = await _repository.listSites();
       _sites = listResp.sites;
-      _statusMessage =
-          'Sync "$siteId": ${syncResp.checkedSources} fuentes comprobadas, ${syncResp.updatedSources} actualizadas, ${syncResp.skippedUnchanged} sin cambios (ETag/SHA-256), ${syncResp.embeddingsRecomputed} embeddings recalculados.';
+      final List<String> summaryParts = <String>[
+        '${syncResp.checkedSources} fuentes comprobadas',
+        '${syncResp.updatedSources} actualizadas',
+        '${syncResp.skippedUnchanged} sin cambios',
+      ];
+      if (syncResp.failedSources > 0) {
+        summaryParts.add('${syncResp.failedSources} con error');
+      }
+      if (syncResp.patchedBlocks > 0) {
+        summaryParts.add('${syncResp.patchedBlocks} bloque HTML actualizado');
+      }
+      if (syncResp.embeddingsRecomputed > 0) {
+        summaryParts.add('${syncResp.embeddingsRecomputed} embeddings');
+      }
+      final String baseSummary = 'Sync "$siteId": ${summaryParts.join(', ')}.';
+
+      final List<String> failureNotes = <String>[];
+      for (final SourceSyncDetail sr in syncResp.sourceResults) {
+        if (sr.status == 'failed') {
+          final String errDetail = sr.error?.isNotEmpty == true
+              ? sr.error!
+              : (sr.httpStatus != null ? 'HTTP ${sr.httpStatus}' : 'error');
+          failureNotes.add(
+            '${sr.url.isNotEmpty ? sr.url : sr.sourceId} ($errDetail)',
+          );
+        }
+      }
+      for (final Map<String, dynamic> sec in syncResp.failedSections) {
+        failureNotes.add(
+          'sección ${sec['section_id'] ?? '?'}: ${sec['reason'] ?? 'error'}',
+        );
+      }
+
+      if (failureNotes.isNotEmpty) {
+        _errorMessage = '$baseSummary Incidencias: ${failureNotes.join(' · ')}';
+      } else {
+        _statusMessage = syncResp.warnings.isNotEmpty
+            ? '$baseSummary Avisos: ${syncResp.warnings.join(', ')}.'
+            : baseSummary;
+      }
     } catch (err) {
       _errorMessage = err.toString();
     } finally {
