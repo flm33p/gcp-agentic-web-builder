@@ -354,6 +354,21 @@ class SyncSiteRequest(StrictBaseModel):
     source_ids: list[str] = Field(default_factory=list)
 
 
+class SourceSyncDetail(StrictBaseModel):
+    """Per-source synchronization outcome for diagnostics and UI/Telegram feedback."""
+
+    source_id: str
+    url: str = Field(default="")
+    status: str = Field(
+        ...,
+        description="Outcome: 'updated', 'unchanged_304', 'unchanged_sha', or 'failed'.",
+    )
+    extractor: str = Field(default="")
+    http_status: int | None = Field(default=None)
+    items_extracted: int = Field(default=0, ge=0)
+    error: str | None = Field(default=None)
+
+
 class SyncSiteResponse(StrictBaseModel):
     """Result of conditional ETag / SHA-256 synchronization."""
 
@@ -361,9 +376,14 @@ class SyncSiteResponse(StrictBaseModel):
     checked_sources: int = Field(..., ge=0)
     updated_sources: int = Field(..., ge=0)
     skipped_unchanged: int = Field(..., ge=0)
+    failed_sources: int = Field(default=0, ge=0)
+    catalog_items_upserted: int = Field(default=0, ge=0)
+    patched_blocks: int = Field(default=0, ge=0)
     embeddings_recomputed: int = Field(..., ge=0)
     synced_at: datetime
     failed_sections: list[dict[str, Any]] = Field(default_factory=list)
+    source_results: list[SourceSyncDetail] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class SignedUrlFileItem(StrictBaseModel):

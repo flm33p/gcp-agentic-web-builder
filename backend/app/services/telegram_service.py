@@ -156,12 +156,35 @@ class TelegramNotifier:
         )
 
     async def notify_site_synced(self, sync_result: SyncSiteResponse) -> bool:
-        """Notify admin after an ETag/SHA-256 synchronization run."""
-        message = (
-            f"*Site Synced* `{sync_result.site_id}`\n"
-            f"- Checked: `{sync_result.checked_sources}` | Updated: `{sync_result.updated_sources}`\n"
-            f"- Skipped unchanged: `{sync_result.skipped_unchanged}` | Recomputed embeddings: `{sync_result.embeddings_recomputed}`"
+        """Notify admin after an ETag/SHA-256 synchronization run with per-source feedback."""
+        has_failures = sync_result.failed_sources > 0 or bool(sync_result.failed_sections)
+        header = (
+            f"*Site Sync Warning* `{sync_result.site_id}`"
+            if has_failures
+            else f"*Site Synced* `{sync_result.site_id}`"
         )
+        lines = [
+            header,
+            (
+                f"- Checked: `{sync_result.checked_sources}` | Updated: `{sync_result.updated_sources}` "
+                f"| Unchanged: `{sync_result.skipped_unchanged}` | Failed: `{sync_result.failed_sources}`"
+            ),
+            (
+                f"- Catalog items: `{sync_result.catalog_items_upserted}` | HTML blocks: `{sync_result.patched_blocks}` "
+                f"| Embeddings: `{sync_result.embeddings_recomputed}`"
+            ),
+        ]
+        failed_details = [
+            sr for sr in sync_result.source_results if sr.status == "failed"
+        ]
+        for sr in failed_details[:5]:
+            err_label = sr.error or (f"HTTP {sr.http_status}" if sr.http_status else "error")
+            lines.append(f"- Source failed: `{sr.url or sr.source_id}` ({err_label})")
+        for sec in sync_result.failed_sections[:3]:
+            lines.append(
+                f"- Section failed: `{sec.get('section_id', '?')}` ({sec.get('reason', 'unknown')})"
+            )
+        message = "\n".join(lines)
         return await self.send_alert(
             message,
             event_type="site_synced",
@@ -169,6 +192,9 @@ class TelegramNotifier:
                 "site_id": sync_result.site_id,
                 "checked_sources": sync_result.checked_sources,
                 "updated_sources": sync_result.updated_sources,
+                "failed_sources": sync_result.failed_sources,
+                "catalog_items_upserted": sync_result.catalog_items_upserted,
+                "patched_blocks": sync_result.patched_blocks,
                 "embeddings_recomputed": sync_result.embeddings_recomputed,
             },
         )

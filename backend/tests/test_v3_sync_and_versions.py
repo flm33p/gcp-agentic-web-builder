@@ -515,3 +515,171 @@ async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json
     assert ok.failed_sections == []
 
 
+@pytest.mark.asyncio
+async def test_sync_feed_catalog_preserves_clean_cover_and_falls_back_to_rss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Clean cover + ai_auto catalog syncs structured items via RSS fallback without mutating hero or RAG."""
+    from app.schemas.api import SyncSiteRequest
+    from app.schemas.blueprint import RagSectionConfig
+
+    settings = _make_settings()
+    app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
+
+    rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><title>Cloud AI Feed</title>
+      <item>
+        <title>Vertex AI Agent Engine GA</title>
+        <link>https://cloud.google.com/blog/vertex-agent-ga</link>
+        <pubDate>Thu, 17 Dec 2026 10:00:00 GMT</pubDate>
+        <description>General availability of Vertex AI Agent Engine with native tracing.</description>
+        <category>GCP</category>
+      </item>
+    </channel></rss>"""
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "markdown.new" in url:
+            return httpx.Response(403, text="Forbidden")
+        if url.endswith("/feed.xml"):
+            return httpx.Response(200, text=rss_xml, headers={"ETag": '"rss-v1"'})
+        if "cloud.google.com/blog" in url:
+            return httpx.Response(
+                200,
+                text='<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml" /></head><body>Blog</body></html>',
+            )
+        return httpx.Response(404)
+
+    app.state.site_service.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+
+    bp = SiteBlueprint(
+        blueprint_id="bp-clean-radar",
+        site_id="clean-radar",
+        subdomain="clean-radar",
+        site_title="Clean AI Radar",
+        site_description="Clean cover + catalog + independent RAG",
+        general_instructions="Portada limpia + catálogo noticias + RAG independiente.",
+        recommended_theme=StyleTheme.BRUTALIST,
+        design_tokens=DesignTokens(theme=StyleTheme.BRUTALIST),
+        supported_locales=[LocaleCode.ES, LocaleCode.EN],
+        default_locale=LocaleCode.ES,
+        special_sections=[
+            SpecialSectionSpec(
+                section_id="cat-news",
+                kind=SpecialSectionKind.CATALOG,
+                title="Noticias",
+                instructions="Catálogo automático de lanzamientos.",
+                catalog_config=CatalogSectionConfig(
+                    mode=CatalogMode.AI_AUTO,
+                    collection_name="news_feed",
+                ),
+            ),
+            SpecialSectionSpec(
+                section_id="sec-rag",
+                kind=SpecialSectionKind.RAG,
+                title="Consultor",
+                instructions="Busca solo en dominios permitidos.",
+                rag_config=RagSectionConfig(),
+            ),
+            SpecialSectionSpec(
+                section_id="sync-1",
+                kind=SpecialSectionKind.SYNC_SOURCES,
+                title="Fuentes",
+                instructions="Monitoriza blogs oficiales.",
+                sync_config=SyncSourcesSectionConfig(
+                    source_urls=[
+                        ContextSource(
+                            source_id="src-gcp-blog",
+                            source_type=SourceType.MARKDOWN_URL,
+                            uri_or_ref="https://cloud.google.com/blog/ai",
+                            title="Google Cloud AI",
+                        )
+                    ],
+                    sync_interval=SyncInterval.EVERY_24H,
+                    max_patches_per_day=3,
+                ),
+            ),
+        ],
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    assert bp.special_sections[1].rag_config is not None
+    assert bp.special_sections[1].rag_config.include_sync_sources is False
+
+    await _publish_via_harness(app, bp)
+    # Remove any sync-tagged HTML blocks to simulate clean cover (like ai-news)
+    spec = app.state.site_registry.specs[bp.site_id]
+    clean_blocks = [b for b in spec.pages[0].blocks if b.source_section_id != "sync-1"]
+    app.state.site_registry.specs[bp.site_id] = spec.model_copy(
+        update={"pages": [spec.pages[0].model_copy(update={"blocks": clean_blocks})]}
+    )
+    hero_before = [b.model_dump(mode="json") for b in clean_blocks]
+    version_before = spec.version
+
+    # Even if catalog LLM fails, RSS auto-discovery + deterministic fallback populates news_feed!
+    async def _fail_llm(**_kwargs):
+        return None
+
+    monkeypatch.setattr(app.state.site_service, "_try_creation_llm_json", _fail_llm)
+    res = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=True), notify_telegram=False
+    )
+    assert res.failed_sources == 0
+    assert res.failed_sections == []
+    assert res.updated_sources == 1
+    assert res.catalog_items_upserted == 1
+    assert res.patched_blocks == 0
+    assert res.embeddings_recomputed == 0  # Independent RAG skipped sync embeddings
+    assert "catalog_llm_fallback_to_rss" in res.warnings
+    assert res.source_results[0].extractor == "rss_atom"
+    assert res.source_results[0].status == "updated"
+
+    # Cover HTML and SiteSpec version remain untouched
+    spec_after = app.state.site_registry.specs[bp.site_id]
+    assert spec_after.version == version_before
+    assert [b.model_dump(mode="json") for b in spec_after.pages[0].blocks] == hero_before
+    synced_items = app.state.site_registry.collections[bp.site_id]["news_feed"]
+    assert any(item.get("title") == "Vertex AI Agent Engine GA" for item in synced_items)
+
+
+@pytest.mark.asyncio
+async def test_sync_reports_failed_sources_without_poisoning_fingerprints() -> None:
+    """When upstream URLs return HTTP errors, sync reports failed_sources and does not cache fallback SHA."""
+    from app.schemas.api import SyncSiteRequest
+
+    settings = _make_settings()
+    app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
+
+    fail_upstream = {"broken": False}
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        if fail_upstream["broken"]:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(200, text="# Feed\nInitial ok content")
+
+    app.state.site_service.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    bp = _sync_blueprint(site_id="sync-error-reporting")
+    await _publish_via_harness(app, bp)
+
+    fail_upstream["broken"] = True
+    res = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
+    )
+    assert res.failed_sources == 1
+    assert res.updated_sources == 0
+    assert res.failed_sections == [{"section_id": "feed-1", "reason": "all_sources_failed"}]
+    assert len(res.source_results) == 1
+    assert res.source_results[0].status == "failed"
+    assert res.source_results[0].http_status == 503
+    assert res.source_results[0].error is not None
+
+
+

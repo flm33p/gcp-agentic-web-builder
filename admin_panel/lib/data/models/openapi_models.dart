@@ -5772,7 +5772,7 @@ class InferenceBinding {
     this.guardrailConnectionId,
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
-    this.includeSyncSources = true,
+    this.includeSyncSources = false,
     this.latexPdfMode = false,
     this.latexTemplate = '',
     this.maxOutputTokens = 8192,
@@ -5849,7 +5849,7 @@ class InferenceBinding {
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
-      includeSyncSources: json['include_sync_sources'] as bool? ?? true,
+      includeSyncSources: json['include_sync_sources'] as bool? ?? false,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       latexTemplate: json['latex_template'] as String? ?? '',
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 8192,
@@ -8209,7 +8209,7 @@ class RagSectionConfig {
     this.guardrailConnectionName,
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
-    this.includeSyncSources = true,
+    this.includeSyncSources = false,
     this.latexPdfMode = false,
     this.latexTemplate = '',
     this.passImagesAtRuntime = false,
@@ -8238,7 +8238,7 @@ class RagSectionConfig {
       guardrailConnectionName: json['guardrail_connection_name'] as String?,
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
-      includeSyncSources: json['include_sync_sources'] as bool? ?? true,
+      includeSyncSources: json['include_sync_sources'] as bool? ?? false,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       latexTemplate: json['latex_template'] as String? ?? '',
       passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
@@ -10021,6 +10021,71 @@ class SiteVersionSummary {
   }
 }
 
+/// Per-source synchronization outcome for diagnostics and UI/Telegram feedback.
+class SourceSyncDetail {
+  const SourceSyncDetail({
+    this.error,
+    this.extractor = '',
+    this.httpStatus,
+    this.itemsExtracted = 0,
+    required this.sourceId,
+    required this.status,
+    this.url = '',
+  });
+
+  final String? error;
+  final String extractor;
+  final int? httpStatus;
+  final int itemsExtracted;
+  final String sourceId;
+  final String status;
+  final String url;
+
+  factory SourceSyncDetail.fromJson(Map<String, dynamic> json) {
+    return SourceSyncDetail(
+      error: json['error'] as String?,
+      extractor: json['extractor'] as String? ?? '',
+      httpStatus: (json['http_status'] as num?)?.toInt(),
+      itemsExtracted: (json['items_extracted'] as num?)?.toInt() ?? 0,
+      sourceId: json['source_id'] as String,
+      status: json['status'] as String,
+      url: json['url'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (error case final v?) 'error': v,
+      'extractor': extractor,
+      if (httpStatus case final v?) 'http_status': v,
+      'items_extracted': itemsExtracted,
+      'source_id': sourceId,
+      'status': status,
+      'url': url,
+    };
+  }
+
+  SourceSyncDetail copyWith({
+    Object? error = _unset,
+    String? extractor,
+    Object? httpStatus = _unset,
+    int? itemsExtracted,
+    String? sourceId,
+    String? status,
+    String? url,
+  }) {
+    return SourceSyncDetail(
+      error: identical(error, _unset) ? this.error : error as String?,
+      extractor: extractor ?? this.extractor,
+      httpStatus: identical(httpStatus, _unset) ? this.httpStatus : httpStatus as int?,
+      itemsExtracted: itemsExtracted ?? this.itemsExtracted,
+      sourceId: sourceId ?? this.sourceId,
+      status: status ?? this.status,
+      url: url ?? this.url,
+    );
+  }
+}
+
 /// Repeatable special section configured in Block 4 of the unified v3 studio.
 class SpecialSectionSpec {
   const SpecialSectionSpec({
@@ -10136,64 +10201,94 @@ class SyncSiteRequest {
 /// Result of conditional ETag / SHA-256 synchronization.
 class SyncSiteResponse {
   const SyncSiteResponse({
+    this.catalogItemsUpserted = 0,
     required this.checkedSources,
     required this.embeddingsRecomputed,
     this.failedSections = const <Map<String, dynamic>>[],
+    this.failedSources = 0,
+    this.patchedBlocks = 0,
     required this.siteId,
     required this.skippedUnchanged,
+    this.sourceResults = const <SourceSyncDetail>[],
     required this.syncedAt,
     required this.updatedSources,
+    this.warnings = const <String>[],
   });
 
+  final int catalogItemsUpserted;
   final int checkedSources;
   final int embeddingsRecomputed;
   final List<Map<String, dynamic>> failedSections;
+  final int failedSources;
+  final int patchedBlocks;
   final String siteId;
   final int skippedUnchanged;
+  final List<SourceSyncDetail> sourceResults;
   final DateTime syncedAt;
   final int updatedSources;
+  final List<String> warnings;
 
   factory SyncSiteResponse.fromJson(Map<String, dynamic> json) {
     return SyncSiteResponse(
+      catalogItemsUpserted: (json['catalog_items_upserted'] as num?)?.toInt() ?? 0,
       checkedSources: (json['checked_sources'] as num).toInt(),
       embeddingsRecomputed: (json['embeddings_recomputed'] as num).toInt(),
       failedSections: json['failed_sections'] == null ? const <Map<String, dynamic>>[] : (json['failed_sections'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
+      failedSources: (json['failed_sources'] as num?)?.toInt() ?? 0,
+      patchedBlocks: (json['patched_blocks'] as num?)?.toInt() ?? 0,
       siteId: json['site_id'] as String,
       skippedUnchanged: (json['skipped_unchanged'] as num).toInt(),
+      sourceResults: json['source_results'] == null ? const <SourceSyncDetail>[] : (json['source_results'] as List<dynamic>).map<SourceSyncDetail>((dynamic e) => SourceSyncDetail.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       syncedAt: DateTime.parse(json['synced_at'] as String),
       updatedSources: (json['updated_sources'] as num).toInt(),
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
     );
   }
 
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
+      'catalog_items_upserted': catalogItemsUpserted,
       'checked_sources': checkedSources,
       'embeddings_recomputed': embeddingsRecomputed,
       'failed_sections': failedSections,
+      'failed_sources': failedSources,
+      'patched_blocks': patchedBlocks,
       'site_id': siteId,
       'skipped_unchanged': skippedUnchanged,
+      'source_results': sourceResults.map((SourceSyncDetail e) => e.toJson()).toList(),
       'synced_at': syncedAt.toUtc().toIso8601String(),
       'updated_sources': updatedSources,
+      'warnings': warnings,
     };
   }
 
   SyncSiteResponse copyWith({
+    int? catalogItemsUpserted,
     int? checkedSources,
     int? embeddingsRecomputed,
     List<Map<String, dynamic>>? failedSections,
+    int? failedSources,
+    int? patchedBlocks,
     String? siteId,
     int? skippedUnchanged,
+    List<SourceSyncDetail>? sourceResults,
     DateTime? syncedAt,
     int? updatedSources,
+    List<String>? warnings,
   }) {
     return SyncSiteResponse(
+      catalogItemsUpserted: catalogItemsUpserted ?? this.catalogItemsUpserted,
       checkedSources: checkedSources ?? this.checkedSources,
       embeddingsRecomputed: embeddingsRecomputed ?? this.embeddingsRecomputed,
       failedSections: failedSections ?? this.failedSections,
+      failedSources: failedSources ?? this.failedSources,
+      patchedBlocks: patchedBlocks ?? this.patchedBlocks,
       siteId: siteId ?? this.siteId,
       skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
+      sourceResults: sourceResults ?? this.sourceResults,
       syncedAt: syncedAt ?? this.syncedAt,
       updatedSources: updatedSources ?? this.updatedSources,
+      warnings: warnings ?? this.warnings,
     );
   }
 }
