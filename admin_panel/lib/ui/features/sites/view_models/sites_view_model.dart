@@ -526,7 +526,12 @@ class SitesViewModel extends ChangeNotifier {
       for (final PageBlockSpec block in page.blocks) {
         if (block.kind != PageBlockKind.specialSlot) continue;
         final ComponentSpec? comp = block.component;
-        if (comp == null || comp.componentKind != 'catalog') continue;
+        if (comp == null ||
+            (comp.componentKind != 'CatalogIsland' &&
+                comp.componentKind != 'catalog' &&
+                comp.componentKind != 'FilterableCardGrid')) {
+          continue;
+        }
         final String name = (comp.collectionName ?? '').trim();
         if (name.isEmpty) continue;
         if (!names.contains(name)) {

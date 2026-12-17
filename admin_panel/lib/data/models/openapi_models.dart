@@ -2381,6 +2381,7 @@ class CatalogManualItem {
 class CatalogSectionConfig {
   const CatalogSectionConfig({
     this.collectionName = '',
+    this.detailModalMode = 'auto',
     this.manualItems = const <CatalogManualItem>[],
     this.mediaSources = const <ContextSource>[],
     this.mode = CatalogMode.manual,
@@ -2388,6 +2389,7 @@ class CatalogSectionConfig {
   });
 
   final String collectionName;
+  final String detailModalMode;
   final List<CatalogManualItem> manualItems;
   final List<ContextSource> mediaSources;
   final CatalogMode mode;
@@ -2396,6 +2398,7 @@ class CatalogSectionConfig {
   factory CatalogSectionConfig.fromJson(Map<String, dynamic> json) {
     return CatalogSectionConfig(
       collectionName: json['collection_name'] as String? ?? '',
+      detailModalMode: json['detail_modal_mode'] as String? ?? 'auto',
       manualItems: json['manual_items'] == null ? const <CatalogManualItem>[] : (json['manual_items'] as List<dynamic>).map<CatalogManualItem>((dynamic e) => CatalogManualItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       mediaSources: json['media_sources'] == null ? const <ContextSource>[] : (json['media_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       mode: json['mode'] == null ? CatalogMode.manual : CatalogMode.fromJson(json['mode'] as String),
@@ -2406,6 +2409,7 @@ class CatalogSectionConfig {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'collection_name': collectionName,
+      'detail_modal_mode': detailModalMode,
       'manual_items': manualItems.map((CatalogManualItem e) => e.toJson()).toList(),
       'media_sources': mediaSources.map((ContextSource e) => e.toJson()).toList(),
       'mode': mode.toJson(),
@@ -2415,6 +2419,7 @@ class CatalogSectionConfig {
 
   CatalogSectionConfig copyWith({
     String? collectionName,
+    String? detailModalMode,
     List<CatalogManualItem>? manualItems,
     List<ContextSource>? mediaSources,
     CatalogMode? mode,
@@ -2422,6 +2427,7 @@ class CatalogSectionConfig {
   }) {
     return CatalogSectionConfig(
       collectionName: collectionName ?? this.collectionName,
+      detailModalMode: detailModalMode ?? this.detailModalMode,
       manualItems: manualItems ?? this.manualItems,
       mediaSources: mediaSources ?? this.mediaSources,
       mode: mode ?? this.mode,

@@ -55,7 +55,9 @@ import {
   collectAvailableCategories,
   collectAvailableTags,
   filterCatalogItems,
+  formatCatalogLinkLabel,
   normalizeCatalogCard,
+  shouldShowCatalogDetailButton,
 } from "../src/lib/catalog-helpers.ts";
 import {
   buildEvaluationPayloadText,
@@ -1929,6 +1931,47 @@ Ingeniero informático enfocado en soluciones Cloud (AWS/GCP), IaC y seguridad.
   assert.equal(pdfText.includes("[6pt]"), false);
   assert.equal(pdfText.includes(";|;"), false);
   assert.equal(pdfText.includes(";(Ver"), false);
+});
+
+Deno.test("formatCatalogLinkLabel and shouldShowCatalogDetailButton adapt links and modal visibility", () => {
+  assert.equal(
+    formatCatalogLinkLabel("https://github.com/flm33p/gcp-agentic-web-builder", "es"),
+    "Ver en GitHub",
+  );
+  assert.equal(
+    formatCatalogLinkLabel("https://github.com/flm33p/gcp-agentic-web-builder", "en"),
+    "View on GitHub",
+  );
+  assert.equal(
+    formatCatalogLinkLabel("https://www.coursera.org/account/accomplishments/123", "es"),
+    "Ver credencial",
+  );
+  assert.equal(
+    formatCatalogLinkLabel("https://flm33p.com/demo", "es"),
+    "flm33p.com",
+  );
+
+  const minimalSkillCard = {
+    id: "skill-1",
+    title: null,
+    category: "Sistemas, Virtualización y Redes",
+    summary: null,
+    description: null,
+    url: null,
+    tags: ["Proxmox", "Linux", "VLAN"],
+    media: [{ assetId: "m1", src: "/api/sites/s/media/m1", mimeType: "image/png", isVideo: false, alt: "" }],
+    attributes: [],
+  };
+  assert.equal(shouldShowCatalogDetailButton(minimalSkillCard, "auto"), false);
+  assert.equal(shouldShowCatalogDetailButton(minimalSkillCard, "always"), true);
+  assert.equal(shouldShowCatalogDetailButton(minimalSkillCard, "never"), false);
+
+  const richCard = {
+    ...minimalSkillCard,
+    description: "Arquitectura completa con despliegue serverless en Cloud Run, Terraform y CI/CD automatizado con pruebas e2e y observabilidad.",
+  };
+  assert.equal(shouldShowCatalogDetailButton(richCard, "auto"), true);
+  assert.equal(shouldShowCatalogDetailButton(richCard, "never"), false);
 });
 
 

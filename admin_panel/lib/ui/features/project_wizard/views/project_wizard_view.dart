@@ -1743,14 +1743,59 @@ class _ProjectWizardViewState extends State<ProjectWizardView> {
       onUploadMediaFile: vm.uploadCatalogMediaFile,
       pickFilesOverride: widget.pickFilesOverride,
     );
+    const List<(String, String)> detailModeOptions = <(String, String)>[
+      ('auto', 'Automático'),
+      ('always', 'Siempre'),
+      ('never', 'Oculto'),
+    ];
+    final Widget detailModeBar = Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: <Widget>[
+          Text(
+            'Botón "Ver detalle":',
+            style: TextStyle(fontSize: 12, color: AdminColors.of(context).textMuted),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: detailModeOptions.map(((String, String) opt) {
+                final bool selected = cfg.detailModalMode == opt.$1;
+                return ChoiceChip(
+                  key: Key('catalog_detail_mode_${sec.sectionId}_${opt.$1}'),
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                  selected: selected,
+                  onSelected: (_) {
+                    vm.updateSpecialSection(
+                      sec.copyWith(
+                        catalogConfig: cfg.copyWith(detailModalMode: opt.$1),
+                      ),
+                    );
+                  },
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
     if (vm.supportedLocales.length <= 1) {
-      return editor;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          detailModeBar,
+          editor,
+        ],
+      );
     }
     final Set<CatalogGeneratableField> selectedTranslate =
         cfg.translatableFields.toSet();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        detailModeBar,
         Text(
           'Campos a traducir al generar (ES ↔ EN · por defecto se conservan Título y Etiquetas):',
           style: TextStyle(fontSize: 12, color: AdminColors.of(context).textMuted),

@@ -474,6 +474,11 @@ export function SiteExperience({
         Boolean(resolvedCollectionName))
     ) {
       const colName = resolvedCollectionName || "items";
+      const rawDetailMode = comp.props.detail_modal_mode;
+      const detailModalMode =
+        rawDetailMode === "always" || rawDetailMode === "never"
+          ? rawDetailMode
+          : "auto";
       return (
         <div key={comp.component_id} data-awb-island="catalog">
           <FilterableCardGrid
@@ -483,6 +488,7 @@ export function SiteExperience({
             locale={locale}
             spec={spec}
             initialItems={initialCollections[colName] ?? []}
+            detailModalMode={detailModalMode}
             onEvaluateCard={
               hasEvaluatorIsland
                 ? (summary) => {
