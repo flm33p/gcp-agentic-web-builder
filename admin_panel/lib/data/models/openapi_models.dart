@@ -6584,6 +6584,135 @@ class MediaAssetRef {
   }
 }
 
+/// Result of removing a media asset from a site catalogue.
+class MediaDeleteResponse {
+  const MediaDeleteResponse({
+    required this.assetId,
+    this.deleted = true,
+    required this.siteId,
+  });
+
+  final String assetId;
+  final bool deleted;
+  final String siteId;
+
+  factory MediaDeleteResponse.fromJson(Map<String, dynamic> json) {
+    return MediaDeleteResponse(
+      assetId: json['asset_id'] as String,
+      deleted: json['deleted'] as bool? ?? true,
+      siteId: json['site_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'asset_id': assetId,
+      'deleted': deleted,
+      'site_id': siteId,
+    };
+  }
+
+  MediaDeleteResponse copyWith({
+    String? assetId,
+    bool? deleted,
+    String? siteId,
+  }) {
+    return MediaDeleteResponse(
+      assetId: assetId ?? this.assetId,
+      deleted: deleted ?? this.deleted,
+      siteId: siteId ?? this.siteId,
+    );
+  }
+}
+
+/// Metadata of a replacement file overwriting an existing media asset in place.
+class MediaReplaceSignedUrlRequest {
+  const MediaReplaceSignedUrlRequest({
+    required this.contentType,
+    required this.filename,
+    required this.sizeBytes,
+  });
+
+  final String contentType;
+  final String filename;
+  final int sizeBytes;
+
+  factory MediaReplaceSignedUrlRequest.fromJson(Map<String, dynamic> json) {
+    return MediaReplaceSignedUrlRequest(
+      contentType: json['content_type'] as String,
+      filename: json['filename'] as String,
+      sizeBytes: (json['size_bytes'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'content_type': contentType,
+      'filename': filename,
+      'size_bytes': sizeBytes,
+    };
+  }
+
+  MediaReplaceSignedUrlRequest copyWith({
+    String? contentType,
+    String? filename,
+    int? sizeBytes,
+  }) {
+    return MediaReplaceSignedUrlRequest(
+      contentType: contentType ?? this.contentType,
+      filename: filename ?? this.filename,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+    );
+  }
+}
+
+/// Signed PUT URL that overwrites the existing GCS object behind a media asset.
+class MediaReplaceSignedUrlResponse {
+  const MediaReplaceSignedUrlResponse({
+    required this.asset,
+    this.expiresInSeconds = 900,
+    required this.siteId,
+    required this.uploadUrl,
+  });
+
+  final MediaAssetRef asset;
+  final int expiresInSeconds;
+  final String siteId;
+  final String uploadUrl;
+
+  factory MediaReplaceSignedUrlResponse.fromJson(Map<String, dynamic> json) {
+    return MediaReplaceSignedUrlResponse(
+      asset: MediaAssetRef.fromJson(Map<String, dynamic>.from(json['asset'] as Map<dynamic, dynamic>)),
+      expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 900,
+      siteId: json['site_id'] as String,
+      uploadUrl: json['upload_url'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'asset': asset.toJson(),
+      'expires_in_seconds': expiresInSeconds,
+      'site_id': siteId,
+      'upload_url': uploadUrl,
+    };
+  }
+
+  MediaReplaceSignedUrlResponse copyWith({
+    MediaAssetRef? asset,
+    int? expiresInSeconds,
+    String? siteId,
+    String? uploadUrl,
+  }) {
+    return MediaReplaceSignedUrlResponse(
+      asset: asset ?? this.asset,
+      expiresInSeconds: expiresInSeconds ?? this.expiresInSeconds,
+      siteId: siteId ?? this.siteId,
+      uploadUrl: uploadUrl ?? this.uploadUrl,
+    );
+  }
+}
+
 /// Acknowledgement payload returned after translating a Pub/Sub ops/budget alert.
 class MonitoringAlertAckResponse {
   const MonitoringAlertAckResponse({

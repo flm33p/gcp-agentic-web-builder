@@ -65,6 +65,9 @@ from app.schemas.api import (
     ListSitesResponse,
     ListSiteVersionsResponse,
     ListStylesResponse,
+    MediaDeleteResponse,
+    MediaReplaceSignedUrlRequest,
+    MediaReplaceSignedUrlResponse,
     MonitoringAlertAckResponse,
     ParseDesignMdRequest,
     ParseDesignMdResponse,
@@ -494,6 +497,42 @@ async def generate_signed_urls(
     response = await media_service.generate_signed_urls_async(body)
     await site_service.register_uploaded_media_targets(body, response)
     return response
+
+
+@router.post(
+    "/sites/{site_id}/media/{asset_id}/replace-signed-url",
+    response_model=MediaReplaceSignedUrlResponse,
+    summary="Replace Site Media Asset In Place",
+)
+async def replace_site_media_asset(
+    site_id: str,
+    asset_id: str,
+    body: MediaReplaceSignedUrlRequest,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> MediaReplaceSignedUrlResponse:
+    """Generate a Signed URL overwriting the existing object (same asset_id/path)."""
+    asset, upload_url, expires = await site_service.replace_media_asset(site_id, asset_id, body)
+    return MediaReplaceSignedUrlResponse(
+        site_id=site_id,
+        asset=asset,
+        upload_url=upload_url,
+        expires_in_seconds=expires,
+    )
+
+
+@router.delete(
+    "/sites/{site_id}/media/{asset_id}",
+    response_model=MediaDeleteResponse,
+    summary="Delete Site Media Asset",
+)
+async def delete_site_media_asset(
+    site_id: str,
+    asset_id: str,
+    site_service: Annotated[SiteService, Depends(get_site_service)],
+) -> MediaDeleteResponse:
+    """Remove an asset from the catalogue and delete its GCS object (409 if referenced)."""
+    await site_service.delete_media_asset(site_id, asset_id)
+    return MediaDeleteResponse(site_id=site_id, asset_id=asset_id, deleted=True)
 
 
 @router.post(

@@ -669,6 +669,40 @@ class AdminApiClient {
     }
   }
 
+  /// POST /api/v1/admin/sites/{site_id}/media/{asset_id}/replace-signed-url — Signed URL overwriting the asset in place.
+  Future<MediaReplaceSignedUrlResponse> generateMediaReplaceSignedUrl({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required String assetId,
+    required MediaReplaceSignedUrlRequest request,
+  }) =>
+      _requestJson(
+        'POST',
+        Uri.parse(
+          '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/media/${Uri.encodeComponent(assetId)}/replace-signed-url',
+        ),
+        googleIdToken: googleIdToken,
+        body: request.toJson(),
+        fromJson: MediaReplaceSignedUrlResponse.fromJson,
+      );
+
+  /// DELETE /api/v1/admin/sites/{site_id}/media/{asset_id} — Remove an asset from the catalogue.
+  Future<MediaDeleteResponse> deleteMediaAsset({
+    required String baseUrl,
+    String? googleIdToken,
+    required String siteId,
+    required String assetId,
+  }) =>
+      _requestJson(
+        'DELETE',
+        Uri.parse(
+          '$baseUrl/api/v1/admin/sites/${Uri.encodeComponent(siteId)}/media/${Uri.encodeComponent(assetId)}',
+        ),
+        googleIdToken: googleIdToken,
+        fromJson: MediaDeleteResponse.fromJson,
+      );
+
   /// GET /api/v1/admin/sites/{site_id}/catalog — List individual catalog items.
   Future<CatalogItemsListResponse> listCatalogItems({
     required String baseUrl,

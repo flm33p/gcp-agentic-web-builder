@@ -5347,6 +5347,93 @@
         "title": "MediaAssetRef",
         "type": "object"
       },
+      "MediaDeleteResponse": {
+        "additionalProperties": false,
+        "description": "Result of removing a media asset from a site catalogue.",
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "asset_id"
+        ],
+        "title": "MediaDeleteResponse",
+        "type": "object"
+      },
+      "MediaReplaceSignedUrlRequest": {
+        "additionalProperties": false,
+        "description": "Metadata of a replacement file overwriting an existing media asset in place.",
+        "properties": {
+          "content_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "size_bytes": {
+            "maximum": 524288000.0,
+            "minimum": 1.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "MediaReplaceSignedUrlRequest",
+        "type": "object"
+      },
+      "MediaReplaceSignedUrlResponse": {
+        "additionalProperties": false,
+        "description": "Signed PUT URL that overwrites the existing GCS object behind a media asset.",
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/MediaAssetRef"
+          },
+          "expires_in_seconds": {
+            "default": 900,
+            "maximum": 3600.0,
+            "minimum": 60.0,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "upload_url": {
+            "title": "Upload Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "asset",
+          "upload_url"
+        ],
+        "title": "MediaReplaceSignedUrlResponse",
+        "type": "object"
+      },
       "ModelTier": {
         "description": "Generic model capacity tier (low=hydrogen default, mid=argon, high=carbon).",
         "enum": [
@@ -13168,6 +13255,130 @@
           }
         ],
         "summary": "Surgical AI Site Iteration via SSE (Keepalive Heartbeats)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/media/{asset_id}": {
+      "delete": {
+        "description": "Remove an asset from the catalogue and delete its GCS object (409 if referenced).",
+        "operationId": "delete_site_media_asset_api_v1_admin_sites__site_id__media__asset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Site Media Asset",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/media/{asset_id}/replace-signed-url": {
+      "post": {
+        "description": "Generate a Signed URL overwriting the existing object (same asset_id/path).",
+        "operationId": "replace_site_media_asset_api_v1_admin_sites__site_id__media__asset_id__replace_signed_url_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaReplaceSignedUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaReplaceSignedUrlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace Site Media Asset In Place",
         "tags": [
           "Control Plane (Admin)"
         ]
