@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from html import escape as _html_escape
+from html import unescape as _html_unescape
 
 import nh3
 
@@ -43,6 +45,7 @@ _ALLOWED_TAGS: set[str] = {
     "header",
     "hr",
     "i",
+    "iframe",
     "img",
     "li",
     "line",
@@ -135,6 +138,9 @@ _ALLOWED_ATTRIBUTES["img"].update({"src", "alt", "loading", "width", "height"})
 _ALLOWED_ATTRIBUTES["video"].update(
     {"src", "controls", "preload", "playsinline", "muted", "loop", "poster", "width", "height"}
 )
+_ALLOWED_ATTRIBUTES["iframe"].update(
+    {"src", "title", "width", "height", "allow", "allowfullscreen", "loading", "referrerpolicy"}
+)
 _ALLOWED_ATTRIBUTES["source"].update({"src", "type", "media", "srcset"})
 _ALLOWED_ATTRIBUTES["button"].update({"type", "disabled"})
 _ALLOWED_ATTRIBUTES["time"].add("datetime")
@@ -166,7 +172,6 @@ for _svg_tag in (
 _CLEAN_CONTENT_TAGS: set[str] = {
     "script",
     "style",
-    "iframe",
     "object",
     "embed",
     "noscript",
@@ -187,6 +192,56 @@ _CSS_URL_RE = re.compile(r"url\(\s*(['\"]?)([^)\"']+)\1\s*\)", re.IGNORECASE)
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
+_YOUTUBE_NOCOOKIE_SRC_RE = re.compile(
+    r"^https://www\.youtube-nocookie\.com/embed/(?P<video_id>[A-Za-z0-9_-]{6,20})(?:\?.*)?$"
+)
+_YOUTUBE_EMBED_IFRAME_RE = re.compile(
+    r"<iframe\b(?P<attrs>[^>]*?)(?:/>|>(?:.*?</iframe>)?)", re.IGNORECASE | re.DOTALL
+)
+_IFRAME_ATTR_RE = re.compile(
+    r"""([a-zA-Z][a-zA-Z0-9-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`>]+)))?"""
+)
+
+
+def _parse_iframe_attrs(attrs_text: str) -> dict[str, str]:
+    attrs: dict[str, str] = {}
+    for match in _IFRAME_ATTR_RE.finditer(attrs_text or ""):
+        name = match.group(1).lower()
+        value = next((g for g in match.groups()[1:] if g is not None), "")
+        attrs[name] = _html_unescape(value)
+    return attrs
+
+
+def _youtube_video_id(src: str) -> str | None:
+    match = _YOUTUBE_NOCOOKIE_SRC_RE.match((src or "").strip())
+    return match.group("video_id") if match else None
+
+
+def strip_allowed_youtube_embeds(html_text: str) -> str:
+    """Remove allowlisted YouTube embeds so validators only flag other iframes."""
+    def _repl(match: re.Match[str]) -> str:
+        attrs = _parse_iframe_attrs(match.group("attrs"))
+        return "" if _youtube_video_id(attrs.get("src", "")) else match.group(0)
+    return _YOUTUBE_EMBED_IFRAME_RE.sub(_repl, html_text or "")
+
+
+def _canonicalize_youtube_embeds(html_text: str) -> str:
+    """Rewrite allowlisted YouTube embeds to the fixed safe form; drop any other iframe."""
+    def _repl(match: re.Match[str]) -> str:
+        attrs = _parse_iframe_attrs(match.group("attrs"))
+        video_id = _youtube_video_id(attrs.get("src", ""))
+        if not video_id:
+            return ""
+        title = re.sub(r"\s+", " ", attrs.get("title", "")).strip()[:120] or "YouTube video"
+        return (
+            f'<iframe src="https://www.youtube-nocookie.com/embed/{video_id}" '
+            f'title="{_html_escape(title, quote=True)}" loading="lazy" '
+            f'referrerpolicy="strict-origin-when-cross-origin" allowfullscreen '
+            f'style="aspect-ratio:16/9;width:100%;border:0"></iframe>'
+        )
+    return _YOUTUBE_EMBED_IFRAME_RE.sub(_repl, html_text or "")
+
+
 def sanitize_free_html(raw_html: str) -> str:
     """Sanitize LLM-generated free HTML blocks via nh3 strict allowlist."""
     if not raw_html or not raw_html.strip():
@@ -201,7 +256,7 @@ def sanitize_free_html(raw_html: str) -> str:
         generic_attribute_prefixes={"aria-", "data-awb-"},
         url_schemes=_URL_SCHEMES,
     )
-    return cleaned.strip()
+    return _canonicalize_youtube_embeds(cleaned).strip()
 
 
 def _scope_selector_list(selector_text: str, scope_prefix: str) -> str:
