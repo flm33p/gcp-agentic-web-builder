@@ -9,7 +9,7 @@ Motor de renderizado público multisitio construido con **Astro 5 SSR + React 19
 - **Renderizado Dinámico Multisitio y Zero-Bearer SSR**: resuelve cada sitio web por dominio raíz o subdominio (`resolveTenantFromRequest`) contra `GET /api/v1/sites/resolve`, ocultando fallbacks de desarrollo en producción (`NODE_ENV=production`) y mostrando `MaintenanceScreen` (`HTTP 503` con sonda interactiva) cuando procede. Las rutas SSR same-origin (`/api/sites/*`) inyectan Identity Tokens OIDC hacia `awb-backend` cerrado (`awb-web-engine-sa`) y redirigen multimedia privada vía `302` V4 Signed GET.
 - **Sistema de Diseño Híbrido WCAG AA, React Bits y Tipografía Autoalojada**:
   - **9 presets WCAG AA** (`minimal`, `terminal`, `bento`, `brutalist`, `obsidian`, `editorial`, `swiss`, `nordic`, `showcase`) + estilos personalizados de Firestore + píldora flotante opcional (`ThemeLocaleToolbar`) y soporte monolingüe/bilingüe (`ES`/`EN`).
-  - **18 efectos React Bits** (`useReactBitsEnhancer.ts` + `registry.tsx`) activables con `data-awb-fx`/`data-awb-bg` respetando `prefers-reduced-motion` y previsualización SSR en `/preview/fx`.
+  - **23 efectos React Bits** (`useReactBitsEnhancer.ts` + `registry.tsx`) activables con `data-awb-fx`/`data-awb-bg` respetando `prefers-reduced-motion` y previsualización SSR en `/preview/fx`.
   - **12 familias tipográficas `.woff2` (SIL OFL 1.1) autoalojadas** en `src/assets/fonts/` (`fonts.css`, cero peticiones externas a Google Fonts).
   - Bloques libres HTML5/CSS saneados con `nh3` + reglas editoriales *frameless* (`awb-free-blocks.css`) + modo `SandboxIframeBlock` (`allow-same-origin` bloqueado junto a `allow-scripts`).
 - **Islas Interactivas Data Plane**:
