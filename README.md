@@ -23,7 +23,7 @@
 
 ## Por Qué Construí Esto
 
-Empecé este proyecto con dos objetivos muy concretos:
+Empecé este proyecto con dos objetivos:
 
 1. **Una herramienta práctica para mi día a día**: quería un único panel privado (`studio.flm33p.com`) desde el que crear, iterar y operar mis propias webs (como mi portfolio o landing pages de proyectos) aprovechando la capa gratuita de una de las grandes nubes, pero manteniendo la flexibilidad de poder migrar fácilmente (por ello elegí Flutter para el panel de control, permitiendo llevarlo también a una app en mi PC o móvil).
 2. **Un laboratorio real de aprendizaje en producción**: me sirve como laboratorio vivo para aprender a mantener una aplicación real en producción, mejorar continuamente su seguridad y monitorización e ir aplicando novedades de IA, profundizando en **GCP** (`Cloud Run v2`, `Firestore` + Vector Search, `GCS` Signed URLs, `IAM OIDC` sin claves), **Cloudflare** (`Workers`, `caches.default`, `Zero Trust`), **FastAPI + Pydantic v2**, **orquestación agéntica nativa en Python** (streaming SSE, saneo `nh3`, validación determinista), **FastMCP** y **DevSecOps / Chaos Engineering**.
@@ -68,15 +68,15 @@ Mantener una plataforma viva en las capas gratuitas de GCP y Cloudflare es total
 
 Todas las webs públicas siguientes se planifican, generan y operan directamente desde el panel privado (`studio.flm33p.com`), sin casos de uso hardcodeados en el motor:
 
-| Sitio / Superficie | Dominio / Ruta | Motores de Runtime Utilizados | Estado |
-| :--- | :--- | :--- | :--- |
-| **Panel Admin Privado** | `studio.flm33p.com` *(Cloudflare Zero Trust)* | SPA Flutter Web + Proxy Node 22 OIDC + Passkeys WebAuthn + Consola SSE en vivo | **En producción (Privado)** |
-| **Demo Pública Aislada** | [`builder.flm33p.com`](https://builder.flm33p.com) | VPC aislada `demo-isolated-vpc` (`0` roles IAM, `0` secretos, modo demo offline) | **En producción** |
-| **Portfolio Personal y Adaptador CV** | [`flm33p.com`](https://flm33p.com) *(Raíz Apex)* | Catálogo Firestore (`0` tokens) + RAG aislado de CV + PDF `moderncv` en navegador | **En producción** |
-| **Showcase del Proyecto (Este Repo)** | [`gcp-agentic-web-builder.flm33p.com`](https://gcp-agentic-web-builder.flm33p.com) | Landing editorial + RAG técnico alimentado directamente por este repositorio | **En producción** |
-| **Comparador de Portátiles** | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com) | Motor de decisión de IA (modelos tipo `gemini-decision-1` / `Clef`) con rúbricas calibradas y modo A/B | **En producción** |
-| **Radar de Novedades IA & Cloud** | [`ai-news.flm33p.com`](https://ai-news.flm33p.com) | Sync diario `markdown.new` (`ETag`/`SHA-256`) + parcheo quirúrgico + catálogo `0` tokens + RAG acotado a fuentes oficiales | **En producción** |
-| **AI Systems & Product Studio** | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com) | Escaparate editorial full-power ejercitando las 5 secciones especiales y cambio de temas en vivo | **En producción** |
+| Sitio / Superficie | Dominio / Ruta | Motores de Runtime Utilizados |
+| :--- | :--- | :--- |
+| **Panel Admin Privado** | `studio.flm33p.com` *(Cloudflare Zero Trust)* | SPA Flutter Web + Proxy Node 22 OIDC + Passkeys WebAuthn + Consola SSE en vivo |
+| **Demo Pública Aislada** | [`builder.flm33p.com`](https://builder.flm33p.com) | VPC aislada `demo-isolated-vpc` (`0` roles IAM, `0` secretos, modo demo offline) |
+| **Portfolio Personal y Adaptador CV** | [`flm33p.com`](https://flm33p.com) *(Raíz Apex)* | Catálogo Firestore (`0` tokens) + RAG aislado de CV + PDF `moderncv` en navegador |
+| **Showcase del Proyecto (Este Repo)** | [`gcp-agentic-web-builder.flm33p.com`](https://gcp-agentic-web-builder.flm33p.com) | Landing editorial + RAG técnico alimentado directamente por este repositorio |
+| **Comparador de Portátiles** | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com) | Motor de decisión de IA (modelos tipo `gemini-decision-1` / `Clef`) con rúbricas calibradas y modo A/B |
+| **Radar de Novedades IA & Cloud** | [`ai-news.flm33p.com`](https://ai-news.flm33p.com) | Sync diario `markdown.new` (`ETag`/`SHA-256`) + parcheo quirúrgico + catálogo `0` tokens + RAG acotado a fuentes oficiales |
+| **AI Systems & Product Studio** | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com) | Escaparate editorial full-power ejercitando las 5 secciones especiales y cambio de temas en vivo |
 
 > [!TIP]
 > El paquete completo de textos y configuración base para generar la web showcase del proyecto y tu portfolio desde `studio.` está en [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).

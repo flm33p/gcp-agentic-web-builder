@@ -23,7 +23,7 @@
 
 ## Why I Built This
 
-I started this project with two straightforward goals:
+I started this project with two goals:
 
 1. **A practical daily tool**: I wanted a single private control panel (`studio.flm33p.com`) to create, iterate, and operate my own websites (such as my portfolio or project landing pages) on top of a major cloud's free tier while keeping the flexibility to migrate easily—which is why I chose Flutter for the control panel, making it easy to bring to a desktop or mobile app as well.
 2. **A real production learning lab**: it serves as a live lab to learn how to maintain a real production app, continuously improve its security and monitoring, and adopt new AI capabilities—while going deep on **GCP** (`Cloud Run v2`, `Firestore` + Vector Search, `GCS` Signed URLs, Keyless `IAM OIDC`), **Cloudflare** (`Workers`, `caches.default`, `Zero Trust`), **FastAPI + Pydantic v2**, **native Python agentic harnesses** (SSE streaming, `nh3` sanitization, deterministic validation), **FastMCP**, and **DevSecOps / Chaos Engineering**.
@@ -68,15 +68,15 @@ Operating perpetually on GCP and Cloudflare Always-Free tiers is very doable for
 
 Every public site below is planned, generated, and operated directly from the private studio (`studio.flm33p.com`)—nothing is hardcoded into the engine:
 
-| Site / Surface | Domain / Route | Runtime Engines Used | Status |
-| :--- | :--- | :--- | :--- |
-| **Private Admin Studio** | `studio.flm33p.com` *(Cloudflare Zero Trust)* | Flutter Web SPA + Node 22 OIDC Proxy + WebAuthn Passkeys + Live SSE Console | **Live (Private)** |
-| **Isolated Public Demo** | [`builder.flm33p.com`](https://builder.flm33p.com) | Isolated `demo-isolated-vpc` (`0` IAM roles, `0` secrets, deterministic offline preview) | **Live** |
-| **Personal Portfolio & CV Adapter** | [`flm33p.com`](https://flm33p.com) *(Root Apex)* | Firestore catalog (`0` tokens) + Scoped CV RAG + Browser-side `moderncv` PDF renderer | **Live** |
-| **Project Showcase (This Repo)** | [`gcp-agentic-web-builder.flm33p.com`](https://gcp-agentic-web-builder.flm33p.com) | Editorial showcase + Technical RAG grounded directly in this repository | **Live** |
-| **Laptop Comparator** | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com) | AI Decision Engine (models like `gemini-decision-1` / `Clef`) with calibrated rubrics & A/B mode | **Live** |
-| **AI & Cloud News Radar** | [`ai-news.flm33p.com`](https://ai-news.flm33p.com) | Daily `markdown.new` sync (`ETag`/`SHA-256`) + surgical patching + `0`-token catalog + official-source RAG | **Live** |
-| **AI Systems & Product Studio** | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com) | Full-power editorial showcase exercising all 5 special sections and live theme switching | **Live** |
+| Site / Surface | Domain / Route | Runtime Engines Used |
+| :--- | :--- | :--- |
+| **Private Admin Studio** | `studio.flm33p.com` *(Cloudflare Zero Trust)* | Flutter Web SPA + Node 22 OIDC Proxy + WebAuthn Passkeys + Live SSE Console |
+| **Isolated Public Demo** | [`builder.flm33p.com`](https://builder.flm33p.com) | Isolated `demo-isolated-vpc` (`0` IAM roles, `0` secrets, deterministic offline preview) |
+| **Personal Portfolio & CV Adapter** | [`flm33p.com`](https://flm33p.com) *(Root Apex)* | Firestore catalog (`0` tokens) + Scoped CV RAG + Browser-side `moderncv` PDF renderer |
+| **Project Showcase (This Repo)** | [`gcp-agentic-web-builder.flm33p.com`](https://gcp-agentic-web-builder.flm33p.com) | Editorial showcase + Technical RAG grounded directly in this repository |
+| **Laptop Comparator** | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com) | AI Decision Engine (models like `gemini-decision-1` / `Clef`) with calibrated rubrics & A/B mode |
+| **AI & Cloud News Radar** | [`ai-news.flm33p.com`](https://ai-news.flm33p.com) | Daily `markdown.new` sync (`ETag`/`SHA-256`) + surgical patching + `0`-token catalog + official-source RAG |
+| **AI Systems & Product Studio** | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com) | Full-power editorial showcase exercising all 5 special sections and live theme switching |
 
 > [!TIP]
 > Ready-to-ingest copy and baseline configuration specs for generating the project showcase and portfolio sites from `studio.` live in [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).
