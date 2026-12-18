@@ -2869,6 +2869,129 @@ class AdminRepository {
     return record;
   }
 
+  /// Replaces the file behind an existing media asset, keeping its assetId and GCS path.
+  Future<UploadedMediaRecord> replaceMediaViaSignedUrl({
+    required String siteId,
+    required String assetId,
+    required String filename,
+    required String contentType,
+    required Uint8List bytes,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (bytes.isEmpty) {
+      throw ArgumentError('El archivo multimedia no puede estar vacío.');
+    }
+    final List<UploadedMediaRecord> records =
+        _siteMedia.putIfAbsent(siteId, () => <UploadedMediaRecord>[]);
+    final int existingIndex =
+        records.indexWhere((UploadedMediaRecord r) => r.asset.assetId == assetId);
+
+    if (session.demoMode) {
+      final String safeName =
+          filename.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final MediaAssetRef baseRef = existingIndex >= 0
+          ? records[existingIndex].asset
+          : MediaAssetRef(
+              assetId: assetId,
+              gcsObjectPath: 'sites/$siteId/media/$assetId-$safeName',
+              cdnUrl: '/api/sites/$siteId/media/$assetId',
+              mimeType: contentType,
+              sizeBytes: bytes.length,
+            );
+      final MediaAssetRef ref = MediaAssetRef(
+        assetId: baseRef.assetId,
+        gcsObjectPath: baseRef.gcsObjectPath,
+        cdnUrl: baseRef.cdnUrl,
+        mimeType: contentType,
+        sizeBytes: bytes.length,
+        altTextEs: filename,
+        altTextEn: filename,
+      );
+      final UploadedMediaRecord record = UploadedMediaRecord(
+        asset: ref,
+        filename: filename,
+        uploadedAt: DateTime.now().toUtc(),
+        directGcsUpload: false,
+      );
+      if (existingIndex >= 0) {
+        records[existingIndex] = record;
+      } else {
+        records.add(record);
+      }
+      return record;
+    }
+
+    final MediaReplaceSignedUrlResponse resp =
+        await _apiClient.generateMediaReplaceSignedUrl(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      assetId: assetId,
+      request: MediaReplaceSignedUrlRequest(
+        filename: filename,
+        contentType: contentType,
+        sizeBytes: bytes.length,
+      ),
+    );
+    bool directUploadExecuted = false;
+    final bool isLocalPlaceholderBucket = resp.uploadUrl.startsWith(
+      'https://storage.googleapis.com/local-media-bucket/',
+    );
+    if (isLocalPlaceholderBucket) {
+      try {
+        await _apiClient.uploadBytesToSignedUrl(
+          uploadUrl: resp.uploadUrl,
+          contentType: contentType,
+          bytes: bytes,
+        );
+        directUploadExecuted = true;
+      } catch (_) {
+        directUploadExecuted = false;
+      }
+    } else {
+      await _apiClient.uploadBytesToSignedUrl(
+        uploadUrl: resp.uploadUrl,
+        contentType: contentType,
+        bytes: bytes,
+      );
+      directUploadExecuted = true;
+    }
+    final UploadedMediaRecord record = UploadedMediaRecord(
+      asset: resp.asset,
+      filename: filename,
+      uploadedAt: DateTime.now().toUtc(),
+      directGcsUpload: directUploadExecuted,
+    );
+    if (existingIndex >= 0) {
+      records[existingIndex] = record;
+    } else {
+      records.add(record);
+    }
+    return record;
+  }
+
+  /// Deletes a media asset from the site catalogue (backend refuses 409 while referenced).
+  Future<MediaDeleteResponse> deleteMediaAsset({
+    required String siteId,
+    required String assetId,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      _siteMedia[siteId]
+          ?.removeWhere((UploadedMediaRecord r) => r.asset.assetId == assetId);
+      return MediaDeleteResponse(assetId: assetId, siteId: siteId);
+    }
+    final MediaDeleteResponse resp = await _apiClient.deleteMediaAsset(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      assetId: assetId,
+    );
+    _siteMedia[siteId]
+        ?.removeWhere((UploadedMediaRecord r) => r.asset.assetId == assetId);
+    return resp;
+  }
+
   Future<ChaosTriggerResponse> triggerChaos500({
     String reason = 'admin-panel-chaos-test',
     bool notifyTelegram = true,

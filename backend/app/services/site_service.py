@@ -46,6 +46,7 @@ from app.schemas.api import (
     ListSiteEditProposalsResponse,
     ListSitesResponse,
     ListSiteVersionsResponse,
+    MediaReplaceSignedUrlRequest,
     PlanSummary,
     RejectSiteEditProposalResponse,
     ResolveSiteResponse,
@@ -139,7 +140,7 @@ from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_skills import SkillRegistry
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
-from app.services.media_service import infer_mime_type_from_path
+from app.services.media_service import infer_mime_type_from_path, validate_upload_content_type
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -3387,6 +3388,108 @@ class SiteService:
         if self.media_service is not None:
             return await self.media_service.generate_signed_get_url_async(asset.gcs_object_path)
         return asset.cdn_url
+
+    async def _get_spec_for_media_admin(self, site_id: str) -> SiteSpec | None:
+        if site_id not in self.registry.specs and self.firestore.is_remote_enabled():
+            await self._hydrate_site_from_firestore(site_id)
+        return self.registry.specs.get(site_id)
+
+    async def replace_media_asset(
+        self,
+        site_id: str,
+        asset_id: str,
+        body: MediaReplaceSignedUrlRequest,
+    ) -> tuple[MediaAssetRef, str, int]:
+        """Generate a PUT Signed URL overwriting the asset's GCS object in place.
+
+        The asset_id and object path stay stable, so every block/catalog reference
+        keeps working while the underlying image or document is swapped.
+        """
+        validate_upload_content_type(body.content_type)
+        spec = await self._get_spec_for_media_admin(site_id)
+        ref = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
+        if ref is None:
+            raise ResourceNotFoundError(
+                f"Media asset '{asset_id}' not found for site '{site_id}'."
+            )
+        if self.media_service is None:
+            raise DomainError(
+                "Media service unavailable.",
+                status_code=503,
+                error_code="media_service_unavailable",
+            )
+        upload_url, expires = await self.media_service.generate_replace_signed_url_async(
+            ref.gcs_object_path, body.content_type
+        )
+        safe_name = (
+            body.filename.strip().replace("/", "_").replace("\\", "_").replace("..", "_")
+        )
+        updated = ref.model_copy(
+            update={
+                "mime_type": body.content_type,
+                "size_bytes": body.size_bytes,
+                "alt_text_es": safe_name[:240],
+                "alt_text_en": safe_name[:240],
+            }
+        )
+        self.registry.media_assets.setdefault(site_id, {})[asset_id] = updated
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/media_assets/{asset_id}",
+                updated.model_dump(mode="json"),
+            )
+        if spec is not None and any(a.asset_id == asset_id for a in spec.media_catalogue):
+            new_catalogue = [
+                updated if a.asset_id == asset_id else a for a in spec.media_catalogue
+            ]
+            self.registry.specs[site_id] = spec.model_copy(
+                update={"media_catalogue": new_catalogue}
+            )
+            await self._persist_site_state(site_id)
+        self.media_service.invalidate_signed_get_cache(ref.gcs_object_path)
+        return updated, upload_url, expires
+
+    async def delete_media_asset(self, site_id: str, asset_id: str) -> None:
+        """Remove a media asset from catalogue/registry/Firestore and its GCS object.
+
+        Refuses (409) while any page block still references the asset; catalog items
+        in Firestore are not scanned, so the studio UI asks for confirmation.
+        """
+        spec = await self._get_spec_for_media_admin(site_id)
+        ref = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
+        if ref is None:
+            raise ResourceNotFoundError(
+                f"Media asset '{asset_id}' not found for site '{site_id}'."
+            )
+        if spec is not None:
+            for page in spec.pages:
+                for blk in page.blocks:
+                    for loc, html_body in (blk.html_i18n or {}).items():
+                        if asset_id in html_body:
+                            raise DomainError(
+                                f"Media asset '{asset_id}' is referenced by block "
+                                f"'{blk.block_id}' ({loc}); remove those references first.",
+                                status_code=409,
+                                error_code="media_asset_in_use",
+                            )
+        self.registry.media_assets.get(site_id, {}).pop(asset_id, None)
+        if self.firestore.is_remote_enabled():
+            await self.firestore.delete_document(f"sites/{site_id}/media_assets/{asset_id}")
+        if spec is not None and any(a.asset_id == asset_id for a in spec.media_catalogue):
+            new_catalogue = [a for a in spec.media_catalogue if a.asset_id != asset_id]
+            self.registry.specs[site_id] = spec.model_copy(
+                update={"media_catalogue": new_catalogue}
+            )
+            await self._persist_site_state(site_id)
+        if self.media_service is not None:
+            deleted = await self.media_service.delete_object_async(ref.gcs_object_path)
+            if not deleted:
+                logger.warning(
+                    "Media asset %s/%s removed from catalogue but GCS object %s was not deleted.",
+                    site_id,
+                    asset_id,
+                    ref.gcs_object_path,
+                )
 
     @staticmethod
     def _record_to_catalog_item(rec: dict[str, Any], col_name: str) -> CatalogItem:

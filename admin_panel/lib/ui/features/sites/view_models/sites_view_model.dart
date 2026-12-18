@@ -922,4 +922,82 @@ class SitesViewModel extends ChangeNotifier {
       return null;
     }
   }
+
+  Future<MediaAssetRef?> uploadSiteMediaFile(
+    String siteId,
+    PickedLocalFile file,
+  ) async {
+    try {
+      final String mime = file.mimeType.trim().isNotEmpty
+          ? file.mimeType.trim()
+          : PlanAndBuildUseCase.inferMediaMimeType(file.name);
+      final UploadedMediaRecord rec = await _repository.uploadMediaViaSignedUrl(
+        siteId: siteId,
+        isDraft: false,
+        filename: file.name,
+        contentType: mime,
+        bytes: file.bytes,
+      );
+      if (_activeCatalogSiteId == siteId &&
+          !_activeCatalogMedia.any((MediaAssetRef a) => a.assetId == rec.asset.assetId)) {
+        _activeCatalogMedia = <MediaAssetRef>[..._activeCatalogMedia, rec.asset];
+      }
+      notifyListeners();
+      return rec.asset;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<MediaAssetRef?> replaceSiteMediaFile(
+    String siteId,
+    String assetId,
+    PickedLocalFile file,
+  ) async {
+    try {
+      final String mime = file.mimeType.trim().isNotEmpty
+          ? file.mimeType.trim()
+          : PlanAndBuildUseCase.inferMediaMimeType(file.name);
+      final UploadedMediaRecord rec = await _repository.replaceMediaViaSignedUrl(
+        siteId: siteId,
+        assetId: assetId,
+        filename: file.name,
+        contentType: mime,
+        bytes: file.bytes,
+      );
+      if (_activeCatalogSiteId == siteId) {
+        _activeCatalogMedia = _activeCatalogMedia
+            .map((MediaAssetRef a) => a.assetId == assetId ? rec.asset : a)
+            .toList();
+        if (!_activeCatalogMedia.any((MediaAssetRef a) => a.assetId == assetId)) {
+          _activeCatalogMedia = <MediaAssetRef>[..._activeCatalogMedia, rec.asset];
+        }
+      }
+      notifyListeners();
+      return rec.asset;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> deleteSiteMediaAsset(String siteId, String assetId) async {
+    try {
+      await _repository.deleteMediaAsset(siteId: siteId, assetId: assetId);
+      if (_activeCatalogSiteId == siteId) {
+        _activeCatalogMedia = _activeCatalogMedia
+            .where((MediaAssetRef a) => a.assetId != assetId)
+            .toList();
+      }
+      notifyListeners();
+      return true;
+    } catch (err) {
+      _errorMessage = err.toString();
+      notifyListeners();
+      return false;
+    }
+  }
 }
