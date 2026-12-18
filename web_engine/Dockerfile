@@ -8,7 +8,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY astro.config.mjs tailwind.config.mjs tsconfig.json ./
+COPY astro.config.mjs tailwind.config.mjs postcss.config.mjs tsconfig.json ./
 COPY src ./src
 
 RUN npm run build && npm prune --omit=dev
