@@ -56,6 +56,7 @@ from app.schemas.inference import (
 from app.schemas.site_spec import (
     CustomStyleTheme,
     FooterConfig,
+    MediaAssetRef,
     PageBlockSpec,
     SiteSpec,
     SiteVersionSummary,
@@ -418,6 +419,31 @@ class SignedUrlResponse(StrictBaseModel):
 
     site_id: str
     targets: list[SignedUrlUploadTarget]
+
+
+class MediaReplaceSignedUrlRequest(StrictBaseModel):
+    """Metadata of a replacement file overwriting an existing media asset in place."""
+
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_type: str = Field(..., min_length=3, max_length=128)
+    size_bytes: int = Field(..., ge=1, le=524288000)
+
+
+class MediaReplaceSignedUrlResponse(StrictBaseModel):
+    """Signed PUT URL that overwrites the existing GCS object behind a media asset."""
+
+    site_id: str
+    asset: MediaAssetRef
+    upload_url: str
+    expires_in_seconds: int = Field(default=900, ge=60, le=3600)
+
+
+class MediaDeleteResponse(StrictBaseModel):
+    """Result of removing a media asset from a site catalogue."""
+
+    site_id: str
+    asset_id: str
+    deleted: bool = True
 
 
 class ChaosTriggerRequest(StrictBaseModel):

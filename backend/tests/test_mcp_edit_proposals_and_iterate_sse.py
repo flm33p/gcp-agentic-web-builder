@@ -497,3 +497,91 @@ def test_reject_edit_proposal_leaves_site_untouched() -> None:
         json={"reason": "again"},
     )
     assert dup_rej.status_code == 409
+
+
+def test_mcp_proposal_preserves_canonical_youtube_embed() -> None:
+    app = create_app(_make_settings())
+    _seed_site(app, "yt-embed-site")
+    client = TestClient(app)
+    headers = _auth_headers()
+
+    embed_es = (
+        '<iframe src="https://www.youtube-nocookie.com/embed/ZvbDVAlta4M?rel=0" '
+        'title="Vídeo ES" onload="evil()" allowfullscreen></iframe>'
+    )
+    embed_en = (
+        '<iframe src="https://www.youtube-nocookie.com/embed/CuGVVQYejR4" '
+        'title="Video EN" allowfullscreen></iframe>'
+    )
+    prop_call = client.post(
+        "/mcp/sse",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_site_edit",
+                "arguments": {
+                    "site_id": "yt-embed-site",
+                    "summary": "Embed YouTube walkthroughs per language",
+                    "block_patches": [
+                        {
+                            "op": "update",
+                            "block_id": "hero",
+                            "html_i18n": {
+                                "es": f'<section class="awb-section"><h1>Hola</h1>{embed_es}</section>',
+                                "en": f'<section class="awb-section"><h1>Hello</h1>{embed_en}</section>',
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    )
+    assert prop_call.status_code == 200
+    assert prop_call.json()["result"]["isError"] is False
+    proposal = prop_call.json()["result"]["structuredContent"]
+    assert proposal["status"] == "pending"
+
+    staged_hero = next(b for b in proposal["proposed_blocks"] if b["block_id"] == "hero")
+    staged_es = staged_hero["html_i18n"]["es"]
+    staged_en = staged_hero["html_i18n"]["en"]
+    assert 'src="https://www.youtube-nocookie.com/embed/ZvbDVAlta4M"' in staged_es
+    assert 'src="https://www.youtube-nocookie.com/embed/CuGVVQYejR4"' in staged_en
+    assert 'loading="lazy"' in staged_es
+    assert 'referrerpolicy="strict-origin-when-cross-origin"' in staged_es
+    assert "rel=0" not in staged_es
+    assert "onload" not in staged_es
+
+    # A non-allowlisted iframe is stripped from the staged proposal
+    evil_call = client.post(
+        "/mcp/sse",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 32,
+            "method": "tools/call",
+            "params": {
+                "name": "propose_site_edit",
+                "arguments": {
+                    "site_id": "yt-embed-site",
+                    "summary": "Embed from wrong domain",
+                    "block_patches": [
+                        {
+                            "op": "update",
+                            "block_id": "hero",
+                            "html_i18n": {
+                                "es": '<section><iframe src="https://www.youtube.com/embed/ZvbDVAlta4M" title="x"></iframe></section>',
+                                "en": "<section><p>Hello</p></section>",
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    )
+    assert evil_call.status_code == 200
+    evil_proposal = evil_call.json()["result"]["structuredContent"]
+    evil_hero = next(b for b in evil_proposal["proposed_blocks"] if b["block_id"] == "hero")
+    assert "<iframe" not in evil_hero["html_i18n"]["es"]

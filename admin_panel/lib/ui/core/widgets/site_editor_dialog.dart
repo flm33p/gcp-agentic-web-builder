@@ -9,13 +9,14 @@ import '../../features/sites/view_models/sites_view_model.dart';
 import '../theme/admin_theme.dart';
 import '../utils/picked_local_file.dart';
 import '../utils/web_browser_actions.dart';
+import '../utils/web_file_picker.dart';
 import 'admin_widgets.dart';
 import 'catalog_editor_panel.dart';
 import 'site_content_editor_dialog.dart';
 import 'visual_effects_selector.dart';
 
-/// Opens the unified 5-tab Site Editor (`Iterar con IA`, `Contenido y Código`,
-/// `Catálogo`, `Versiones`, `SiteSpec`) for a published website.
+/// Opens the unified 6-tab Site Editor (`Iterar con IA`, `Contenido y Código`,
+/// `Catálogo`, `Multimedia`, `Versiones`, `SiteSpec`) for a published website.
 Future<void> showSiteEditorDialog(
   BuildContext context, {
   required SiteSummary site,
@@ -79,6 +80,12 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
   IterateSitePatchResponse? _lastPatchResult;
   bool _copiedSpecJson = false;
 
+  // Multimedia tab state
+  bool _mediaUploading = false;
+  String? _mediaBusyAssetId;
+  String? _mediaStatusMessage;
+  String? _mediaError;
+
   // Live 0-token React Bits runtime controls
   late String _liveFxSpeed;
   late Set<String> _liveDisabledFx;
@@ -96,9 +103,9 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             ? widget.viewModel.creationConnections.first.connectionId
             : null);
     _tabController = TabController(
-      length: 5,
+      length: 6,
       vsync: this,
-      initialIndex: widget.initialTabIndex.clamp(0, 4),
+      initialIndex: widget.initialTabIndex.clamp(0, 5),
     );
     _fxPreviewBaseUrl = widget.viewModel.webEnginePreviewBaseUrl;
 
@@ -306,6 +313,11 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
                   text: '🗂️ Catálogo',
                 ),
                 Tab(
+                  key: Key('site_editor_tab_media'),
+                  icon: Icon(Icons.image_outlined, size: 17),
+                  text: '🖼️ Multimedia',
+                ),
+                Tab(
                   key: Key('site_editor_tab_versions'),
                   icon: Icon(Icons.history, size: 17),
                   text: '🕒 Versiones',
@@ -336,6 +348,7 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
                             _buildAiIterateTab(),
                             _buildManualContentTab(),
                             _buildCatalogTab(),
+                            _buildMediaTab(),
                             _buildVersionsTab(),
                             _buildSiteSpecTab(),
                           ],
@@ -1013,6 +1026,301 @@ class _SiteEditorDialogState extends State<SiteEditorDialog>
             onUploadMediaFile: vm.uploadCatalogMediaFile,
             pickFilesOverride: widget.pickFilesOverride,
           ),
+        ],
+      ),
+    );
+  }
+
+  Future<List<PickedLocalFile>> _pickMediaFiles() async {
+    if (widget.pickFilesOverride != null) {
+      return widget.pickFilesOverride!();
+    }
+    return pickLocalFiles(
+      multiple: false,
+      accept:
+          'image/*,video/*,application/pdf,.pdf,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp4,.webm,.mov',
+    );
+  }
+
+  Future<void> _refreshMediaSpec() async {
+    final SiteSpec? spec =
+        await widget.viewModel.loadSpecForContentEdit(widget.site.siteId);
+    if (spec != null && mounted) {
+      setState(() => _activeSpec = spec);
+    }
+  }
+
+  String _mediaAbsoluteUrl(MediaAssetRef asset) {
+    final String cdn = asset.cdnUrl;
+    if (cdn.startsWith('http://') || cdn.startsWith('https://')) {
+      return cdn;
+    }
+    final String base = _fxPreviewBaseUrl.replaceAll(RegExp(r'/+$'), '');
+    return base.isEmpty ? cdn : '$base$cdn';
+  }
+
+  String _mediaFileName(MediaAssetRef asset) {
+    final String fromPath =
+        asset.gcsObjectPath.split('/').where((String p) => p.isNotEmpty).lastOrNull ??
+            '';
+    return fromPath.isEmpty ? asset.assetId : fromPath;
+  }
+
+  String _formatMediaSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  IconData _mediaIcon(String mimeType) {
+    if (mimeType.startsWith('image/')) return Icons.image_outlined;
+    if (mimeType.startsWith('video/')) return Icons.videocam_outlined;
+    if (mimeType == 'application/pdf') return Icons.picture_as_pdf;
+    return Icons.attach_file;
+  }
+
+  Future<void> _uploadNewMedia() async {
+    final List<PickedLocalFile> picked = await _pickMediaFiles();
+    if (picked.isEmpty || !mounted) return;
+    final PickedLocalFile file = picked.first;
+    setState(() {
+      _mediaUploading = true;
+      _mediaStatusMessage = null;
+      _mediaError = null;
+    });
+    final MediaAssetRef? ref =
+        await widget.viewModel.uploadSiteMediaFile(widget.site.siteId, file);
+    await _refreshMediaSpec();
+    if (!mounted) return;
+    setState(() {
+      _mediaUploading = false;
+      _mediaStatusMessage = ref != null
+          ? 'Archivo «${file.name}» subido como ${ref.assetId} y añadido al catálogo.'
+          : null;
+      _mediaError = ref == null
+          ? (widget.viewModel.errorMessage ?? 'No se pudo subir el archivo.')
+          : null;
+    });
+  }
+
+  Future<void> _replaceMedia(MediaAssetRef asset) async {
+    final List<PickedLocalFile> picked = await _pickMediaFiles();
+    if (picked.isEmpty || !mounted) return;
+    final PickedLocalFile file = picked.first;
+    setState(() {
+      _mediaBusyAssetId = asset.assetId;
+      _mediaStatusMessage = null;
+      _mediaError = null;
+    });
+    final MediaAssetRef? ref = await widget.viewModel.replaceSiteMediaFile(
+      widget.site.siteId,
+      asset.assetId,
+      file,
+    );
+    await _refreshMediaSpec();
+    if (!mounted) return;
+    setState(() {
+      _mediaBusyAssetId = null;
+      _mediaStatusMessage = ref != null
+          ? '«${file.name}» ha reemplazado al recurso ${asset.assetId} en el mismo enlace.'
+          : null;
+      _mediaError = ref == null
+          ? (widget.viewModel.errorMessage ?? 'No se pudo reemplazar el archivo.')
+          : null;
+    });
+  }
+
+  Future<void> _confirmDeleteMedia(MediaAssetRef asset) async {
+    final bool confirmed = await showDialog<bool>(
+          context: context,
+          builder: (BuildContext ctx) => AlertDialog(
+            title: const Text('¿Eliminar este archivo?'),
+            content: Text(
+              'Se eliminará «${_mediaFileName(asset)}» (${asset.assetId}) del catálogo '
+              'multimedia y de Cloud Storage. Si una ficha de catálogo lo referencia, '
+              'dejará de mostrar su imagen. Esta acción no se puede deshacer.',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Eliminar'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _mediaBusyAssetId = asset.assetId;
+      _mediaStatusMessage = null;
+      _mediaError = null;
+    });
+    final bool deleted = await widget.viewModel
+        .deleteSiteMediaAsset(widget.site.siteId, asset.assetId);
+    await _refreshMediaSpec();
+    if (!mounted) return;
+    setState(() {
+      _mediaBusyAssetId = null;
+      _mediaStatusMessage =
+          deleted ? 'Recurso ${asset.assetId} eliminado del catálogo.' : null;
+      _mediaError = deleted
+          ? null
+          : (widget.viewModel.errorMessage ??
+              'No se pudo eliminar el archivo (¿sigue referenciado en algún bloque?).');
+    });
+  }
+
+  Widget _buildMediaTab() {
+    final colors = AdminColors.of(context);
+    final List<MediaAssetRef> assets = _activeSpec.mediaCatalogue;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text(
+                      'Multimedia del sitio',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Imágenes, vídeos y documentos (PDF) subidos a esta web. '
+                      'Reemplazar cambia el archivo en el mismo enlace; '
+                      'subir añade un recurso nuevo al catálogo.',
+                      style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.icon(
+                key: const Key('site_media_upload_button'),
+                onPressed: _mediaUploading ? null : _uploadNewMedia,
+                icon: _mediaUploading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.upload_file, size: 17),
+                label: const Text('Subir archivo'),
+              ),
+            ],
+          ),
+          if (_mediaStatusMessage != null) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(
+              _mediaStatusMessage!,
+              style: TextStyle(color: colors.primarySoft, fontSize: 12.5),
+            ),
+          ],
+          if (_mediaError != null) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(
+              _mediaError!,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.error,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (assets.isEmpty)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.perm_media_outlined,
+                      size: 36,
+                      color: colors.textMuted,
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Este sitio no tiene archivos en el catálogo multimedia.',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Sube una imagen o el PDF de tu CV con «Subir archivo»: '
+                      'quedará registrado y podrás reemplazarlo cuando quieras.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: colors.textMuted, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            for (final MediaAssetRef asset in assets)
+              Container(
+                key: Key('site_media_tile_${asset.assetId}'),
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: colors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: colors.border),
+                ),
+                child: ListTile(
+                  leading: Icon(_mediaIcon(asset.mimeType), color: colors.primarySoft),
+                  title: Text(
+                    _mediaFileName(asset),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    '${asset.mimeType} · ${_formatMediaSize(asset.sizeBytes)} · ${asset.assetId}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      IconButton(
+                        key: Key('site_media_open_${asset.assetId}'),
+                        tooltip: 'Abrir archivo',
+                        onPressed: _mediaBusyAssetId == asset.assetId
+                            ? null
+                            : () => openExternalUrl(_mediaAbsoluteUrl(asset)),
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                      ),
+                      IconButton(
+                        key: Key('site_media_replace_${asset.assetId}'),
+                        tooltip: 'Reemplazar archivo (mismo enlace)',
+                        onPressed: _mediaBusyAssetId == asset.assetId
+                            ? null
+                            : () => _replaceMedia(asset),
+                        icon: _mediaBusyAssetId == asset.assetId
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.swap_horiz, size: 18),
+                      ),
+                      IconButton(
+                        key: Key('site_media_delete_${asset.assetId}'),
+                        tooltip: 'Eliminar archivo',
+                        onPressed: _mediaBusyAssetId == asset.assetId
+                            ? null
+                            : () => _confirmDeleteMedia(asset),
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
         ],
       ),
     );
