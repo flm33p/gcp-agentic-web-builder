@@ -32,6 +32,17 @@ To keep everything fast and free, the architecture follows one core rule: **stri
 
 ---
 
+## Video Walkthroughs
+
+Two short videos in **English** with dynamic subtitles:
+
+| Video | Format & Audience | Scope | Watch on YouTube |
+| :--- | :--- | :--- | :--- |
+| **1. AI Website Creator on GCP + Cloudflare** | **~60s** · English · dynamic subtitles · Recruiters & Builders | Why I built it, 1-step site generation in `studio.`, and live tour of the deployed sites | <a href="https://youtu.be/CuGVVQYejR4"><img src="docs/img/videos/video1-en.png" width="240" alt="AI Website Creator on GCP + Cloudflare"></a> |
+| **2. Website Architecture & Trade-offs on GCP (Free Tier)** | **~90s** · English · dynamic subtitles · Cloud / Platform / AI Engineers | Control vs Data Plane, Decision Models vs Generative LLMs, SSE Harness, Zero-Bearer IAM, and real Free-Tier trade-offs | <a href="https://youtu.be/2_FzNZ9HqvQ"><img src="docs/img/videos/video2-en.png" width="240" alt="Website Architecture & Trade-offs on GCP"></a> |
+
+---
+
 ## Real Trade-offs of Running at `$0.00/mo`
 
 Operating perpetually on GCP and Cloudflare Always-Free tiers is very doable for personal sites, **but it is not magic**—it comes with real engineering trade-offs:
@@ -69,17 +80,6 @@ Every public site below is planned, generated, and operated directly from the pr
 
 > [!TIP]
 > Ready-to-ingest copy and baseline configuration specs for generating the project showcase and portfolio sites from `studio.` live in [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).
-
----
-
-## Video Walkthroughs *(In Production)*
-
-Two short walkthroughs are in progress, each produced in **both Spanish and English** with dynamic subtitles (`ES` and `EN`, 4 versions total):
-
-| Track | Format & Audience | Scope | Status |
-| :--- | :--- | :--- | :--- |
-| **1. Story & Live Studio Demo** | **~60s** · ES & EN *(dynamic subtitles)* · Recruiters & Builders | Why I built it, 1-step site generation in `studio.`, and live tour of the deployed sites | **In Production** |
-| **2. Architecture & `$0/mo` Trade-offs** | **~90s** · ES & EN *(dynamic subtitles)* · Cloud / Platform / AI Engineers | Control vs Data Plane, Decision Models vs Generative LLMs, SSE Harness, Zero-Bearer IAM, and real Free-Tier trade-offs | **In Production** |
 
 ---
 

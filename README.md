@@ -32,6 +32,17 @@ Para mantener todo rápido y a coste cero, la arquitectura sigue una regla centr
 
 ---
 
+## Vídeos Explicativos
+
+Dos vídeos breves en **español** con subtítulos dinámicos:
+
+| Vídeo | Formato y Público | Contenido | Ver en YouTube |
+| :--- | :--- | :--- | :--- |
+| **1. Creador de webs con IA en GCP + Cloudflare** | **~60s** · Español · subtítulos dinámicos · Reclutadores y Builders | Por qué lo construí, flujo de generación en 1 paso desde `studio.` y recorrido por las webs desplegadas | <a href="https://youtu.be/ZvbDVAlta4M"><img src="docs/img/videos/video1-es.png" width="240" alt="Creador de webs con IA en GCP + Cloudflare"></a> |
+| **2. Arquitectura y concesiones de tu web en GCP (capa gratuita)** | **~90s** · Español · subtítulos dinámicos · Cloud / Platform / AI Engineers | Control vs Data Plane, Modelos de Decisión vs LLMs generativos, Harness SSE, IAM Zero-Bearer y trade-offs reales de la capa gratuita | <a href="https://youtu.be/HrS8dD29MtQ"><img src="docs/img/videos/video2-es.png" width="240" alt="Arquitectura y concesiones de tu web en GCP"></a> |
+
+---
+
 ## Trade-offs Reales de Operar a `$0.00/mes`
 
 Mantener una plataforma viva en las capas gratuitas de GCP y Cloudflare es totalmente viable para sitios personales, **pero no es gratis en complejidad** ni vale para cualquier carga:
@@ -69,17 +80,6 @@ Todas las webs públicas siguientes se planifican, generan y operan directamente
 
 > [!TIP]
 > El paquete completo de textos y configuración base para generar la web showcase del proyecto y tu portfolio desde `studio.` está en [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).
-
----
-
-## Vídeos Explicativos *(En Producción)*
-
-Estoy preparando dos vídeos breves, cada uno en **español e inglés** con subtítulos dinámicos (`ES` y `EN`, 4 versiones en total):
-
-| Vídeo | Formato y Público | Contenido | Estado |
-| :--- | :--- | :--- | :--- |
-| **1. Historia y Demo en Vivo del Estudio** | **~60s** · ES y EN *(subtítulos dinámicos)* · Reclutadores y Builders | Por qué lo construí, flujo de generación en 1 paso desde `studio.` y recorrido por las webs desplegadas | **En Producción** |
-| **2. Arquitectura y Trade-offs `$0/mes`** | **~90s** · ES y EN *(subtítulos dinámicos)* · Cloud / Platform / AI Engineers | Control vs Data Plane, Modelos de Decisión vs LLMs generativos, Harness SSE, IAM Zero-Bearer y trade-offs reales de la capa gratuita | **En Producción** |
 
 ---
 
