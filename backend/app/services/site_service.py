@@ -1367,53 +1367,117 @@ class SiteService:
         """Atomically record a SiteSpec version and persist site state, specs, and schemas."""
         self.invalidate_sites_hydration_cache()
         stale_versions = self._record_in_memory_site_version(spec, change_summary=change_summary)
-        if not self.firestore.is_remote_enabled():
-            return
-        writes: list[dict[str, Any]] = []
-        if blueprint is not None:
+        if self.firestore.is_remote_enabled():
+            writes: list[dict[str, Any]] = []
+            if blueprint is not None:
+                writes.append(
+                    self.firestore.build_update_write(
+                        f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}",
+                        blueprint.model_dump(mode="json"),
+                    )
+                )
             writes.append(
                 self.firestore.build_update_write(
-                    f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}",
-                    blueprint.model_dump(mode="json"),
+                    f"sites/{spec.site_id}",
+                    self._build_site_state_payload(spec.site_id),
                 )
             )
-        writes.append(
-            self.firestore.build_update_write(
-                f"sites/{spec.site_id}",
-                self._build_site_state_payload(spec.site_id),
-            )
-        )
-        writes.append(
-            self.firestore.build_update_write(
-                f"sites/{spec.site_id}/versions/v{spec.version}",
-                {
-                    "version": spec.version,
-                    "change_summary": change_summary[:500],
-                    "published_at": spec.published_at,
-                    "site_spec": spec.model_dump(mode="json"),
-                },
-            )
-        )
-        writes.append(
-            self.firestore.build_update_write(
-                f"sites/{spec.site_id}/specs/{spec.spec_id}",
-                spec.model_dump(mode="json"),
-            )
-        )
-        for col in collection_schemas or []:
             writes.append(
                 self.firestore.build_update_write(
-                    f"sites/{spec.site_id}/collection_schemas/{col.collection_name}",
-                    col.model_dump(mode="json"),
+                    f"sites/{spec.site_id}/versions/v{spec.version}",
+                    {
+                        "version": spec.version,
+                        "change_summary": change_summary[:500],
+                        "published_at": spec.published_at,
+                        "site_spec": spec.model_dump(mode="json"),
+                    },
                 )
             )
-        for stale_ver in stale_versions:
             writes.append(
-                self.firestore.build_delete_write(
-                    f"sites/{spec.site_id}/versions/v{stale_ver}"
+                self.firestore.build_update_write(
+                    f"sites/{spec.site_id}/specs/{spec.spec_id}",
+                    spec.model_dump(mode="json"),
                 )
             )
-        await self.firestore.commit_writes(writes)
+            for col in collection_schemas or []:
+                writes.append(
+                    self.firestore.build_update_write(
+                        f"sites/{spec.site_id}/collection_schemas/{col.collection_name}",
+                        col.model_dump(mode="json"),
+                    )
+                )
+            for stale_ver in stale_versions:
+                writes.append(
+                    self.firestore.build_delete_write(
+                        f"sites/{spec.site_id}/versions/v{stale_ver}"
+                    )
+                )
+            await self.firestore.commit_writes(writes)
+        await self._purge_edge_mirror_cache(spec, warm=not spec.maintenance_mode)
+
+    def _resolve_public_edge_hosts(self, spec: SiteSpec | None) -> list[str]:
+        """Compute canonical Cloudflare Edge hostname(s) for a published site."""
+        if spec is None:
+            return []
+        base_domain = (self.settings.public_base_domain or "").strip().lower().strip(".")
+        if not base_domain:
+            return []
+        hosts: list[str] = []
+        if spec.is_root_portfolio:
+            hosts.append(base_domain)
+        clean_sub = (spec.subdomain or "").strip().lower().strip(".")
+        if clean_sub and clean_sub not in {"www", "studio", "builder"}:
+            sub_host = f"{clean_sub}.{base_domain}"
+            if sub_host not in hosts:
+                hosts.append(sub_host)
+        return hosts
+
+    async def _purge_edge_mirror_cache(
+        self,
+        spec: SiteSpec | None,
+        *,
+        warm: bool = True,
+        extra_hosts: list[str] | None = None,
+    ) -> bool:
+        """Best-effort purge/warm-up of Cloudflare Worker KV mirror after publish/edit/sync."""
+        origin_secret = (self.settings.origin_verify_secret or "").strip()
+        if not origin_secret:
+            return False
+        hosts = list(dict.fromkeys([*self._resolve_public_edge_hosts(spec), *(extra_hosts or [])]))
+        if not hosts:
+            return False
+
+        effective_warm = bool(warm and (spec is None or not spec.maintenance_mode))
+        payload = {"paths": ["/"], "warm": effective_warm}
+        headers = {
+            "X-AWB-Origin-Verify": origin_secret,
+            "Content-Type": "application/json",
+        }
+        any_purged = False
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                for host in hosts:
+                    try:
+                        resp = await client.post(
+                            f"https://{host}/__awb_edge/purge",
+                            json=payload,
+                            headers=headers,
+                        )
+                        if resp.status_code == 200:
+                            any_purged = True
+                        else:
+                            logger.warning(
+                                "Edge KV purge returned HTTP %s for host '%s'",
+                                resp.status_code,
+                                host,
+                            )
+                    except httpx.HTTPError as exc:
+                        logger.warning(
+                            "Edge KV purge failed for host '%s': %s", host, exc
+                        )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            logger.warning("Edge KV purge client error: %s", exc)
+        return any_purged
 
     def _build_site_summary(self, sid: str) -> SiteSummary | None:
         spec = self.registry.specs.get(sid)
@@ -1962,6 +2026,19 @@ class SiteService:
                 updated_spec.model_dump(mode="json"),
             )
 
+        extra_hosts: list[str] = []
+        if previous_root_site_id and previous_root_site_id in self.registry.specs:
+            extra_hosts.extend(
+                self._resolve_public_edge_hosts(self.registry.specs[previous_root_site_id])
+            )
+        if spec.is_root_portfolio and not updated_spec.is_root_portfolio:
+            extra_hosts.extend(self._resolve_public_edge_hosts(spec))
+        edge_purged = await self._purge_edge_mirror_cache(
+            updated_spec,
+            warm=not updated_spec.maintenance_mode,
+            extra_hosts=extra_hosts,
+        )
+
         summary = self._build_site_summary(site_id)
         if summary is None:
             raise ResourceNotFoundError(f"Site '{site_id}' not found.")
@@ -1969,7 +2046,7 @@ class SiteService:
             site_spec=updated_spec,
             summary=summary,
             previous_root_site_id=previous_root_site_id,
-            cloudflare_republished=False,
+            cloudflare_republished=edge_purged,
         )
 
     def _sanitize_blocks_for_site(
@@ -2222,7 +2299,7 @@ class SiteService:
         ):
             raise ResourceNotFoundError(f"Site '{site_id}' not found.")
 
-        self.registry.specs.pop(site_id, None)
+        deleted_spec = self.registry.specs.pop(site_id, None)
         self.registry.blueprints.pop(site_id, None)
         self.registry.collections.pop(site_id, None)
         self.registry.rag_chunks.pop(site_id, None)
@@ -2234,6 +2311,8 @@ class SiteService:
 
         if self.firestore.is_remote_enabled():
             await self.firestore.delete_document(f"sites/{site_id}")
+
+        await self._purge_edge_mirror_cache(deleted_spec, warm=False)
 
         return DeleteResourceResponse(
             deleted=True,
@@ -5738,6 +5817,8 @@ class SiteService:
             )
             await self._persist_site_state(site_id)
 
+        await self._purge_edge_mirror_cache(updated_spec, warm=not updated_spec.maintenance_mode)
+
         if notify_telegram:
             await self.telegram.notify_site_synced(
                 SyncSiteResponse(
@@ -7132,6 +7213,11 @@ class SiteService:
                     **updated_proposal.model_dump(mode="json"),
                     "expire_at": datetime.now(UTC) + timedelta(days=30),
                 },
+            )
+        if upserts_applied > 0 or deletes_applied > 0:
+            await self._purge_edge_mirror_cache(
+                latest_spec,
+                warm=not latest_spec.maintenance_mode,
             )
         return ApproveSiteEditProposalResponse(
             proposal=updated_proposal,
