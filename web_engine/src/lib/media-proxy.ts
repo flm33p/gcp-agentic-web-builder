@@ -25,6 +25,17 @@ export function isValidMediaParam(value: string): boolean {
   return SAFE_ASSET_ID_RE.test(clean);
 }
 
+function readSafeEnvVar(
+  env: Record<string, string | undefined>,
+  key: string,
+): string | undefined {
+  try {
+    return env[key];
+  } catch {
+    return undefined;
+  }
+}
+
 export function isAllowedMediaRedirectTarget(
   locationUrl: string,
   envOverride?: Record<string, string | undefined>,
@@ -40,7 +51,10 @@ export function isAllowedMediaRedirectTarget(
   }
 
   const env = getRuntimeEnv(envOverride);
-  const extraOrigins = [env.GCS_PUBLIC_CDN_BASE_URL, env.GCS_EMULATOR_HOST]
+  const extraOrigins = [
+    readSafeEnvVar(env, "GCS_PUBLIC_CDN_BASE_URL"),
+    readSafeEnvVar(env, "GCS_EMULATOR_HOST"),
+  ]
     .map((v) => (v ?? "").trim())
     .filter(Boolean);
 
@@ -101,6 +115,7 @@ export async function proxyMediaAssetRequest(
     envOverride?: Record<string, string | undefined>;
     fetchImpl?: typeof fetch;
     maxProxyBytes?: number;
+    proxyImpl?: typeof proxyDataPlaneRequest;
   },
 ): Promise<Response> {
   const rawSiteId = siteIdParam?.trim() ?? "";
@@ -122,7 +137,8 @@ export async function proxyMediaAssetRequest(
 
   const siteId = encodeURIComponent(rawSiteId);
   const assetId = encodeURIComponent(rawAssetId);
-  const backendResp = await proxyDataPlaneRequest(
+  const proxyFn = options?.proxyImpl ?? proxyDataPlaneRequest;
+  const backendResp = await proxyFn(
     `/api/v1/sites/${siteId}/media/${assetId}`,
     request,
     options,
