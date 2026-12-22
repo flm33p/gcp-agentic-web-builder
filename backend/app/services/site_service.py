@@ -5303,6 +5303,14 @@ class SiteService:
         )
 
         for src, prev_etag, prev_sha, cur_spec_sig, extracted in extracted_results:
+            if extracted.metadata.get("offline_fallback") == "true" and not force:
+                logger.warning(
+                    "Skipping offline fallback source '%s' during sync_sources delta check on site '%s'",
+                    src.source_id,
+                    site_id,
+                )
+                skipped_count += 1
+                continue
 
             if extracted.not_modified and not force:
                 if extracted.etag:
@@ -5577,11 +5585,28 @@ class SiteService:
             for blk in page.blocks
             if blk.kind == PageBlockKind.SPECIAL_SLOT
         ]
-        per_source_budget = max(1400, min(3200, 14000 // max(1, len(changed_sources))))
+        per_source_budget = max(2400, min(5000, 24000 // max(1, len(changed_sources))))
         delta_text = "\n\n".join(
             f"[{src.title or src.source_id} | {src.uri_or_ref}]\n{res.cleaned_markdown[:per_source_budget]}"
             for src, res in changed_sources
         )
+        changed_source_ids = {src.source_id for src, _ in changed_sources}
+        unchanged_source_snippets: list[str] = []
+        existing_sync_chunks: list[dict[str, Any]] = delta["existing_chunks"]
+        for src in cfg.source_urls:
+            if src.source_id in changed_source_ids:
+                continue
+            src_chunks = [
+                str(c.get("text") or "").strip()
+                for c in existing_sync_chunks
+                if c.get("source_id") == src.source_id and str(c.get("text") or "").strip()
+            ]
+            if src_chunks:
+                joined_cached = "\n".join(src_chunks)[:1200]
+                unchanged_source_snippets.append(
+                    f"[UNCHANGED CACHED | {src.title or src.source_id} | {src.uri_or_ref}]\n{joined_cached}"
+                )
+        unchanged_context_text = "\n\n".join(unchanged_source_snippets)[:8000]
         auto_catalog_section = next(
             (
                 sec
@@ -5600,37 +5625,62 @@ class SiteService:
         catalog_prompt_hint = (
             f"\nALSO extract up to 12 fresh structured news/release entries from the updated sources into "
             f"`\"catalog_items\"` for collection `{auto_catalog_col}`: "
-            '[{"title": "...", "category": "Provider/Topic", "summary": "Concise factual summary with date if available", '
+            '[{"title": "...", "category": "Provider/Topic", "summary": "Concise factual summary with exact date if available", '
             '"description": "Detailed factual notes", "url": "https://...", "tags": ["Tag1", "Tag2"]}]. '
-            "Only include REAL items present in the updated sources below."
+            "Only include REAL, current items present in the sources below (drop obsolete older entries)."
             if auto_catalog_col
             else ""
         )
+        target_sync_blocks = [
+            blk for blk in free_html_blocks if blk.source_section_id == section_id
+        ]
+        other_free_blocks = [
+            blk for blk in free_html_blocks if blk.source_section_id != section_id
+        ]
+        # Omit scoped_css from prompt payload because _merge_iterated_sync_blocks preserves it automatically;
+        # this prevents truncating bilingual html_i18n and saves output tokens.
         existing_blocks_payload = [
             {
                 "block_id": blk.block_id,
                 "source_section_id": blk.source_section_id,
                 "html_i18n": blk.html_i18n,
-                "scoped_css": blk.scoped_css,
             }
-            for blk in free_html_blocks
+            for blk in (target_sync_blocks or free_html_blocks)
+        ]
+        sibling_blocks_summary = [
+            {"block_id": blk.block_id, "source_section_id": blk.source_section_id}
+            for blk in other_free_blocks
         ]
         prompt = (
-            "Iterate on the live page HTML5/CSS blocks below to reflect the REAL synced source updates.\n"
-            "Preserve existing block_id values for blocks you update across the page (especially blocks with source_section_id matching sync_section_id). "
-            "Summarize ACTUAL releases, posts, dates, and official links extracted from ALL changed sources below. "
-            "NEVER fabricate or display internal pipeline metrics (such as 'ETag — X de Y fuentes sin cambios', 'SHA-256 hashes', or 'special_slots conservados').\n"
-            "Do NOT output special_slot components or `<script>` tags. Use clean `.awb-*` classes and `--awb-*` variables.\n"
-            'Return ONLY valid JSON: {"blocks": [{"block_id": "...", "html_i18n": {"es": "...", "en": "..."}, "scoped_css": "..."}]'
+            "Update the target live page HTML5/CSS block(s) below to reflect the LATEST REAL synced source updates.\n"
+            f"Current UTC date: {today_utc}.\n"
+            "CRITICAL FRESHNESS & CLEANUP RULES:\n"
+            "1. REPLACE AND PRUNE OLD ITEMS: Remove/evict older outdated news cards whenever newer entries exist in the sources below. "
+            "Keep ONLY the most recent items (respecting the section instructions count) sorted strictly NEWEST-FIRST by publication date. "
+            "NEVER append indefinitely or leave obsolete entries at the top.\n"
+            "2. ACCURATE DATES: Extract the exact publication date from each source (including ISO dates like YYYY-MM-DD) and format it cleanly for each locale; "
+            f"update any visible last-updated date/timestamp to {today_utc}. Only state that a date is unavailable when the source genuinely omits it.\n"
+            "3. PRESERVE EXISTING BLOCK IDS & STYLES: Preserve existing block_id values (especially blocks with source_section_id matching sync_section_id). "
+            "Omit `scoped_css` (or set it to `\"\"`) unless CSS changes are strictly needed—existing scoped_css is preserved automatically.\n"
+            "4. NEVER fabricate or display internal pipeline metrics (such as 'ETag — X de Y fuentes sin cambios', 'SHA-256 hashes', or 'special_slots conservados').\n"
+            "5. Do NOT output special_slot components or `<script>` tags. Use clean `.awb-*` classes and `--awb-*` variables. Produce COMPLETE translations for every locale in `locales`.\n"
+            'Return ONLY valid JSON: {"blocks": [{"block_id": "...", "html_i18n": {"es": "...", "en": "..."}, "scoped_css": ""}]'
             + (', "catalog_items": [...]' if auto_catalog_col else "")
             + "}\n"
             f"{catalog_prompt_hint}\n\n"
-            f"sync_section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
+            f"sync_section_id={section_id} | current_utc_date={today_utc} | title={target_sec.title} | instructions={target_sec.instructions}\n"
             f"locales={[loc.value for loc in spec.supported_locales]}\n"
             f"protected_special_slots={json.dumps(special_slots_summary, ensure_ascii=False)}\n"
-            f"current_free_html_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:10000]}\n"
-            "Updated external content:\n"
-            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:16000])}"
+            f"sibling_free_blocks={json.dumps(sibling_blocks_summary, ensure_ascii=False)}\n"
+            f"target_free_html_blocks={json.dumps(existing_blocks_payload, ensure_ascii=False)[:22000]}\n"
+            "Updated external content (FRESH DELTA):\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:26000])}"
+            + (
+                "\n\nLatest cached context from unchanged channels (use to keep balanced multi-source coverage without stale duplicates):\n"
+                f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_cached', unchanged_context_text)}"
+                if unchanged_context_text
+                else ""
+            )
         )
         candidate_conn_ids: list[str | None] = []
         for cid in [
@@ -5651,13 +5701,14 @@ class SiteService:
                 site_id=site_id,
                 widget_id="sync-patch",
                 system_instruction=(
-                    "You iterate live HTML5/CSS page blocks using updated synced sources, "
-                    "summarizing real articles/releases with titles, dates, and verified source URLs across every updated source "
+                    f"You refresh live HTML5/CSS page blocks using synced sources (current UTC date: {today_utc}). "
+                    "Replace and remove obsolete older news entries with the newest real articles/releases sorted strictly newest-first, "
+                    "with accurate publication dates and verified source URLs across every monitored channel, "
                     "while preserving special_slots, .awb-* classes, and --awb-* variables. "
-                    "Never use <script> and never invent fake ETag/SHA-256 pipeline status text. Output strict JSON only."
+                    "Omit unchanged scoped_css, never use <script>, and never invent fake ETag/SHA-256 pipeline text. Output strict JSON only."
                 ),
                 prompt=prompt,
-                max_output_tokens=8192,
+                max_output_tokens=16384,
                 connection_id=conn_id,
             )
             merged_blocks, patched_count = self._merge_iterated_sync_blocks(
@@ -5719,7 +5770,9 @@ class SiteService:
             self.registry.rag_chunks[site_id] = list(by_id.values())
 
         # Optionally upsert fresh real news/items extracted during sync into ai_auto catalog
+        # and prune stale sync-* items from both memory and Firestore.
         catalog_items_upserted = 0
+        catalog_items_pruned = 0
         raw_sync_catalog = (
             llm_data.get("catalog_items")
             if isinstance(llm_data, dict) and auto_catalog_col
@@ -5728,11 +5781,21 @@ class SiteService:
         if auto_catalog_col and isinstance(raw_sync_catalog, list) and raw_sync_catalog:
             site_cols = self.registry.collections.setdefault(site_id, {})
             existing_records = list(site_cols.get(auto_catalog_col) or [])
-            by_key: dict[str, dict[str, Any]] = {}
+            manual_records: dict[str, dict[str, Any]] = {}
+            existing_synced: dict[str, dict[str, Any]] = {}
             for rec in existing_records:
                 rec_key = str(rec.get("id") or rec.get("item_id") or "").strip()
-                if rec_key:
-                    by_key[rec_key] = rec
+                if not rec_key:
+                    continue
+                is_auto_synced = rec_key.startswith("sync-") and not bool(
+                    rec.get("manually_edited", False)
+                )
+                if is_auto_synced:
+                    existing_synced[rec_key] = rec
+                else:
+                    manual_records[rec_key] = rec
+
+            fresh_synced: dict[str, dict[str, Any]] = {}
             writes: list[dict[str, Any]] = []
             for entry in raw_sync_catalog[:12]:
                 if not isinstance(entry, dict):
@@ -5766,7 +5829,7 @@ class SiteService:
                 }
                 if url_val:
                     record["url"] = url_val
-                by_key[item_id] = record
+                fresh_synced[item_id] = record
                 catalog_items_upserted += 1
                 if self.firestore.is_remote_enabled():
                     writes.append(
@@ -5775,10 +5838,49 @@ class SiteService:
                             record,
                         )
                     )
+
+            # Retain fresh synced items + recent non-expired synced items (cap 24, max age 14d when fresh items arrive)
+            stale_cutoff = now - timedelta(days=14)
+            retained_synced: dict[str, dict[str, Any]] = dict(fresh_synced)
+            older_candidates: list[tuple[datetime, str, dict[str, Any]]] = []
+            for old_id, old_rec in existing_synced.items():
+                if old_id in retained_synced:
+                    continue
+                raw_ts = old_rec.get("updated_at")
+                parsed_ts = datetime.min.replace(tzinfo=UTC)
+                if isinstance(raw_ts, datetime):
+                    parsed_ts = raw_ts if raw_ts.tzinfo else raw_ts.replace(tzinfo=UTC)
+                elif isinstance(raw_ts, str) and raw_ts.strip():
+                    with contextlib.suppress(ValueError):
+                        dt_val = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                        parsed_ts = dt_val if dt_val.tzinfo else dt_val.replace(tzinfo=UTC)
+                if parsed_ts >= stale_cutoff:
+                    older_candidates.append((parsed_ts, old_id, old_rec))
+            older_candidates.sort(key=lambda item: item[0], reverse=True)
+            max_synced_cap = 24
+            for _ts, old_id, old_rec in older_candidates:
+                if len(retained_synced) >= max_synced_cap:
+                    break
+                retained_synced[old_id] = old_rec
+
+            pruned_sync_ids = [
+                old_id for old_id in existing_synced if old_id not in retained_synced
+            ]
+            catalog_items_pruned = len(pruned_sync_ids)
+            if pruned_sync_ids and self.firestore.is_remote_enabled():
+                for stale_id in pruned_sync_ids:
+                    writes.append(
+                        self.firestore.build_delete_write(
+                            firestore_collection_item_doc_path(site_id, auto_catalog_col, stale_id)
+                        )
+                    )
             if writes and self.firestore.is_remote_enabled():
                 await self.firestore.commit_writes(writes)
-            # Keep manually curated items + latest synced items (up to 40)
-            site_cols[auto_catalog_col] = list(by_key.values())[-40:]
+            # Keep manually curated items + newest synced items (fresh first)
+            site_cols[auto_catalog_col] = [
+                *manual_records.values(),
+                *retained_synced.values(),
+            ][:40]
 
         updated_page = page.model_copy(
             update={"blocks": merged_blocks}
@@ -5839,6 +5941,7 @@ class SiteService:
             "skipped_unchanged": int(delta.get("skipped_count", 0)),
             "patched_blocks": patched_count,
             "catalog_items_upserted": catalog_items_upserted,
+            "catalog_items_pruned": catalog_items_pruned,
             "embeddings_recomputed": embeddings_recomputed,
             "version": next_version,
         }

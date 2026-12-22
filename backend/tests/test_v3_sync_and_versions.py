@@ -459,3 +459,183 @@ async def test_manual_sync_site_runs_v3_sync_sources_and_reports_counts() -> Non
     assert res_updated.updated_sources == 1
     assert app.state.site_registry.specs[bp.site_id].version == version_before + 1
 
+
+def test_clean_dynamic_noise_preserves_html_time_datetime_attribute() -> None:
+    """HTML <time datetime=...> tags must retain ISO dates for news sync accuracy."""
+    from app.services.ingestion_service import clean_dynamic_noise
+
+    raw = (
+        '<article><h2><a href="https://cloud.google.com/blog/ai">Vertex Update</a></h2>'
+        '<time datetime="2026-12-22T08:00:00Z">Today</time></article>'
+    )
+    cleaned = clean_dynamic_noise(raw)
+    assert "2026-12-22" in cleaned
+    assert "Vertex Update" in cleaned
+
+
+@pytest.mark.asyncio
+async def test_sync_sources_skips_offline_fallback_without_calling_llm() -> None:
+    """Transient HTTP 503 from markdown.new must not trigger an LLM patch or corrupt fingerprints."""
+    settings = _make_settings()
+    app = create_app(settings)
+    ctrl = install_fake_creation_llm(app.state.dual_gateway)
+
+    fail_upstream = False
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        if fail_upstream:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(200, text="# AI News\nStable release 2026-12-20.", headers={"ETag": '"v1"'})
+
+    app.state.site_service.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    bp = _sync_blueprint(site_id="offline-skip-sync")
+    await _publish_via_harness(app, bp)
+    fp_before = dict(app.state.site_registry.source_fingerprints[bp.site_id])
+
+    fail_upstream = True
+    res = await app.state.site_service.sync_sync_sources_section(
+        bp.site_id, "feed-1", notify_telegram=False
+    )
+    assert res["status"] == "skipped_unchanged"
+    assert res["updated_sources"] == 0
+    assert len([c for c in ctrl.calls if c.widget_id == "sync-patch"]) == 0
+    assert app.state.site_registry.source_fingerprints[bp.site_id] == fp_before
+
+
+@pytest.mark.asyncio
+async def test_sync_sources_injects_utc_date_prunes_stale_catalog_items_and_deletes_from_firestore() -> None:
+    """sync_sources passes current_utc_date, preserves manual items, and deletes expired sync-* items in Firestore."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    from app.schemas.blueprint import CatalogSectionConfig
+    from app.schemas.common import CatalogMode
+
+    settings = _make_settings()
+    app = create_app(settings)
+    ctrl = FakeCreationController(
+        raw_override_by_widget={
+            "sync-patch": json.dumps(
+                {
+                    "blocks": [
+                        {
+                            "block_id": "feed-updates",
+                            "html_i18n": {
+                                "es": "<section><h2>Noticias 2026-12-22</h2></section>",
+                                "en": "<section><h2>News 2026-12-22</h2></section>",
+                            },
+                        }
+                    ],
+                    "catalog_items": [
+                        {
+                            "title": "Brand New Release Dec 22",
+                            "category": "Cloud AI",
+                            "summary": "2026-12-22 fresh release.",
+                            "url": "https://example.com/fresh-dec-22",
+                            "tags": ["AI"],
+                        }
+                    ],
+                }
+            )
+        }
+    )
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
+
+    feed_state = {"body": "# AI News\n2026-12-20 Initial entry."}
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=feed_state["body"])
+
+    site_svc = app.state.site_service
+    site_svc.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    bp = _sync_blueprint(site_id="prune-sync-site")
+    bp = bp.model_copy(
+        update={
+            "special_sections": [
+                SpecialSectionSpec(
+                    section_id="auto-cat",
+                    kind=SpecialSectionKind.CATALOG,
+                    title="Auto News",
+                    catalog_config=CatalogSectionConfig(
+                        mode=CatalogMode.AI_AUTO,
+                        collection_name="news_feed",
+                    ),
+                ),
+                *[s for s in bp.special_sections if s.kind == SpecialSectionKind.SYNC_SOURCES],
+            ]
+        }
+    )
+    await _publish_via_harness(app, bp)
+
+    stale_ts = (datetime.now(UTC) - timedelta(days=30)).isoformat()
+    recent_ts = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    app.state.site_registry.collections[bp.site_id]["news_feed"] = [
+        {
+            "id": "manual-keep",
+            "item_id": "manual-keep",
+            "title": "Manual Pinned Source",
+            "manually_edited": True,
+            "updated_at": stale_ts,
+        },
+        {
+            "id": "sync-oldstale0001",
+            "item_id": "sync-oldstale0001",
+            "title": "Old News From Last Month",
+            "manually_edited": False,
+            "updated_at": stale_ts,
+        },
+        {
+            "id": "sync-recent000002",
+            "item_id": "sync-recent000002",
+            "title": "Recent News Two Days Ago",
+            "manually_edited": False,
+            "updated_at": recent_ts,
+        },
+    ]
+
+    committed_writes: list[list[dict]] = []
+
+    async def _capture_commit(writes: list[dict]) -> bool:
+        committed_writes.append(writes)
+        return True
+
+    site_svc.firestore.is_remote_enabled = lambda: True  # type: ignore[method-assign]
+    site_svc.firestore.commit_writes = _capture_commit  # type: ignore[method-assign]
+    site_svc.firestore.get_document = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    site_svc.firestore.upsert_document = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    site_svc.firestore.list_documents = AsyncMock(return_value=[])  # type: ignore[method-assign]
+
+    feed_state["body"] = "# AI News\n2026-12-22 Brand New Release Dec 22."
+    res = await site_svc.sync_sync_sources_section(bp.site_id, "feed-1", notify_telegram=False)
+
+    assert res["status"] == "patched"
+    assert res["catalog_items_upserted"] == 1
+    assert res["catalog_items_pruned"] == 1
+
+    # Verify prompt injected current_utc_date and bumped output token budget
+    sync_calls = [c for c in ctrl.calls if c.widget_id == "sync-patch"]
+    assert len(sync_calls) == 1
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+    assert f"current_utc_date={today_iso}" in sync_calls[0].prompt
+    assert "REPLACE AND PRUNE OLD ITEMS" in sync_calls[0].prompt
+
+    # Verify stale sync-* item was evicted from memory and deleted in Firestore while manual & recent stayed
+    remaining_ids = {
+        str(rec["id"]) for rec in app.state.site_registry.collections[bp.site_id]["news_feed"]
+    }
+    assert "manual-keep" in remaining_ids
+    assert "sync-recent000002" in remaining_ids
+    assert "sync-oldstale0001" not in remaining_ids
+    assert any(
+        "delete" in w and "sync-oldstale0001" in str(w["delete"])
+        for batch in committed_writes
+        for w in batch
+    )
+
+
