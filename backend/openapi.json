@@ -14216,7 +14216,7 @@
     },
     "/api/v1/sites/{site_id}/media/{asset_id}": {
       "get": {
-        "description": "Resolve private GCS media assets via renewable Signed GET V4 URLs with CDN caching.",
+        "description": "Resolve private GCS media assets via renewable Signed GET V4 URLs with rate limiting.",
         "operationId": "resolve_site_media_asset_api_v1_sites__site_id__media__asset_id__get",
         "parameters": [
           {
