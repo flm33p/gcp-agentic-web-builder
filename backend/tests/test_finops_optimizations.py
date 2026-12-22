@@ -291,3 +291,58 @@ def test_media_redirect_skips_download_telemetry_for_embedded_images_and_sums_la
         ai_json = ai_resp.json()
         assert ai_json["input_tokens"] == 220
         assert ai_json["output_tokens"] == 110
+
+
+@pytest.mark.asyncio
+async def test_publish_site_triggers_edge_kv_mirror_purge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Publishing a site purges/warms Cloudflare Worker KV mirror via ORIGIN_VERIFY_SECRET."""
+    import json as _json
+
+    import httpx
+
+    captured: list[tuple[str, str, dict[str, object]]] = []
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        async def post(self, url: str, *, json=None, headers=None):
+            captured.append((url, (headers or {}).get("X-AWB-Origin-Verify", ""), dict(json or {})))
+            return httpx.Response(200, content=_json.dumps({"purged": True}).encode())
+
+    monkeypatch.setattr("app.services.site_service.httpx.AsyncClient", _FakeAsyncClient)
+
+    settings = Settings(
+        environment="development",
+        public_base_domain="flm33p.com",
+        origin_verify_secret="edge-purge-secret-123",
+    )
+    registry = InMemorySiteRegistry()
+    gateway = DualInferenceGateway(settings)
+    telegram = TelegramNotifier(settings)
+    site_svc = SiteService(settings, registry, gateway, telegram)
+
+    root_spec = _make_published_spec("portfolio-flm33p", is_root=True)
+    registry.specs[root_spec.site_id] = root_spec
+    await site_svc.publish_site_atomically(root_spec, change_summary="Test KV purge")
+
+    urls = [item[0] for item in captured]
+    assert "https://flm33p.com/__awb_edge/purge" in urls
+    assert "https://portfolio-flm33p.flm33p.com/__awb_edge/purge" in urls
+    assert all(item[1] == "edge-purge-secret-123" for item in captured)
+    assert all(item[2] == {"paths": ["/"], "warm": True} for item in captured)
+
+    # Maintenance mode must purge without warming
+    captured.clear()
+    maint_spec = root_spec.model_copy(update={"maintenance_mode": True})
+    await site_svc._purge_edge_mirror_cache(maint_spec, warm=True)
+    assert len(captured) == 2
+    assert all(item[2] == {"paths": ["/"], "warm": False} for item in captured)

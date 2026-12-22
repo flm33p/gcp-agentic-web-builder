@@ -437,3 +437,216 @@ test("media 302 signed URL redirects cache primary key but never store staleKey"
     globalThis.fetch = originalFetch;
   }
 });
+
+function createMockKvNamespace() {
+  const store = new Map();
+  let putCount = 0;
+  let deleteCount = 0;
+  return {
+    store,
+    get putCount() {
+      return putCount;
+    },
+    get deleteCount() {
+      return deleteCount;
+    },
+    async get(key, opts) {
+      const raw = store.get(key);
+      if (raw === undefined) return null;
+      if (opts && opts.type === "json") {
+        return JSON.parse(raw);
+      }
+      return raw;
+    },
+    async put(key, value) {
+      putCount += 1;
+      store.set(key, String(value));
+    },
+    async delete(key) {
+      deleteCount += 1;
+      store.delete(key);
+    },
+  };
+}
+
+test("global KV mirror serves KV-HIT on cold PoP without calling origin and hydrates local cache", async () => {
+  const mockCaches = createMockCacheStorage();
+  const mockKv = createMockKvNamespace();
+  const envWithKv = { ...baseEnv, EDGE_MIRROR_KV: mockKv };
+  const originalCaches = globalThis.caches;
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+
+  globalThis.caches = mockCaches;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return new Response("<html>root portfolio es</html>", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=60, s-maxage=300",
+      },
+    });
+  };
+
+  try {
+    // First visit on PoP A populates both caches.default and global KV
+    const p1 = [];
+    const r1 = await worker.fetch(new Request("https://example.com/"), envWithKv, {
+      waitUntil: (p) => p1.push(p),
+    });
+    await Promise.all(p1);
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get("X-AWB-Edge-Cache"), "MISS");
+    assert.equal(fetchCount, 1);
+    assert.ok(mockKv.store.has("mirror:v1:example.com:/:es"));
+
+    // Simulate cold PoP B (caches.default completely empty) and www alias
+    mockCaches.store.clear();
+    const p2 = [];
+    const r2 = await worker.fetch(new Request("https://www.example.com/"), envWithKv, {
+      waitUntil: (p) => p2.push(p),
+    });
+    await Promise.all(p2);
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get("X-AWB-Edge-Cache"), "KV-HIT");
+    assert.equal(await r2.text(), "<html>root portfolio es</html>");
+    assert.equal(fetchCount, 1);
+    assert.ok(mockCaches.store.has("https://www.example.com/?__awb_lang=es"));
+  } finally {
+    globalThis.caches = originalCaches;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("stale KV mirror entry serves KV-STALE immediately and refreshes KV in background", async () => {
+  const mockCaches = createMockCacheStorage();
+  const mockKv = createMockKvNamespace();
+  const envWithKv = { ...baseEnv, EDGE_MIRROR_KV: mockKv };
+  const originalCaches = globalThis.caches;
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+
+  // Seed an old KV snapshot (>15 min old)
+  mockKv.store.set(
+    "mirror:v1:sub.example.com:/:en",
+    JSON.stringify({
+      status: 200,
+      statusText: "OK",
+      headers: [
+        ["content-type", "text/html; charset=utf-8"],
+        ["cache-control", "public, max-age=60, s-maxage=300"],
+      ],
+      body: "<html>old snapshot</html>",
+      storedAtMs: Date.now() - 30 * 60 * 1000,
+    }),
+  );
+
+  globalThis.caches = mockCaches;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return new Response("<html>fresh snapshot</html>", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=60, s-maxage=300",
+      },
+    });
+  };
+
+  try {
+    const bg = [];
+    const req = new Request("https://sub.example.com/", {
+      headers: { "Accept-Language": "en-US,en;q=0.9" },
+    });
+    const resp = await worker.fetch(req, envWithKv, {
+      waitUntil: (p) => bg.push(p),
+    });
+    assert.equal(resp.status, 200);
+    assert.equal(resp.headers.get("X-AWB-Edge-Cache"), "KV-STALE");
+    assert.equal(resp.headers.get("X-AWB-Revalidate"), "background");
+    assert.equal(await resp.text(), "<html>old snapshot</html>");
+
+    await Promise.all(bg);
+    assert.equal(fetchCount, 1);
+    const updated = JSON.parse(mockKv.store.get("mirror:v1:sub.example.com:/:en"));
+    assert.equal(updated.body, "<html>fresh snapshot</html>");
+  } finally {
+    globalThis.caches = originalCaches;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("protected /__awb_edge/purge enforces ORIGIN_VERIFY_SECRET, purges KV, and warms ES/EN", async () => {
+  const mockCaches = createMockCacheStorage();
+  const mockKv = createMockKvNamespace();
+  const envWithKv = { ...baseEnv, EDGE_MIRROR_KV: mockKv };
+  const originalCaches = globalThis.caches;
+  const originalFetch = globalThis.fetch;
+  const warmedLangs = [];
+
+  mockKv.store.set("mirror:v1:example.com:/:es", JSON.stringify({ body: "old es", storedAtMs: Date.now() }));
+  mockKv.store.set("mirror:v1:example.com:/:en", JSON.stringify({ body: "old en", storedAtMs: Date.now() }));
+
+  globalThis.caches = mockCaches;
+  globalThis.fetch = async (req) => {
+    const langHdr = req.headers.get("accept-language") || "";
+    const lang = langHdr.startsWith("en") ? "en" : "es";
+    warmedLangs.push(lang);
+    return new Response(`<html>warmed ${lang}</html>`, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=60, s-maxage=300",
+      },
+    });
+  };
+
+  try {
+    // Missing/wrong secret -> 403
+    const forbidden = await worker.fetch(
+      new Request("https://example.com/__awb_edge/purge", {
+        method: "POST",
+        headers: { "X-AWB-Origin-Verify": "wrong-secret" },
+      }),
+      envWithKv,
+      { waitUntil: () => {} },
+    );
+    assert.equal(forbidden.status, 403);
+    assert.ok(mockKv.store.has("mirror:v1:example.com:/:es"));
+
+    // Valid secret with warm=true -> deletes ES+EN and warms fresh copies
+    const pending = [];
+    const ok = await worker.fetch(
+      new Request("https://example.com/__awb_edge/purge", {
+        method: "POST",
+        headers: {
+          "X-AWB-Origin-Verify": baseEnv.ORIGIN_VERIFY_SECRET,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ paths: ["/"], warm: true }),
+      }),
+      envWithKv,
+      { waitUntil: (p) => pending.push(p) },
+    );
+    assert.equal(ok.status, 200);
+    const payload = await ok.json();
+    assert.equal(payload.purged, true);
+    assert.equal(payload.kv_keys_deleted, 2);
+    assert.equal(payload.warming, true);
+
+    await Promise.all(pending);
+    assert.deepEqual(warmedLangs.sort(), ["en", "es"]);
+    assert.equal(
+      JSON.parse(mockKv.store.get("mirror:v1:example.com:/:es")).body,
+      "<html>warmed es</html>",
+    );
+    assert.equal(
+      JSON.parse(mockKv.store.get("mirror:v1:example.com:/:en")).body,
+      "<html>warmed en</html>",
+    );
+  } finally {
+    globalThis.caches = originalCaches;
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -71,3 +71,28 @@ export function buildSiteSeoMeta(params: {
     twitterCard: ogImage ? "summary_large_image" : "summary",
   };
 }
+
+// LCP preload candidate: only the first <img> of the first block (hero), never later media.
+export function findHeroPreloadImageHref(
+  spec: SiteSpec | null | undefined,
+  locale: LocaleCode,
+): string | null {
+  const firstBlock = spec?.pages?.[0]?.blocks?.[0];
+  if (!firstBlock) return null;
+  const candidates = [
+    firstBlock.html_i18n?.[locale],
+    ...Object.values(firstBlock.html_i18n ?? {}),
+  ];
+  for (const html of candidates) {
+    if (typeof html !== "string") continue;
+    const src = html.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1]?.trim() ?? "";
+    if (
+      src.startsWith("/api/sites/") ||
+      src.startsWith("https://") ||
+      src.startsWith("http://")
+    ) {
+      return src;
+    }
+  }
+  return null;
+}

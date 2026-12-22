@@ -104,6 +104,7 @@ class TelemetryService:
         self._daily_visitors: dict[tuple[str, str], set[str]] = {}
         self._last_alert_monotonic: dict[tuple[str, str], float] = {}
         self._beacon_rate_windows: dict[str, deque[float]] = {}
+        self._media_rate_windows: dict[str, deque[float]] = {}
 
     def anonymize_visitor_ip(
         self, client_ip: str, *, now: datetime | None = None
@@ -143,6 +144,43 @@ class TelemetryService:
             ]
             for key in stale_keys[:512]:
                 self._beacon_rate_windows.pop(key, None)
+
+    def check_media_rate_limit(
+        self,
+        visitor_hash: str,
+        *,
+        is_download: bool = False,
+        limit_per_min: int | None = None,
+    ) -> None:
+        """Protect public /media/{asset_id} endpoints against automated scraping floods."""
+        effective_limit = (
+            limit_per_min
+            if limit_per_min is not None
+            else (20 if is_download else 90)
+        )
+        bucket_key = f"{'dl' if is_download else 'media'}:{visitor_hash}"
+        now_mono = time.monotonic()
+        cutoff = now_mono - 60.0
+        bucket = self._media_rate_windows.setdefault(bucket_key, deque())
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= effective_limit:
+            raise RateLimitExceededError(
+                "Media download rate limit exceeded. Please try again shortly.",
+                details={
+                    "limit_per_min": effective_limit,
+                    "scope": "download" if is_download else "media",
+                },
+            )
+        bucket.append(now_mono)
+        if len(self._media_rate_windows) > 2048:
+            stale_keys = [
+                key
+                for key, dq in list(self._media_rate_windows.items())
+                if not dq or dq[-1] < cutoff
+            ]
+            for key in stale_keys[:512]:
+                self._media_rate_windows.pop(key, None)
 
     def _emit_structured_log(self, event: TelemetryEventItem) -> None:
         log_payload: dict[str, Any] = {
