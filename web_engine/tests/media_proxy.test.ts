@@ -3,7 +3,12 @@ import {
   proxyMediaAssetRequest,
 } from "../src/lib/media-proxy.ts";
 
-const assert = {
+interface AssertHelper {
+  ok(cond: unknown, msg?: string): asserts cond;
+  equal<T>(actual: T, expected: T, msg?: string): void;
+}
+
+const assert: AssertHelper = {
   ok(cond: unknown, msg = "Expected truthy value"): asserts cond {
     if (!cond) throw new Error(msg);
   },
