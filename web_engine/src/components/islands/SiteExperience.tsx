@@ -474,6 +474,11 @@ export function SiteExperience({
         Boolean(resolvedCollectionName))
     ) {
       const colName = resolvedCollectionName || "items";
+      const rawDetailMode = comp.props.detail_modal_mode;
+      const detailModalMode =
+        rawDetailMode === "always" || rawDetailMode === "never"
+          ? rawDetailMode
+          : "auto";
       return (
         <div key={comp.component_id} data-awb-island="catalog">
           <FilterableCardGrid
@@ -483,6 +488,7 @@ export function SiteExperience({
             locale={locale}
             spec={spec}
             initialItems={initialCollections[colName] ?? []}
+            detailModalMode={detailModalMode}
             onEvaluateCard={
               hasEvaluatorIsland
                 ? (summary) => {
@@ -632,7 +638,15 @@ export function SiteExperience({
     [activePage],
   );
 
-  useReactBitsEnhancer(mainRef, [blocks, locale, activeStyleId]);
+  const fxSpeed = spec.visual_effects_speed ?? "normal";
+  const fxDurationScale = fxSpeed === "slow" ? 1.65 : fxSpeed === "fast" ? 0.65 : 1;
+  const disabledFx = spec.disabled_visual_effects ?? [];
+
+  useReactBitsEnhancer(
+    mainRef,
+    [blocks, locale, activeStyleId, fxSpeed, disabledFx.join(",")],
+    { speed: fxSpeed, disabledEffects: disabledFx },
+  );
 
   const hasEmbeddedFooter = useMemo(
     () =>
@@ -804,7 +818,12 @@ export function SiteExperience({
       data-style-id={activeTokens.style_id ?? activeTokens.theme}
       data-awb-density={layoutDensityMode}
       data-awb-desktop-layout={desktopLayoutMode}
-      style={cssVars as CSSProperties}
+      style={
+        {
+          ...cssVars,
+          "--awb-fx-duration-scale": String(fxDurationScale),
+        } as CSSProperties
+      }
       className="min-h-screen overflow-x-clip bg-awb-bg text-awb-text transition-colors duration-200"
     >
       <span role="status" aria-live="polite" className="sr-only">

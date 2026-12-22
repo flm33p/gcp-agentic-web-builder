@@ -1108,6 +1108,17 @@
             "title": "Collection Name",
             "type": "string"
           },
+          "detail_modal_mode": {
+            "default": "auto",
+            "description": "Controls visibility of the public 'Ver detalle' quick-view button: 'auto' shows it only when the card has additional detail (description, multi-media, extra attributes), 'always' forces it on every card, 'never' hides it.",
+            "enum": [
+              "auto",
+              "always",
+              "never"
+            ],
+            "title": "Detail Modal Mode",
+            "type": "string"
+          },
           "manual_items": {
             "items": {
               "$ref": "#/components/schemas/CatalogManualItem"
@@ -4587,8 +4598,8 @@
             "type": "boolean"
           },
           "include_sync_sources": {
-            "default": true,
-            "description": "When true, Data Plane RAG retrieval also includes chunks indexed by sync_sources sections on the same site.",
+            "default": false,
+            "description": "When true, Data Plane RAG retrieval also includes chunks indexed by sync_sources sections on the same site (independent by default).",
             "title": "Include Sync Sources",
             "type": "boolean"
           },
@@ -5334,6 +5345,93 @@
           "size_bytes"
         ],
         "title": "MediaAssetRef",
+        "type": "object"
+      },
+      "MediaDeleteResponse": {
+        "additionalProperties": false,
+        "description": "Result of removing a media asset from a site catalogue.",
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "deleted": {
+            "default": true,
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "asset_id"
+        ],
+        "title": "MediaDeleteResponse",
+        "type": "object"
+      },
+      "MediaReplaceSignedUrlRequest": {
+        "additionalProperties": false,
+        "description": "Metadata of a replacement file overwriting an existing media asset in place.",
+        "properties": {
+          "content_type": {
+            "maxLength": 128,
+            "minLength": 3,
+            "title": "Content Type",
+            "type": "string"
+          },
+          "filename": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Filename",
+            "type": "string"
+          },
+          "size_bytes": {
+            "maximum": 524288000.0,
+            "minimum": 1.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "MediaReplaceSignedUrlRequest",
+        "type": "object"
+      },
+      "MediaReplaceSignedUrlResponse": {
+        "additionalProperties": false,
+        "description": "Signed PUT URL that overwrites the existing GCS object behind a media asset.",
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/MediaAssetRef"
+          },
+          "expires_in_seconds": {
+            "default": 900,
+            "maximum": 3600.0,
+            "minimum": 60.0,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "upload_url": {
+            "title": "Upload Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "asset",
+          "upload_url"
+        ],
+        "title": "MediaReplaceSignedUrlResponse",
         "type": "object"
       },
       "ModelTier": {
@@ -6884,8 +6982,8 @@
             "type": "boolean"
           },
           "include_sync_sources": {
-            "default": true,
-            "description": "When true, RAG retrieval also queries chunks indexed by the site's sync_sources sections.",
+            "default": false,
+            "description": "When true, RAG retrieval also queries chunks indexed by the site's sync_sources sections (independent by default).",
             "title": "Include Sync Sources",
             "type": "boolean"
           },
@@ -8239,6 +8337,14 @@
           "design_tokens": {
             "$ref": "#/components/schemas/DesignTokens"
           },
+          "disabled_visual_effects": {
+            "description": "React Bits effect IDs suppressed at runtime at 0 tokens without modifying block HTML.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Disabled Visual Effects",
+            "type": "array"
+          },
           "export_config": {
             "$ref": "#/components/schemas/ExportConfig"
           },
@@ -8405,6 +8511,17 @@
             "minimum": 1.0,
             "title": "Visitor Rate Limit Per Min",
             "type": "integer"
+          },
+          "visual_effects_speed": {
+            "default": "normal",
+            "description": "Global animation speed multiplier for React Bits visual effects ('slow' 0.6x, 'normal' 1x, 'fast' 1.5x).",
+            "enum": [
+              "slow",
+              "normal",
+              "fast"
+            ],
+            "title": "Visual Effects Speed",
+            "type": "string"
           },
           "web_connection_id": {
             "anyOf": [
@@ -8640,6 +8757,65 @@
         "title": "SiteVersionSummary",
         "type": "object"
       },
+      "SourceSyncDetail": {
+        "additionalProperties": false,
+        "description": "Per-source synchronization outcome for diagnostics and UI/Telegram feedback.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "extractor": {
+            "default": "",
+            "title": "Extractor",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "items_extracted": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Items Extracted",
+            "type": "integer"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "Outcome: 'updated', 'unchanged_304', 'unchanged_sha', or 'failed'.",
+            "title": "Status",
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "status"
+        ],
+        "title": "SourceSyncDetail",
+        "type": "object"
+      },
       "SourceType": {
         "description": "Supported heterogeneous context source types ingested from Flutter Admin.",
         "enum": [
@@ -8815,6 +8991,26 @@
             "title": "Embeddings Recomputed",
             "type": "integer"
           },
+          "failed_sections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Failed Sections",
+            "type": "array"
+          },
+          "failed_sources": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed Sources",
+            "type": "integer"
+          },
+          "patched_blocks": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Patched Blocks",
+            "type": "integer"
+          },
           "site_id": {
             "title": "Site Id",
             "type": "string"
@@ -8823,6 +9019,13 @@
             "minimum": 0.0,
             "title": "Skipped Unchanged",
             "type": "integer"
+          },
+          "source_results": {
+            "items": {
+              "$ref": "#/components/schemas/SourceSyncDetail"
+            },
+            "title": "Source Results",
+            "type": "array"
           },
           "synced_at": {
             "format": "date-time",
@@ -8833,6 +9036,13 @@
             "minimum": 0.0,
             "title": "Updated Sources",
             "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -9439,6 +9649,20 @@
               }
             ]
           },
+          "disabled_visual_effects": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Visual Effects"
+          },
           "is_root_portfolio": {
             "anyOf": [
               {
@@ -9529,6 +9753,22 @@
               }
             ],
             "title": "Style Id"
+          },
+          "visual_effects_speed": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slow",
+                  "normal",
+                  "fast"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Effects Speed"
           }
         },
         "title": "UpdateSiteStateRequest",
@@ -13015,6 +13255,130 @@
           }
         ],
         "summary": "Surgical AI Site Iteration via SSE (Keepalive Heartbeats)",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/media/{asset_id}": {
+      "delete": {
+        "description": "Remove an asset from the catalogue and delete its GCS object (409 if referenced).",
+        "operationId": "delete_site_media_asset_api_v1_admin_sites__site_id__media__asset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Site Media Asset",
+        "tags": [
+          "Control Plane (Admin)"
+        ]
+      }
+    },
+    "/api/v1/admin/sites/{site_id}/media/{asset_id}/replace-signed-url": {
+      "post": {
+        "description": "Generate a Signed URL overwriting the existing object (same asset_id/path).",
+        "operationId": "replace_site_media_asset_api_v1_admin_sites__site_id__media__asset_id__replace_signed_url_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_id",
+            "required": true,
+            "schema": {
+              "title": "Site Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaReplaceSignedUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaReplaceSignedUrlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace Site Media Asset In Place",
         "tags": [
           "Control Plane (Admin)"
         ]

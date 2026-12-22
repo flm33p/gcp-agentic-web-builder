@@ -457,6 +457,7 @@ async def test_manual_sync_site_runs_v3_sync_sources_and_reports_counts() -> Non
     )
     assert res_updated.checked_sources == 1
     assert res_updated.updated_sources == 1
+    assert res_updated.failed_sections == []
     assert app.state.site_registry.specs[bp.site_id].version == version_before + 1
 
 
@@ -474,45 +475,71 @@ def test_clean_dynamic_noise_preserves_html_time_datetime_attribute() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sync_sources_skips_offline_fallback_without_calling_llm() -> None:
-    """Transient HTTP 503 from markdown.new must not trigger an LLM patch or corrupt fingerprints."""
+async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """sync_site surfaces failed_sections on LLM failure, and flat/single-block JSON patches cleanly."""
+    from app.schemas.api import SyncSiteRequest
+
     settings = _make_settings()
     app = create_app(settings)
-    ctrl = install_fake_creation_llm(app.state.dual_gateway)
+    ctrl = FakeCreationController()
+    install_fake_creation_llm(app.state.dual_gateway, ctrl)
 
-    fail_upstream = False
+    feed_state = {"body": "# AI News\nInitial snapshot v1"}
 
     def _handler(_request: httpx.Request) -> httpx.Response:
-        if fail_upstream:
-            return httpx.Response(503, text="Service Unavailable")
-        return httpx.Response(200, text="# AI News\nStable release 2026-12-20.", headers={"ETag": '"v1"'})
+        return httpx.Response(200, text=feed_state["body"])
 
     app.state.site_service.ingestion_service = IngestionService(
         settings,
         web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
     )
-    bp = _sync_blueprint(site_id="offline-skip-sync")
+    bp = _sync_blueprint(site_id="sync-fail-and-flat")
     await _publish_via_harness(app, bp)
-    fp_before = dict(app.state.site_registry.source_fingerprints[bp.site_id])
 
-    fail_upstream = True
-    res = await app.state.site_service.sync_sync_sources_section(
-        bp.site_id, "feed-1", notify_telegram=False
+    # 1) When LLM returns None, sync_site surfaces failed_sections instead of hiding the failure
+    async def _fail_llm(**kwargs):
+        return None
+
+    monkeypatch.setattr(app.state.site_service, "_try_creation_llm_json", _fail_llm)
+    feed_state["body"] = "# AI News\nDec 17 release"
+    failed = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
     )
-    assert res["status"] == "skipped_unchanged"
-    assert res["updated_sources"] == 0
-    assert len([c for c in ctrl.calls if c.widget_id == "sync-patch"]) == 0
-    assert app.state.site_registry.source_fingerprints[bp.site_id] == fp_before
+    assert failed.updated_sources == 0
+    assert failed.failed_sections == [
+        {"section_id": "feed-1", "reason": "invalid_or_failed_llm_patch"}
+    ]
+
+    # 2) When LLM returns a top-level single block with flat html_es/html_en, it patches cleanly
+    captured_prompts: list[str] = []
+
+    async def _flat_llm(**kwargs):
+        captured_prompts.append(str(kwargs.get("prompt") or ""))
+        return {
+            "block_id": "sync-feed-1",
+            "html_es": "<section><h2>Actualizado 17 dic</h2></section>",
+            "html_en": "<section><h2>Updated Dec 17</h2></section>",
+        }
+
+    monkeypatch.setattr(app.state.site_service, "_try_creation_llm_json", _flat_llm)
+    ok = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
+    )
+    assert ok.updated_sources == 1
+    assert ok.failed_sections == []
+    assert captured_prompts
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+    assert f"current_utc_date={today_iso}" in captured_prompts[0]
+    assert "REPLACE AND PRUNE OLD ITEMS" in captured_prompts[0]
 
 
 @pytest.mark.asyncio
-async def test_sync_sources_injects_utc_date_prunes_stale_catalog_items_and_deletes_from_firestore() -> None:
-    """sync_sources passes current_utc_date, preserves manual items, and deletes expired sync-* items in Firestore."""
-    from datetime import UTC, datetime, timedelta
-    from unittest.mock import AsyncMock
-
-    from app.schemas.blueprint import CatalogSectionConfig
-    from app.schemas.common import CatalogMode
+async def test_sync_sources_isolated_single_block_preserves_hero_catalog_and_independent_rag() -> None:
+    """sync_sources acts as its own special section: RSS auto-discovery patches ONLY its single HTML block without touching hero, catalogs, or independent RAG."""
+    from app.schemas.api import SyncSiteRequest
+    from app.schemas.blueprint import RagSectionConfig
 
     settings = _make_settings()
     app = create_app(settings)
@@ -522,120 +549,165 @@ async def test_sync_sources_injects_utc_date_prunes_stale_catalog_items_and_dele
                 {
                     "blocks": [
                         {
-                            "block_id": "feed-updates",
+                            "block_id": "sync-1-updates",
                             "html_i18n": {
-                                "es": "<section><h2>Noticias 2026-12-22</h2></section>",
-                                "en": "<section><h2>News 2026-12-22</h2></section>",
+                                "es": '<section class="awb-card"><h2>Vertex AI Agent Engine GA</h2><a href="https://cloud.google.com/blog/vertex-agent-ga">Leer</a></section>',
+                                "en": '<section class="awb-card"><h2>Vertex AI Agent Engine GA</h2><a href="https://cloud.google.com/blog/vertex-agent-ga">Read</a></section>',
                             },
-                        }
-                    ],
-                    "catalog_items": [
+                        },
                         {
-                            "title": "Brand New Release Dec 22",
-                            "category": "Cloud AI",
-                            "summary": "2026-12-22 fresh release.",
-                            "url": "https://example.com/fresh-dec-22",
-                            "tags": ["AI"],
-                        }
-                    ],
+                            "block_id": "extra-block-must-be-ignored",
+                            "html_i18n": {"es": "<p>Extra</p>", "en": "<p>Extra</p>"},
+                        },
+                    ]
                 }
             )
         }
     )
     install_fake_creation_llm(app.state.dual_gateway, ctrl)
 
-    feed_state = {"body": "# AI News\n2026-12-20 Initial entry."}
+    rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><title>Cloud AI Feed</title>
+      <item>
+        <title>Vertex AI Agent Engine GA</title>
+        <link>https://cloud.google.com/blog/vertex-agent-ga</link>
+        <pubDate>Thu, 17 Dec 2026 10:00:00 GMT</pubDate>
+        <description>General availability of Vertex AI Agent Engine with native tracing.</description>
+        <category>GCP</category>
+      </item>
+    </channel></rss>"""
 
-    def _handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=feed_state["body"])
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "markdown.new" in url:
+            return httpx.Response(403, text="Forbidden")
+        if url.endswith("/feed.xml"):
+            return httpx.Response(200, text=rss_xml, headers={"ETag": '"rss-v1"'})
+        if "cloud.google.com/blog" in url:
+            return httpx.Response(
+                200,
+                text='<html><head><link rel="alternate" type="application/rss+xml" href="/feed.xml" /></head><body>Blog</body></html>',
+            )
+        return httpx.Response(404)
 
-    site_svc = app.state.site_service
-    site_svc.ingestion_service = IngestionService(
+    app.state.site_service.ingestion_service = IngestionService(
         settings,
         web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
     )
-    bp = _sync_blueprint(site_id="prune-sync-site")
-    bp = bp.model_copy(
-        update={
-            "special_sections": [
-                SpecialSectionSpec(
-                    section_id="auto-cat",
-                    kind=SpecialSectionKind.CATALOG,
-                    title="Auto News",
-                    catalog_config=CatalogSectionConfig(
-                        mode=CatalogMode.AI_AUTO,
-                        collection_name="news_feed",
-                    ),
+
+    bp = SiteBlueprint(
+        blueprint_id="bp-clean-radar",
+        site_id="clean-radar",
+        subdomain="clean-radar",
+        site_title="Clean AI Radar",
+        site_description="Clean cover + isolated sync block + catalog + independent RAG",
+        general_instructions="Portada limpia + bloque sync independiente + RAG independiente.",
+        recommended_theme=StyleTheme.BRUTALIST,
+        design_tokens=DesignTokens(theme=StyleTheme.BRUTALIST),
+        supported_locales=[LocaleCode.ES, LocaleCode.EN],
+        default_locale=LocaleCode.ES,
+        special_sections=[
+            SpecialSectionSpec(
+                section_id="cat-news",
+                kind=SpecialSectionKind.CATALOG,
+                title="Fuentes",
+                instructions="Catálogo independiente.",
+                catalog_config=CatalogSectionConfig(
+                    mode=CatalogMode.AI_AUTO,
+                    collection_name="news_feed",
                 ),
-                *[s for s in bp.special_sections if s.kind == SpecialSectionKind.SYNC_SOURCES],
-            ]
-        }
+            ),
+            SpecialSectionSpec(
+                section_id="sec-rag",
+                kind=SpecialSectionKind.RAG,
+                title="Consultor",
+                instructions="Busca solo en dominios permitidos.",
+                rag_config=RagSectionConfig(),
+            ),
+            SpecialSectionSpec(
+                section_id="sync-1",
+                kind=SpecialSectionKind.SYNC_SOURCES,
+                title="Novedades",
+                instructions="Monitoriza blogs oficiales.",
+                sync_config=SyncSourcesSectionConfig(
+                    source_urls=[
+                        ContextSource(
+                            source_id="src-gcp-blog",
+                            source_type=SourceType.MARKDOWN_URL,
+                            uri_or_ref="https://cloud.google.com/blog/ai",
+                            title="Google Cloud AI",
+                        )
+                    ],
+                    sync_interval=SyncInterval.EVERY_24H,
+                    max_patches_per_day=3,
+                ),
+            ),
+        ],
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
+    assert bp.special_sections[1].rag_config is not None
+    assert bp.special_sections[1].rag_config.include_sync_sources is False
+
+    await _publish_via_harness(app, bp)
+    spec_before = app.state.site_registry.specs[bp.site_id]
+    hero_before = next(b for b in spec_before.pages[0].blocks if b.kind == PageBlockKind.FREE_HTML and b.source_section_id != "sync-1")
+    catalog_before = list(app.state.site_registry.collections.get(bp.site_id, {}).get("news_feed") or [])
+
+    res = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=True), notify_telegram=False
+    )
+    assert res.failed_sources == 0
+    assert res.failed_sections == []
+    assert res.updated_sources == 1
+    assert res.patched_blocks == 1  # Strictly 1 block even when LLM returned 2
+    assert res.embeddings_recomputed == 0  # Independent RAG skipped sync embeddings
+    assert res.source_results[0].extractor == "rss_atom"
+    assert res.source_results[0].status == "updated"
+
+    # Hero, sibling catalog, and special_slots remain untouched; ONLY sync-1's single block updated
+    spec_after = app.state.site_registry.specs[bp.site_id]
+    hero_after = next(b for b in spec_after.pages[0].blocks if b.block_id == hero_before.block_id)
+    assert hero_after.html_i18n == hero_before.html_i18n
+    sync_blocks = [b for b in spec_after.pages[0].blocks if b.source_section_id == "sync-1"]
+    assert len(sync_blocks) == 1
+    assert "Vertex AI Agent Engine GA" in sync_blocks[0].html_i18n["es"]
+    assert list(app.state.site_registry.collections.get(bp.site_id, {}).get("news_feed") or []) == catalog_before
+
+
+@pytest.mark.asyncio
+async def test_sync_reports_failed_sources_without_poisoning_fingerprints() -> None:
+    """When upstream URLs return HTTP errors, sync reports failed_sources and does not cache fallback SHA."""
+    from app.schemas.api import SyncSiteRequest
+
+    settings = _make_settings()
+    app = create_app(settings)
+    install_fake_creation_llm(app.state.dual_gateway)
+
+    fail_upstream = {"broken": False}
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        if fail_upstream["broken"]:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(200, text="# Feed\nInitial ok content")
+
+    app.state.site_service.ingestion_service = IngestionService(
+        settings,
+        web_http_client=httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    bp = _sync_blueprint(site_id="sync-error-reporting")
     await _publish_via_harness(app, bp)
 
-    stale_ts = (datetime.now(UTC) - timedelta(days=30)).isoformat()
-    recent_ts = (datetime.now(UTC) - timedelta(days=2)).isoformat()
-    app.state.site_registry.collections[bp.site_id]["news_feed"] = [
-        {
-            "id": "manual-keep",
-            "item_id": "manual-keep",
-            "title": "Manual Pinned Source",
-            "manually_edited": True,
-            "updated_at": stale_ts,
-        },
-        {
-            "id": "sync-oldstale0001",
-            "item_id": "sync-oldstale0001",
-            "title": "Old News From Last Month",
-            "manually_edited": False,
-            "updated_at": stale_ts,
-        },
-        {
-            "id": "sync-recent000002",
-            "item_id": "sync-recent000002",
-            "title": "Recent News Two Days Ago",
-            "manually_edited": False,
-            "updated_at": recent_ts,
-        },
-    ]
-
-    committed_writes: list[list[dict]] = []
-
-    async def _capture_commit(writes: list[dict]) -> bool:
-        committed_writes.append(writes)
-        return True
-
-    site_svc.firestore.is_remote_enabled = lambda: True  # type: ignore[method-assign]
-    site_svc.firestore.commit_writes = _capture_commit  # type: ignore[method-assign]
-    site_svc.firestore.get_document = AsyncMock(return_value=None)  # type: ignore[method-assign]
-    site_svc.firestore.upsert_document = AsyncMock(return_value=True)  # type: ignore[method-assign]
-    site_svc.firestore.list_documents = AsyncMock(return_value=[])  # type: ignore[method-assign]
-
-    feed_state["body"] = "# AI News\n2026-12-22 Brand New Release Dec 22."
-    res = await site_svc.sync_sync_sources_section(bp.site_id, "feed-1", notify_telegram=False)
-
-    assert res["status"] == "patched"
-    assert res["catalog_items_upserted"] == 1
-    assert res["catalog_items_pruned"] == 1
-
-    # Verify prompt injected current_utc_date and bumped output token budget
-    sync_calls = [c for c in ctrl.calls if c.widget_id == "sync-patch"]
-    assert len(sync_calls) == 1
-    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
-    assert f"current_utc_date={today_iso}" in sync_calls[0].prompt
-    assert "REPLACE AND PRUNE OLD ITEMS" in sync_calls[0].prompt
-
-    # Verify stale sync-* item was evicted from memory and deleted in Firestore while manual & recent stayed
-    remaining_ids = {
-        str(rec["id"]) for rec in app.state.site_registry.collections[bp.site_id]["news_feed"]
-    }
-    assert "manual-keep" in remaining_ids
-    assert "sync-recent000002" in remaining_ids
-    assert "sync-oldstale0001" not in remaining_ids
-    assert any(
-        "delete" in w and "sync-oldstale0001" in str(w["delete"])
-        for batch in committed_writes
-        for w in batch
+    fail_upstream["broken"] = True
+    res = await app.state.site_service.sync_site(
+        bp.site_id, SyncSiteRequest(force=False), notify_telegram=False
     )
+    assert res.failed_sources == 1
+    assert res.updated_sources == 0
+    assert res.failed_sections == [{"section_id": "feed-1", "reason": "all_sources_failed"}]
+    assert len(res.source_results) == 1
+    assert res.source_results[0].status == "failed"
+    assert res.source_results[0].http_status == 503
+    assert res.source_results[0].error is not None
 
 

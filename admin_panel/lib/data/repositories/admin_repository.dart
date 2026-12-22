@@ -2283,6 +2283,61 @@ class AdminRepository {
           'Lightweight ambient floating 2D canvas particles reacting gently to pointer movement.',
       usageHint: '<div class="awb-hero" data-awb-bg="particles">',
     ),
+    VisualEffectDescriptor(
+      effectId: 'variable-proximity',
+      name: 'VariableProximity',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Varía dinámicamente el peso tipográfico de cada carácter según la cercanía del cursor.',
+      descriptionEn:
+          'Dynamically morphs character font weight based on pointer proximity.',
+      usageHint: '<h1 class="awb-title" data-awb-fx="variable-proximity">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'text-type',
+      name: 'TextType',
+      category: 'text',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Efecto máquina de escribir con cursor parpadeante (soporta frases separadas por "|").',
+      descriptionEn:
+          'Typewriter text animation with blinking accent cursor.',
+      usageHint: '<span data-awb-fx="text-type">Cloud Native|Terraform|Kubernetes</span>',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'click-spark',
+      name: 'ClickSpark',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Emite chispas radiales ligeras en los colores del tema al hacer clic sobre botones o tarjetas.',
+      descriptionEn:
+          'Emits subtle theme-colored radial sparks on click over buttons or cards.',
+      usageHint: '<div class="awb-card" data-awb-fx="click-spark">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'border-beam',
+      name: 'BorderBeam',
+      category: 'card',
+      attrName: 'data-awb-fx',
+      descriptionEs:
+          'Haz fino y minimalista que recorre suavemente el contorno de una tarjeta destacada.',
+      descriptionEn:
+          'Minimalist luminous gradient beam gliding smoothly along a featured card border.',
+      usageHint: '<article class="awb-card" data-awb-fx="border-beam">',
+    ),
+    VisualEffectDescriptor(
+      effectId: 'waves',
+      name: 'Waves',
+      category: 'background',
+      attrName: 'data-awb-bg',
+      descriptionEs:
+          'Líneas onduladas interactivas en Canvas 2D que responden suavemente al movimiento del cursor.',
+      descriptionEn:
+          'Interactive lightweight 2D canvas topographic waves reacting smoothly to pointer movement.',
+      usageHint: '<section class="awb-section" data-awb-bg="waves">',
+    ),
   ];
 
   VisualEffectsCatalogResponse? _cachedVisualEffectsCatalog;
@@ -2812,6 +2867,129 @@ class AdminRepository {
     );
     _siteMedia.putIfAbsent(siteId, () => <UploadedMediaRecord>[]).add(record);
     return record;
+  }
+
+  /// Replaces the file behind an existing media asset, keeping its assetId and GCS path.
+  Future<UploadedMediaRecord> replaceMediaViaSignedUrl({
+    required String siteId,
+    required String assetId,
+    required String filename,
+    required String contentType,
+    required Uint8List bytes,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (bytes.isEmpty) {
+      throw ArgumentError('El archivo multimedia no puede estar vacío.');
+    }
+    final List<UploadedMediaRecord> records =
+        _siteMedia.putIfAbsent(siteId, () => <UploadedMediaRecord>[]);
+    final int existingIndex =
+        records.indexWhere((UploadedMediaRecord r) => r.asset.assetId == assetId);
+
+    if (session.demoMode) {
+      final String safeName =
+          filename.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final MediaAssetRef baseRef = existingIndex >= 0
+          ? records[existingIndex].asset
+          : MediaAssetRef(
+              assetId: assetId,
+              gcsObjectPath: 'sites/$siteId/media/$assetId-$safeName',
+              cdnUrl: '/api/sites/$siteId/media/$assetId',
+              mimeType: contentType,
+              sizeBytes: bytes.length,
+            );
+      final MediaAssetRef ref = MediaAssetRef(
+        assetId: baseRef.assetId,
+        gcsObjectPath: baseRef.gcsObjectPath,
+        cdnUrl: baseRef.cdnUrl,
+        mimeType: contentType,
+        sizeBytes: bytes.length,
+        altTextEs: filename,
+        altTextEn: filename,
+      );
+      final UploadedMediaRecord record = UploadedMediaRecord(
+        asset: ref,
+        filename: filename,
+        uploadedAt: DateTime.now().toUtc(),
+        directGcsUpload: false,
+      );
+      if (existingIndex >= 0) {
+        records[existingIndex] = record;
+      } else {
+        records.add(record);
+      }
+      return record;
+    }
+
+    final MediaReplaceSignedUrlResponse resp =
+        await _apiClient.generateMediaReplaceSignedUrl(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      assetId: assetId,
+      request: MediaReplaceSignedUrlRequest(
+        filename: filename,
+        contentType: contentType,
+        sizeBytes: bytes.length,
+      ),
+    );
+    bool directUploadExecuted = false;
+    final bool isLocalPlaceholderBucket = resp.uploadUrl.startsWith(
+      'https://storage.googleapis.com/local-media-bucket/',
+    );
+    if (isLocalPlaceholderBucket) {
+      try {
+        await _apiClient.uploadBytesToSignedUrl(
+          uploadUrl: resp.uploadUrl,
+          contentType: contentType,
+          bytes: bytes,
+        );
+        directUploadExecuted = true;
+      } catch (_) {
+        directUploadExecuted = false;
+      }
+    } else {
+      await _apiClient.uploadBytesToSignedUrl(
+        uploadUrl: resp.uploadUrl,
+        contentType: contentType,
+        bytes: bytes,
+      );
+      directUploadExecuted = true;
+    }
+    final UploadedMediaRecord record = UploadedMediaRecord(
+      asset: resp.asset,
+      filename: filename,
+      uploadedAt: DateTime.now().toUtc(),
+      directGcsUpload: directUploadExecuted,
+    );
+    if (existingIndex >= 0) {
+      records[existingIndex] = record;
+    } else {
+      records.add(record);
+    }
+    return record;
+  }
+
+  /// Deletes a media asset from the site catalogue (backend refuses 409 while referenced).
+  Future<MediaDeleteResponse> deleteMediaAsset({
+    required String siteId,
+    required String assetId,
+  }) async {
+    final AdminSession session = _requireSession();
+    if (session.demoMode) {
+      _siteMedia[siteId]
+          ?.removeWhere((UploadedMediaRecord r) => r.asset.assetId == assetId);
+      return MediaDeleteResponse(assetId: assetId, siteId: siteId);
+    }
+    final MediaDeleteResponse resp = await _apiClient.deleteMediaAsset(
+      baseUrl: session.backendBaseUrl,
+      googleIdToken: session.googleIdToken,
+      siteId: siteId,
+      assetId: assetId,
+    );
+    _siteMedia[siteId]
+        ?.removeWhere((UploadedMediaRecord r) => r.asset.assetId == assetId);
+    return resp;
   }
 
   Future<ChaosTriggerResponse> triggerChaos500({

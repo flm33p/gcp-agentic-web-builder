@@ -97,6 +97,16 @@ def extract_clean_media_filename(
     return safe_name[:180]
 
 
+def validate_upload_content_type(content_type: str) -> None:
+    """Reject uploads outside the image/video/PDF media allowlist."""
+    if not (content_type or "").strip().startswith(_ALLOWED_UPLOAD_MIME_PREFIXES):
+        raise DomainError(
+            f"Unsupported media MIME type: {content_type}",
+            status_code=415,
+            error_code="unsupported_media_type",
+        )
+
+
 def infer_mime_type_from_path(object_path: str) -> str:
     """Infer a safe image/video/pdf MIME type from a GCS object path suffix."""
     lower = object_path.strip().lower()
@@ -599,12 +609,7 @@ class MediaService:
         if body.is_draft and body.blueprint_id:
             safe_bp_id = re.sub(r"[^a-zA-Z0-9_-]", "-", body.blueprint_id).strip("-")[:128]
         for item in body.files:
-            if not item.content_type.startswith(_ALLOWED_UPLOAD_MIME_PREFIXES):
-                raise DomainError(
-                    f"Unsupported media MIME type: {item.content_type}",
-                    status_code=415,
-                    error_code="unsupported_media_type",
-                )
+            validate_upload_content_type(item.content_type)
             asset_id = uuid.uuid4().hex[:12]
             safe_name = item.filename.replace("/", "_").replace("\\", "_").replace("..", "_")
             if safe_bp_id:
@@ -637,3 +642,60 @@ class MediaService:
                 )
             )
         return SignedUrlResponse(site_id=body.site_id, targets=targets)
+
+    async def generate_replace_signed_url_async(
+        self, object_path: str, content_type: str
+    ) -> tuple[str, int]:
+        """Generate a PUT Signed URL overwriting an existing GCS object in place."""
+        validate_upload_content_type(content_type)
+        upload_url, _public_cdn_url = await self._sign_v4_put_url_async(
+            bucket=self._settings.gcs_media_bucket,
+            object_path=object_path.lstrip("/"),
+            content_type=content_type,
+            expires_in_seconds=_SIGNED_URL_EXPIRES_SECONDS,
+        )
+        return upload_url, _SIGNED_URL_EXPIRES_SECONDS
+
+    def invalidate_signed_get_cache(self, object_path: str) -> None:
+        """Drop cached Signed GET URLs for an object (e.g. after in-place replacement)."""
+        clean = object_path.lstrip("/")
+        for key in [k for k in self._signed_get_cache if k[0] == clean]:
+            self._signed_get_cache.pop(key, None)
+
+    async def delete_object_async(self, object_path: str) -> bool:
+        """Best-effort GCS object deletion via the JSON API (metadata token or emulator)."""
+        clean = object_path.lstrip("/")
+        if not clean:
+            return False
+        bucket = self._settings.gcs_media_bucket
+        encoded = quote(clean, safe="")
+        headers: dict[str, str] = {}
+        if self._settings.gcs_emulator_host:
+            origin, _host = self._resolve_origin_and_host()
+            url = f"{origin}/storage/v1/b/{quote(bucket, safe='')}/o/{encoded}"
+        elif self._token_provider.is_enabled():
+            url = f"https://storage.googleapis.com/storage/v1/b/{quote(bucket, safe='')}/o/{encoded}"
+            try:
+                headers["Authorization"] = f"Bearer {await self._token_provider.get_access_token()}"
+            except (DomainError, httpx.HTTPError) as exc:
+                logger.warning("GCS object delete skipped for '%s': %s", clean, exc)
+                return False
+        else:
+            return False
+
+        try:
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda c=active_client: c.delete(url, headers=headers)
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.request_timeout_seconds,
+                    trust_env=False,
+                ) as client:
+                    resp = await execute_with_retry(lambda: client.delete(url, headers=headers))
+        except (DomainError, httpx.HTTPError) as exc:
+            logger.warning("GCS object delete failed for '%s': %s", clean, exc)
+            return False
+        return resp.status_code in (200, 204, 404)

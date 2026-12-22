@@ -64,8 +64,22 @@ def test_visual_effects_catalog_endpoint_and_nh3_sanitization() -> None:
     assert payload["preview_base_url"] == "https://web.example.com"
     ids = {e["effect_id"] for e in payload["effects"]}
     assert ids == set(VALID_VISUAL_EFFECT_IDS)
-    assert len(ids) == 18
-    assert {"decrypted-text", "glitch-text", "rotating-text", "glare-hover", "star-border", "magnet", "squares", "particles"} <= ids
+    assert len(ids) == 23
+    assert {
+        "decrypted-text",
+        "glitch-text",
+        "rotating-text",
+        "glare-hover",
+        "star-border",
+        "magnet",
+        "squares",
+        "particles",
+        "variable-proximity",
+        "text-type",
+        "click-spark",
+        "border-beam",
+        "waves",
+    } <= ids
 
     dirty = (
         '<div class="awb-card" data-awb-fx="glare-hover" data-awb-bg="squares" '

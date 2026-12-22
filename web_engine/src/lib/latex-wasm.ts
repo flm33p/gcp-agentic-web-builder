@@ -12,6 +12,15 @@ export interface StyledTextRun {
   style: InlineTextStyle;
   color?: RgbColor;
   fontSizeScale?: number;
+  href?: string;
+}
+
+interface PdfLinkAnnotation {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  uri: string;
 }
 
 export type CvLayoutStyle = "banking" | "classic" | "casual";
@@ -367,35 +376,102 @@ function sameColor(a?: RgbColor, b?: RgbColor): boolean {
   return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }
 
+function normalizePdfHref(raw: string): string | undefined {
+  const cleaned = raw.trim().replace(/\\([%&_$#])/g, "$1");
+  if (!cleaned) return undefined;
+  if (/^(?:https?:|mailto:|tel:)/i.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+    return `mailto:${cleaned}`;
+  }
+  if (/^(?:www\.|github\.com\/|linkedin\.com\/|[a-z0-9-]+\.[a-z]{2,}(?:\/|$))/i.test(cleaned)) {
+    return `https://${cleaned}`;
+  }
+  return undefined;
+}
+
+function encodePdfUriLiteral(uri: string): string {
+  const escaped = uri
+    .replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)")
+    .replace(/[\r\n]/g, "");
+  return `(${escaped})`;
+}
+
 function pushRun(
   runs: StyledTextRun[],
   text: string,
   style: InlineTextStyle,
   color?: RgbColor,
   fontSizeScale?: number,
+  href?: string,
 ): void {
   if (!text) return;
-  const normalized = text === HFILL_MARKER ? text : text.replace(/[ \t\r\n]+/g, " ");
+  if (text === HFILL_MARKER || text === "\n") {
+    runs.push({ text, style, color, fontSizeScale, href });
+    return;
+  }
+  const normalized = text.replace(/[ \t\r]+/g, " ");
   const last = runs[runs.length - 1];
   if (
     last &&
     last.text !== HFILL_MARKER &&
-    normalized !== HFILL_MARKER &&
+    last.text !== "\n" &&
+    !normalized.includes("\n") &&
+    !last.text.includes("\n") &&
     last.style === style &&
     sameColor(last.color, color) &&
-    last.fontSizeScale === fontSizeScale
+    last.fontSizeScale === fontSizeScale &&
+    last.href === href
   ) {
     last.text += normalized;
   } else {
-    runs.push({ text: normalized, style, color, fontSizeScale });
+    runs.push({ text: normalized, style, color, fontSizeScale, href });
+  }
+}
+
+const AUTO_LINK_RE =
+  /(https?:\/\/[^\s,;)>\]]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\b(?:github\.com|linkedin\.com|gitlab\.com)\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=-]+|\b[a-z0-9-]+\.(?:com|dev|io|org|net|es|app)\b)/gi;
+
+function pushPlainTextWithAutoLinks(
+  runs: StyledTextRun[],
+  chunk: string,
+  style: InlineTextStyle,
+  color: RgbColor | undefined,
+  fontSizeScale: number | undefined,
+  activeHref: string | undefined,
+): void {
+  if (activeHref) {
+    pushRun(runs, chunk, style, color, fontSizeScale, activeHref);
+    return;
+  }
+  AUTO_LINK_RE.lastIndex = 0;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AUTO_LINK_RE.exec(chunk)) !== null) {
+    const token = match[0];
+    const start = match.index;
+    if (start > lastIdx) {
+      pushRun(runs, chunk.slice(lastIdx, start), style, color, fontSizeScale);
+    }
+    const uri = normalizePdfHref(token);
+    if (uri) {
+      pushRun(runs, token, style, color, fontSizeScale, uri);
+    } else {
+      pushRun(runs, token, style, color, fontSizeScale);
+    }
+    lastIdx = start + token.length;
+  }
+  if (lastIdx < chunk.length) {
+    pushRun(runs, chunk.slice(lastIdx), style, color, fontSizeScale);
   }
 }
 
 const SKIP_BRACED_MACROS = new Set([
   "hspace",
   "hspace*",
-  "vspace",
-  "vspace*",
   "kern",
   "pagestyle",
   "thispagestyle",
@@ -424,6 +500,7 @@ export function parseInlineLatexRuns(
     colorPalette?: Record<string, RgbColor>;
     color?: RgbColor;
     fontSizeScale?: number;
+    href?: string;
     isNested?: boolean;
   },
 ): StyledTextRun[] {
@@ -433,6 +510,7 @@ export function parseInlineLatexRuns(
   let activeStyle: InlineTextStyle = baseStyle;
   let activeColor: RgbColor | undefined = options?.color;
   let activeScale: number | undefined = options?.fontSizeScale;
+  const activeHref: string | undefined = options?.href;
   let i = 0;
 
   while (i < src.length) {
@@ -617,14 +695,16 @@ export function parseInlineLatexRuns(
           if (urlArg) {
             const labelArg = readBracedArg(src, urlArg.nextPos);
             if (labelArg) {
+              const resolvedHref = normalizePdfHref(urlArg.value) ?? activeHref;
               const inner = labelArg.value.trim() ? labelArg.value : urlArg.value;
               for (const r of parseInlineLatexRuns(inner, activeStyle, {
                 colorPalette,
                 color: activeColor,
                 fontSizeScale: activeScale,
+                href: resolvedHref,
                 isNested: true,
               })) {
-                pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
+                pushRun(runs, r.text, r.style, r.color, r.fontSizeScale, r.href ?? resolvedHref);
               }
               i = labelArg.nextPos;
               continue;
@@ -634,10 +714,27 @@ export function parseInlineLatexRuns(
         if (cmd === "url") {
           const urlArg = readBracedArg(src, cursor);
           if (urlArg) {
-            pushRun(runs, urlArg.value.trim(), activeStyle, activeColor, activeScale);
+            const trimmedUrl = urlArg.value.trim();
+            const resolvedHref = normalizePdfHref(trimmedUrl) ?? activeHref;
+            pushRun(runs, trimmedUrl, activeStyle, activeColor, activeScale, resolvedHref);
             i = urlArg.nextPos;
             continue;
           }
+        }
+        if (cmd === "vspace" || cmd === "vspace*") {
+          const spaceArg = readBracedArg(src, cursor);
+          if (runs.length > 0 && runs[runs.length - 1].text !== "\n") {
+            pushRun(runs, "\n", activeStyle, activeColor, activeScale);
+          }
+          i = spaceArg ? spaceArg.nextPos : cursor;
+          continue;
+        }
+        if (cmd === "smallskip" || cmd === "medskip" || cmd === "bigskip") {
+          if (runs.length > 0 && runs[runs.length - 1].text !== "\n") {
+            pushRun(runs, "\n", activeStyle, activeColor, activeScale);
+          }
+          i = cursor;
+          continue;
         }
         if (cmd === "textbullet") {
           pushRun(runs, "•", activeStyle, activeColor, activeScale);
@@ -775,9 +872,10 @@ export function parseInlineLatexRuns(
           colorPalette,
           color: activeColor,
           fontSizeScale: activeScale,
+          href: activeHref,
           isNested: true,
         })) {
-          pushRun(runs, r.text, r.style, r.color, r.fontSizeScale);
+          pushRun(runs, r.text, r.style, r.color, r.fontSizeScale, r.href ?? activeHref);
         }
         i = group.nextPos;
         continue;
@@ -820,7 +918,14 @@ export function parseInlineLatexRuns(
     ) {
       end++;
     }
-    pushRun(runs, src.slice(i, end), activeStyle, activeColor, activeScale);
+    pushPlainTextWithAutoLinks(
+      runs,
+      src.slice(i, end),
+      activeStyle,
+      activeColor,
+      activeScale,
+      activeHref,
+    );
     i = end;
   }
 
@@ -1424,6 +1529,7 @@ interface StyledToken {
   style: InlineTextStyle;
   color?: RgbColor;
   fontSizeScale?: number;
+  href?: string;
   isSpace: boolean;
   isNewline: boolean;
   isHfill: boolean;
@@ -1438,6 +1544,7 @@ function tokenizeStyledRuns(runs: StyledTextRun[]): StyledToken[] {
         style: run.style,
         color: run.color,
         fontSizeScale: run.fontSizeScale,
+        href: run.href,
         isSpace: false,
         isNewline: false,
         isHfill: true,
@@ -1453,6 +1560,7 @@ function tokenizeStyledRuns(runs: StyledTextRun[]): StyledToken[] {
           style: run.style,
           color: run.color,
           fontSizeScale: run.fontSizeScale,
+          href: run.href,
           isSpace: false,
           isNewline: true,
           isHfill: false,
@@ -1463,6 +1571,7 @@ function tokenizeStyledRuns(runs: StyledTextRun[]): StyledToken[] {
           style: run.style,
           color: run.color,
           fontSizeScale: run.fontSizeScale,
+          href: run.href,
           isSpace: true,
           isNewline: false,
           isHfill: false,
@@ -1473,6 +1582,7 @@ function tokenizeStyledRuns(runs: StyledTextRun[]): StyledToken[] {
           style: run.style,
           color: run.color,
           fontSizeScale: run.fontSizeScale,
+          href: run.href,
           isSpace: false,
           isNewline: false,
           isHfill: false,
@@ -1511,7 +1621,8 @@ function wrapStyledRuns(
         last.text !== HFILL_MARKER &&
         last.style === tok.style &&
         sameColor(last.color, tok.color) &&
-        last.fontSizeScale === tok.fontSizeScale
+        last.fontSizeScale === tok.fontSizeScale &&
+        last.href === tok.href
       ) {
         last.text += tok.text;
       } else {
@@ -1520,6 +1631,7 @@ function wrapStyledRuns(
           style: tok.style,
           color: tok.color,
           fontSizeScale: tok.fontSizeScale,
+          href: tok.href,
         });
       }
     }
@@ -1619,11 +1731,13 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
   const inkMuted: RgbColor = colorPalette.muted ?? [0.38, 0.40, 0.44];
 
   const pages: string[][] = [[]];
+  const pageAnnots: PdfLinkAnnotation[][] = [[]];
   let cursorY = topY;
 
   const ensureSpace = (needed: number) => {
     if (cursorY - needed < minY) {
       pages.push([]);
+      pageAnnots.push([]);
       cursorY = topY;
     }
   };
@@ -1653,12 +1767,25 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
       if (run.text === HFILL_MARKER) continue;
       const font = fontIdForStyle(run.style);
       const effSize = size * (run.fontSizeScale ?? 1);
-      const runColor = run.color ?? rgb;
+      const runColor = run.color ?? (run.href ? accentRgb : rgb);
+      const runWidth = measureTextWidth(run.text, run.style, effSize);
       cmds.push(rgbFillCmd(runColor));
       cmds.push(
         `BT /${font} ${effSize.toFixed(2)} Tf 1 0 0 1 ${curX.toFixed(2)} ${y.toFixed(2)} Tm ${encodePdfWinAnsiLiteral(run.text)} Tj ET`,
       );
-      curX += measureTextWidth(run.text, run.style, effSize);
+      if (run.href && runWidth > 0) {
+        pageAnnots[pages.length - 1].push({
+          x1: curX,
+          y1: y - effSize * 0.22,
+          x2: curX + runWidth,
+          y2: y + effSize * 0.88,
+          uri: run.href,
+        });
+        cmds.push(
+          `0.45 w ${rgbStrokeCmd(runColor)} ${curX.toFixed(2)} ${(y - 1.3).toFixed(2)} m ${(curX + runWidth).toFixed(2)} ${(y - 1.3).toFixed(2)} l S`,
+        );
+      }
+      curX += runWidth;
     }
     if (cmds.length > 0) {
       pages[pages.length - 1].push(cmds.join("\n"));
@@ -2085,13 +2212,25 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
   // Assemble PDF objects:
   // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold,
   // 5: F3 Helvetica-Oblique, 6: F4 Helvetica-BoldOblique, 7: F5 Courier,
-  // then (Page + Content) pairs starting at object 8.
+  // then per-page (Page + Content + Link Annot objects) starting at object 8.
   const encoder = new TextEncoder();
   const objects: string[] = [];
   const pageObjectIds: number[] = [];
+  const pageLayouts: Array<{
+    pageObjId: number;
+    contentObjId: number;
+    annotObjIds: number[];
+    annots: PdfLinkAnnotation[];
+  }> = [];
 
+  let nextObjId = 8;
   for (let p = 0; p < pages.length; p++) {
-    pageObjectIds.push(8 + p * 2);
+    const pageObjId = nextObjId++;
+    const contentObjId = nextObjId++;
+    const annots = pageAnnots[p] ?? [];
+    const annotObjIds = annots.map(() => nextObjId++);
+    pageObjectIds.push(pageObjId);
+    pageLayouts.push({ pageObjId, contentObjId, annotObjIds, annots });
   }
 
   objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
@@ -2115,16 +2254,26 @@ export function compileLatexToPdfFallback(texSource: string): Uint8Array {
   );
 
   for (let p = 0; p < pages.length; p++) {
-    const pageObjId = 8 + p * 2;
-    const contentObjId = pageObjId + 1;
+    const { pageObjId, contentObjId, annotObjIds, annots } = pageLayouts[p];
     const streamData = pages[p].join("\n");
     const streamLen = encoder.encode(streamData).length;
+    const annotsEntry =
+      annotObjIds.length > 0
+        ? ` /Annots [${annotObjIds.map((id) => `${id} 0 R`).join(" ")}]`
+        : "";
     objects.push(
-      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`,
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >> /Contents ${contentObjId} 0 R${annotsEntry} >>\nendobj\n`,
     );
     objects.push(
       `${contentObjId} 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamData}\nendstream\nendobj\n`,
     );
+    for (let a = 0; a < annots.length; a++) {
+      const annot = annots[a];
+      const annotId = annotObjIds[a];
+      objects.push(
+        `${annotId} 0 obj\n<< /Type /Annot /Subtype /Link /Rect [${annot.x1.toFixed(2)} ${annot.y1.toFixed(2)} ${annot.x2.toFixed(2)} ${annot.y2.toFixed(2)}] /Border [0 0 0] /A << /Type /Action /S /URI /URI ${encodePdfUriLiteral(annot.uri)} >> >>\nendobj\n`,
+      );
+    }
   }
 
   const header = "%PDF-1.4\n";

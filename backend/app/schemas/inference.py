@@ -430,8 +430,8 @@ class InferenceBinding(StrictBaseModel):
         default_factory=WebContextSubmodulesConfig
     )
     include_sync_sources: bool = Field(
-        default=True,
-        description="When true, Data Plane RAG retrieval also includes chunks indexed by sync_sources sections on the same site.",
+        default=False,
+        description="When true, Data Plane RAG retrieval also includes chunks indexed by sync_sources sections on the same site (independent by default).",
     )
     rag_collection: str | None = Field(default=None, max_length=128)
     top_k: int = Field(default=4, ge=1, le=20)

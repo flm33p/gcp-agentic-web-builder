@@ -2381,6 +2381,7 @@ class CatalogManualItem {
 class CatalogSectionConfig {
   const CatalogSectionConfig({
     this.collectionName = '',
+    this.detailModalMode = 'auto',
     this.manualItems = const <CatalogManualItem>[],
     this.mediaSources = const <ContextSource>[],
     this.mode = CatalogMode.manual,
@@ -2388,6 +2389,7 @@ class CatalogSectionConfig {
   });
 
   final String collectionName;
+  final String detailModalMode;
   final List<CatalogManualItem> manualItems;
   final List<ContextSource> mediaSources;
   final CatalogMode mode;
@@ -2396,6 +2398,7 @@ class CatalogSectionConfig {
   factory CatalogSectionConfig.fromJson(Map<String, dynamic> json) {
     return CatalogSectionConfig(
       collectionName: json['collection_name'] as String? ?? '',
+      detailModalMode: json['detail_modal_mode'] as String? ?? 'auto',
       manualItems: json['manual_items'] == null ? const <CatalogManualItem>[] : (json['manual_items'] as List<dynamic>).map<CatalogManualItem>((dynamic e) => CatalogManualItem.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       mediaSources: json['media_sources'] == null ? const <ContextSource>[] : (json['media_sources'] as List<dynamic>).map<ContextSource>((dynamic e) => ContextSource.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       mode: json['mode'] == null ? CatalogMode.manual : CatalogMode.fromJson(json['mode'] as String),
@@ -2406,6 +2409,7 @@ class CatalogSectionConfig {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'collection_name': collectionName,
+      'detail_modal_mode': detailModalMode,
       'manual_items': manualItems.map((CatalogManualItem e) => e.toJson()).toList(),
       'media_sources': mediaSources.map((ContextSource e) => e.toJson()).toList(),
       'mode': mode.toJson(),
@@ -2415,6 +2419,7 @@ class CatalogSectionConfig {
 
   CatalogSectionConfig copyWith({
     String? collectionName,
+    String? detailModalMode,
     List<CatalogManualItem>? manualItems,
     List<ContextSource>? mediaSources,
     CatalogMode? mode,
@@ -2422,6 +2427,7 @@ class CatalogSectionConfig {
   }) {
     return CatalogSectionConfig(
       collectionName: collectionName ?? this.collectionName,
+      detailModalMode: detailModalMode ?? this.detailModalMode,
       manualItems: manualItems ?? this.manualItems,
       mediaSources: mediaSources ?? this.mediaSources,
       mode: mode ?? this.mode,
@@ -5766,7 +5772,7 @@ class InferenceBinding {
     this.guardrailConnectionId,
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
-    this.includeSyncSources = true,
+    this.includeSyncSources = false,
     this.latexPdfMode = false,
     this.latexTemplate = '',
     this.maxOutputTokens = 8192,
@@ -5843,7 +5849,7 @@ class InferenceBinding {
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
-      includeSyncSources: json['include_sync_sources'] as bool? ?? true,
+      includeSyncSources: json['include_sync_sources'] as bool? ?? false,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       latexTemplate: json['latex_template'] as String? ?? '',
       maxOutputTokens: (json['max_output_tokens'] as num?)?.toInt() ?? 8192,
@@ -6574,6 +6580,135 @@ class MediaAssetRef {
       gcsObjectPath: gcsObjectPath ?? this.gcsObjectPath,
       mimeType: mimeType ?? this.mimeType,
       sizeBytes: sizeBytes ?? this.sizeBytes,
+    );
+  }
+}
+
+/// Result of removing a media asset from a site catalogue.
+class MediaDeleteResponse {
+  const MediaDeleteResponse({
+    required this.assetId,
+    this.deleted = true,
+    required this.siteId,
+  });
+
+  final String assetId;
+  final bool deleted;
+  final String siteId;
+
+  factory MediaDeleteResponse.fromJson(Map<String, dynamic> json) {
+    return MediaDeleteResponse(
+      assetId: json['asset_id'] as String,
+      deleted: json['deleted'] as bool? ?? true,
+      siteId: json['site_id'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'asset_id': assetId,
+      'deleted': deleted,
+      'site_id': siteId,
+    };
+  }
+
+  MediaDeleteResponse copyWith({
+    String? assetId,
+    bool? deleted,
+    String? siteId,
+  }) {
+    return MediaDeleteResponse(
+      assetId: assetId ?? this.assetId,
+      deleted: deleted ?? this.deleted,
+      siteId: siteId ?? this.siteId,
+    );
+  }
+}
+
+/// Metadata of a replacement file overwriting an existing media asset in place.
+class MediaReplaceSignedUrlRequest {
+  const MediaReplaceSignedUrlRequest({
+    required this.contentType,
+    required this.filename,
+    required this.sizeBytes,
+  });
+
+  final String contentType;
+  final String filename;
+  final int sizeBytes;
+
+  factory MediaReplaceSignedUrlRequest.fromJson(Map<String, dynamic> json) {
+    return MediaReplaceSignedUrlRequest(
+      contentType: json['content_type'] as String,
+      filename: json['filename'] as String,
+      sizeBytes: (json['size_bytes'] as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'content_type': contentType,
+      'filename': filename,
+      'size_bytes': sizeBytes,
+    };
+  }
+
+  MediaReplaceSignedUrlRequest copyWith({
+    String? contentType,
+    String? filename,
+    int? sizeBytes,
+  }) {
+    return MediaReplaceSignedUrlRequest(
+      contentType: contentType ?? this.contentType,
+      filename: filename ?? this.filename,
+      sizeBytes: sizeBytes ?? this.sizeBytes,
+    );
+  }
+}
+
+/// Signed PUT URL that overwrites the existing GCS object behind a media asset.
+class MediaReplaceSignedUrlResponse {
+  const MediaReplaceSignedUrlResponse({
+    required this.asset,
+    this.expiresInSeconds = 900,
+    required this.siteId,
+    required this.uploadUrl,
+  });
+
+  final MediaAssetRef asset;
+  final int expiresInSeconds;
+  final String siteId;
+  final String uploadUrl;
+
+  factory MediaReplaceSignedUrlResponse.fromJson(Map<String, dynamic> json) {
+    return MediaReplaceSignedUrlResponse(
+      asset: MediaAssetRef.fromJson(Map<String, dynamic>.from(json['asset'] as Map<dynamic, dynamic>)),
+      expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 900,
+      siteId: json['site_id'] as String,
+      uploadUrl: json['upload_url'] as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'asset': asset.toJson(),
+      'expires_in_seconds': expiresInSeconds,
+      'site_id': siteId,
+      'upload_url': uploadUrl,
+    };
+  }
+
+  MediaReplaceSignedUrlResponse copyWith({
+    MediaAssetRef? asset,
+    int? expiresInSeconds,
+    String? siteId,
+    String? uploadUrl,
+  }) {
+    return MediaReplaceSignedUrlResponse(
+      asset: asset ?? this.asset,
+      expiresInSeconds: expiresInSeconds ?? this.expiresInSeconds,
+      siteId: siteId ?? this.siteId,
+      uploadUrl: uploadUrl ?? this.uploadUrl,
     );
   }
 }
@@ -8203,7 +8338,7 @@ class RagSectionConfig {
     this.guardrailConnectionName,
     this.guardrailFailurePolicy = GuardrailFailurePolicy.failOpen,
     this.guardrailSystem1Enabled = true,
-    this.includeSyncSources = true,
+    this.includeSyncSources = false,
     this.latexPdfMode = false,
     this.latexTemplate = '',
     this.passImagesAtRuntime = false,
@@ -8232,7 +8367,7 @@ class RagSectionConfig {
       guardrailConnectionName: json['guardrail_connection_name'] as String?,
       guardrailFailurePolicy: json['guardrail_failure_policy'] == null ? GuardrailFailurePolicy.failOpen : GuardrailFailurePolicy.fromJson(json['guardrail_failure_policy'] as String),
       guardrailSystem1Enabled: json['guardrail_system1_enabled'] as bool? ?? true,
-      includeSyncSources: json['include_sync_sources'] as bool? ?? true,
+      includeSyncSources: json['include_sync_sources'] as bool? ?? false,
       latexPdfMode: json['latex_pdf_mode'] as bool? ?? false,
       latexTemplate: json['latex_template'] as String? ?? '',
       passImagesAtRuntime: json['pass_images_at_runtime'] as bool? ?? false,
@@ -9559,6 +9694,7 @@ class SiteSpec {
     this.defaultLocale = LocaleCode.es,
     this.deploymentTarget = DeploymentTarget.gcpPrimary,
     this.designTokens = const DesignTokens(),
+    this.disabledVisualEffects = const <String>[],
     this.exportConfig = const ExportConfig(),
     this.footerConfig,
     this.guardrailConnectionId,
@@ -9582,6 +9718,7 @@ class SiteSpec {
     this.supportedLocales = const <LocaleCode>[LocaleCode.es, LocaleCode.en],
     this.version = 1,
     this.visitorRateLimitPerMin = 30,
+    this.visualEffectsSpeed = 'normal',
     this.webConnectionId,
     this.webConnectionIds = const <String>[],
     this.webConnectionName,
@@ -9599,6 +9736,7 @@ class SiteSpec {
   final LocaleCode defaultLocale;
   final DeploymentTarget deploymentTarget;
   final DesignTokens designTokens;
+  final List<String> disabledVisualEffects;
   final ExportConfig exportConfig;
   final FooterConfig? footerConfig;
   final String? guardrailConnectionId;
@@ -9622,6 +9760,7 @@ class SiteSpec {
   final List<LocaleCode> supportedLocales;
   final int version;
   final int visitorRateLimitPerMin;
+  final String visualEffectsSpeed;
   final String? webConnectionId;
   final List<String> webConnectionIds;
   final String? webConnectionName;
@@ -9640,6 +9779,7 @@ class SiteSpec {
       defaultLocale: json['default_locale'] == null ? LocaleCode.es : LocaleCode.fromJson(json['default_locale'] as String),
       deploymentTarget: json['deployment_target'] == null ? DeploymentTarget.gcpPrimary : DeploymentTarget.fromJson(json['deployment_target'] as String),
       designTokens: json['design_tokens'] == null ? const DesignTokens() : DesignTokens.fromJson(Map<String, dynamic>.from(json['design_tokens'] as Map<dynamic, dynamic>)),
+      disabledVisualEffects: json['disabled_visual_effects'] == null ? const <String>[] : (json['disabled_visual_effects'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       exportConfig: json['export_config'] == null ? const ExportConfig() : ExportConfig.fromJson(Map<String, dynamic>.from(json['export_config'] as Map<dynamic, dynamic>)),
       footerConfig: json['footer_config'] == null ? null : FooterConfig.fromJson(Map<String, dynamic>.from(json['footer_config'] as Map<dynamic, dynamic>)),
       guardrailConnectionId: json['guardrail_connection_id'] as String?,
@@ -9663,6 +9803,7 @@ class SiteSpec {
       supportedLocales: json['supported_locales'] == null ? const <LocaleCode>[LocaleCode.es, LocaleCode.en] : (json['supported_locales'] as List<dynamic>).map<LocaleCode>((dynamic e) => LocaleCode.fromJson(e as String)).toList(),
       version: (json['version'] as num?)?.toInt() ?? 1,
       visitorRateLimitPerMin: (json['visitor_rate_limit_per_min'] as num?)?.toInt() ?? 30,
+      visualEffectsSpeed: json['visual_effects_speed'] as String? ?? 'normal',
       webConnectionId: json['web_connection_id'] as String?,
       webConnectionIds: json['web_connection_ids'] == null ? const <String>[] : (json['web_connection_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       webConnectionName: json['web_connection_name'] as String?,
@@ -9683,6 +9824,7 @@ class SiteSpec {
       'default_locale': defaultLocale.toJson(),
       'deployment_target': deploymentTarget.toJson(),
       'design_tokens': designTokens.toJson(),
+      'disabled_visual_effects': disabledVisualEffects,
       'export_config': exportConfig.toJson(),
       if (footerConfig case final v?) 'footer_config': v.toJson(),
       if (guardrailConnectionId case final v?) 'guardrail_connection_id': v,
@@ -9706,6 +9848,7 @@ class SiteSpec {
       'supported_locales': supportedLocales.map((LocaleCode e) => e.toJson()).toList(),
       'version': version,
       'visitor_rate_limit_per_min': visitorRateLimitPerMin,
+      'visual_effects_speed': visualEffectsSpeed,
       if (webConnectionId case final v?) 'web_connection_id': v,
       'web_connection_ids': webConnectionIds,
       if (webConnectionName case final v?) 'web_connection_name': v,
@@ -9725,6 +9868,7 @@ class SiteSpec {
     LocaleCode? defaultLocale,
     DeploymentTarget? deploymentTarget,
     DesignTokens? designTokens,
+    List<String>? disabledVisualEffects,
     ExportConfig? exportConfig,
     Object? footerConfig = _unset,
     Object? guardrailConnectionId = _unset,
@@ -9748,6 +9892,7 @@ class SiteSpec {
     List<LocaleCode>? supportedLocales,
     int? version,
     int? visitorRateLimitPerMin,
+    String? visualEffectsSpeed,
     Object? webConnectionId = _unset,
     List<String>? webConnectionIds,
     Object? webConnectionName = _unset,
@@ -9765,6 +9910,7 @@ class SiteSpec {
       defaultLocale: defaultLocale ?? this.defaultLocale,
       deploymentTarget: deploymentTarget ?? this.deploymentTarget,
       designTokens: designTokens ?? this.designTokens,
+      disabledVisualEffects: disabledVisualEffects ?? this.disabledVisualEffects,
       exportConfig: exportConfig ?? this.exportConfig,
       footerConfig: identical(footerConfig, _unset) ? this.footerConfig : footerConfig as FooterConfig?,
       guardrailConnectionId: identical(guardrailConnectionId, _unset) ? this.guardrailConnectionId : guardrailConnectionId as String?,
@@ -9788,6 +9934,7 @@ class SiteSpec {
       supportedLocales: supportedLocales ?? this.supportedLocales,
       version: version ?? this.version,
       visitorRateLimitPerMin: visitorRateLimitPerMin ?? this.visitorRateLimitPerMin,
+      visualEffectsSpeed: visualEffectsSpeed ?? this.visualEffectsSpeed,
       webConnectionId: identical(webConnectionId, _unset) ? this.webConnectionId : webConnectionId as String?,
       webConnectionIds: webConnectionIds ?? this.webConnectionIds,
       webConnectionName: identical(webConnectionName, _unset) ? this.webConnectionName : webConnectionName as String?,
@@ -10003,6 +10150,71 @@ class SiteVersionSummary {
   }
 }
 
+/// Per-source synchronization outcome for diagnostics and UI/Telegram feedback.
+class SourceSyncDetail {
+  const SourceSyncDetail({
+    this.error,
+    this.extractor = '',
+    this.httpStatus,
+    this.itemsExtracted = 0,
+    required this.sourceId,
+    required this.status,
+    this.url = '',
+  });
+
+  final String? error;
+  final String extractor;
+  final int? httpStatus;
+  final int itemsExtracted;
+  final String sourceId;
+  final String status;
+  final String url;
+
+  factory SourceSyncDetail.fromJson(Map<String, dynamic> json) {
+    return SourceSyncDetail(
+      error: json['error'] as String?,
+      extractor: json['extractor'] as String? ?? '',
+      httpStatus: (json['http_status'] as num?)?.toInt(),
+      itemsExtracted: (json['items_extracted'] as num?)?.toInt() ?? 0,
+      sourceId: json['source_id'] as String,
+      status: json['status'] as String,
+      url: json['url'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      if (error case final v?) 'error': v,
+      'extractor': extractor,
+      if (httpStatus case final v?) 'http_status': v,
+      'items_extracted': itemsExtracted,
+      'source_id': sourceId,
+      'status': status,
+      'url': url,
+    };
+  }
+
+  SourceSyncDetail copyWith({
+    Object? error = _unset,
+    String? extractor,
+    Object? httpStatus = _unset,
+    int? itemsExtracted,
+    String? sourceId,
+    String? status,
+    String? url,
+  }) {
+    return SourceSyncDetail(
+      error: identical(error, _unset) ? this.error : error as String?,
+      extractor: extractor ?? this.extractor,
+      httpStatus: identical(httpStatus, _unset) ? this.httpStatus : httpStatus as int?,
+      itemsExtracted: itemsExtracted ?? this.itemsExtracted,
+      sourceId: sourceId ?? this.sourceId,
+      status: status ?? this.status,
+      url: url ?? this.url,
+    );
+  }
+}
+
 /// Repeatable special section configured in Block 4 of the unified v3 studio.
 class SpecialSectionSpec {
   const SpecialSectionSpec({
@@ -10120,27 +10332,42 @@ class SyncSiteResponse {
   const SyncSiteResponse({
     required this.checkedSources,
     required this.embeddingsRecomputed,
+    this.failedSections = const <Map<String, dynamic>>[],
+    this.failedSources = 0,
+    this.patchedBlocks = 0,
     required this.siteId,
     required this.skippedUnchanged,
+    this.sourceResults = const <SourceSyncDetail>[],
     required this.syncedAt,
     required this.updatedSources,
+    this.warnings = const <String>[],
   });
 
   final int checkedSources;
   final int embeddingsRecomputed;
+  final List<Map<String, dynamic>> failedSections;
+  final int failedSources;
+  final int patchedBlocks;
   final String siteId;
   final int skippedUnchanged;
+  final List<SourceSyncDetail> sourceResults;
   final DateTime syncedAt;
   final int updatedSources;
+  final List<String> warnings;
 
   factory SyncSiteResponse.fromJson(Map<String, dynamic> json) {
     return SyncSiteResponse(
       checkedSources: (json['checked_sources'] as num).toInt(),
       embeddingsRecomputed: (json['embeddings_recomputed'] as num).toInt(),
+      failedSections: json['failed_sections'] == null ? const <Map<String, dynamic>>[] : (json['failed_sections'] as List<dynamic>).map<Map<String, dynamic>>((dynamic e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>)).toList(),
+      failedSources: (json['failed_sources'] as num?)?.toInt() ?? 0,
+      patchedBlocks: (json['patched_blocks'] as num?)?.toInt() ?? 0,
       siteId: json['site_id'] as String,
       skippedUnchanged: (json['skipped_unchanged'] as num).toInt(),
+      sourceResults: json['source_results'] == null ? const <SourceSyncDetail>[] : (json['source_results'] as List<dynamic>).map<SourceSyncDetail>((dynamic e) => SourceSyncDetail.fromJson(Map<String, dynamic>.from(e as Map<dynamic, dynamic>))).toList(),
       syncedAt: DateTime.parse(json['synced_at'] as String),
       updatedSources: (json['updated_sources'] as num).toInt(),
+      warnings: json['warnings'] == null ? const <String>[] : (json['warnings'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
     );
   }
 
@@ -10148,28 +10375,43 @@ class SyncSiteResponse {
     return <String, dynamic>{
       'checked_sources': checkedSources,
       'embeddings_recomputed': embeddingsRecomputed,
+      'failed_sections': failedSections,
+      'failed_sources': failedSources,
+      'patched_blocks': patchedBlocks,
       'site_id': siteId,
       'skipped_unchanged': skippedUnchanged,
+      'source_results': sourceResults.map((SourceSyncDetail e) => e.toJson()).toList(),
       'synced_at': syncedAt.toUtc().toIso8601String(),
       'updated_sources': updatedSources,
+      'warnings': warnings,
     };
   }
 
   SyncSiteResponse copyWith({
     int? checkedSources,
     int? embeddingsRecomputed,
+    List<Map<String, dynamic>>? failedSections,
+    int? failedSources,
+    int? patchedBlocks,
     String? siteId,
     int? skippedUnchanged,
+    List<SourceSyncDetail>? sourceResults,
     DateTime? syncedAt,
     int? updatedSources,
+    List<String>? warnings,
   }) {
     return SyncSiteResponse(
       checkedSources: checkedSources ?? this.checkedSources,
       embeddingsRecomputed: embeddingsRecomputed ?? this.embeddingsRecomputed,
+      failedSections: failedSections ?? this.failedSections,
+      failedSources: failedSources ?? this.failedSources,
+      patchedBlocks: patchedBlocks ?? this.patchedBlocks,
       siteId: siteId ?? this.siteId,
       skippedUnchanged: skippedUnchanged ?? this.skippedUnchanged,
+      sourceResults: sourceResults ?? this.sourceResults,
       syncedAt: syncedAt ?? this.syncedAt,
       updatedSources: updatedSources ?? this.updatedSources,
+      warnings: warnings ?? this.warnings,
     );
   }
 }
@@ -10748,6 +10990,7 @@ class UpdateSiteStateRequest {
     this.autoSystemTheme,
     this.darkStyleId,
     this.desktopLayout,
+    this.disabledVisualEffects,
     this.isRootPortfolio,
     this.layoutDensity,
     this.layoutWidth,
@@ -10756,11 +10999,13 @@ class UpdateSiteStateRequest {
     this.selectableStyleIds,
     this.showThemeSelector,
     this.styleId,
+    this.visualEffectsSpeed,
   });
 
   final bool? autoSystemTheme;
   final String? darkStyleId;
   final DesktopLayoutMode? desktopLayout;
+  final List<String>? disabledVisualEffects;
   final bool? isRootPortfolio;
   final LayoutDensityMode? layoutDensity;
   final LayoutWidthMode? layoutWidth;
@@ -10769,12 +11014,14 @@ class UpdateSiteStateRequest {
   final List<String>? selectableStyleIds;
   final bool? showThemeSelector;
   final String? styleId;
+  final String? visualEffectsSpeed;
 
   factory UpdateSiteStateRequest.fromJson(Map<String, dynamic> json) {
     return UpdateSiteStateRequest(
       autoSystemTheme: json['auto_system_theme'] as bool?,
       darkStyleId: json['dark_style_id'] as String?,
       desktopLayout: json['desktop_layout'] == null ? null : DesktopLayoutMode.fromJson(json['desktop_layout'] as String),
+      disabledVisualEffects: json['disabled_visual_effects'] == null ? null : (json['disabled_visual_effects'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       isRootPortfolio: json['is_root_portfolio'] as bool?,
       layoutDensity: json['layout_density'] == null ? null : LayoutDensityMode.fromJson(json['layout_density'] as String),
       layoutWidth: json['layout_width'] == null ? null : LayoutWidthMode.fromJson(json['layout_width'] as String),
@@ -10783,6 +11030,7 @@ class UpdateSiteStateRequest {
       selectableStyleIds: json['selectable_style_ids'] == null ? null : (json['selectable_style_ids'] as List<dynamic>).map<String>((dynamic e) => e as String).toList(),
       showThemeSelector: json['show_theme_selector'] as bool?,
       styleId: json['style_id'] as String?,
+      visualEffectsSpeed: json['visual_effects_speed'] as String?,
     );
   }
 
@@ -10791,6 +11039,7 @@ class UpdateSiteStateRequest {
       if (autoSystemTheme case final v?) 'auto_system_theme': v,
       if (darkStyleId case final v?) 'dark_style_id': v,
       if (desktopLayout case final v?) 'desktop_layout': v.toJson(),
+      if (disabledVisualEffects case final v?) 'disabled_visual_effects': v,
       if (isRootPortfolio case final v?) 'is_root_portfolio': v,
       if (layoutDensity case final v?) 'layout_density': v.toJson(),
       if (layoutWidth case final v?) 'layout_width': v.toJson(),
@@ -10799,6 +11048,7 @@ class UpdateSiteStateRequest {
       if (selectableStyleIds case final v?) 'selectable_style_ids': v,
       if (showThemeSelector case final v?) 'show_theme_selector': v,
       if (styleId case final v?) 'style_id': v,
+      if (visualEffectsSpeed case final v?) 'visual_effects_speed': v,
     };
   }
 
@@ -10806,6 +11056,7 @@ class UpdateSiteStateRequest {
     Object? autoSystemTheme = _unset,
     Object? darkStyleId = _unset,
     Object? desktopLayout = _unset,
+    Object? disabledVisualEffects = _unset,
     Object? isRootPortfolio = _unset,
     Object? layoutDensity = _unset,
     Object? layoutWidth = _unset,
@@ -10814,11 +11065,13 @@ class UpdateSiteStateRequest {
     Object? selectableStyleIds = _unset,
     Object? showThemeSelector = _unset,
     Object? styleId = _unset,
+    Object? visualEffectsSpeed = _unset,
   }) {
     return UpdateSiteStateRequest(
       autoSystemTheme: identical(autoSystemTheme, _unset) ? this.autoSystemTheme : autoSystemTheme as bool?,
       darkStyleId: identical(darkStyleId, _unset) ? this.darkStyleId : darkStyleId as String?,
       desktopLayout: identical(desktopLayout, _unset) ? this.desktopLayout : desktopLayout as DesktopLayoutMode?,
+      disabledVisualEffects: identical(disabledVisualEffects, _unset) ? this.disabledVisualEffects : disabledVisualEffects as List<String>?,
       isRootPortfolio: identical(isRootPortfolio, _unset) ? this.isRootPortfolio : isRootPortfolio as bool?,
       layoutDensity: identical(layoutDensity, _unset) ? this.layoutDensity : layoutDensity as LayoutDensityMode?,
       layoutWidth: identical(layoutWidth, _unset) ? this.layoutWidth : layoutWidth as LayoutWidthMode?,
@@ -10827,6 +11080,7 @@ class UpdateSiteStateRequest {
       selectableStyleIds: identical(selectableStyleIds, _unset) ? this.selectableStyleIds : selectableStyleIds as List<String>?,
       showThemeSelector: identical(showThemeSelector, _unset) ? this.showThemeSelector : showThemeSelector as bool?,
       styleId: identical(styleId, _unset) ? this.styleId : styleId as String?,
+      visualEffectsSpeed: identical(visualEffectsSpeed, _unset) ? this.visualEffectsSpeed : visualEffectsSpeed as String?,
     );
   }
 }

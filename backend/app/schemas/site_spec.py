@@ -1,7 +1,7 @@
 """SiteSpec contracts representing a validated, published website ready for Astro + React."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -208,6 +208,14 @@ class SiteSpec(StrictBaseModel):
     show_theme_selector: bool = Field(
         default=True,
         description="Controls whether the public theme selector toolbar is shown to visitors.",
+    )
+    visual_effects_speed: Literal["slow", "normal", "fast"] = Field(
+        default="normal",
+        description="Global animation speed multiplier for React Bits visual effects ('slow' 0.6x, 'normal' 1x, 'fast' 1.5x).",
+    )
+    disabled_visual_effects: list[str] = Field(
+        default_factory=list,
+        description="React Bits effect IDs suppressed at runtime at 0 tokens without modifying block HTML.",
     )
     selectable_style_ids: list[str] = Field(
         default_factory=list,

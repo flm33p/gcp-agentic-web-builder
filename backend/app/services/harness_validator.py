@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.schemas.blueprint import CatalogItem, ContextSource
 from app.schemas.common import PageBlockKind
 from app.schemas.site_spec import CustomStyleTheme, DesignTokens, PageBlockSpec, SiteSpec
+from app.services.html_sanitizer import strip_allowed_youtube_embeds
 
 WCAG_AA_NORMAL_TEXT_RATIO = 4.5
 WCAG_AA_LARGE_OR_MUTED_RATIO = 3.0
@@ -658,8 +659,9 @@ def validate_hybrid_section_html(
         if html_body is None:
             continue
         target = f"{section_id}.html_template_{locale_label}"
+        scan_body = strip_allowed_youtube_embeds(html_body)
         for rule_name, pattern in _FORBIDDEN_HTML_TAG_PATTERNS:
-            if pattern.search(html_body):
+            if pattern.search(scan_body):
                 violations.append(
                     ValidationViolation(
                         rule=rule_name,
@@ -785,8 +787,9 @@ def validate_site_spec_deterministic(
                 )
                 for loc_key, html_body in blk.html_i18n.items():
                     blk_target = f"{blk.block_id}.html_i18n.{loc_key}"
+                    scan_body = strip_allowed_youtube_embeds(html_body)
                     for rule_name, pattern in _FORBIDDEN_HTML_TAG_PATTERNS:
-                        if pattern.search(html_body):
+                        if pattern.search(scan_body):
                             violations.append(
                                 ValidationViolation(
                                     rule=rule_name,
@@ -917,8 +920,9 @@ def validate_free_blocks_deterministic(
             if not isinstance(html_body, str) or not html_body.strip():
                 continue
             target = f"{block_id}.html_i18n.{loc_key}"
+            scan_body = strip_allowed_youtube_embeds(html_body)
             for rule_name, pattern in _FORBIDDEN_HTML_TAG_PATTERNS:
-                if pattern.search(html_body):
+                if pattern.search(scan_body):
                     violations.append(
                         ValidationViolation(
                             rule=rule_name,

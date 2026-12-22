@@ -75,6 +75,7 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
   bool _allowNewItems = false;
   int _newItemsCount = 3;
   bool _applyingPreview = false;
+  bool _batchSectionExpanded = false;
   final TextEditingController _allowedCategoriesController =
       TextEditingController();
   final TextEditingController _allowedTagsController = TextEditingController();
@@ -465,36 +466,69 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
             }),
           const SizedBox(height: 14),
           Container(
-            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: AdminColors.of(context).surfaceElevated,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: AdminColors.of(context).border),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    Icon(Icons.auto_awesome, size: 17, color: AdminColors.of(context).primarySoft),
-                    const Text(
-                      'Generación IA en Lote por Columna',
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                InkWell(
+                  key: Key('${widget.keyPrefix}catalog_batch_toggle'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setState(
+                    () => _batchSectionExpanded = !_batchSectionExpanded,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
                     ),
-                    AdminTagChip(
-                      label: 'Previsualización Antes → Después',
-                      color: AdminColors.of(context).accent,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.auto_awesome,
+                          size: 17,
+                          color: AdminColors.of(context).primarySoft,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Generación IA en Lote por Columna',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        AdminTagChip(
+                          label: '${_selectedColumns.length} col(s)',
+                          color: AdminColors.of(context).accent,
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          _batchSectionExpanded
+                              ? Icons.expand_less
+                              : Icons.expand_more,
+                          size: 19,
+                          color: AdminColors.of(context).textMuted,
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Selecciona las columnas que quieres completar con IA y previsualiza exactamente qué fichas y campos cambiarán antes de guardarlos.',
-                  style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
-                ),
+                if (_batchSectionExpanded) ...<Widget>[
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Selecciona las columnas que quieres completar con IA y previsualiza exactamente qué fichas y campos cambiarán antes de guardarlos.',
+                          style: TextStyle(color: AdminColors.of(context).textMuted, fontSize: 12),
+                        ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
@@ -688,6 +722,10 @@ class _CatalogEditorPanelState extends State<CatalogEditorPanel> {
                       ),
                   ],
                 ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

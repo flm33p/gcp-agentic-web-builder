@@ -1,7 +1,7 @@
 """REST API request and response contracts frozen in OpenAPI 3.1."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -56,6 +56,7 @@ from app.schemas.inference import (
 from app.schemas.site_spec import (
     CustomStyleTheme,
     FooterConfig,
+    MediaAssetRef,
     PageBlockSpec,
     SiteSpec,
     SiteVersionSummary,
@@ -178,6 +179,8 @@ class UpdateSiteStateRequest(StrictBaseModel):
     layout_width: LayoutWidthMode | None = None
     layout_density: LayoutDensityMode | None = None
     desktop_layout: DesktopLayoutMode | None = None
+    visual_effects_speed: Literal["slow", "normal", "fast"] | None = None
+    disabled_visual_effects: list[str] | None = None
 
 
 class UpdateSiteContentRequest(StrictBaseModel):
@@ -352,6 +355,21 @@ class SyncSiteRequest(StrictBaseModel):
     source_ids: list[str] = Field(default_factory=list)
 
 
+class SourceSyncDetail(StrictBaseModel):
+    """Per-source synchronization outcome for diagnostics and UI/Telegram feedback."""
+
+    source_id: str
+    url: str = Field(default="")
+    status: str = Field(
+        ...,
+        description="Outcome: 'updated', 'unchanged_304', 'unchanged_sha', or 'failed'.",
+    )
+    extractor: str = Field(default="")
+    http_status: int | None = Field(default=None)
+    items_extracted: int = Field(default=0, ge=0)
+    error: str | None = Field(default=None)
+
+
 class SyncSiteResponse(StrictBaseModel):
     """Result of conditional ETag / SHA-256 synchronization."""
 
@@ -359,8 +377,13 @@ class SyncSiteResponse(StrictBaseModel):
     checked_sources: int = Field(..., ge=0)
     updated_sources: int = Field(..., ge=0)
     skipped_unchanged: int = Field(..., ge=0)
+    failed_sources: int = Field(default=0, ge=0)
+    patched_blocks: int = Field(default=0, ge=0)
     embeddings_recomputed: int = Field(..., ge=0)
     synced_at: datetime
+    failed_sections: list[dict[str, Any]] = Field(default_factory=list)
+    source_results: list[SourceSyncDetail] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class SignedUrlFileItem(StrictBaseModel):
@@ -396,6 +419,31 @@ class SignedUrlResponse(StrictBaseModel):
 
     site_id: str
     targets: list[SignedUrlUploadTarget]
+
+
+class MediaReplaceSignedUrlRequest(StrictBaseModel):
+    """Metadata of a replacement file overwriting an existing media asset in place."""
+
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_type: str = Field(..., min_length=3, max_length=128)
+    size_bytes: int = Field(..., ge=1, le=524288000)
+
+
+class MediaReplaceSignedUrlResponse(StrictBaseModel):
+    """Signed PUT URL that overwrites the existing GCS object behind a media asset."""
+
+    site_id: str
+    asset: MediaAssetRef
+    upload_url: str
+    expires_in_seconds: int = Field(default=900, ge=60, le=3600)
+
+
+class MediaDeleteResponse(StrictBaseModel):
+    """Result of removing a media asset from a site catalogue."""
+
+    site_id: str
+    asset_id: str
+    deleted: bool = True
 
 
 class ChaosTriggerRequest(StrictBaseModel):
