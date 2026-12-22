@@ -138,7 +138,14 @@ from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_skills import SkillRegistry
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
-from app.services.media_service import infer_mime_type_from_path
+from app.services.media_service import (
+    _SIGNED_DOWNLOAD_EXPIRES_SECONDS,
+    _SIGNED_GET_EXPIRES_SECONDS,
+    extract_clean_media_filename,
+    infer_mime_type_from_path,
+    is_strict_hex_asset_id,
+    is_valid_media_asset_id,
+)
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -155,6 +162,18 @@ if TYPE_CHECKING:
     from app.services.style_service import StyleService
 
 logger = logging.getLogger(__name__)
+
+@dataclass(frozen=True)
+class ResolvedMediaDownload:
+    """Resolved media asset metadata + renewable GCS V4 Signed GET URL."""
+
+    signed_url: str
+    asset_id: str
+    clean_filename: str
+    mime_type: str
+    is_download: bool
+    size_bytes: int = 0
+
 
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
 _ADMIN_RUNS_COLLECTION = "_admin_runs"
@@ -3274,6 +3293,8 @@ class SiteService:
         spec: SiteSpec | None = None,
     ) -> MediaAssetRef | None:
         """Resolve a MediaAssetRef from SiteSpec, registry, Blueprint, Firestore, or GCS prefix."""
+        if not is_valid_media_asset_id(asset_id):
+            return None
         effective_spec = spec or self.registry.specs.get(site_id)
         if effective_spec is not None:
             asset = next(
@@ -3307,7 +3328,7 @@ class SiteService:
                     self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
                     return asset
 
-        if self.media_service is not None:
+        if self.media_service is not None and is_strict_hex_asset_id(asset_id):
             bp_id = (
                 effective_spec.blueprint_id
                 if effective_spec is not None
@@ -3363,17 +3384,65 @@ class SiteService:
             self.registry.specs[site_id] = updated_spec
             await self._persist_site_state(site_id)
 
-    async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
-        """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
+    async def resolve_media_asset_download(
+        self,
+        site_id: str,
+        asset_id: str,
+        *,
+        download: bool = False,
+    ) -> ResolvedMediaDownload:
+        """Resolve a published site's media asset and sign a scoped GCS V4 GET URL."""
+        if not is_valid_media_asset_id(asset_id):
+            raise ResourceNotFoundError(
+                f"Media asset '{asset_id}' not found for site '{site_id}'."
+            )
         spec = await self.get_published_spec(site_id)
         asset = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
         if asset is None:
             raise ResourceNotFoundError(
                 f"Media asset '{asset_id}' not found for site '{site_id}'."
             )
+        mime_type = (asset.mime_type or "").strip().lower() or infer_mime_type_from_path(
+            asset.gcs_object_path
+        )
+        clean_filename = extract_clean_media_filename(
+            asset.gcs_object_path,
+            asset.asset_id,
+            fallback_mime=mime_type,
+        )
+        is_download = (
+            download
+            or mime_type == "application/pdf"
+            or asset.gcs_object_path.lower().endswith(".pdf")
+            or asset_id.lower().endswith(".pdf")
+        )
         if self.media_service is not None:
-            return await self.media_service.generate_signed_get_url_async(asset.gcs_object_path)
-        return asset.cdn_url
+            signed_url = await self.media_service.generate_signed_get_url_async(
+                asset.gcs_object_path,
+                expires_in_seconds=(
+                    _SIGNED_DOWNLOAD_EXPIRES_SECONDS
+                    if is_download
+                    else _SIGNED_GET_EXPIRES_SECONDS
+                ),
+                response_content_disposition=(
+                    f'attachment; filename="{clean_filename}"' if is_download else None
+                ),
+            )
+        else:
+            signed_url = asset.cdn_url
+        return ResolvedMediaDownload(
+            signed_url=signed_url,
+            asset_id=asset.asset_id,
+            clean_filename=clean_filename,
+            mime_type=mime_type,
+            is_download=is_download,
+            size_bytes=asset.size_bytes,
+        )
+
+    async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
+        """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
+        resolved = await self.resolve_media_asset_download(site_id, asset_id)
+        return resolved.signed_url
 
     @staticmethod
     def _record_to_catalog_item(rec: dict[str, Any], col_name: str) -> CatalogItem:

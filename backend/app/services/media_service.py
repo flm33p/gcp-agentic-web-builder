@@ -35,6 +35,11 @@ logger = logging.getLogger(__name__)
 _ALLOWED_UPLOAD_MIME_PREFIXES = ("image/", "video/", "application/pdf")
 _SIGNED_URL_EXPIRES_SECONDS = 900
 _SIGNED_GET_EXPIRES_SECONDS = 3600
+_SIGNED_DOWNLOAD_EXPIRES_SECONDS = 300
+_STRICT_HEX_ASSET_ID_RE = re.compile(r"^[a-f0-9]{12}$")
+_SAFE_MEDIA_ASSET_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_LEADING_ASSET_PREFIX_RE = re.compile(r"^[a-f0-9]{12}-", re.IGNORECASE)
+_SAFE_HEADER_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 _EXT_MIME_MAP: dict[str, str] = {
     ".png": "image/png",
@@ -57,6 +62,39 @@ class GcsObjectDownload(NamedTuple):
     etag: str | None
     content_type: str
     not_modified: bool = False
+
+
+def is_valid_media_asset_id(asset_id: str) -> bool:
+    """Validate that an asset_id is a safe identifier without traversal or wildcards."""
+    clean = asset_id.strip()
+    if not clean or ".." in clean or "/" in clean or "\\" in clean:
+        return False
+    return bool(_SAFE_MEDIA_ASSET_ID_RE.match(clean))
+
+
+def is_strict_hex_asset_id(asset_id: str) -> bool:
+    """Return True only for canonical 12-char lowercase hex asset IDs generated on upload."""
+    return bool(_STRICT_HEX_ASSET_ID_RE.match(asset_id.strip()))
+
+
+def extract_clean_media_filename(
+    object_path: str,
+    asset_id: str = "",
+    *,
+    fallback_mime: str | None = None,
+) -> str:
+    """Extract a clean, header-safe download filename without internal GCS/asset-id prefixes."""
+    raw_name = object_path.strip().rstrip("/").rsplit("/", 1)[-1]
+    clean_asset = asset_id.strip()
+    if clean_asset and raw_name.lower().startswith(f"{clean_asset.lower()}-"):
+        raw_name = raw_name[len(clean_asset) + 1 :]
+    else:
+        raw_name = _LEADING_ASSET_PREFIX_RE.sub("", raw_name, count=1)
+    safe_name = _SAFE_HEADER_FILENAME_RE.sub("_", raw_name).strip("._-")
+    if not safe_name:
+        ext = ".pdf" if (fallback_mime or "").lower() == "application/pdf" else ".bin"
+        safe_name = f"document{ext}"
+    return safe_name[:180]
 
 
 def infer_mime_type_from_path(object_path: str) -> str:
@@ -100,7 +138,9 @@ class MediaService:
             self._private_key = loaded
         else:
             self._private_key = _default_local_rsa_key()
-        self._signed_get_cache: OrderedDict[tuple[str, int], tuple[float, str]] = OrderedDict()
+        self._signed_get_cache: OrderedDict[
+            tuple[str, int, str], tuple[float, str]
+        ] = OrderedDict()
         self._signed_get_cache_maxsize = 512
 
     def set_shared_http_client(self, client: httpx.AsyncClient | None) -> None:
@@ -270,6 +310,7 @@ class MediaService:
         bucket: str,
         object_path: str,
         expires_in_seconds: int = _SIGNED_GET_EXPIRES_SECONDS,
+        response_content_disposition: str | None = None,
         now: datetime | None = None,
     ) -> tuple[str, str, str, str]:
         current_time = now or datetime.now(UTC)
@@ -291,6 +332,8 @@ class MediaService:
             "X-Goog-Expires": str(expires_in_seconds),
             "X-Goog-SignedHeaders": signed_headers,
         }
+        if response_content_disposition and response_content_disposition.strip():
+            query_params["response-content-disposition"] = response_content_disposition.strip()
         canonical_query = "&".join(
             f"{quote(k, safe='')}={quote(v, safe='')}" for k, v in sorted(query_params.items())
         )
@@ -320,6 +363,7 @@ class MediaService:
         object_path: str,
         *,
         expires_in_seconds: int = _SIGNED_GET_EXPIRES_SECONDS,
+        response_content_disposition: str | None = None,
         now: datetime | None = None,
     ) -> str:
         """Generate a renewable GOOG4-RSA-SHA256 V4 Signed GET URL for a private GCS object."""
@@ -328,6 +372,7 @@ class MediaService:
                 bucket=self._settings.gcs_media_bucket,
                 object_path=object_path,
                 expires_in_seconds=expires_in_seconds,
+                response_content_disposition=response_content_disposition,
                 now=now,
             )
         )
@@ -339,10 +384,12 @@ class MediaService:
         object_path: str,
         *,
         expires_in_seconds: int = _SIGNED_GET_EXPIRES_SECONDS,
+        response_content_disposition: str | None = None,
         now: datetime | None = None,
     ) -> str:
         """Generate a renewable V4 Signed GET URL (supports keyless IAM signBlob on Cloud Run)."""
-        cache_key = (object_path.lstrip("/"), int(expires_in_seconds))
+        clean_disp = (response_content_disposition or "").strip()
+        cache_key = (object_path.lstrip("/"), int(expires_in_seconds), clean_disp)
         use_cache = now is None
         if use_cache:
             now_mono = time.monotonic()
@@ -358,6 +405,7 @@ class MediaService:
             signed_url = self.generate_signed_get_url(
                 object_path,
                 expires_in_seconds=expires_in_seconds,
+                response_content_disposition=clean_disp or None,
                 now=now,
             )
         else:
@@ -366,6 +414,7 @@ class MediaService:
                     bucket=self._settings.gcs_media_bucket,
                     object_path=object_path,
                     expires_in_seconds=expires_in_seconds,
+                    response_content_disposition=clean_disp or None,
                     now=now,
                 )
             )
@@ -397,10 +446,10 @@ class MediaService:
         *,
         blueprint_id: str | None = None,
     ) -> str | None:
-        """Look up a GCS object path by asset_id prefix for legacy/unregistered assets."""
+        """Look up a GCS object path by canonical 12-hex asset_id prefix for legacy assets."""
         clean_site = site_id.strip()
         clean_asset = asset_id.strip()
-        if not clean_site or not clean_asset:
+        if not clean_site or not is_strict_hex_asset_id(clean_asset):
             return None
         if self._settings.gcs_emulator_host:
             return None
@@ -409,7 +458,6 @@ class MediaService:
 
         prefixes: list[str] = [
             f"sites/{clean_site}/media/{clean_asset}-",
-            f"sites/{clean_site}/media/{clean_asset}",
         ]
         if blueprint_id and blueprint_id.strip():
             safe_bp = re.sub(r"[^a-zA-Z0-9_-]", "-", blueprint_id.strip()).strip("-")[:128]
