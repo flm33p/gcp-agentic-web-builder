@@ -72,7 +72,7 @@ import {
   looksLikeLatexDocument,
   validateClientLatexSafety,
 } from "../src/lib/latex-wasm.ts";
-import { buildSiteSeoMeta } from "../src/lib/seo.ts";
+import { buildSiteSeoMeta, findHeroPreloadImageHref } from "../src/lib/seo.ts";
 import {
   isSafeMarkdownUrl,
   parseInlineMarkdown,
@@ -1615,6 +1615,31 @@ Deno.test("buildSiteSeoMeta constructs canonical URL, locale, and selects image/
   assert.equal(noImgSeo.canonicalUrl, "http://localhost:4321/");
   assert.equal(noImgSeo.ogImage, null);
   assert.equal(noImgSeo.twitterCard, "summary");
+});
+
+Deno.test("findHeroPreloadImageHref only preloads the first block image (media or http)", () => {
+  type SpecArg = Parameters<typeof findHeroPreloadImageHref>[0];
+  const mkSpec = (blocks: unknown[]): SpecArg =>
+    ({ pages: [{ blocks }] }) as unknown as SpecArg;
+  const hero = {
+    block_id: "hero",
+    kind: "free_html",
+    scoped_css: "",
+    html_i18n: {
+      es: '<img src="/api/sites/s1/media/a1" alt="Hero" loading="eager">',
+      en: '<img src="https://cdn.example.com/hero.webp" alt="Hero">',
+    },
+  };
+  assert.equal(findHeroPreloadImageHref(mkSpec([hero]), "es"), "/api/sites/s1/media/a1");
+  assert.equal(
+    findHeroPreloadImageHref(mkSpec([hero]), "en"),
+    "https://cdn.example.com/hero.webp",
+  );
+  // Later blocks are never preloaded, and non-network srcs are ignored.
+  const late = { ...hero, html_i18n: { es: '<img src="data:image/png;base64,AAAA">' } };
+  assert.equal(findHeroPreloadImageHref(mkSpec([late, hero]), "es"), null);
+  assert.equal(findHeroPreloadImageHref(null, "es"), null);
+  assert.equal(findHeroPreloadImageHref(mkSpec([]), "es"), null);
 });
 
 Deno.test("buildSandboxSrcDoc avoids forcing transparent body background and injects auto-height script", () => {

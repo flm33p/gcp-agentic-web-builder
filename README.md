@@ -57,15 +57,15 @@ Mantener una plataforma viva en las capas gratuitas de GCP y Cloudflare es total
 
 Todas las webs públicas siguientes se planifican, generan y operan directamente desde el panel privado (`studio.flm33p.com`), sin casos de uso hardcodeados en el motor:
 
-| Sitio / Superficie | Dominio / Ruta | Motores de Runtime Utilizados | Estado |
-| :--- | :--- | :--- | :--- |
-| **Panel Admin Privado** | `studio.flm33p.com` *(Cloudflare Zero Trust)* | SPA Flutter Web + Proxy Node 22 OIDC + Passkeys WebAuthn + Consola SSE en vivo | **En producción (Privado)** |
-| **Demo Pública Aislada** | [`builder.flm33p.com`](https://builder.flm33p.com) | VPC aislada `demo-isolated-vpc` (`0` roles IAM, `0` secretos, modo demo offline) | **En producción** |
-| **Portfolio Personal y Adaptador CV** | [`flm33p.com`](https://flm33p.com) *(Raíz Apex)* | Catálogo Firestore (`0` tokens) + RAG aislado de CV + PDF `moderncv` en navegador | **En producción** |
-| **Showcase del Proyecto (Este Repo)** | [`gcp-agentic-web-builder.flm33p.com`](https://gcp-agentic-web-builder.flm33p.com) | Landing editorial + RAG técnico alimentado directamente por este repositorio | **En producción** |
-| **Comparador de Portátiles** | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com) | Motor de decisión de IA (modelos tipo `gemini-decision-1` / `Clef`) con rúbricas calibradas y modo A/B | **En producción** |
-| **Radar de Novedades IA & Cloud** | [`ai-news.flm33p.com`](https://ai-news.flm33p.com) | Sync diario `markdown.new` (`ETag`/`SHA-256`) + parcheo quirúrgico + catálogo `0` tokens + RAG acotado a fuentes oficiales | **En producción** |
-| **AI Systems & Product Studio** | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com) | Escaparate editorial full-power ejercitando las 5 secciones especiales y cambio de temas en vivo | **En producción** |
+| Sitio / Superficie                    | Dominio / Ruta                                                                     | Motores de Runtime Utilizados                                                                                              | Estado                      |
+| :------------------------------------ | :--------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- | :-------------------------- |
+| **Panel Admin Privado**               | `studio.flm33p.com` *(Cloudflare Zero Trust)*                                      | SPA Flutter Web + Proxy Node 22 OIDC + Passkeys WebAuthn + Consola SSE en vivo                                             | **En producción (Privado)** |
+| **Demo Pública Aislada**              | [`builder.flm33p.com`](https://builder.flm33p.com)                                 | VPC aislada `demo-isolated-vpc` (`0` roles IAM, `0` secretos, modo demo offline)                                           | **En producción**           |
+| **Portfolio Personal y Adaptador CV** | [`flm33p.com`](https://flm33p.com) *(Raíz Apex)*                                   | Catálogo Firestore (`0` tokens) + RAG aislado de CV + PDF `moderncv` en navegador                                          | **En producción**           |
+| **Showcase del Proyecto (Este Repo)** | [`gcp-agentic-web-builder.flm33p.com`](https://gcp-agentic-web-builder.flm33p.com) | Landing editorial + RAG técnico alimentado directamente por este repositorio                                               | **En producción**           |
+| **Comparador de Portátiles**          | [`laptop-comparator.flm33p.com`](https://laptop-comparator.flm33p.com)             | Motor de decisión de IA (modelos tipo `gemini-decision-1` / `Clef`) con rúbricas calibradas y modo A/B                     | **En producción**           |
+| **Radar de Novedades IA & Cloud**     | [`ai-news.flm33p.com`](https://ai-news.flm33p.com)                                 | Sync diario `markdown.new` (`ETag`/`SHA-256`) + parcheo quirúrgico + catálogo `0` tokens + RAG acotado a fuentes oficiales | **En producción**           |
+| **AI Systems & Product Studio**       | [`ai-flagship-studio.flm33p.com`](https://ai-flagship-studio.flm33p.com)           | Escaparate editorial full-power ejercitando las 5 secciones especiales y cambio de temas en vivo                           | **En producción**           |
 
 > [!TIP]
 > El paquete completo de textos y configuración base para generar la web showcase del proyecto y tu portfolio desde `studio.` está en [`docs/archive/PORTFOLIO_SITE_PACK.md`](docs/archive/PORTFOLIO_SITE_PACK.md).

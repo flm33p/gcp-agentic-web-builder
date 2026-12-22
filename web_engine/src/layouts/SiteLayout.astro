@@ -9,7 +9,7 @@ import {
   resolveDesignTokens,
 } from "../lib/design-tokens.ts";
 import { buildSiteFaviconDataUri, sanitizeHexColor } from "../lib/favicon.ts";
-import type { SiteSeoMeta } from "../lib/seo.ts";
+import { findHeroPreloadImageHref, type SiteSeoMeta } from "../lib/seo.ts";
 
 export interface Props {
   title: string;
@@ -40,6 +40,7 @@ const ogDescription = seo?.ogDescription ?? description;
 const ogLocale = seo?.ogLocale ?? (locale === "en" ? "en_US" : "es_ES");
 const ogSiteName = seo?.ogSiteName ?? title;
 const twitterCard = seo?.twitterCard ?? (seo?.ogImage ? "summary_large_image" : "summary");
+const heroPreloadHref = findHeroPreloadImageHref(spec, locale);
 ---
 
 <!doctype html>
@@ -66,6 +67,7 @@ const twitterCard = seo?.twitterCard ?? (seo?.ogImage ? "summary_large_image" : 
     <meta name="twitter:title" content={ogTitle} />
     <meta name="twitter:description" content={ogDescription} />
     {seo?.ogImage && <meta name="twitter:image" content={seo.ogImage} />}
+    {heroPreloadHref && <link rel="preload" as="image" href={heroPreloadHref} fetchpriority="high" />}
     <link rel="icon" type="image/svg+xml" href={faviconHref} />
   </head>
   <body class="min-h-screen antialiased selection:bg-awb-primary selection:text-white">
