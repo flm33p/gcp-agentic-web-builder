@@ -140,7 +140,15 @@ from app.services.guardrail_service import ControlPlaneStructuredHarness
 from app.services.harness_skills import SkillRegistry
 from app.services.html_sanitizer import sanitize_free_html, sanitize_scoped_css
 from app.services.ingestion_service import ExtractedSourceResult, IngestionService
-from app.services.media_service import infer_mime_type_from_path, validate_upload_content_type
+from app.services.media_service import (
+    _SIGNED_DOWNLOAD_EXPIRES_SECONDS,
+    _SIGNED_GET_EXPIRES_SECONDS,
+    extract_clean_media_filename,
+    infer_mime_type_from_path,
+    is_strict_hex_asset_id,
+    is_valid_media_asset_id,
+    validate_upload_content_type,
+)
 from app.services.readiness import (
     check_connection_ready,
     check_decision_provider_ready,
@@ -157,6 +165,18 @@ if TYPE_CHECKING:
     from app.services.style_service import StyleService
 
 logger = logging.getLogger(__name__)
+
+@dataclass(frozen=True)
+class ResolvedMediaDownload:
+    """Resolved media asset metadata + renewable GCS V4 Signed GET URL."""
+
+    signed_url: str
+    asset_id: str
+    clean_filename: str
+    mime_type: str
+    is_download: bool
+    size_bytes: int = 0
+
 
 _ADMIN_PLANS_COLLECTION = "_admin_plans"
 _ADMIN_RUNS_COLLECTION = "_admin_runs"
@@ -1350,53 +1370,117 @@ class SiteService:
         """Atomically record a SiteSpec version and persist site state, specs, and schemas."""
         self.invalidate_sites_hydration_cache()
         stale_versions = self._record_in_memory_site_version(spec, change_summary=change_summary)
-        if not self.firestore.is_remote_enabled():
-            return
-        writes: list[dict[str, Any]] = []
-        if blueprint is not None:
+        if self.firestore.is_remote_enabled():
+            writes: list[dict[str, Any]] = []
+            if blueprint is not None:
+                writes.append(
+                    self.firestore.build_update_write(
+                        f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}",
+                        blueprint.model_dump(mode="json"),
+                    )
+                )
             writes.append(
                 self.firestore.build_update_write(
-                    f"{_ADMIN_PLANS_COLLECTION}/{blueprint.blueprint_id}",
-                    blueprint.model_dump(mode="json"),
+                    f"sites/{spec.site_id}",
+                    self._build_site_state_payload(spec.site_id),
                 )
             )
-        writes.append(
-            self.firestore.build_update_write(
-                f"sites/{spec.site_id}",
-                self._build_site_state_payload(spec.site_id),
-            )
-        )
-        writes.append(
-            self.firestore.build_update_write(
-                f"sites/{spec.site_id}/versions/v{spec.version}",
-                {
-                    "version": spec.version,
-                    "change_summary": change_summary[:500],
-                    "published_at": spec.published_at,
-                    "site_spec": spec.model_dump(mode="json"),
-                },
-            )
-        )
-        writes.append(
-            self.firestore.build_update_write(
-                f"sites/{spec.site_id}/specs/{spec.spec_id}",
-                spec.model_dump(mode="json"),
-            )
-        )
-        for col in collection_schemas or []:
             writes.append(
                 self.firestore.build_update_write(
-                    f"sites/{spec.site_id}/collection_schemas/{col.collection_name}",
-                    col.model_dump(mode="json"),
+                    f"sites/{spec.site_id}/versions/v{spec.version}",
+                    {
+                        "version": spec.version,
+                        "change_summary": change_summary[:500],
+                        "published_at": spec.published_at,
+                        "site_spec": spec.model_dump(mode="json"),
+                    },
                 )
             )
-        for stale_ver in stale_versions:
             writes.append(
-                self.firestore.build_delete_write(
-                    f"sites/{spec.site_id}/versions/v{stale_ver}"
+                self.firestore.build_update_write(
+                    f"sites/{spec.site_id}/specs/{spec.spec_id}",
+                    spec.model_dump(mode="json"),
                 )
             )
-        await self.firestore.commit_writes(writes)
+            for col in collection_schemas or []:
+                writes.append(
+                    self.firestore.build_update_write(
+                        f"sites/{spec.site_id}/collection_schemas/{col.collection_name}",
+                        col.model_dump(mode="json"),
+                    )
+                )
+            for stale_ver in stale_versions:
+                writes.append(
+                    self.firestore.build_delete_write(
+                        f"sites/{spec.site_id}/versions/v{stale_ver}"
+                    )
+                )
+            await self.firestore.commit_writes(writes)
+        await self._purge_edge_mirror_cache(spec, warm=not spec.maintenance_mode)
+
+    def _resolve_public_edge_hosts(self, spec: SiteSpec | None) -> list[str]:
+        """Compute canonical Cloudflare Edge hostname(s) for a published site."""
+        if spec is None:
+            return []
+        base_domain = (self.settings.public_base_domain or "").strip().lower().strip(".")
+        if not base_domain:
+            return []
+        hosts: list[str] = []
+        if spec.is_root_portfolio:
+            hosts.append(base_domain)
+        clean_sub = (spec.subdomain or "").strip().lower().strip(".")
+        if clean_sub and clean_sub not in {"www", "studio", "builder"}:
+            sub_host = f"{clean_sub}.{base_domain}"
+            if sub_host not in hosts:
+                hosts.append(sub_host)
+        return hosts
+
+    async def _purge_edge_mirror_cache(
+        self,
+        spec: SiteSpec | None,
+        *,
+        warm: bool = True,
+        extra_hosts: list[str] | None = None,
+    ) -> bool:
+        """Best-effort purge/warm-up of Cloudflare Worker KV mirror after publish/edit/sync."""
+        origin_secret = (self.settings.origin_verify_secret or "").strip()
+        if not origin_secret:
+            return False
+        hosts = list(dict.fromkeys([*self._resolve_public_edge_hosts(spec), *(extra_hosts or [])]))
+        if not hosts:
+            return False
+
+        effective_warm = bool(warm and (spec is None or not spec.maintenance_mode))
+        payload = {"paths": ["/"], "warm": effective_warm}
+        headers = {
+            "X-AWB-Origin-Verify": origin_secret,
+            "Content-Type": "application/json",
+        }
+        any_purged = False
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                for host in hosts:
+                    try:
+                        resp = await client.post(
+                            f"https://{host}/__awb_edge/purge",
+                            json=payload,
+                            headers=headers,
+                        )
+                        if resp.status_code == 200:
+                            any_purged = True
+                        else:
+                            logger.warning(
+                                "Edge KV purge returned HTTP %s for host '%s'",
+                                resp.status_code,
+                                host,
+                            )
+                    except httpx.HTTPError as exc:
+                        logger.warning(
+                            "Edge KV purge failed for host '%s': %s", host, exc
+                        )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            logger.warning("Edge KV purge client error: %s", exc)
+        return any_purged
 
     def _build_site_summary(self, sid: str) -> SiteSummary | None:
         spec = self.registry.specs.get(sid)
@@ -1957,6 +2041,19 @@ class SiteService:
                 updated_spec.model_dump(mode="json"),
             )
 
+        extra_hosts: list[str] = []
+        if previous_root_site_id and previous_root_site_id in self.registry.specs:
+            extra_hosts.extend(
+                self._resolve_public_edge_hosts(self.registry.specs[previous_root_site_id])
+            )
+        if spec.is_root_portfolio and not updated_spec.is_root_portfolio:
+            extra_hosts.extend(self._resolve_public_edge_hosts(spec))
+        edge_purged = await self._purge_edge_mirror_cache(
+            updated_spec,
+            warm=not updated_spec.maintenance_mode,
+            extra_hosts=extra_hosts,
+        )
+
         summary = self._build_site_summary(site_id)
         if summary is None:
             raise ResourceNotFoundError(f"Site '{site_id}' not found.")
@@ -1964,7 +2061,7 @@ class SiteService:
             site_spec=updated_spec,
             summary=summary,
             previous_root_site_id=previous_root_site_id,
-            cloudflare_republished=False,
+            cloudflare_republished=edge_purged,
         )
 
     def _sanitize_blocks_for_site(
@@ -2217,7 +2314,7 @@ class SiteService:
         ):
             raise ResourceNotFoundError(f"Site '{site_id}' not found.")
 
-        self.registry.specs.pop(site_id, None)
+        deleted_spec = self.registry.specs.pop(site_id, None)
         self.registry.blueprints.pop(site_id, None)
         self.registry.collections.pop(site_id, None)
         self.registry.rag_chunks.pop(site_id, None)
@@ -2229,6 +2326,8 @@ class SiteService:
 
         if self.firestore.is_remote_enabled():
             await self.firestore.delete_document(f"sites/{site_id}")
+
+        await self._purge_edge_mirror_cache(deleted_spec, warm=False)
 
         return DeleteResourceResponse(
             deleted=True,
@@ -3288,6 +3387,8 @@ class SiteService:
         spec: SiteSpec | None = None,
     ) -> MediaAssetRef | None:
         """Resolve a MediaAssetRef from SiteSpec, registry, Blueprint, Firestore, or GCS prefix."""
+        if not is_valid_media_asset_id(asset_id):
+            return None
         effective_spec = spec or self.registry.specs.get(site_id)
         if effective_spec is not None:
             asset = next(
@@ -3321,7 +3422,7 @@ class SiteService:
                     self.registry.media_assets.setdefault(site_id, {})[asset_id] = asset
                     return asset
 
-        if self.media_service is not None:
+        if self.media_service is not None and is_strict_hex_asset_id(asset_id):
             bp_id = (
                 effective_spec.blueprint_id
                 if effective_spec is not None
@@ -3377,17 +3478,65 @@ class SiteService:
             self.registry.specs[site_id] = updated_spec
             await self._persist_site_state(site_id)
 
-    async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
-        """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
+    async def resolve_media_asset_download(
+        self,
+        site_id: str,
+        asset_id: str,
+        *,
+        download: bool = False,
+    ) -> ResolvedMediaDownload:
+        """Resolve a published site's media asset and sign a scoped GCS V4 GET URL."""
+        if not is_valid_media_asset_id(asset_id):
+            raise ResourceNotFoundError(
+                f"Media asset '{asset_id}' not found for site '{site_id}'."
+            )
         spec = await self.get_published_spec(site_id)
         asset = await self._resolve_media_asset_ref(site_id, asset_id, spec=spec)
         if asset is None:
             raise ResourceNotFoundError(
                 f"Media asset '{asset_id}' not found for site '{site_id}'."
             )
+        mime_type = (asset.mime_type or "").strip().lower() or infer_mime_type_from_path(
+            asset.gcs_object_path
+        )
+        clean_filename = extract_clean_media_filename(
+            asset.gcs_object_path,
+            asset.asset_id,
+            fallback_mime=mime_type,
+        )
+        is_download = (
+            download
+            or mime_type == "application/pdf"
+            or asset.gcs_object_path.lower().endswith(".pdf")
+            or asset_id.lower().endswith(".pdf")
+        )
         if self.media_service is not None:
-            return await self.media_service.generate_signed_get_url_async(asset.gcs_object_path)
-        return asset.cdn_url
+            signed_url = await self.media_service.generate_signed_get_url_async(
+                asset.gcs_object_path,
+                expires_in_seconds=(
+                    _SIGNED_DOWNLOAD_EXPIRES_SECONDS
+                    if is_download
+                    else _SIGNED_GET_EXPIRES_SECONDS
+                ),
+                response_content_disposition=(
+                    f'attachment; filename="{clean_filename}"' if is_download else None
+                ),
+            )
+        else:
+            signed_url = asset.cdn_url
+        return ResolvedMediaDownload(
+            signed_url=signed_url,
+            asset_id=asset.asset_id,
+            clean_filename=clean_filename,
+            mime_type=mime_type,
+            is_download=is_download,
+            size_bytes=asset.size_bytes,
+        )
+
+    async def resolve_media_signed_get_url(self, site_id: str, asset_id: str) -> str:
+        """Resolve an asset_id in a site's media_catalogue and return a renewable Signed GET V4 URL."""
+        resolved = await self.resolve_media_asset_download(site_id, asset_id)
+        return resolved.signed_url
 
     async def _get_spec_for_media_admin(self, site_id: str) -> SiteSpec | None:
         if site_id not in self.registry.specs and self.firestore.is_remote_enabled():
@@ -5705,11 +5854,28 @@ class SiteService:
             for sec in bp.special_sections
         )
 
-        per_source_budget = max(1600, min(3200, 16000 // max(1, len(changed_sources))))
+        per_source_budget = max(2400, min(5000, 24000 // max(1, len(changed_sources))))
         delta_text = "\n\n".join(
             f"[{src.title or src.source_id} | {src.uri_or_ref}]\n{res.cleaned_markdown[:per_source_budget]}"
             for src, res in changed_sources
         )
+        changed_source_ids = {src.source_id for src, _ in changed_sources}
+        unchanged_source_snippets: list[str] = []
+        existing_sync_chunks: list[dict[str, Any]] = delta["existing_chunks"]
+        for src in cfg.source_urls:
+            if src.source_id in changed_source_ids:
+                continue
+            src_chunks = [
+                str(c.get("text") or "").strip()
+                for c in existing_sync_chunks
+                if c.get("source_id") == src.source_id and str(c.get("text") or "").strip()
+            ]
+            if src_chunks:
+                joined_cached = "\n".join(src_chunks)[:1200]
+                unchanged_source_snippets.append(
+                    f"[UNCHANGED CACHED | {src.title or src.source_id} | {src.uri_or_ref}]\n{joined_cached}"
+                )
+        unchanged_context_text = "\n\n".join(unchanged_source_snippets)[:8000]
         candidate_conn_ids: list[str | None] = []
         for cid in [
             bp.creation_connection_id,
@@ -5734,25 +5900,39 @@ class SiteService:
             for blk in tagged_sync_blocks
         ]
         html_prompt = (
-            "Update ONLY the single isolated HTML5 block for this sync_sources section to reflect the REAL synced updates.\n"
-            "Preserve existing block_id if provided, omit scoped_css (existing CSS is preserved automatically).\n"
-            "Summarize ACTUAL releases, posts, dates, and official links from ALL changed sources below.\n"
-            "NEVER fabricate internal pipeline metrics (ETag/SHA-256) and NEVER output `<script>` tags.\n"
+            "Update ONLY the single isolated HTML5 block for this sync_sources section to reflect the LATEST REAL synced updates.\n"
+            f"Current UTC date: {today_utc}.\n"
+            "CRITICAL FRESHNESS & CLEANUP RULES:\n"
+            "1. REPLACE AND PRUNE OLD ITEMS: Remove/evict older outdated news cards whenever newer entries exist in the sources below. "
+            "Keep ONLY the most recent items (respecting the section instructions count) sorted strictly NEWEST-FIRST by publication date. "
+            "NEVER append indefinitely or leave obsolete entries at the top.\n"
+            "2. ACCURATE DATES: Extract the exact publication date from each source (including ISO dates like YYYY-MM-DD) and format it cleanly for each locale; "
+            f"update any visible last-updated date/timestamp to {today_utc}. Only state that a date is unavailable when the source genuinely omits it.\n"
+            "3. PRESERVE BLOCK ID & STYLES: Preserve existing block_id if provided, omit scoped_css (existing CSS is preserved automatically). "
+            "Produce COMPLETE translations for every locale in `locales`.\n"
+            "4. NEVER fabricate internal pipeline metrics (ETag/SHA-256) and NEVER output `<script>` tags.\n"
             'Return ONLY valid JSON with ONE block: {"blocks": [{"block_id": "...", "html_i18n": {"es": "...", "en": "..."}}]}\n\n'
-            f"sync_section_id={section_id} | title={target_sec.title} | instructions={target_sec.instructions}\n"
+            f"sync_section_id={section_id} | current_utc_date={today_utc} | title={target_sec.title} | instructions={target_sec.instructions}\n"
             f"locales={[loc.value for loc in spec.supported_locales]}\n"
-            f"target_sync_block={json.dumps(existing_blocks_payload, ensure_ascii=False)[:5000]}\n"
-            "Updated external content:\n"
-            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:16000])}"
+            f"target_sync_block={json.dumps(existing_blocks_payload, ensure_ascii=False)[:22000]}\n"
+            "Updated external content (FRESH DELTA):\n"
+            f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:24000])}"
+            + (
+                "\n\nLatest cached context from unchanged channels (use to keep balanced multi-source coverage without stale duplicates):\n"
+                f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_cached', unchanged_context_text)}"
+                if unchanged_context_text
+                else ""
+            )
         )
         for conn_id in candidate_conn_ids:
             llm_data = await self._try_creation_llm_json(
                 site_id=site_id,
                 widget_id="sync-patch",
                 system_instruction=(
-                    "You update a single isolated live HTML5 news/updates section from synced sources, "
-                    "summarizing real articles/releases with titles, dates, and verified source URLs "
-                    "using .awb-* classes and --awb-* variables. Never use <script>. Output strict JSON only."
+                    f"You update a single isolated live HTML5 news/updates section from synced sources (current UTC date: {today_utc}). "
+                    "Replace and remove obsolete older news entries with the newest real articles/releases sorted strictly newest-first, "
+                    "with accurate publication dates and verified source URLs using .awb-* classes and --awb-* variables. "
+                    "Never use <script>. Output strict JSON only."
                 ),
                 prompt=html_prompt,
                 max_output_tokens=16384,
@@ -5876,6 +6056,13 @@ class SiteService:
         await self._persist_sync_section_config(bp, section_id, updated_cfg)
         if self.firestore.is_remote_enabled():
             await self._persist_site_state(site_id)
+
+        spec_to_purge = self.registry.specs.get(site_id) or spec
+        if patched_count > 0:
+            await self._purge_edge_mirror_cache(
+                spec_to_purge,
+                warm=not spec_to_purge.maintenance_mode,
+            )
 
         if notify_telegram:
             await self.telegram.notify_site_synced(
@@ -7279,6 +7466,11 @@ class SiteService:
                     **updated_proposal.model_dump(mode="json"),
                     "expire_at": datetime.now(UTC) + timedelta(days=30),
                 },
+            )
+        if upserts_applied > 0 or deletes_applied > 0:
+            await self._purge_edge_mirror_cache(
+                latest_spec,
+                warm=not latest_spec.maintenance_mode,
             )
         return ApproveSiteEditProposalResponse(
             proposal=updated_proposal,

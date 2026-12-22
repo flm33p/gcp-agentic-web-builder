@@ -269,3 +269,117 @@ def test_extract_media_catalogue_collects_general_and_section_sources() -> None:
     )
     refs = SiteService._extract_media_catalogue(bp)
     assert {r.asset_id for r in refs} == {"asset-gen", "asset-sec", "asset-man"}
+
+
+@pytest.mark.asyncio
+async def test_media_prefix_lookup_rejects_short_prefixes_and_traversal() -> None:
+    """Short or malformed asset_ids must never trigger GCS prefix listing enumeration."""
+    gcs_list_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal gcs_list_calls
+        if "computeMetadata/v1/instance/service-accounts/default/token" in str(request.url):
+            return httpx.Response(200, json={"access_token": "tok-test", "expires_in": 3600})
+        if "/storage/v1/b/test-media-bucket/o" in str(request.url):
+            gcs_list_calls += 1
+            return httpx.Response(
+                200,
+                json={"items": [{"name": "sites/sec-site/media/abc123def456-secret.pdf"}]},
+            )
+        return httpx.Response(404)
+
+    settings = _make_settings(use_metadata=True)
+    app = create_app(settings)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
+        token_provider = GcpMetadataTokenProvider(settings, http_client=mock_http)
+        media_service = MediaService(
+            settings,
+            token_provider=token_provider,
+            http_client=mock_http,
+        )
+        app.state.media_service = media_service
+        site_service: SiteService = app.state.site_service
+        site_service.media_service = media_service
+        site_service.firestore = FirestoreRepository(
+            settings,
+            http_client=mock_http,
+            token_provider=token_provider,
+        )
+        site_service.registry.specs["sec-site"] = SiteSpec(
+            spec_id="spec-sec-site-v1",
+            site_id="sec-site",
+            blueprint_id="bp-sec-site",
+            subdomain="sec-site",
+            media_catalogue=[],
+            published_at=datetime.now(UTC),
+        )
+
+        with TestClient(app) as client:
+            for probe in ("a", "ab", "abc123", "not-a-hex-id", "abc123def456.."):
+                resp = client.get(
+                    f"/api/v1/sites/sec-site/media/{probe}",
+                    follow_redirects=False,
+                )
+                assert resp.status_code == 404
+    assert gcs_list_calls == 0
+
+
+def test_pdf_media_download_sets_attachment_disposition_noindex_and_rate_limit() -> None:
+    """PDF downloads sign response-content-disposition, strip asset prefix, and enforce IP rate limit."""
+    from urllib.parse import parse_qs, urlparse
+
+    from app.schemas.site_spec import MediaAssetRef
+
+    settings = _make_settings()
+    app = create_app(settings)
+    site_service: SiteService = app.state.site_service
+    site_service.registry.specs["cv-site"] = SiteSpec(
+        spec_id="spec-cv-site-v1",
+        site_id="cv-site",
+        blueprint_id="bp-cv-site",
+        subdomain="cv-site",
+        media_catalogue=[
+            MediaAssetRef(
+                asset_id="8c7e15d53f6b",
+                gcs_object_path="drafts/bp-4c90b8836374/8c7e15d53f6b-cv_FranciscoLatorreMena.pdf",
+                cdn_url="/api/sites/cv-site/media/8c7e15d53f6b",
+                mime_type="application/pdf",
+                size_bytes=86132,
+            )
+        ],
+        published_at=datetime.now(UTC),
+    )
+
+    with TestClient(app) as client:
+        resp = client.get(
+            "/api/v1/sites/cv-site/media/8c7e15d53f6b",
+            headers={"X-Forwarded-For": "198.51.100.10"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        assert resp.headers["cache-control"] == "private, no-store"
+        assert resp.headers["x-robots-tag"] == "noindex, nofollow"
+        assert resp.headers["x-awb-media-filename"] == "cv_FranciscoLatorreMena.pdf"
+        assert resp.headers["x-awb-media-mime"] == "application/pdf"
+        assert resp.headers["x-awb-media-disposition"] == "attachment"
+        parsed = urlparse(resp.headers["location"])
+        qs = parse_qs(parsed.query)
+        assert qs["X-Goog-Expires"] == ["300"]
+        assert qs["response-content-disposition"] == [
+            'attachment; filename="cv_FranciscoLatorreMena.pdf"'
+        ]
+
+        # Exhaust per-IP download rate limit (20/min) -> 21st request must return 429
+        for _ in range(19):
+            ok_resp = client.get(
+                "/api/v1/sites/cv-site/media/8c7e15d53f6b",
+                headers={"X-Forwarded-For": "198.51.100.10"},
+                follow_redirects=False,
+            )
+            assert ok_resp.status_code == 302
+        blocked = client.get(
+            "/api/v1/sites/cv-site/media/8c7e15d53f6b",
+            headers={"X-Forwarded-For": "198.51.100.10"},
+            follow_redirects=False,
+        )
+        assert blocked.status_code == 429

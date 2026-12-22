@@ -39,6 +39,10 @@ _HTML_LINK_RE = re.compile(
     r"""<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
     re.IGNORECASE | re.DOTALL,
 )
+_HTML_TIME_RE = re.compile(
+    r"""<time\b[^>]*datetime=["']([^"']+)["'][^>]*>(.*?)</time>""",
+    re.IGNORECASE | re.DOTALL,
+)
 _HTML_HEADING_RE = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
 _HTML_LI_RE = re.compile(r"<li\b[^>]*>(.*?)</li>", re.IGNORECASE | re.DOTALL)
 _HTML_BLOCK_BREAK_RE = re.compile(
@@ -134,10 +138,21 @@ def _html_to_markdown(raw_html: str) -> str:
         label = _HTML_TAG_RE.sub("", match.group(2)).strip()
         return f"[{label}]({href})" if label else href
 
+    def _replace_time(match: re.Match[str]) -> str:
+        dt_attr = match.group(1).strip()
+        label = _HTML_TAG_RE.sub("", match.group(2)).strip()
+        if not dt_attr:
+            return label
+        iso_date = dt_attr[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", dt_attr) else dt_attr
+        if not label or iso_date in label:
+            return f" {iso_date} "
+        return f" {label} ({iso_date}) "
+
     def _replace_li(match: re.Match[str]) -> str:
         inner = _HTML_TAG_RE.sub("", match.group(1)).strip()
         return f"\n- {inner}" if inner else ""
 
+    cleaned = _HTML_TIME_RE.sub(_replace_time, cleaned)
     cleaned = _HTML_HEADING_RE.sub(_replace_heading, cleaned)
     cleaned = _HTML_LINK_RE.sub(_replace_link, cleaned)
     cleaned = _HTML_LI_RE.sub(_replace_li, cleaned)

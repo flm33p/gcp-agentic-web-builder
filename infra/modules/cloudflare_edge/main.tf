@@ -12,11 +12,21 @@ locals {
   }
 }
 
+resource "cloudflare_workers_kv_namespace" "edge_mirror" {
+  account_id = var.cloudflare_account_id
+  title      = "${var.project_prefix}-edge-mirror-kv"
+}
+
 resource "cloudflare_workers_script" "portfolio_lb" {
   account_id = var.cloudflare_account_id
   name       = "${var.project_prefix}-portfolio-hybrid-lb"
   content    = file("${path.module}/worker/hybrid_lb.js")
   module     = true
+
+  kv_namespace_binding {
+    name         = "EDGE_MIRROR_KV"
+    namespace_id = cloudflare_workers_kv_namespace.edge_mirror.id
+  }
 
   plain_text_binding {
     name = "GCP_ORIGIN"

@@ -461,6 +461,19 @@ async def test_manual_sync_site_runs_v3_sync_sources_and_reports_counts() -> Non
     assert app.state.site_registry.specs[bp.site_id].version == version_before + 1
 
 
+def test_clean_dynamic_noise_preserves_html_time_datetime_attribute() -> None:
+    """HTML <time datetime=...> tags must retain ISO dates for news sync accuracy."""
+    from app.services.ingestion_service import clean_dynamic_noise
+
+    raw = (
+        '<article><h2><a href="https://cloud.google.com/blog/ai">Vertex Update</a></h2>'
+        '<time datetime="2026-12-22T08:00:00Z">Today</time></article>'
+    )
+    cleaned = clean_dynamic_noise(raw)
+    assert "2026-12-22" in cleaned
+    assert "Vertex Update" in cleaned
+
+
 @pytest.mark.asyncio
 async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json(
     monkeypatch: pytest.MonkeyPatch,
@@ -500,7 +513,10 @@ async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json
     ]
 
     # 2) When LLM returns a top-level single block with flat html_es/html_en, it patches cleanly
+    captured_prompts: list[str] = []
+
     async def _flat_llm(**kwargs):
+        captured_prompts.append(str(kwargs.get("prompt") or ""))
         return {
             "block_id": "sync-feed-1",
             "html_es": "<section><h2>Actualizado 17 dic</h2></section>",
@@ -513,6 +529,10 @@ async def test_sync_site_reports_failed_sync_section_and_accepts_flat_block_json
     )
     assert ok.updated_sources == 1
     assert ok.failed_sections == []
+    assert captured_prompts
+    today_iso = datetime.now(UTC).strftime("%Y-%m-%d")
+    assert f"current_utc_date={today_iso}" in captured_prompts[0]
+    assert "REPLACE AND PRUNE OLD ITEMS" in captured_prompts[0]
 
 
 @pytest.mark.asyncio
@@ -689,6 +709,5 @@ async def test_sync_reports_failed_sources_without_poisoning_fingerprints() -> N
     assert res.source_results[0].status == "failed"
     assert res.source_results[0].http_status == 503
     assert res.source_results[0].error is not None
-
 
 

@@ -11,7 +11,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "astro check && tsc --noEmit",
-    "test": "deno test --allow-read tests/web_engine.test.ts"
+    "test": "deno test --allow-read tests/"
   },
   "dependencies": {
     "@astrojs/node": "^11.2.1",

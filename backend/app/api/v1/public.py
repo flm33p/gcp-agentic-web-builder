@@ -67,6 +67,7 @@ from app.services.harness_validator import (
     preserve_template_preamble,
     validate_latex_document,
 )
+from app.services.media_service import is_valid_media_asset_id
 from app.services.secret_vault_service import SecretVaultService
 from app.services.site_service import RAGService, SiteService
 from app.services.telemetry_service import TelemetryService
@@ -166,28 +167,53 @@ async def resolve_site_media_asset(
     telemetry_service: Annotated[TelemetryService, Depends(get_telemetry_service)],
     download: Annotated[bool, Query()] = False,
 ) -> RedirectResponse:
-    """Resolve private GCS media assets via renewable Signed GET V4 URLs with CDN caching."""
-    signed_get_url = await site_service.resolve_media_signed_get_url(site_id, asset_id)
-    signed_path = signed_get_url.split("?", 1)[0].lower()
-    is_explicit_download = download or asset_id.lower().endswith(".pdf") or signed_path.endswith(".pdf")
-    if is_explicit_download:
+    """Resolve private GCS media assets via renewable Signed GET V4 URLs with rate limiting."""
+    if not is_valid_media_asset_id(asset_id):
+        raise ResourceNotFoundError(
+            f"Media asset '{asset_id}' not found for site '{site_id}'."
+        )
+    client_ip = extract_client_ip(http_request)
+    visitor_hash = telemetry_service.anonymize_visitor_ip(client_ip)
+    telemetry_service.check_media_rate_limit(visitor_hash, is_download=False)
+
+    resolved = await site_service.resolve_media_asset_download(
+        site_id,
+        asset_id,
+        download=download,
+    )
+    if resolved.is_download:
+        telemetry_service.check_media_rate_limit(visitor_hash, is_download=True)
         await telemetry_service.record_event(
             event_type=TelemetryEventType.DOWNLOAD,
             site_id=site_id,
             request=http_request,
-            path=f"/media/{asset_id}",
-            asset_id=asset_id,
+            client_ip=client_ip,
+            path=f"/media/{resolved.asset_id}",
+            asset_id=resolved.asset_id,
             asset_kind="media_asset",
         )
     else:
-        logger.info("media.redirect site=%s asset=%s", site_id, asset_id)
+        logger.info("media.redirect site=%s asset=%s", site_id, resolved.asset_id)
+
+    response_headers: dict[str, str] = {
+        "Cache-Control": (
+            "private, no-store"
+            if resolved.is_download
+            else "public, max-age=300, s-maxage=900, stale-while-revalidate=60"
+        ),
+        "X-AWB-Media-Asset-Id": resolved.asset_id,
+        "X-AWB-Media-Filename": resolved.clean_filename,
+        "X-AWB-Media-Mime": resolved.mime_type,
+        "X-AWB-Media-Disposition": "attachment" if resolved.is_download else "inline",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if resolved.is_download:
+        response_headers["X-Robots-Tag"] = "noindex, nofollow"
+
     return RedirectResponse(
-        url=signed_get_url,
+        url=resolved.signed_url,
         status_code=302,
-        headers={
-            "Cache-Control": "public, max-age=300, s-maxage=900, stale-while-revalidate=60",
-            "X-AWB-Media-Asset-Id": asset_id,
-        },
+        headers=response_headers,
     )
 
 
