@@ -1368,6 +1368,7 @@ class SiteService:
         collection_schemas: list[Any] | None = None,
     ) -> None:
         """Atomically record a SiteSpec version and persist site state, specs, and schemas."""
+        spec, blueprint = await self._promote_draft_media_for_site(spec, blueprint)
         self.invalidate_sites_hydration_cache()
         stale_versions = self._record_in_memory_site_version(spec, change_summary=change_summary)
         if self.firestore.is_remote_enabled():
@@ -3478,6 +3479,123 @@ class SiteService:
             self.registry.specs[site_id] = updated_spec
             await self._persist_site_state(site_id)
 
+    async def _promote_draft_media_ref(
+        self, site_id: str, asset: MediaAssetRef
+    ) -> MediaAssetRef:
+        """Copy a draft-prefixed GCS object into permanent sites/{site_id}/media/ storage."""
+        if self.media_service is None:
+            return asset
+        old_path = (asset.gcs_object_path or "").lstrip("/")
+        if not old_path.startswith("drafts/"):
+            return asset
+        filename = old_path.rsplit("/", 1)[-1].strip()
+        if not filename:
+            return asset
+        target_path = f"sites/{site_id}/media/{filename}"
+        copied = await self.media_service.copy_object_async(old_path, target_path)
+        if not copied:
+            return asset
+        promoted = asset.model_copy(update={"gcs_object_path": target_path})
+        self.registry.media_assets.setdefault(site_id, {})[promoted.asset_id] = promoted
+        if self.firestore.is_remote_enabled():
+            await self.firestore.upsert_document(
+                f"sites/{site_id}/media_assets/{promoted.asset_id}",
+                promoted.model_dump(mode="json"),
+            )
+        logger.info(
+            "Promoted draft media asset '%s' for site '%s': %s -> %s",
+            promoted.asset_id,
+            site_id,
+            old_path,
+            target_path,
+        )
+        return promoted
+
+    async def _promote_draft_media_for_site(
+        self,
+        spec: SiteSpec,
+        blueprint: SiteBlueprint | None = None,
+    ) -> tuple[SiteSpec, SiteBlueprint | None]:
+        """Promote all draft-prefixed media assets referenced by a site before publishing."""
+        site_id = spec.site_id
+        catalogue_by_id: dict[str, MediaAssetRef] = {
+            a.asset_id: a for a in spec.media_catalogue
+        }
+        # Ensure catalog items' media_asset_ids are also tracked in media_catalogue
+        referenced_ids: list[str] = []
+        if blueprint is not None:
+            for item in blueprint.catalog_items:
+                referenced_ids.extend(item.media_asset_ids)
+        for col_items in self.registry.collections.get(site_id, {}).values():
+            for rec in col_items:
+                raw_ids = rec.get("media_asset_ids")
+                if isinstance(raw_ids, list):
+                    referenced_ids.extend(str(aid).strip() for aid in raw_ids if str(aid).strip())
+
+        catalogue_changed = False
+        for aid in referenced_ids:
+            if aid not in catalogue_by_id:
+                resolved = await self._resolve_media_asset_ref(site_id, aid, spec=spec)
+                if resolved is not None:
+                    catalogue_by_id[aid] = resolved
+                    catalogue_changed = True
+
+        promoted_paths: dict[str, str] = {}
+        new_catalogue: list[MediaAssetRef] = []
+        for asset in catalogue_by_id.values():
+            old_path = (asset.gcs_object_path or "").lstrip("/")
+            if old_path.startswith("drafts/"):
+                promoted = await self._promote_draft_media_ref(site_id, asset)
+                if promoted.gcs_object_path != asset.gcs_object_path:
+                    promoted_paths[old_path] = promoted.gcs_object_path
+                    catalogue_changed = True
+                new_catalogue.append(promoted)
+            else:
+                new_catalogue.append(asset)
+
+        def _rewrite_sources(sources: list[ContextSource]) -> tuple[list[ContextSource], bool]:
+            changed = False
+            rewritten: list[ContextSource] = []
+            for src in sources:
+                meta_path = str(src.metadata.get("gcs_object_path") or "").lstrip("/")
+                new_path = promoted_paths.get(meta_path)
+                if new_path:
+                    new_meta = dict(src.metadata)
+                    new_meta["gcs_object_path"] = new_path
+                    rewritten.append(src.model_copy(update={"metadata": new_meta}))
+                    changed = True
+                else:
+                    rewritten.append(src)
+            return rewritten, changed
+
+        updated_spec = spec
+        new_spec_sources, spec_sources_changed = _rewrite_sources(list(spec.sources))
+        if catalogue_changed or spec_sources_changed:
+            updated_spec = spec.model_copy(
+                update={
+                    "media_catalogue": new_catalogue,
+                    "sources": new_spec_sources,
+                }
+            )
+            self.registry.specs[site_id] = updated_spec
+
+        updated_bp = blueprint
+        if blueprint is not None and promoted_paths:
+            new_bp_sources, bp_src_changed = _rewrite_sources(list(blueprint.sources))
+            new_gen_sources, gen_src_changed = _rewrite_sources(
+                list(blueprint.general_reference_sources)
+            )
+            if bp_src_changed or gen_src_changed:
+                updated_bp = blueprint.model_copy(
+                    update={
+                        "sources": new_bp_sources,
+                        "general_reference_sources": new_gen_sources,
+                    }
+                )
+                self.registry.plans[updated_bp.blueprint_id] = updated_bp
+                self.registry.blueprints[site_id] = updated_bp
+        return updated_spec, updated_bp
+
     async def resolve_media_asset_download(
         self,
         site_id: str,
@@ -3496,6 +3614,21 @@ class SiteService:
             raise ResourceNotFoundError(
                 f"Media asset '{asset_id}' not found for site '{site_id}'."
             )
+        # Opportunistically rescue legacy published assets still living under drafts/
+        if (asset.gcs_object_path or "").lstrip("/").startswith("drafts/"):
+            promoted = await self._promote_draft_media_ref(site_id, asset)
+            if promoted.gcs_object_path != asset.gcs_object_path:
+                asset = promoted
+                if any(a.asset_id == asset.asset_id for a in spec.media_catalogue):
+                    updated_cat = [
+                        asset if a.asset_id == asset.asset_id else a
+                        for a in spec.media_catalogue
+                    ]
+                    self.registry.specs[site_id] = spec.model_copy(
+                        update={"media_catalogue": updated_cat}
+                    )
+                    if self.firestore.is_remote_enabled():
+                        await self._persist_site_state(site_id)
         mime_type = (asset.mime_type or "").strip().lower() or infer_mime_type_from_path(
             asset.gcs_object_path
         )
@@ -5604,6 +5737,181 @@ class SiteService:
         }
 
     @staticmethod
+    def _format_sync_date_label(iso_date: str, locale: str) -> tuple[str, str]:
+        """Return (iso_attr, human_label) for a YYYY-MM-DD date string in ES or EN."""
+        clean = (iso_date or "").strip()
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", clean)
+        if not m:
+            if not clean:
+                fallback = (
+                    "Fecha no expuesta en el canal"
+                    if locale == "es"
+                    else "Date not exposed by the channel"
+                )
+                return "", fallback
+            return "", clean[:48]
+        year, month_i, day_i = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        months_es = (
+            "", "enero", "febrero", "marzo", "abril", "mayo", "junio",
+            "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+        )
+        months_en = (
+            "", "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December",
+        )
+        if 1 <= month_i <= 12 and 1 <= day_i <= 31:
+            if locale == "es":
+                return clean, f"{day_i} de {months_es[month_i]} de {year}"
+            return clean, f"{months_en[month_i]} {day_i}, {year}"
+        return clean, clean
+
+    @classmethod
+    def _render_sync_items_to_block(
+        cls,
+        llm_data: dict[str, Any],
+        *,
+        section_id: str,
+        section_title: str,
+        existing_block_id: str | None,
+        supported_locales: list[LocaleCode],
+        default_locale: LocaleCode,
+    ) -> dict[str, Any] | None:
+        """Deterministically render structured sync JSON items into a clean bilingual .awb-updates block."""
+        raw_items = llm_data.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            return None
+
+        locales = [loc.value for loc in supported_locales] or ["es"]
+        default_loc = default_locale.value
+
+        def _pick_localized(val: Any, loc: str, fallback: str = "") -> str:
+            if isinstance(val, dict):
+                chosen = str(val.get(loc) or val.get(default_loc) or "").strip()
+                if chosen:
+                    return chosen
+                for v in val.values():
+                    s = str(v or "").strip()
+                    if s:
+                        return s
+                return fallback
+            s = str(val or "").strip()
+            return s or fallback
+
+        normalized_items: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for entry in raw_items[:16]:
+            if not isinstance(entry, dict):
+                continue
+            url = str(entry.get("url") or "").strip()
+            if not url.startswith(("https://", "http://")):
+                continue
+            url_key = url.lower().rstrip("/")
+            if url_key in seen_urls:
+                continue
+            seen_urls.add(url_key)
+            raw_date = str(entry.get("date") or entry.get("published_at") or "").strip()
+            iso_match = re.match(r"^(\d{4}-\d{2}-\d{2})", raw_date)
+            sort_date = iso_match.group(1) if iso_match else ""
+            source_label = str(entry.get("source") or "").strip()[:120]
+            titles = {
+                loc: _pick_localized(entry.get("title"), loc, str(entry.get(f"title_{loc}") or "").strip())
+                for loc in locales
+            }
+            if not any(titles.values()):
+                continue
+            summaries = {
+                loc: _pick_localized(entry.get("summary"), loc, str(entry.get(f"summary_{loc}") or "").strip())
+                for loc in locales
+            }
+            normalized_items.append(
+                {
+                    "sort_date": sort_date,
+                    "raw_date": sort_date or raw_date[:48],
+                    "source": source_label,
+                    "url": url[:2048],
+                    "titles": titles,
+                    "summaries": summaries,
+                }
+            )
+
+        if not normalized_items:
+            return None
+
+        # Sort strictly newest-first (dated items first descending, dateless items after)
+        normalized_items.sort(key=lambda it: (bool(it["sort_date"]), it["sort_date"]), reverse=True)
+        normalized_items = normalized_items[:12]
+
+        clean_sec_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", section_id).strip("-") or "sync"
+        block_id = existing_block_id or f"{clean_sec_slug}-updates"
+        heading_id = f"awb-{clean_sec_slug}-title"
+
+        html_i18n: dict[str, str] = {}
+        for loc in locales:
+            default_eyebrow = "Fuentes sincronizadas" if loc == "es" else "Synced sources"
+            default_heading = section_title or ("Novedades" if loc == "es" else "Latest updates")
+            eyebrow = _pick_localized(llm_data.get("eyebrow"), loc, default_eyebrow)
+            heading = _pick_localized(llm_data.get("heading"), loc, default_heading)
+            subtitle = _pick_localized(llm_data.get("subtitle"), loc, "")
+
+            cards_html: list[str] = []
+            for item in normalized_items:
+                iso_attr, date_label = cls._format_sync_date_label(item["raw_date"], loc)
+                if iso_attr:
+                    date_html = (
+                        f'<span class="awb-updates__date">'
+                        f'<time datetime="{html.escape(iso_attr, quote=True)}">'
+                        f"{html.escape(date_label)}</time></span>"
+                    )
+                else:
+                    date_html = f'<span class="awb-updates__date">{html.escape(date_label)}</span>'
+                source_html = (
+                    f'<span class="awb-updates__source">{html.escape(item["source"])}</span>'
+                    if item["source"]
+                    else ""
+                )
+                title_text = item["titles"].get(loc) or next(
+                    (t for t in item["titles"].values() if t), item["url"]
+                )
+                summary_text = item["summaries"].get(loc) or next(
+                    (s for s in item["summaries"].values() if s), ""
+                )
+                summary_html = (
+                    f'\n        <p class="awb-updates__summary">{html.escape(summary_text)}</p>'
+                    if summary_text
+                    else ""
+                )
+                cards_html.append(
+                    '    <li class="awb-updates__item">\n'
+                    '      <article class="awb-updates__card">\n'
+                    f'        <p class="awb-updates__meta">{date_html}{source_html}</p>\n'
+                    f'        <h3 class="awb-updates__item-title">'
+                    f'<a class="awb-updates__link" href="{html.escape(item["url"], quote=True)}" '
+                    f'target="_blank" rel="noopener noreferrer">{html.escape(title_text)}</a></h3>'
+                    f"{summary_html}\n"
+                    "      </article>\n"
+                    "    </li>"
+                )
+
+            subtitle_html = (
+                f'\n    <p class="awb-updates__subtitle">{html.escape(subtitle)}</p>'
+                if subtitle
+                else ""
+            )
+            html_i18n[loc] = (
+                f'<section class="awb-section awb-updates" aria-labelledby="{html.escape(heading_id, quote=True)}">\n'
+                '  <header class="awb-updates__header">\n'
+                f'    <span class="awb-eyebrow">{html.escape(eyebrow)}</span>\n'
+                f'    <h2 class="awb-updates__title" id="{html.escape(heading_id, quote=True)}">{html.escape(heading)}</h2>'
+                f"{subtitle_html}\n"
+                "  </header>\n"
+                '  <ul class="awb-updates__list" role="list">\n'
+                + "\n".join(cards_html)
+                + "\n  </ul>\n</section>"
+            )
+
+        return {"block_id": block_id, "html_i18n": html_i18n}
+
+    @staticmethod
     def _merge_iterated_sync_blocks(
         existing_blocks: list[PageBlockSpec],
         *,
@@ -5891,30 +6199,35 @@ class SiteService:
         # Hero/cover, sibling blocks, special_slots, and catalogs are NEVER sent or modified.
         merged_blocks = page.blocks
         patched_count = 0
-        existing_blocks_payload = [
-            {
-                "block_id": blk.block_id,
-                "source_section_id": blk.source_section_id,
-                "html_i18n": blk.html_i18n,
-            }
-            for blk in tagged_sync_blocks
-        ]
-        html_prompt = (
-            "Update ONLY the single isolated HTML5 block for this sync_sources section to reflect the LATEST REAL synced updates.\n"
+        existing_block_id = tagged_sync_blocks[0].block_id if tagged_sync_blocks else None
+        locales_list = [loc.value for loc in spec.supported_locales] or ["es"]
+        title_schema = {loc: "..." for loc in locales_list}
+        structured_prompt = (
+            "Curate and summarize the LATEST REAL synced updates for this sync_sources section as compact structured JSON.\n"
             f"Current UTC date: {today_utc}.\n"
             "CRITICAL FRESHNESS & CLEANUP RULES:\n"
-            "1. REPLACE AND PRUNE OLD ITEMS: Remove/evict older outdated news cards whenever newer entries exist in the sources below. "
-            "Keep ONLY the most recent items (respecting the section instructions count) sorted strictly NEWEST-FIRST by publication date. "
-            "NEVER append indefinitely or leave obsolete entries at the top.\n"
-            "2. ACCURATE DATES: Extract the exact publication date from each source (including ISO dates like YYYY-MM-DD) and format it cleanly for each locale; "
-            f"update any visible last-updated date/timestamp to {today_utc}. Only state that a date is unavailable when the source genuinely omits it.\n"
-            "3. PRESERVE BLOCK ID & STYLES: Preserve existing block_id if provided, omit scoped_css (existing CSS is preserved automatically). "
-            "Produce COMPLETE translations for every locale in `locales`.\n"
-            "4. NEVER fabricate internal pipeline metrics (ETag/SHA-256) and NEVER output `<script>` tags.\n"
-            'Return ONLY valid JSON with ONE block: {"blocks": [{"block_id": "...", "html_i18n": {"es": "...", "en": "..."}}]}\n\n'
+            "1. REPLACE AND PRUNE OLD ITEMS: Keep ONLY the 8 to 12 MOST RECENT real items distributed across ALL available channels, "
+            "sorted strictly NEWEST-FIRST by publication date. NEVER leave obsolete older entries ahead of newer ones.\n"
+            "2. ACCURATE DATES & VERIFIED URLS: Extract the exact publication date as YYYY-MM-DD from each source (or empty string \"\" ONLY if genuinely absent) "
+            "and use the exact canonical HTTPS URL from the source material.\n"
+            "3. COMPACT BILINGUAL JSON ONLY (NO HTML): Return ONLY plain text fields translated for EVERY locale in `locales`. Do NOT include HTML tags.\n"
+            "Return ONLY valid JSON matching this schema:\n"
+            "{\n"
+            f'  "eyebrow": {json.dumps(title_schema)},\n'
+            f'  "heading": {json.dumps(title_schema)},\n'
+            f'  "subtitle": {json.dumps(title_schema)},\n'
+            '  "items": [\n'
+            "    {\n"
+            '      "date": "YYYY-MM-DD",\n'
+            '      "source": "Channel Name",\n'
+            '      "url": "https://...",\n'
+            f'      "title": {json.dumps(title_schema)},\n'
+            f'      "summary": {json.dumps(title_schema)}\n'
+            "    }\n"
+            "  ]\n"
+            "}\n\n"
             f"sync_section_id={section_id} | current_utc_date={today_utc} | title={target_sec.title} | instructions={target_sec.instructions}\n"
-            f"locales={[loc.value for loc in spec.supported_locales]}\n"
-            f"target_sync_block={json.dumps(existing_blocks_payload, ensure_ascii=False)[:22000]}\n"
+            f"locales={locales_list}\n"
             "Updated external content (FRESH DELTA):\n"
             f"{ControlPlaneStructuredHarness.wrap_untrusted_source('sync_delta', delta_text[:24000])}"
             + (
@@ -5929,22 +6242,32 @@ class SiteService:
                 site_id=site_id,
                 widget_id="sync-patch",
                 system_instruction=(
-                    f"You update a single isolated live HTML5 news/updates section from synced sources (current UTC date: {today_utc}). "
-                    "Replace and remove obsolete older news entries with the newest real articles/releases sorted strictly newest-first, "
-                    "with accurate publication dates and verified source URLs using .awb-* classes and --awb-* variables. "
-                    "Never use <script>. Output strict JSON only."
+                    f"You extract and summarize the newest real updates from synced feeds (current UTC date: {today_utc}). "
+                    "Output strictly valid, compact JSON with `items` sorted newest-first, exact YYYY-MM-DD dates, verified URLs, "
+                    "and complete translations for every requested locale. Never output HTML or markdown fences."
                 ),
-                prompt=html_prompt,
-                max_output_tokens=16384,
+                prompt=structured_prompt,
+                max_output_tokens=8192,
                 connection_id=conn_id,
             )
             raw_blocks: Any = None
             if isinstance(llm_data, dict):
-                raw_blocks = llm_data.get("blocks")
-                if not raw_blocks and any(
-                    k in llm_data for k in ("html_i18n", "html", "html_es", "html_en")
-                ):
-                    raw_blocks = [llm_data]
+                rendered_block = self._render_sync_items_to_block(
+                    llm_data,
+                    section_id=section_id,
+                    section_title=target_sec.title,
+                    existing_block_id=existing_block_id,
+                    supported_locales=spec.supported_locales,
+                    default_locale=spec.default_locale,
+                )
+                if rendered_block is not None:
+                    raw_blocks = [rendered_block]
+                else:
+                    raw_blocks = llm_data.get("blocks")
+                    if not raw_blocks and any(
+                        k in llm_data for k in ("html_i18n", "html", "html_es", "html_en")
+                    ):
+                        raw_blocks = [llm_data]
             merged_blocks, patched_count = self._merge_iterated_sync_blocks(
                 page.blocks,
                 section_id=section_id,
@@ -5991,8 +6314,9 @@ class SiteService:
                 by_id[str(item["chunk_id"])] = item
             self.registry.rag_chunks[site_id] = list(by_id.values())
 
-        if patched_count == 0 and embeddings_recomputed == 0:
-            # Rollback safety: keep live SiteSpec and source fingerprints untouched when patch fails
+        if patched_count == 0:
+            # Rollback safety: never advance source fingerprints or patches_today when HTML patch fails,
+            # even if RAG embeddings were recomputed.
             return {
                 "site_id": site_id,
                 "section_id": section_id,
@@ -6003,7 +6327,7 @@ class SiteService:
                 "skipped_unchanged": skipped_count,
                 "failed_sources": failed_count,
                 "patched_blocks": 0,
-                "embeddings_recomputed": 0,
+                "embeddings_recomputed": embeddings_recomputed,
                 "source_results": source_results,
                 "warnings": warnings,
                 "version": spec.version,

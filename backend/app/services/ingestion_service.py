@@ -12,6 +12,7 @@ import ipaddress
 import logging
 import re
 import zlib
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
@@ -1046,6 +1047,27 @@ _HREF_ATTR_RE = re.compile(r"""href=["']([^"']+)["']""", re.IGNORECASE)
 _TYPE_ATTR_RE = re.compile(r"""type=["']([^"']+)["']""", re.IGNORECASE)
 _NAV_LINK_ONLY_RE = re.compile(r"^(?:[-*•]\s*)?\[[^\]]{1,80}\]\([^)]+\)(?:\s*[|·/]\s*\[[^\]]{1,80}\]\([^)]+\))*$")
 _FEED_URL_HINT_RE = re.compile(r"(?:/(?:rss|feed|atom)(?:/|$|\?)|\.xml(?:\?|$)|\.rss(?:\?|$))", re.IGNORECASE)
+_DATE_SIGNAL_RE = re.compile(
+    r"(?:\b20\d{2}-\d{2}-\d{2}\b"
+    r"|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+20\d{2}\b"
+    r"|\b\d{1,2}\s+(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\.?\s+(?:de\s+)?20\d{2}\b)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_feed_date(raw: str) -> str:
+    """Normalize RFC 2822 or ISO-8601 feed timestamps to YYYY-MM-DD when possible."""
+    clean = (raw or "").strip()
+    if not clean:
+        return ""
+    iso_match = re.match(r"^(\d{4}-\d{2}-\d{2})", clean)
+    if iso_match:
+        return iso_match.group(1)
+    try:
+        dt = parsedate_to_datetime(clean)
+        return dt.strftime("%Y-%m-%d")
+    except (TypeError, ValueError, IndexError):
+        return clean[:64]
 
 
 def _extract_xml_tag(block: str, *tag_names: str) -> str:
@@ -1145,7 +1167,8 @@ def parse_rss_or_atom_feed(
         if not title:
             continue
         link = _extract_feed_item_link(block) or source.uri_or_ref
-        published = _extract_xml_tag(block, "pubDate", "published", "updated", "dc:date")
+        published_raw = _extract_xml_tag(block, "pubDate", "published", "updated", "dc:date")
+        published = _normalize_feed_date(published_raw)
         summary_raw = _extract_xml_tag(block, "description", "summary", "content:encoded", "content")
         summary = summary_raw[:420].strip() if summary_raw else title
         description = summary_raw[:1500].strip() if summary_raw else summary
@@ -1435,12 +1458,21 @@ class MarkdownUrlExtractor:
                 None,
             )
 
-        # 2) Auto-discover RSS / Atom link advertised by HTML page
+        # 2) Auto-discover RSS / Atom link advertised by HTML page, or probe sibling feed URLs
+        discovered_candidates: list[str] = []
         discovered_feed = discover_rss_feed_url(body, target_url)
         if discovered_feed and discovered_feed != target_url:
+            discovered_candidates.append(discovered_feed)
+        base_with_slash = target_url if target_url.endswith("/") else f"{target_url}/"
+        for suffix in ("rss/", "feed/", "rss.xml"):
+            candidate = urljoin(base_with_slash, suffix)
+            if candidate != target_url and candidate not in discovered_candidates:
+                discovered_candidates.append(candidate)
+
+        for candidate_feed in discovered_candidates:
             try:
                 feed_resp = await self._http_get(
-                    discovered_feed,
+                    candidate_feed,
                     headers={
                         "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9",
                         "User-Agent": headers["User-Agent"],
@@ -1459,13 +1491,13 @@ class MarkdownUrlExtractor:
                                 last_modified=feed_resp.headers.get("Last-Modified") or new_last_mod,
                                 extractor_used="rss_atom",
                                 http_status=feed_resp.status_code,
-                                extra_metadata={"feed_url": discovered_feed},
+                                extra_metadata={"feed_url": candidate_feed},
                             ),
                             feed_resp.status_code,
                             None,
                         )
             except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                logger.debug("Auto-discovered feed fetch failed for '%s': %s", discovered_feed, exc)
+                logger.debug("Auto-discovered feed fetch failed for '%s': %s", candidate_feed, exc)
 
         # 3) Clean HTML -> Markdown fallback
         cleaned = strip_leading_nav_boilerplate(clean_dynamic_noise(body))
@@ -1570,6 +1602,24 @@ class MarkdownUrlExtractor:
 
             cleaned = strip_leading_nav_boilerplate(clean_dynamic_noise(raw_body))
             if cleaned:
+                md_has_dates = bool(_DATE_SIGNAL_RE.search(cleaned[:4000]))
+                # When markdown.new returns sparse or dateless HTML indexes, prefer direct RSS/Atom auto-discovery
+                if (
+                    (not md_has_dates or len(cleaned) < 2000)
+                    and not _FEED_URL_HINT_RE.search(target_url)
+                    and target_url != fetch_url
+                ):
+                    direct_res, _direct_status, _direct_err = await self._try_direct_fetch(
+                        source,
+                        effective_etag=effective_etag,
+                        stored_last_modified=stored_last_modified,
+                        force=force,
+                    )
+                    if direct_res is not None and (
+                        direct_res.not_modified or direct_res.extractor_used == "rss_atom"
+                    ):
+                        return direct_res
+
                 content_sha = compute_sha256(cleaned)
                 news_items = self._extract_news_items(source, cleaned, content_sha)
                 return self._build_live_result(
