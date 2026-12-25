@@ -41,9 +41,14 @@ _MAX_MEMORY_EVENTS = 500
 _TTL_DAYS = 30
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _BOT_UA_RE = re.compile(
-    r"(bot|crawler|spider|slurp|curl|wget|python-requests|httpx|lighthouse|pagespeed)",
+    r"(bot|crawler|spider|slurp|curl|wget|python-requests|httpx|lighthouse|pagespeed"
+    r"|headless|facebookexternalhit|linkedinbot|slackbot|whatsapp|twitterbot|discordbot"
+    r"|telegrambot|applebot|bingpreview|safelinks|uptime|monitoring|check_http)",
     re.IGNORECASE,
 )
+_PREFETCH_PURPOSES = frozenset({"prefetch", "prerender", "preview"})
+_DOWNLOAD_DEDUP_WINDOW_SECONDS = 30.0
+_MAX_RECENT_DOWNLOAD_KEYS = 2048
 _MOBILE_UA_RE = re.compile(
     r"(mobile|android|iphone|ipad|ipod|blackberry|windows phone)",
     re.IGNORECASE,
@@ -69,6 +74,16 @@ def _extract_country(request: Request | None) -> str:
     if not raw or raw in {"XX", "T1"} or not _COUNTRY_RE.match(raw):
         return ""
     return raw
+
+
+def _is_prefetch_request(request: Request | None) -> bool:
+    if request is None:
+        return False
+    for header_name in ("sec-purpose", "purpose", "x-purpose", "x-moz"):
+        raw = (request.headers.get(header_name) or "").strip().lower()
+        if raw and any(tok in raw for tok in _PREFETCH_PURPOSES):
+            return True
+    return False
 
 
 def _classify_device(request: Request | None) -> str:
@@ -105,6 +120,70 @@ class TelemetryService:
         self._last_alert_monotonic: dict[tuple[str, str], float] = {}
         self._beacon_rate_windows: dict[str, deque[float]] = {}
         self._media_rate_windows: dict[str, deque[float]] = {}
+        self._recent_downloads: dict[tuple[str, str, str], float] = {}
+
+    def should_record_media_download(
+        self,
+        *,
+        site_id: str,
+        visitor_hash: str,
+        asset_id: str,
+        request: Request | None = None,
+        window_seconds: float = _DOWNLOAD_DEDUP_WINDOW_SECONDS,
+    ) -> bool:
+        """Filter out non-GET, prefetch/prerender, bot, and duplicate download hits."""
+        if request is not None:
+            method = getattr(request, "method", "GET")
+            if isinstance(method, str) and method.upper() != "GET":
+                return False
+            if _is_prefetch_request(request):
+                return False
+            if _classify_device(request) == "bot":
+                return False
+        return not self.is_recent_download(
+            site_id=site_id,
+            visitor_hash=visitor_hash,
+            asset_id=asset_id,
+            window_seconds=window_seconds,
+        )
+
+    def is_recent_download(
+        self,
+        *,
+        site_id: str,
+        visitor_hash: str,
+        asset_id: str,
+        window_seconds: float = _DOWNLOAD_DEDUP_WINDOW_SECONDS,
+    ) -> bool:
+        """Return True if the same visitor already logged a download for this asset recently."""
+        clean_asset = (asset_id or "").strip().lower()
+        if not clean_asset:
+            return False
+        now_mono = time.monotonic()
+        last = self._recent_downloads.get((site_id, visitor_hash, clean_asset))
+        return last is not None and (now_mono - last) < window_seconds
+
+    def mark_download_recorded(
+        self,
+        *,
+        site_id: str,
+        visitor_hash: str,
+        asset_id: str,
+    ) -> None:
+        """Record a visitor+asset download timestamp for short-window deduplication."""
+        clean_asset = (asset_id or "").strip().lower()
+        if not clean_asset:
+            return
+        now_mono = time.monotonic()
+        self._recent_downloads[(site_id, visitor_hash, clean_asset)] = now_mono
+        if len(self._recent_downloads) > _MAX_RECENT_DOWNLOAD_KEYS:
+            cutoff = now_mono - _DOWNLOAD_DEDUP_WINDOW_SECONDS
+            stale_keys = [k for k, ts in self._recent_downloads.items() if ts < cutoff]
+            for k in stale_keys:
+                self._recent_downloads.pop(k, None)
+            while len(self._recent_downloads) > _MAX_RECENT_DOWNLOAD_KEYS:
+                oldest = next(iter(self._recent_downloads))
+                self._recent_downloads.pop(oldest, None)
 
     def anonymize_visitor_ip(
         self, client_ip: str, *, now: datetime | None = None
@@ -271,7 +350,10 @@ class TelemetryService:
     ) -> None:
         if not self._firestore.is_remote_enabled():
             return
-        if event.event_type == TelemetryEventType.PAGEVIEW and event.device_type == "bot":
+        if (
+            event.event_type in {TelemetryEventType.PAGEVIEW, TelemetryEventType.DOWNLOAD}
+            and event.device_type == "bot"
+        ):
             return
         expire_at = event.timestamp + timedelta(days=_TTL_DAYS)
         day_str = event.timestamp.astimezone(UTC).strftime("%Y-%m-%d")
@@ -305,6 +387,8 @@ class TelemetryService:
             )
 
     async def _maybe_send_telegram_alert(self, event: TelemetryEventItem) -> None:
+        if event.device_type == "bot" and event.event_type == TelemetryEventType.DOWNLOAD:
+            return
         settings_payload: AdminSettingsPayload = self._vault_service.get_settings_payload()
         should_notify = False
         header = ""
@@ -412,6 +496,12 @@ class TelemetryService:
         )
 
         self._events.appendleft(event)
+        if event.event_type == TelemetryEventType.DOWNLOAD and event.asset_id:
+            self.mark_download_recorded(
+                site_id=event.site_id,
+                visitor_hash=event.visitor_hash,
+                asset_id=event.asset_id,
+            )
         day_counters = self._update_in_memory_aggregates(event)
         self._emit_structured_log(event)
         await self._persist_to_firestore(event, day_counters)

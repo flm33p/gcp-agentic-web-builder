@@ -183,15 +183,21 @@ async def resolve_site_media_asset(
     )
     if resolved.is_download:
         telemetry_service.check_media_rate_limit(visitor_hash, is_download=True)
-        await telemetry_service.record_event(
-            event_type=TelemetryEventType.DOWNLOAD,
+        if telemetry_service.should_record_media_download(
             site_id=site_id,
-            request=http_request,
-            client_ip=client_ip,
-            path=f"/media/{resolved.asset_id}",
+            visitor_hash=visitor_hash,
             asset_id=resolved.asset_id,
-            asset_kind="media_asset",
-        )
+            request=http_request,
+        ):
+            await telemetry_service.record_event(
+                event_type=TelemetryEventType.DOWNLOAD,
+                site_id=site_id,
+                request=http_request,
+                client_ip=client_ip,
+                path=f"/media/{resolved.asset_id}",
+                asset_id=resolved.asset_id,
+                asset_kind="media_asset",
+            )
     else:
         logger.info("media.redirect site=%s asset=%s", site_id, resolved.asset_id)
 

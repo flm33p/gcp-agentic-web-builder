@@ -662,6 +662,66 @@ class MediaService:
         for key in [k for k in self._signed_get_cache if k[0] == clean]:
             self._signed_get_cache.pop(key, None)
 
+    async def copy_object_async(
+        self, source_path: str, destination_path: str
+    ) -> bool:
+        """Copy an object within the media bucket via GCS JSON API (used to promote drafts/)."""
+        src = source_path.lstrip("/")
+        dst = destination_path.lstrip("/")
+        if not src or not dst:
+            return False
+        if src == dst:
+            return True
+        bucket = self._settings.gcs_media_bucket
+        enc_bucket = quote(bucket, safe="")
+        enc_src = quote(src, safe="")
+        enc_dst = quote(dst, safe="")
+        headers: dict[str, str] = {"Content-Length": "0"}
+        if self._settings.gcs_emulator_host:
+            origin, _host = self._resolve_origin_and_host()
+            url = (
+                f"{origin}/storage/v1/b/{enc_bucket}/o/{enc_src}"
+                f"/copyTo/b/{enc_bucket}/o/{enc_dst}"
+            )
+        elif self._token_provider.is_enabled():
+            url = (
+                f"https://storage.googleapis.com/storage/v1/b/{enc_bucket}/o/{enc_src}"
+                f"/copyTo/b/{enc_bucket}/o/{enc_dst}"
+            )
+            try:
+                headers["Authorization"] = f"Bearer {await self._token_provider.get_access_token()}"
+            except (DomainError, httpx.HTTPError) as exc:
+                logger.warning("GCS object copy skipped for '%s' -> '%s': %s", src, dst, exc)
+                return False
+        else:
+            return False
+
+        try:
+            active_client = self._http_client or self._shared_http_client
+            if active_client is not None:
+                resp = await execute_with_retry(
+                    lambda c=active_client: c.post(url, headers=headers)
+                )
+            else:
+                async with httpx.AsyncClient(
+                    timeout=self._settings.request_timeout_seconds,
+                    trust_env=False,
+                ) as client:
+                    resp = await execute_with_retry(lambda: client.post(url, headers=headers))
+        except (DomainError, httpx.HTTPError) as exc:
+            logger.warning("GCS object copy failed for '%s' -> '%s': %s", src, dst, exc)
+            return False
+        if resp.status_code in (200, 201):
+            self.invalidate_signed_get_cache(src)
+            return True
+        logger.warning(
+            "GCS object copy returned HTTP %s for '%s' -> '%s'",
+            resp.status_code,
+            src,
+            dst,
+        )
+        return False
+
     async def delete_object_async(self, object_path: str) -> bool:
         """Best-effort GCS object deletion via the JSON API (metadata token or emulator)."""
         clean = object_path.lstrip("/")
