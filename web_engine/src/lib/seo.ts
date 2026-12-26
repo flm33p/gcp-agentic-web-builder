@@ -15,7 +15,7 @@ function normalizeHost(rawHost: string | null | undefined): string {
   return first.replace(/[\r\n]/g, "");
 }
 
-function resolveOrigin(
+export function resolveOrigin(
   requestHost: string | null | undefined,
   forwardedProto: string | null | undefined,
 ): string | null {
