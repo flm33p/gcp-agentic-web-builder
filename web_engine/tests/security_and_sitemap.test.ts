@@ -8,6 +8,7 @@ import {
   buildSitemapXml,
   escapeXml,
 } from "../src/lib/sitemap.ts";
+import { buildRobotsTxt } from "../src/lib/robots.ts";
 import type { SiteSpec } from "../src/types/openapi.ts";
 
 interface AssertHelper {
@@ -131,4 +132,19 @@ Deno.test("sitemap helpers escape XML, handle null spec, and format published_at
   assert.ok(xml.includes("<lastmod>2026-12-25</lastmod>"));
   assert.ok(xml.includes("<changefreq>weekly</changefreq>"));
   assert.ok(xml.includes("<priority>1.0</priority>"));
+});
+
+Deno.test("buildRobotsTxt disallows /api/ and /preview/ and includes Sitemap when origin is valid", () => {
+  const withOrigin = buildRobotsTxt("https://flm33p.com/");
+  assert.equal(
+    withOrigin,
+    "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /preview/\n\nSitemap: https://flm33p.com/sitemap.xml\n",
+  );
+
+  const withoutOrigin = buildRobotsTxt(null);
+  assert.equal(
+    withoutOrigin,
+    "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /preview/\n",
+  );
+  assert.equal(withoutOrigin.includes("Sitemap:"), false);
 });

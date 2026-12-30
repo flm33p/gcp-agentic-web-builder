@@ -226,6 +226,29 @@ export default {
     const parts = hostname.split(".").filter(Boolean);
     const baseDomain = (env.PUBLIC_BASE_DOMAIN || "").trim().toLowerCase();
 
+    if (
+      baseDomain &&
+      hostname === `www.${baseDomain}` &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      incomingUrl.pathname !== PURGE_ENDPOINT_PATH
+    ) {
+      const redirectUrl = new URL(
+        incomingUrl.pathname + incomingUrl.search,
+        `https://${baseDomain}`,
+      );
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: redirectUrl.toString(),
+          "Cache-Control": "public, max-age=3600",
+          "X-Served-By": "cloudflare-edge-redirect",
+          "X-LB-Strategy": "canonical-apex-redirect",
+          "X-Failover-Triggered": "false",
+          "X-AWB-Edge-Cache": "REDIRECT",
+        },
+      });
+    }
+
     const isRootHost = baseDomain
       ? hostname === baseDomain || hostname === `www.${baseDomain}`
       : parts.length <= 2 || parts[0] === "www";
