@@ -729,13 +729,23 @@ Deno.test("Cloudflare hybrid_lb Worker routes studio, builder, wildcard, root, i
     assert.equal(lastWildCall.originVerify, "edge-shared-secret-123");
 
     const rootResp = await workerMod.default.fetch(
-      new Request("https://www.flm33p.com/"),
+      new Request("https://flm33p.com/"),
       baseEnv,
     );
     assert.equal(await rootResp.text(), "gcp-ok");
     assert.equal(rootResp.headers.get("X-Served-By"), "gcp-cloud-run");
     assert.equal(rootResp.headers.get("X-LB-Strategy"), "direct-root-origin");
     assert.equal(rootResp.headers.get("X-Failover-Triggered"), "false");
+
+    const wwwResp = await workerMod.default.fetch(
+      new Request("https://www.flm33p.com/"),
+      baseEnv,
+    );
+    assert.equal(wwwResp.status, 301);
+    assert.equal(wwwResp.headers.get("Location"), "https://flm33p.com/");
+    assert.equal(wwwResp.headers.get("X-Served-By"), "cloudflare-edge-redirect");
+    assert.equal(wwwResp.headers.get("X-LB-Strategy"), "canonical-apex-redirect");
+    assert.equal(wwwResp.headers.get("X-AWB-Edge-Cache"), "REDIRECT");
 
     const maintResp = await workerMod.default.fetch(
       new Request("https://flm33p.com/maint"),
