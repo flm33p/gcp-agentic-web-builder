@@ -177,6 +177,87 @@ def test_download_telemetry_deduplicates_click_and_filters_bots_and_prefetch(
         assert sent_alerts.count("telemetry_download") == 1
 
 
+def test_download_telemetry_filters_spoofed_modern_ua_and_expanded_bots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stealth scrapers missing Fetch Metadata and runtime/AI bots log 0 downloads; real browsers keep country."""
+    app = create_app(_make_settings())
+    spec = _published_pdf_spec(site_id="portfolio-stealth")
+    app.state.site_registry.specs[spec.site_id] = spec
+
+    sent_messages: list[str] = []
+
+    async def _fake_alert(message: str, *, event_type: str = "operational", metadata=None) -> bool:
+        if event_type == "telemetry_download":
+            sent_messages.append(message)
+        return True
+
+    monkeypatch.setattr(app.state.telegram_notifier, "send_alert", _fake_alert)
+
+    with TestClient(app) as client:
+        # 1. Spoofed Edge/155 and Firefox/148 over HTTPS with Referer and NO Sec-Fetch-* headers
+        for idx, ua in enumerate(
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0",
+                "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0",
+            ),
+            start=1,
+        ):
+            r = client.get(
+                f"/api/v1/sites/{spec.site_id}/media/8c7e15d53f6b",
+                headers={
+                    "X-Forwarded-For": f"198.51.100.{30 + idx}",
+                    "User-Agent": ua,
+                    "Referer": "https://flm33p.com/",
+                },
+                follow_redirects=False,
+            )
+            assert r.status_code == 302
+
+        # 2. Expanded bot & runtime User-Agents (including Node's default UA)
+        for idx, ua in enumerate(
+            ("node", "undici", "GPTBot/1.0", "Bytespider", "Go-http-client/1.1"),
+            start=1,
+        ):
+            r = client.get(
+                f"/api/v1/sites/{spec.site_id}/media/8c7e15d53f6b",
+                headers={
+                    "X-Forwarded-For": f"198.51.100.{40 + idx}",
+                    "User-Agent": ua,
+                },
+                follow_redirects=False,
+            )
+            assert r.status_code == 302
+
+        # 3. Real modern browser with Fetch Metadata + CF-IPCountry -> recorded and alerted with ES
+        real_resp = client.get(
+            f"/api/v1/sites/{spec.site_id}/media/8c7e15d53f6b",
+            headers={
+                "X-Forwarded-For": "198.51.100.99",
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0",
+                "Referer": "https://flm33p.com/",
+                "Sec-Fetch-Site": "same-origin",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Dest": "document",
+                "CF-IPCountry": "ES",
+            },
+            follow_redirects=False,
+        )
+        assert real_resp.status_code == 302
+
+        summary = client.get("/api/v1/admin/telemetry/summary", params={"days": 1}).json()
+        assert summary["total_downloads"] == 1
+        events = client.get(
+            "/api/v1/admin/telemetry/events",
+            params={"site_id": spec.site_id},
+        ).json()["events"]
+        assert len(events) == 1
+        assert events[0]["country"] == "ES"
+        assert len(sent_messages) == 1
+        assert "ES" in sent_messages[0]
+        assert events[0]["visitor_hash"][:8] in sent_messages[0]
+
+
 @pytest.mark.asyncio
 async def test_draft_media_promoted_on_publish_and_opportunistic_resolve() -> None:
     """Drafts under drafts/{bp_id}/ are copied to sites/{site_id}/media/ on publish and on resolve."""
