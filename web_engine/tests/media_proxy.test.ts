@@ -2,6 +2,7 @@ import {
   isAllowedMediaRedirectTarget,
   proxyMediaAssetRequest,
 } from "../src/lib/media-proxy.ts";
+import { proxyDataPlaneRequest } from "../src/lib/gcp-oidc.ts";
 
 interface AssertHelper {
   ok(cond: unknown, msg?: string): asserts cond;
@@ -208,4 +209,61 @@ Deno.test("same-origin media proxy blocks SSRF redirect hosts and invalid asset_
     new Request("https://flm33p.com/api/sites/demo/media/.."),
   );
   assert.equal(invalidResp.status, 404);
+});
+
+Deno.test("proxyDataPlaneRequest forwards UA, Referer, Fetch Metadata, and gates CF headers on ORIGIN_VERIFY_SECRET", async () => {
+  const captured: Headers[] = [];
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    captured.push(new Headers(init?.headers));
+    return new Response("ok", { status: 200 });
+  };
+
+  const buildReq = (originSecret?: string) =>
+    new Request("https://flm33p.com/api/sites/demo/media/8c7e15d53f6b", {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0",
+        Referer: "https://flm33p.com/",
+        "Accept-Language": "es-ES,es;q=0.9",
+        "Sec-Purpose": "prefetch",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-User": "?1",
+        "CF-Connecting-IP": "198.51.100.77",
+        "CF-IPCountry": "ES",
+        ...(originSecret ? { "X-AWB-Origin-Verify": originSecret } : {}),
+      },
+    });
+
+  // 1. Matching ORIGIN_VERIFY_SECRET -> CF-Connecting-IP & CF-IPCountry forwarded
+  await proxyDataPlaneRequest("/api/v1/sites/demo/media/8c7e15d53f6b", buildReq("s3cr3t"), {
+    envOverride: { BACKEND_API_URL: "http://backend.local", ORIGIN_VERIFY_SECRET: "s3cr3t" },
+    fetchImpl: fakeFetch,
+  });
+  const matched = captured[0];
+  assert.equal(
+    matched.get("user-agent"),
+    "Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0",
+  );
+  assert.equal(matched.get("referer"), "https://flm33p.com/");
+  assert.equal(matched.get("accept-language"), "es-ES,es;q=0.9");
+  assert.equal(matched.get("sec-purpose"), "prefetch");
+  assert.equal(matched.get("sec-fetch-site"), "same-origin");
+  assert.equal(matched.get("sec-fetch-mode"), "navigate");
+  assert.equal(matched.get("sec-fetch-dest"), "document");
+  assert.equal(matched.get("sec-fetch-user"), "?1");
+  assert.equal(matched.get("cf-connecting-ip"), "198.51.100.77");
+  assert.equal(matched.get("cf-ipcountry"), "ES");
+  assert.equal(matched.get("x-awb-origin-verify"), "s3cr3t");
+
+  // 2. Missing/mismatched ORIGIN_VERIFY_SECRET -> CF-Connecting-IP & CF-IPCountry stripped
+  await proxyDataPlaneRequest("/api/v1/sites/demo/media/8c7e15d53f6b", buildReq("wrong"), {
+    envOverride: { BACKEND_API_URL: "http://backend.local", ORIGIN_VERIFY_SECRET: "s3cr3t" },
+    fetchImpl: fakeFetch,
+  });
+  const mismatched = captured[1];
+  assert.equal(mismatched.get("cf-connecting-ip"), null);
+  assert.equal(mismatched.get("cf-ipcountry"), null);
+  assert.equal(mismatched.get("x-awb-origin-verify"), null);
+  assert.equal(mismatched.get("sec-fetch-site"), "same-origin");
 });

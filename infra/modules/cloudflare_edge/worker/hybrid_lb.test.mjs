@@ -501,10 +501,10 @@ test("global KV mirror serves KV-HIT on cold PoP without calling origin and hydr
     assert.equal(fetchCount, 1);
     assert.ok(mockKv.store.has("mirror:v1:example.com:/:es"));
 
-    // Simulate cold PoP B (caches.default completely empty) and www alias
+    // Simulate cold PoP B (caches.default completely empty) on canonical apex domain
     mockCaches.store.clear();
     const p2 = [];
-    const r2 = await worker.fetch(new Request("https://www.example.com/"), envWithKv, {
+    const r2 = await worker.fetch(new Request("https://example.com/"), envWithKv, {
       waitUntil: (p) => p2.push(p),
     });
     await Promise.all(p2);
@@ -512,9 +512,35 @@ test("global KV mirror serves KV-HIT on cold PoP without calling origin and hydr
     assert.equal(r2.headers.get("X-AWB-Edge-Cache"), "KV-HIT");
     assert.equal(await r2.text(), "<html>root portfolio es</html>");
     assert.equal(fetchCount, 1);
-    assert.ok(mockCaches.store.has("https://www.example.com/?__awb_lang=es"));
+    assert.ok(mockCaches.store.has("https://example.com/?__awb_lang=es"));
   } finally {
     globalThis.caches = originalCaches;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("redirects www.<domain> GET/HEAD requests with 301 to canonical apex domain", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return new Response("should not be called", { status: 200 });
+  };
+
+  try {
+    const resp = await worker.fetch(
+      new Request("https://www.example.com/api/sites/portfolio/media/abc?dl=1"),
+      baseEnv,
+      {},
+    );
+    assert.equal(resp.status, 301);
+    assert.equal(
+      resp.headers.get("Location"),
+      "https://example.com/api/sites/portfolio/media/abc?dl=1",
+    );
+    assert.equal(resp.headers.get("X-AWB-Edge-Cache"), "REDIRECT");
+    assert.equal(fetchCount, 0);
+  } finally {
     globalThis.fetch = originalFetch;
   }
 });

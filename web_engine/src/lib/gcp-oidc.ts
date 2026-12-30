@@ -157,22 +157,40 @@ export async function proxyDataPlaneRequest(
   const targetUrl = `${backendBaseUrl}${cleanPath}${incomingUrl.search}`;
 
   const headers = new Headers();
-  const accept = request.headers.get("accept");
-  if (accept) headers.set("Accept", accept);
-  const contentType = request.headers.get("content-type");
-  if (contentType) headers.set("Content-Type", contentType);
+  const passthroughHeaders = [
+    "accept",
+    "content-type",
+    "user-agent",
+    "referer",
+    "accept-language",
+    "sec-purpose",
+    "purpose",
+    "x-purpose",
+    "x-moz",
+    "sec-fetch-site",
+    "sec-fetch-mode",
+    "sec-fetch-dest",
+    "sec-fetch-user",
+  ];
+  for (const name of passthroughHeaders) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
 
   const env = getRuntimeEnv(options?.envOverride);
   const expectedOriginSecret = (env.ORIGIN_VERIFY_SECRET ?? "").trim();
   const incomingOriginVerify = (request.headers.get("x-awb-origin-verify") ?? "").trim();
   const cfIp = request.headers.get("cf-connecting-ip");
+  const cfCountry = request.headers.get("cf-ipcountry");
   if (expectedOriginSecret) {
     if (incomingOriginVerify && incomingOriginVerify === expectedOriginSecret) {
       headers.set("X-AWB-Origin-Verify", incomingOriginVerify);
       if (cfIp) headers.set("CF-Connecting-IP", cfIp);
+      if (cfCountry) headers.set("CF-IPCountry", cfCountry);
     }
-  } else if (cfIp) {
-    headers.set("CF-Connecting-IP", cfIp);
+  } else {
+    if (cfIp) headers.set("CF-Connecting-IP", cfIp);
+    if (cfCountry) headers.set("CF-IPCountry", cfCountry);
   }
   const forwardedFor = request.headers.get("x-forwarded-for");
   if (forwardedFor) headers.set("X-Forwarded-For", forwardedFor);

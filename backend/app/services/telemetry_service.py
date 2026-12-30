@@ -41,13 +41,25 @@ _MAX_MEMORY_EVENTS = 500
 _TTL_DAYS = 30
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _BOT_UA_RE = re.compile(
-    r"(bot|crawler|spider|slurp|curl|wget|python-requests|httpx|lighthouse|pagespeed"
-    r"|headless|facebookexternalhit|linkedinbot|slackbot|whatsapp|twitterbot|discordbot"
-    r"|telegrambot|applebot|bingpreview|safelinks|uptime|monitoring|check_http)",
+    r"(bot|crawler|spider|slurp|curl|wget|python-requests|httpx|aiohttp|urllib"
+    r"|go-http-client|java/|okhttp|axios|node-fetch|undici|scrapy|httpclient"
+    r"|libwww|lwp-|postman|insomnia|lighthouse|pagespeed|headless"
+    r"|facebookexternalhit|linkedinbot|slackbot|whatsapp|twitterbot|discordbot"
+    r"|telegrambot|applebot|bingpreview|safelinks|uptime|monitoring|check_http"
+    r"|anthropic|chatgpt-user|perplexity|ccbot|bytespider|petalbot|ahrefs|semrush"
+    r"|mj12|dotbot|yandex|baiduspider|duckduckgo|playwright|puppeteer|selenium"
+    r"|phantomjs|zgrab|censys|shodan|masscan|nuclei|nikto|sqlmap|wpscan)",
+    re.IGNORECASE,
+)
+_BARE_RUNTIME_UA_RE = re.compile(r"^(?:node|undici)(?:/[\d.]+)?$", re.IGNORECASE)
+_MODERN_SEC_FETCH_UA_RE = re.compile(
+    r"\b(?:(?:Chrome|Edg)/(?:8\d|9\d|[1-9]\d{2,})|Firefox/(?:9\d|[1-9]\d{2,}))\b",
     re.IGNORECASE,
 )
 _PREFETCH_PURPOSES = frozenset({"prefetch", "prerender", "preview"})
-_DOWNLOAD_DEDUP_WINDOW_SECONDS = 30.0
+_AUTOMATED_FETCH_DESTS = frozenset({"script", "style", "font", "worker"})
+_DOWNLOAD_DEDUP_WINDOW_SECONDS = 300.0
+_DOWNLOAD_ALERT_PER_ASSET_COOLDOWN_SECONDS = 900.0
 _MAX_RECENT_DOWNLOAD_KEYS = 2048
 _MOBILE_UA_RE = re.compile(
     r"(mobile|android|iphone|ipad|ipod|blackberry|windows phone)",
@@ -86,13 +98,38 @@ def _is_prefetch_request(request: Request | None) -> bool:
     return False
 
 
+def _is_suspected_automated_media_request(request: Request | None) -> bool:
+    if request is None:
+        return False
+    fetch_dest = (request.headers.get("sec-fetch-dest") or "").strip().lower()
+    if fetch_dest in _AUTOMATED_FETCH_DESTS:
+        return True
+    fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    fetch_mode = (request.headers.get("sec-fetch-mode") or "").strip().lower()
+    if fetch_site == "cross-site" and fetch_mode == "no-cors":
+        return True
+    ua = (request.headers.get("user-agent") or "").strip()
+    if not ua or not _MODERN_SEC_FETCH_UA_RE.search(ua):
+        return False
+    referer = (request.headers.get("referer") or "").strip().lower()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").strip().lower()
+    has_https_or_cf = (
+        referer.startswith("https://")
+        or forwarded_proto.startswith("https")
+        or bool((request.headers.get("cf-connecting-ip") or "").strip())
+        or bool((request.headers.get("cf-ipcountry") or "").strip())
+        or bool((request.headers.get("x-awb-origin-verify") or "").strip())
+    )
+    return has_https_or_cf and not fetch_site and not fetch_mode
+
+
 def _classify_device(request: Request | None) -> str:
     if request is None:
         return "unknown"
     ua = (request.headers.get("user-agent") or "").strip()
     if not ua:
         return "unknown"
-    if _BOT_UA_RE.search(ua):
+    if _BOT_UA_RE.search(ua) or _BARE_RUNTIME_UA_RE.match(ua):
         return "bot"
     if _MOBILE_UA_RE.search(ua):
         return "mobile"
@@ -118,6 +155,7 @@ class TelemetryService:
         self._daily_counters: dict[tuple[str, str], dict[str, int]] = {}
         self._daily_visitors: dict[tuple[str, str], set[str]] = {}
         self._last_alert_monotonic: dict[tuple[str, str], float] = {}
+        self._last_download_asset_alert_monotonic: dict[tuple[str, str, str], float] = {}
         self._beacon_rate_windows: dict[str, deque[float]] = {}
         self._media_rate_windows: dict[str, deque[float]] = {}
         self._recent_downloads: dict[tuple[str, str, str], float] = {}
@@ -139,6 +177,8 @@ class TelemetryService:
             if _is_prefetch_request(request):
                 return False
             if _classify_device(request) == "bot":
+                return False
+            if _is_suspected_automated_media_request(request):
                 return False
         return not self.is_recent_download(
             site_id=site_id,
@@ -417,11 +457,38 @@ class TelemetryService:
         last_sent = self._last_alert_monotonic.get(cooldown_key)
         if last_sent is not None and (now_mono - last_sent) < cooldown_seconds:
             return
+        if event.event_type == TelemetryEventType.DOWNLOAD and event.asset_id:
+            asset_cooldown = max(
+                float(cooldown_seconds), _DOWNLOAD_ALERT_PER_ASSET_COOLDOWN_SECONDS
+            )
+            asset_key = (
+                event.site_id,
+                event.visitor_hash,
+                event.asset_id.strip().lower(),
+            )
+            last_asset_sent = self._last_download_asset_alert_monotonic.get(asset_key)
+            if last_asset_sent is not None and (now_mono - last_asset_sent) < asset_cooldown:
+                return
+            self._last_download_asset_alert_monotonic[asset_key] = now_mono
+            if len(self._last_download_asset_alert_monotonic) > _MAX_RECENT_DOWNLOAD_KEYS:
+                cutoff = now_mono - asset_cooldown
+                stale_asset_keys = [
+                    k
+                    for k, ts in self._last_download_asset_alert_monotonic.items()
+                    if ts < cutoff
+                ]
+                for k in stale_asset_keys:
+                    self._last_download_asset_alert_monotonic.pop(k, None)
+                while len(self._last_download_asset_alert_monotonic) > _MAX_RECENT_DOWNLOAD_KEYS:
+                    oldest = next(iter(self._last_download_asset_alert_monotonic))
+                    self._last_download_asset_alert_monotonic.pop(oldest, None)
         self._last_alert_monotonic[cooldown_key] = now_mono
 
         lines = [header]
         if event.country:
-            lines.append(f"- País: `{event.country}` | Dispositivo: `{event.device_type}`")
+            lines.append(
+                f"- País: `{event.country}` | Dispositivo: `{event.device_type}` | Visitante: `{event.visitor_hash[:8]}`"
+            )
         else:
             lines.append(f"- Dispositivo: `{event.device_type}` | Visitante: `{event.visitor_hash[:8]}`")
         if event.asset_kind or event.asset_id:
